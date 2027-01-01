@@ -4,10 +4,12 @@
 mod cancelling;
 mod closing;
 mod forms;
+mod numbers;
 mod odd;
 mod passwords;
 mod reports;
 mod runs;
+mod side_by_side;
 mod speed;
 mod support;
 mod trouble;

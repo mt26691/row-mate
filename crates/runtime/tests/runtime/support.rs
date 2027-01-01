@@ -13,6 +13,9 @@ use tandem_testkit::connector_api::Connector;
 use tokio::runtime::Handle;
 use tokio::time::{Instant, timeout};
 
+/// Something that must not be seen anywhere. Every stand-in here says it when it panics.
+pub const MARKER: &str = "zq-marker";
+
 /// What `app` does, without a window: it applies commands, hands on the effects, and listens.
 pub struct App {
     pub workspace: Workspace,
@@ -233,7 +236,7 @@ impl Mood {
         match mood {
             Self::Works => Ok(()),
             Self::Refuses => Err(error),
-            Self::Panics => panic!("the store panics, as the test asked"),
+            Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
             Self::WaitsFor(lock) => {
                 lock.pass();
                 Ok(())

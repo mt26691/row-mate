@@ -9,8 +9,8 @@ use tandem_runtime::{
 use tandem_testkit::{FakeConnector, connect_error, script};
 use tokio::time::{Instant, sleep};
 
-use crate::odd::{MARKER, Odd, Way};
-use crate::support::{App, config};
+use crate::odd::{Odd, Way};
+use crate::support::{App, MARKER, config};
 
 fn draft() -> SourceDraft {
     SourceDraft {

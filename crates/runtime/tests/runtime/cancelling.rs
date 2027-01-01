@@ -1,7 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tandem_core::{CancelReason, Command, Extent, RunEnd, RunLimits, RunState, RunTarget, Tally};
+use tandem_core::{
+    CancelReason, Command, DatabaseCause, DatabaseError, Extent, RunEnd, RunLimits, RunState,
+    RunTarget, Tally,
+};
 use tandem_runtime::CANCEL_PATIENCE;
 use tandem_testkit::{FakeConnector, Gate, Script, database_error, script};
 use tokio::sync::Semaphore;
@@ -109,15 +112,21 @@ async fn a_cancel_that_comes_too_late_changes_nothing() {
 
 #[tokio::test(start_paused = true)]
 async fn an_error_that_came_before_the_cancel_is_told() {
-    let error = database_error("22012", "division by zero");
-    let late = script().deaf().wait(Duration::from_secs(1));
-    let fake = fake(late.fail(error.clone()));
-    let mut app = App::new(&fake);
-    let run = first(&mut app);
-    app.until_state(run, RunState::Running).await;
-    app.cancel(run);
-    let end = app.until_over(run).await;
-    assert_eq!(end, RunEnd::Failed(error.into()));
+    // The server uses one code for its own time limit and for a cancel.
+    let too_slow = DatabaseError {
+        cause: Some(DatabaseCause::TimeLimit { after: None }),
+        ..database_error("57014", "canceling statement due to statement timeout")
+    };
+    for error in [database_error("22012", "division by zero"), too_slow] {
+        let late = script().deaf().wait(Duration::from_secs(1));
+        let fake = fake(late.fail(error.clone()));
+        let mut app = App::new(&fake);
+        let run = first(&mut app);
+        app.until_state(run, RunState::Running).await;
+        app.cancel(run);
+        let end = app.until_over(run).await;
+        assert_eq!(end, RunEnd::Failed(error.into()));
+    }
 }
 
 #[tokio::test(start_paused = true)]

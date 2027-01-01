@@ -47,7 +47,7 @@ pub struct Given {
 }
 
 /// After this time the runtime gives up a connection that was asked to cancel (RUN-1), so a connector must be faster.
-const SOON: Duration = Duration::from_secs(5);
+const SOON: Duration = tandem_runtime::CANCEL_PATIENCE;
 
 /// Runs all checks, one after the other, and panics at the first rule that does not hold. Needs tokio with its clock.
 pub async fn check(connector: &dyn Connector, given: &Given) {

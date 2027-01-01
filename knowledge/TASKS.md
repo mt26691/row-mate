@@ -246,9 +246,20 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T209:** delete the keychain entry first, then the source.
 - **Not tested:** the macOS keychain. On Linux it was tried by hand with gnome-keyring 46.1, unlocked and locked.
 
-**T107 · Effects run beside the interface** · `todo`
+**T107 · Effects run beside the interface** · `review`
 `runtime` · RUN-1 · after T101, T108
 - **Done when:** each tab gets its own session on first run. A connector that panics fails only its run. A slow one never delays `apply`. Progress arrives at most 30 times a second. The first rows are published at once.
+- **How to use it** is at the top of `runtime/src/lib.rs`. Which end a run gets, and when its session is kept, is in `ARCHITECTURE.md`, section 6.
+- **For T105 and every connector:** report your own cancel as code `57014` without a `cause`, or return `Extent::Limit`. Anything else counts as the statement's real end. `cancel` is repeated every 500 ms until the run ends, and after 5 s (`CANCEL_PATIENCE`) the session is dropped. `run` may not return `Connect` or `Broken`: both count as a fault of the connector.
+- **For T109:** every form call is a `Pending` that always answers, after a minute at the latest, and dropping it gives it up. After a fault of our own, `test_source` says so and `find_sources` is empty, which looks like "nothing found". A double for `SourceStore` with a keychain that refuses, waits or panics is in `runtime/tests/runtime/support.rs`; move it to `testkit` when a second crate needs it.
+- **For T110 and T111:** ask `results().rows(run)` again at every `RunChanged`. It takes no lock and about 60 ns, so asking in every frame is fine too. Do not keep an old `ResultRows`, because it keeps its rows in memory. `Cell::Text` in a date column is `infinity` and the like.
+- **For T112:** open the store before `Ids::open`, because the store holds the lock of the folder. Set a panic hook before `Runtime::start`: ours calls the one it finds, except for panics that it stopped, whose text it never prints. A panic in a task that a connector started by itself does reach the usual hook, with its text. At the end call `Workers::finish`, which blocks for 2 s at most.
+- **For T115:** the store takes Boolean, Int8 to Int64, UInt8 to UInt32, Date32, Timestamp in microseconds, and the three text types of Arrow. Another type ends the run as `Broken`.
+- **For T116:** rows live in `Effects::results`, and nothing limits them yet: a run of 1,000,000 wide rows can fill the memory.
+- **For S2 (T201, T202):** no effect tells the runtime that a tab was closed or a source removed, so their sessions stay open until the app ends. The same goes for the 10 idle minutes of ADR 6.
+- **For T703 and T707:** if a connection died while its tab was idle, the next run ends as `ConnectionLost` and the one after it connects again. Nothing is ever sent twice. SRC-3 in S7 wants better for reads.
+- **Not limited:** connecting has no time limit here, only the human's cancel. A connector that blocks its thread takes one of 2 to 4 workers until it returns.
+- **Measured:** `cargo test --release -p tandem-runtime --test runtime speed -- --ignored --nocapture`.
 
 **T108 · Tests have a fake connector and difficult servers** · `review`
 `testkit`, `scripts/` · SRC-1, and every later proof · after T101

@@ -149,6 +149,9 @@ async fn a_password_given_while_the_keychain_waits_is_used() {
         source: source.id,
         password: Secret::new("right"),
     });
+    // The password is on its way through a channel, and has arrived once a run that came later has ended.
+    assert_eq!(run_in(&mut app, source.id).await, ALL);
+    assert_eq!(app.end(run), None, "the keychain still waits");
     human.open();
     assert_eq!(app.until_over(run).await, ALL);
 }
@@ -179,7 +182,7 @@ async fn only_the_newest_password_of_a_source_is_reported() {
         source,
         password: Secret::new("right"),
     });
-    // The effect is on its way through a channel, and has arrived once a run that came later has ended.
+    // The password is on its way through a channel, and has arrived once a run that came later has ended.
     assert_eq!(
         run_in(&mut app, source).await,
         ALL,

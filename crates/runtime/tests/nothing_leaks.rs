@@ -1,0 +1,188 @@
+//! No statement, value, name, password or message of a server gets into the log or into what a panic prints. In a
+//! program of its own, because both belong to the whole process.
+#![cfg(test)]
+
+#[allow(dead_code)]
+#[path = "runtime/odd.rs"]
+mod odd;
+#[allow(dead_code)]
+#[path = "runtime/support.rs"]
+mod support;
+
+use std::io;
+use std::panic;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use odd::{Odd, Way};
+use support::{App, FakeStore, MARKER, Mood};
+use tandem_core::{
+    Command, ConnectCause, ConnectError, DatabaseError, Environment, PasswordState, PostgresConfig,
+    Secret, Source, SourceConfig, SourceId, TlsMode,
+};
+use tandem_testkit::{FakeConnector, Script, connect_error, database_error, script};
+use tokio::time::timeout;
+use tracing_subscriber::fmt::MakeWriter;
+
+/// Everything that was logged, or printed by a panic.
+#[derive(Clone, Default)]
+struct Seen(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Seen {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MakeWriter<'_> for Seen {
+    type Writer = Self;
+
+    fn make_writer(&self) -> Self {
+        self.clone()
+    }
+}
+
+fn source() -> Source {
+    Source {
+        id: SourceId::new(7),
+        name: MARKER.into(),
+        environment: Environment::Local,
+        config: SourceConfig::Postgres(PostgresConfig {
+            host: MARKER.into(),
+            port: 5432,
+            database: MARKER.into(),
+            role: MARKER.into(),
+            schema: Some(MARKER.into()),
+            tls: TlsMode::VerifyFull,
+            authority: Some(MARKER.into()),
+        }),
+        password: PasswordState::InKeychain,
+    }
+}
+
+fn statement() -> String {
+    format!("SELECT '{MARKER}'")
+}
+
+fn rows() -> Script {
+    script().text([MARKER], &[[Some(MARKER)]])
+}
+
+fn refused() -> ConnectError {
+    ConnectError {
+        message: MARKER.into(),
+        ..connect_error(ConnectCause::UntrustedCertificate {
+            issuer: Some(MARKER.into()),
+        })
+    }
+}
+
+fn error() -> DatabaseError {
+    DatabaseError {
+        detail: Some(MARKER.into()),
+        hint: Some(MARKER.into()),
+        table: Some(MARKER.into()),
+        column: Some(MARKER.into()),
+        ..database_error("22012", MARKER)
+    }
+}
+
+/// Runs the statement twice, cancels it if it takes too long, saves things, and uses all the forms.
+async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
+    let store = Arc::new(FakeStore::holding(source()));
+    *store.disk.lock().unwrap() = mood.clone();
+    store.set_keychain(mood);
+    let mut app = match way {
+        Some(way) => App::with(Arc::new(Odd::new(fake, way)), store),
+        None => App::with(Arc::new(fake.clone()), store),
+    };
+    let tab = app.tab(&statement());
+    for _ in 0..2 {
+        let run = app.run(tab);
+        let long = Duration::from_secs(6);
+        if timeout(long, app.until_over(run)).await.is_err() {
+            app.cancel(run);
+            app.until_over(run).await;
+        }
+    }
+    let password = || Secret::new(MARKER);
+    app.press(Command::SetPassword {
+        source: source().id,
+        password: password(),
+    });
+    app.press(Command::AddSource {
+        name: MARKER.into(),
+        environment: Environment::Local,
+        config: source().config,
+        password: Some(password()),
+    });
+    let (runtime, to) = (app.runtime(), source().config);
+    let text = statement().as_str().into();
+    let _ = runtime.statements(&to, &text).await;
+    let _ = runtime.read_address(&format!("postgres://{MARKER}")).await;
+    let _ = runtime.find_sources().await;
+    let _ = runtime.test_source(to, Some(password())).await;
+    runtime.closer().close().await;
+    while app.hear().await.is_some() {}
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_leaks_into_the_log_or_a_panic() {
+    let seen = Seen::default();
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(seen.clone())
+        .init();
+    let (usual, printed) = (panic::take_hook(), seen.clone());
+    panic::set_hook(Box::new(move |panic| {
+        printed.0.lock().unwrap().extend(panic.to_string().bytes());
+        usual(panic);
+    }));
+
+    for what in [
+        rows(),
+        rows().fail(error()),
+        rows().panic(),
+        rows().lose_connection(),
+        rows().hang(),
+    ] {
+        let fake = FakeConnector::new();
+        fake.on(&statement(), what);
+        use_everything(&fake, None, Mood::Works).await;
+    }
+    let fake = FakeConnector::new();
+    fake.on_connect(script().fail(refused()));
+    use_everything(&fake, None, Mood::Works).await;
+    for mood in [Mood::Refuses, Mood::Panics] {
+        use_everything(&FakeConnector::new(), None, mood).await;
+    }
+    for way in [
+        Way::PanicsInSplit,
+        Way::PanicsInEveryForm,
+        Way::PanicsInCancel,
+        Way::PanicsWhenDropped,
+        Way::SendsAnUnknownType,
+    ] {
+        let fake = FakeConnector::new();
+        fake.on(&statement(), rows().hang());
+        use_everything(&fake, Some(way), Mood::Works).await;
+    }
+
+    let seen = String::from_utf8(seen.0.lock().unwrap().clone()).unwrap();
+    for expected in [
+        "a run ended",
+        "connected",
+        "a panic was stopped",
+        "a source was not saved",
+        "is given up",
+    ] {
+        assert!(seen.contains(expected), "the log does not say {expected:?}");
+    }
+    let bad: Vec<&str> = seen.lines().filter(|line| line.contains(MARKER)).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}

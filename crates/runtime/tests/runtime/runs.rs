@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tandem_core::{
@@ -8,6 +9,7 @@ use tandem_runtime::Cell;
 use tandem_testkit::{FakeConnector, connect_error, database_error, script};
 use tokio::time::sleep;
 
+use crate::odd::{Odd, Way};
 use crate::support::{App, selection};
 
 const ALL: RunEnd = RunEnd::Succeeded(Extent::All);
@@ -198,6 +200,41 @@ async fn a_result_goes_when_nobody_can_see_it_any_more() {
     app.until_over(second).await;
     assert!(app.runtime().results().rows(first).is_none());
     assert_eq!(held.len(), 10, "what a grid still holds stays readable");
+}
+
+#[tokio::test(start_paused = true)]
+async fn rows_that_nobody_can_see_any_more_leave_the_memory() {
+    let batches = Arc::new(Mutex::new(Vec::new()));
+    let odd = Odd::new(
+        &FakeConnector::new(),
+        Way::RemembersItsRows(batches.clone()),
+    );
+    let mut app = App::with(Arc::new(odd), Arc::default());
+    let (tab, other) = (app.tab("SELECT 1"), app.tab("SELECT 1"));
+    for tab in [tab, other, tab] {
+        let run = app.run(tab);
+        app.until_over(run).await;
+    }
+    let in_memory = || {
+        let batches = batches.lock().unwrap();
+        let there = batches.iter().map(|batch| batch.strong_count() > 0);
+        there.collect::<Vec<_>>()
+    };
+    assert_eq!(in_memory(), [false, true, true]);
+    app.runtime().closer().close().await;
+    assert_eq!(in_memory(), [false; 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rows_that_came_with_the_end_are_there_too() {
+    let odd = Odd::new(&FakeConnector::new(), Way::LeavesItsRows);
+    let mut app = App::with(Arc::new(odd), Arc::default());
+    let tab = app.tab("SELECT 1");
+    let run = app.run(tab);
+    let end = app.until_over(run).await;
+    assert_eq!(end, RunEnd::Succeeded(Extent::All));
+    assert_eq!(app.rows(run), 2);
+    assert_eq!(app.workspace.run(run).unwrap().tally.rows, 2);
 }
 
 #[tokio::test(start_paused = true)]

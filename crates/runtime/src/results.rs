@@ -3,6 +3,8 @@
 //! One [`Writer`] per run adds to them. Everybody else reads what is there, without a lock and without a copy.
 
 mod grown;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::fmt;

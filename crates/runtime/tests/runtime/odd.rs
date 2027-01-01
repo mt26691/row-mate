@@ -1,5 +1,7 @@
-use std::sync::Arc;
+use std::future::poll_fn;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::task::Poll;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
@@ -11,7 +13,7 @@ use tandem_testkit::arrow::array::{ArrayRef, Float64Array, Int64Array};
 use tandem_testkit::{FakeConnector, FakeLanguage, column, records};
 use tokio::sync::Semaphore;
 
-use crate::support::Lock;
+use crate::support::{Lock, MARKER};
 
 /// A fake connector with one fault that no connector may have.
 #[derive(Clone)]
@@ -41,10 +43,11 @@ pub enum Way {
     SendsTooFewColumns,
     SendsAnUnknownType,
     SaysThatItIsBroken,
+    /// Hands two rows over and does not wait for the answer. That is allowed.
+    LeavesItsRows,
+    /// Sends two rows and remembers them, but does not keep them in memory. That is allowed too.
+    RemembersItsRows(Arc<Mutex<Vec<Weak<Int64Array>>>>),
 }
-
-/// A value and a secret that must not be seen anywhere, in what this connector panics with.
-pub const MARKER: &str = "zq-marker";
 
 impl Odd {
     pub fn new(fake: &FakeConnector, way: Way) -> Self {
@@ -166,6 +169,18 @@ impl Session for OddSession {
                 let _ = rows.rows(records(vec![values]).into()).await;
             }
             Way::SaysThatItIsBroken => return Err(RunError::Broken),
+            Way::LeavesItsRows => {
+                rows.columns(vec![id()]);
+                let mut handing_over = rows.rows(records(vec![numbers()]).into());
+                poll_fn(|context| Poll::Ready(handing_over.as_mut().poll(context).is_ready()))
+                    .await;
+            }
+            Way::RemembersItsRows(all) => {
+                rows.columns(vec![id()]);
+                let numbers = Arc::new(Int64Array::from(vec![1, 2]));
+                all.lock().unwrap().push(Arc::downgrade(&numbers));
+                let _ = rows.rows(records(vec![numbers]).into()).await;
+            }
             _ => return self.inner.run(statement, limits, rows).await,
         }
         Ok(RunSummary {
