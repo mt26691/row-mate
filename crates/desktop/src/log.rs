@@ -256,6 +256,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_cannot_be_used_is_an_error_and_not_a_silent_log() {
-        assert!(open(Path::new("/nowhere/at/all")).is_err());
+        // Below something that is no folder, so that nobody can create it.
+        assert!(open(Path::new("/dev/null/at/all")).is_err());
     }
 }
