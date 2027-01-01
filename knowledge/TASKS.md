@@ -342,12 +342,21 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
 - **Order and ends** are in `ARCHITECTURE.md`, section 4. Measured in a release on Xvfb, 15 starts each: first picture after 177 ms, and 175 ms before this task.
 - **For T113:** `App::start_in(&home, …)` starts with a home of its own, and a second call with the same home finds what the first left. `add_source(name, address)` adds one through the form, which is the known source: nothing of ours writes into the database past the store. `life.rs` runs with every slice and covers starting, ends, refusals and the log. It takes about 25 s.
-- **Open until T105 is merged:** quitting while a statement runs on a real server, `pg_stat_activity` after it, and a marker as cell, notice and error text of a run. Add them to `life.rs`.
 - **For T210:** the second copy says "Tandem is already open" in a window of its own and ends with 1 when it is closed.
 - **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
 - **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
 
-**T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
+**T113 · Proof of S1** · `review` · **UI** · **part needs the user**
+`desktop`, `scripts/prove.sh` · all of S1 · after every other task of S1
+- **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
+- **Where:** `proof/s1.rs` has one test or more per check. The table at its top names the ordinary tests that prove what a display shows no better. `life.rs` also quits while a statement runs and while a result waits at its limit, on 15 to 19, and looks for a marker as cell, notice, error text, detail and hint in the log.
+- **Measured** on Linux, 4 cores shared with other builds: the release is 84 MB, 62 MB without its symbols and 27 MB packed. In 11 starts its window was there after 182 to 224 ms and its first picture after 503 to 805 ms, which includes photographing it. A cancelled `pg_sleep` is over after 87 to 129 ms, and on the server at most 10 ms later. Quitting while a statement runs or waits took less than 0.3 s. The whole proof takes 21 minutes and 44 of processor time with a first release build, 9 to 10 minutes without the release.
+- **For later proofs:** `App::{open_source, run, until_says, cell, wait_for_cell, paste}` in `proof/app.rs`, `s1::{address, open_on_the_server}`, and `proof/typing.rs` with Unikey on a bus of its own. What an input method writes is tried in a second build with the corrected library (question 8 in `README.md`), which `prove.sh` makes for a slice that types.
+- **Still wrong, both need a change in more than one crate:**
+  - After a cancel that the server never answered, the tab says "Cancelled after 6.7 s", as if the statement had ended. It may still run there. `RunEnd::Cancelled` has no place for the difference.
+  - A connection that breaks while a result waits at its limit is noticed only by "Load more". Until then "More can be loaded for 59 s" stands there.
+- **For the design:** a tab in the background does not show that its statement runs, and the status bar says nothing until the first row.
+- **Not tested here:** macOS with its keychain and input methods (T007, T1210), a real tool that takes letters back (only its keys are imitated), a replica, a screen reader that speaks, Wayland. The release as shipped still loses Vietnamese letters on X11.
 - **Also:** connect to one real source of the user, when they are there.
 
 **T114 · A source comes from a URL, `.pgpass` or the service file** · `review`
