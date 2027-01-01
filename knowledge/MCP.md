@@ -29,7 +29,7 @@ A small separate program that copies messages between standard input and the app
 
 **Edits by text, not by position.** Models count characters badly. `tab_edit` takes pairs of `old_text` and `new_text`. Each `old_text` must occur exactly once in the base revision. `core` turns them into ranges, because only it still has that revision.
 
-**Parameters.** `tab_open`, `tab_edit` and `query_run` take `values`, an object from name to text or null. `tab_read` returns them, masked where a value is compared with a masked column.
+**Parameters.** `tab_open`, `tab_edit` and `query_run` take `values`, an object from name to text or null. `tab_read` returns them, masked by the rule in `SECURITY.md`. They raise the tab's revision like text does, and the same protection against overwriting the human applies.
 
 **What became of a proposal.** `tab_edit` returns `proposed` with an id. `tab_read` lists the agent's proposals in that tab with `waiting`, `accepted`, `rejected` or `outdated`.
 
@@ -50,9 +50,10 @@ All tools return structured content plus the same JSON as text for older clients
 | `tab_read` | Text, revision, values, notes, proposals, latest run | no |
 | `tab_edit` | `values` can be changed alone | yes |
 | `query_run` | `revision` is required. If the human is running this tab: `conflict`, use another | yes |
-| `query_status` | All states of `ARCHITECTURE.md` section 6, with the reason for `cancelled` | no |
+| `query_status` | All states of `ARCHITECTURE.md` section 6, with the reason for `cancelled`. `outcome_unknown` comes with the hint not to repeat the write. | no |
 | `query_cancel` | Own runs only | yes |
-| `result_read`, `result_profile` | Masked columns return only their name and type | no |
+| `result_read` | Masked cells read `[masked:email]`. A result of the human's that is still being checked returns `not_checked_yet`. Values approved for another client stay masked. | no |
+| `result_profile` | For a masked column only name and type | no |
 | `result_view` | Says whether the view is showing or only offered | yes |
 | `note_add` | The human sees it at once | yes |
 | `reveal` | Says whether the human is following | yes |
@@ -70,12 +71,15 @@ Build the answer in order of value and stop at 16 KB: status, columns, sample ro
 | Code | When | retry |
 | --- | --- | --- |
 | `conflict` | The edit overlaps later changes, `old_text` is not found once, the revision is old, or the human is running this tab. Includes current text and revision. | `after_change` |
-| `not_allowed` | Mode or statement forbids it, or too many tabs. Says which, and for a statement which part we could not vouch for. | `no` |
+| `not_allowed` | Mode or statement forbids it, or too many tabs. Says which, and for a statement which part we could not vouch for. For a definition function such as `pg_get_viewdef`, the hint names `schema_describe`. If the role may not read a column, names the columns it may. | `no` |
 | `paused_by_human` | Agents are paused | `no` |
 | `rejected_by_human` | With the human's note | `no` |
 | `rate_limited` | Request budget used up, with seconds to wait | `now`, after the wait |
 | `source_unavailable` | No connection, login expired, app closed | `after_change` |
-| `syntax_error` | With position and the database's hint | `after_change` |
+| `syntax_error` | A syntax or name error found by `Parse`, before anything ran: position and the server's message | `after_change` |
+| `database_error` | Any other error, also one of class 42 that came while running: code, position, names and our own sentence. Never the server's message, it can contain values. | `after_change` |
+| `not_checked_yet` | The human's result is still being checked. Ask again in a moment. | `now` |
+| `not_shared` | The human's result is older than the agent's access, or the human shares only what they send. The message for the first: "Ask the human to run it again." | `no` |
 | `timeout` | The run passed its deadline | `after_change` |
 | `stale_result` | Evicted, from a closed tab, or from a closed workspace | `after_change` |
 

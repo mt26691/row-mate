@@ -13,6 +13,7 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | `CRATES.md` | You write code: the rules for your crate |
 | `SECURITY.md` | You touch statements, results, MCP, secrets or logs |
 | `MCP.md` | You touch the MCP server, its tools or the bridge |
+| `proof/` | You touch classification or masking |
 | `adr/` | You are about to question a decision, or make a new one |
 | `facts/` | You use GPUI Kit, PostgreSQL, gcloud or rmcp |
 | `../design/DESIGN.md` | You touch anything a person sees |

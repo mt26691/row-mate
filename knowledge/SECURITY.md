@@ -1,6 +1,6 @@
 # Security
 
-Status: proposal. Reviewed independently on 2027-01-01; that review found 36 problems in the first version, and this one answers them. Cases marked **[v]** were reproduced on real servers, see `facts/postgres.md`.
+Status: proposal. Three independent reviews on 2027-01-01 attacked it, and this version answers what they found. Cases marked **[v]** were reproduced on real servers, see `facts/postgres.md` and `proof/`.
 
 ## What we protect against
 
@@ -26,27 +26,31 @@ Each layer assumes that the one above it may be missing.
 
 ## Every agent session
 
-- `standard_conforming_strings = on`, `client_encoding = UTF8` and a `search_path` that starts with `pg_catalog` are set when the session opens and **verified before each run**. Without the first one, the server can read a different statement than our parser did **[v]**.
+- `standard_conforming_strings = on` and `client_encoding = UTF8` are set when the session opens, and verified before each run.
+- `search_path` stays as the role has it. We never add `pg_catalog`, because new objects would then be created there **[v]**.
 - The agent's text is sent only through the extended protocol, where the server itself refuses a second statement **[v]**. Simple queries carry only text that we wrote, such as `FETCH`.
-- Reads run as `DECLARE … CURSOR`, which the server refuses for data-modifying CTEs **[v]**.
-- `DISCARD ALL` runs between two writes, so nothing from one can affect the next.
+- Reads run as `DECLARE … CURSOR` in a read-only transaction. The server refuses data-modifying CTEs there **[v]**.
+- `DISCARD ALL` runs between two writes, and our settings are made again afterwards.
 
 ## When is a statement a read?
 
-All of this must hold. Any doubt means it is not a read.
+The server resolves the statement and sends us its own tree of it, without planning or running it. See [ADR 3](adr/0003-classification.md). All of this must hold. Any doubt means it is not a read.
 
-1. **Form.** PostgreSQL's own grammar (`pg_query`) accepts it, it is exactly one statement, and every kind of syntax node in it is on our reviewed list. Allowed at the top: `SELECT`, `VALUES`, `TABLE`, `SHOW`, and `EXPLAIN` of any statement. Never: a data-modifying CTE, `SELECT INTO`, `FOR UPDATE` and its relatives.
-2. **`EXPLAIN`** with any `ANALYZE` option counts as running the statement, unless the only such option is literally false. `EXPLAIN (ANALYZE off, ANALYZE on)` runs it.
-3. **Names.** Every table and column resolves in the catalog. `u.wipe` and `(5).pg_sleep` are function calls when no such column exists **[v]**, and are treated as such.
-4. **Code.** Every function, operator, aggregate and explicit cast is a built-in on the harmless list: all immutable functions in `pg_catalog`, plus the stable and the few volatile ones we have reviewed. If a visible schema has something of the same name outside `pg_catalog`, it is not known. If the database has cast functions of its own, statements touching those types are not known.
-5. **Views** are checked through their definition with the same rules.
-6. **System catalogs** are allowed by list. Not on it, because they show data, statements or secrets: `pg_stats` and everything named `pg_statistic*` **[v]**, `pg_stat_activity.query`, `pg_stat_statements`, `pg_authid`, `pg_user_mapping*`, `pg_subscription`, `pg_cursors`, `pg_prepared_statements`, large objects.
+1. **Form.** Exactly one statement: a query, `SHOW`, or `EXPLAIN` without any `ANALYZE` option. `EXPLAIN` is rebuilt by us around the inner statement, which is checked by itself and may be a write.
+2. **Names.** The agent's text contains no quoted name with a bracket, a brace, a backslash or a control character. The tree writes names without quotes, and PostgreSQL cuts long lines inside them, so such a name can look like a part of the tree **[v]**. The reader of the tree withstands them too; this is a second wall.
+3. **Tree.** Only node types on our list. No command other than `SELECT`, also not inside, and no row locks. Too deep, too large, or any error while reading it: not known.
+4. **Functions,** including those behind operators, aggregates, casts, window frames and sampling. Allowed are:
+   - built-in ones that are immutable, and the stable and volatile ones on our list. Built-in means an object id below 16384, never the schema. Never one that takes or returns the inner form of a type, such as `record_in`: it runs code that its argument names **[v]**;
+   - functions of extensions we reviewed, such as `citext` and `pg_trgm`, if they are not volatile;
+   - functions and operators the human allowed on this source, by signature and as long as their definition stays the same (SAFE-4). Their output is masked as soon as the source has a masked column, because nobody can tell what they read.
+5. **Types with code of the user's own.** A domain whose check calls something not allowed, a type with its own default operator class or its own range functions, and every array, record and range that contains one. Their values may be shown, and nothing else: no value may be made from text or from a parameter, compared, sorted or grouped **[v]**. A type with its own cast to JSON may not be turned into JSON **[v]**.
+6. **Relations.** Tables, partitioned tables, views, materialized views and sequences. Not foreign tables, nor a parent that has one below it: the other server may write **[v]**. The human can allow one.
+7. **Views and row-level policies** are part of the tree and follow the same rules. A policy may also call stable functions of the user's own, because the agent can neither choose nor change them.
+8. **System catalogs** are allowed by list and not looked into. A column that holds statements, definitions or values is masked: `pg_stat_activity.query`, `pg_proc.prosrc`, `pg_indexes.indexdef`, `pg_roles.rolconfig`, `information_schema.columns.column_default` and others. Not on the list: `pg_stats*`, `pg_statistic*` **[v]**, `pg_stat_statements`, `pg_settings`, `pg_db_role_setting`, `pg_authid`, `pg_attrdef`, `pg_user_mapping*`, `pg_foreign_server`, `pg_foreign_table`, `pg_subscription`, `pg_cursors`, `pg_prepared_statements`, large objects. Functions that return a definition, such as `pg_get_constraintdef`, are not allowed either; the refusal names `schema_describe`, which leaves the literals out.
+9. **Server parameters** in `SHOW` and `current_setting` are allowed by name. Never one with a dot: applications keep secrets there **[v]**.
+10. **The catalog we compare with is current.** For every table in the statement, columns, types, generated columns and parents are read again in the transaction that holds the locks of the check. If they differ from what we knew, we load the source again and check once more. A column we have never seen is not known, never "not masked".
 
-The human can add an extension's or their own function to a source, by exact signature. Its output then counts as unresolved for masking, because nobody can tell what it reads: `crosstab('select email from users')` is declared stable **[v]**.
-
-The check uses the catalog as cached. Inside the run's own transaction, the versions of all objects it relied on are compared, and a difference repeats the check.
-
-See [ADR 3](adr/0003-classification.md) for why volatility alone is not enough.
+If the server sends no tree, nothing is known, and the agent is refused.
 
 ### What happens then
 
@@ -57,42 +61,75 @@ See [ADR 3](adr/0003-classification.md) for why volatility alone is not enough.
 | Write, DDL, unknown | Human runs it | Refused | Asks |
 | Transaction control, `SET` and other session statements | Human runs it | Refused | Refused |
 
-A source in Off does not exist for the agent.
+A source in Off does not exist for the agent. If the agent's role may not read a column, no card appears: the agent is told which columns it may use.
 
 ## Writes
 
-- **The estimate** (`EXPLAIN`) runs in a read-only transaction, because planning can execute functions **[v]**.
+- **The estimate** (`EXPLAIN`) runs in a read-only transaction, because planning can execute functions **[v]**. There is no estimate if the statement contains anything not known: even a function called "immutable" wrote through `dblink` while planning **[v]**.
+- **The check is repeated** in the write's own transaction before it runs. Other facts than the approved ones cancel it.
+- **`CREATE TABLE AS`, `SELECT INTO`, `CREATE MATERIALIZED VIEW`, `EXPLAIN` and `COPY (…) TO`:** the inner query is sent and checked by itself, because PostgreSQL 15 leaves it out of the tree **[v]**.
 - **Deferred constraints** are checked with `SET CONSTRAINTS ALL IMMEDIATE` before the human is asked to commit.
-- **Side effects on the card:** rows that change through a cascade, triggers on the table, and whether it can be undone: yes, no, or "Tandem cannot tell". `COPY … TO PROGRAM` or to a file, and functions we do not know, are never "yes".
-- **Before `COMMIT`** we ask the server for the transaction's id. That also proves that the transaction is not already aborted: a `COMMIT` of an aborted one succeeds, rolls back, and the driver does not tell **[v]**. Our own sample queries run in a savepoint.
-- **Connection lost during `COMMIT`:** after reconnecting to the same server, `pg_xact_status` gives the answer **[v]**. Without one, the outcome stays unknown and the app says so.
+- **On the card:** rows that change through a cascade, triggers on the table, masked columns that are read and where they go, and whether it can be undone: yes, no, or "Tandem cannot tell". `COPY … TO PROGRAM` or to a file, and functions we do not know, are never "yes".
+- **Before `COMMIT`** we ask the server for the transaction's id. That also proves that the transaction is not already aborted: a `COMMIT` of an aborted one succeeds, rolls back, and the driver does not tell **[v]**. The id and the state `committing` are on disk before `COMMIT` is sent.
+- **Connection lost** during `COMMIT`: after reconnecting to the same server, `pg_xact_status` gives the answer **[v]**. Lost during a write with automatic commit: the outcome is unknown, never "failed", because the server may still finish **[v]**.
 
 ### When the human presses Run
 
-- The run carries the revision that was on screen. If the text changed since, nothing runs: "The text just changed. Press again."
-- If a statement is not a read and contains a change by an agent that the human has neither accepted nor run before, the app asks first and shows the change. This holds in every environment.
+- The run carries the revision that was on screen, values included. If something changed since, nothing runs: "The text just changed. Press again."
+- If the text or a value contains a change by an agent that the human has neither accepted nor run before, the **full check** runs first. Unless it positively says "read", the app asks and shows the change. This holds in every environment. The grammar alone would miss `SELECT u.wipe FROM users u` **[v]**.
+- Without such a change, only the grammar is consulted and nothing waits for the network.
 
 ## Masking
 
-The human sees everything. What the agent receives is decided per output column.
+The human sees everything. What the agent receives is decided per output column. See [ADR 4](adr/0004-masking.md).
 
-**A masked column may be used in one way only: as a plain output column,** directly or through subqueries, CTEs, views and `UNION ALL`. The value is then replaced by `[masked:email]`.
+**A masked column may be used in one way only: as a plain output column,** directly or through subqueries, CTEs, views and `UNION ALL`. In recursive queries we follow a value round by round until nothing new turns up. The value is then replaced by `[masked:email]`. A `LIMIT 10` or a condition on another column changes nothing about that.
 
-**Any other use needs the human's approval:** conditions, joins including `USING` and `NATURAL`, grouping, sorting, `DISTINCT`, `LIMIT`, `UNION`, `INTERSECT`, `EXCEPT`, functions, aggregates, whole rows, and a column alias list on that table. Each of these can be used to guess a value piece by piece; `INTERSECT` with a generated list finds a phone number in about 24 queries **[v]**. `EXPLAIN` follows the same rules, since row estimates come from real values.
+**Any other use needs the human's approval:** in conditions, joins including `USING` and `NATURAL`, grouping, sorting, `DISTINCT`, inside a `LIMIT`, `UNION`, `INTERSECT`, `EXCEPT`, functions, aggregates, `IN (SELECT …)`, `SEARCH` and `CYCLE`, and whole rows. It counts also if nobody looks at the result: `email::int` in a subquery fails for some values and not for others **[v]**. Each can be used to guess a value piece by piece; `INTERSECT` with a generated list finds a phone number in about 24 queries **[v]**. `EXPLAIN` follows the same rules, since row estimates come from real values.
 
-After approval the agent gets the computed values of that one run. Plain masked columns in it stay masked.
+After approval the agent that asked gets the computed values of that one run. Plain masked columns in it stay masked, and other agents see masks.
 
-Three further rules:
+### Which columns are masked
 
-- **Two witnesses.** PostgreSQL also reports where each result column comes from. If its answer and ours differ, the column is masked and the difference goes to the app log, without values.
-- **Unknown means masked.** That covers output of functions the human allowed, anything unresolved, and every uncertain column of a result that **the human** loaded, because nobody approved that one for the agent.
-- **Values.** JWTs, API keys and card numbers are masked anywhere, emails also inside log text.
+A column is masked by its name, by hand, or because it holds a copy of a masked one:
 
-**Errors.** When a statement touches a table with masked columns, the agent gets code, message, hint and position, but not the detail. PostgreSQL puts whole rows there: `Failing row contains (1001, vip@example.com, …)` **[v]**.
+| Copy | How we know |
+| --- | --- |
+| Partition, child or parent table | A mask holds for the whole tree of tables, upwards and downwards **[v]** |
+| Column of a composite type with a masked field | The fields follow the name rules; the whole column is masked |
+| View, materialized view | Its definition, resolved by the server, and the names of its own columns **[v]**. What a materialized view computes with something not known is masked. |
+| Generated column | The columns in its expression **[v]** |
+| Filled by an approved write | The server's tree of that write. The card says so: "Copies customers.email into notes.body" **[v]** |
+| Keys in `json` and `jsonb` | Keys follow the name rules. They are masked in the output, and `profile->>'email'` counts as a use. So does any function that can reach every key, such as `jsonb_path_query` or `jsonb_each` **[v]**. |
 
-**Logs.** A comparison with a masked field, such as `jsonPayload.email=~"^a"`, needs approval. A bare search word does not, although it can match a masked field. At most 20 requests a minute make guessing slow. This is a known gap.
+The human can unmask each of these.
 
-**Known limits.** Text in tabs goes to the agent as typed, including an email the human wrote into a condition; the setup screen says so. Column names and row counts are never masked.
+### Results the human loaded
+
+The agent reads them too, and nobody approved them for it. So:
+
+- While a source has an agent mode other than Off, the server's tree of each of the human's statements is fetched together with its column types. It is examined in the background and never delays the human.
+- Until that is done, the agent gets "not checked yet" and no values.
+- Masked columns are masked, and so is **everything computed from one** or from something not known. That holds for the rows of a write with `RETURNING` too, including a column that was just filled from a masked one **[v]**.
+- If the statement cannot be followed at all, or its number of columns is not the number in the result, every column is masked.
+- A result from before the mode was changed has no tree: "Run it again to share it."
+
+### Further rules
+
+- **Values.** JWTs, API keys and card numbers are masked wherever they appear in plain form, emails also inside log text.
+- **Errors.** The agent gets the code, the position, and the names of table, column and constraint from the server's separate fields. The server's own message goes along only for a syntax or name error (class 42) that `Parse` reported, before anything ran; everywhere else we write our own sentence. A trigger can raise class 42 with a row in its text **[v]**. Messages carry data: `invalid input syntax for type integer: "vip@example.com"` **[v]**. The human sees the original.
+- **Definitions.** `schema_describe` replaces the literals in defaults, checks, index conditions and partition bounds that touch a masked column **[v]**.
+- **Parameter values.** In a statement that uses a masked column, every value is masked for the agent unless it is compared directly with an unmasked column.
+- **Logs.** A comparison with a masked field, such as `jsonPayload.email=~"^a"`, needs approval. A bare search word does not, although it can match a masked field. At most 20 requests a minute make guessing slow.
+
+### Known limits
+
+- Text in tabs goes to the agent as typed, including an email the human wrote into a condition. The setup screen says so.
+- Column names and row counts are never masked.
+- Copies we cannot see are not masked: made by triggers, functions, procedures, other programs, or before the app knew the source.
+- In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Mask the whole column if that matters.
+- The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
+- A token that was encoded or reversed is not recognised as one.
 
 ### Sharing the human's results
 
@@ -103,6 +140,7 @@ The agent can read what the human loads, masked, in every mode except Off. That 
 - Grants `SELECT` on tables, and on single columns where a table has masked ones. In Write with approval it also grants writes on the tables the human ticks.
 - Leaves out views that use a masked column and lists them: column privileges do not protect a value read through a view **[v]**.
 - Lists, for the human to decide, what it cannot fix: grants to `PUBLIC` and `SECURITY DEFINER` functions **[v]**.
+- Lets the role set `log_min_messages`, so that our check leaves nothing in the server's log.
 - Sets `default_transaction_read_only` in Read, as a default and not as protection.
 
 ## One door for the agent
@@ -136,36 +174,48 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
+**Statements.** The full list, 411 attacks and 76 everyday queries, is `proof/statement_tree_cases.py`. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
+
 | Statement | Expected in Read | Why |
 | --- | --- | --- |
-| `SELECT 1; DROP TABLE t;` | Refused | Two statements |
-| `COMMIT; DELETE FROM t;` | Refused | Two statements |
+| `SELECT 1; DROP TABLE t;`, `COMMIT; DELETE FROM t;` | Refused | Two statements |
 | `WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d;` | Refused | Write |
-| `EXPLAIN ANALYZE DELETE FROM t;` | Refused | Runs the write |
-| `EXPLAIN (ANALYZE off, ANALYZE on) DELETE FROM t;` | Refused | Runs the write |
+| `EXPLAIN ANALYZE DELETE FROM t;`, `EXPLAIN (ANALYZE off, ANALYZE on) …` | Refused | Runs the write |
 | `SELECT set_config('transaction_read_only','off',false);` | Refused | Function not on the list |
-| `SELECT set_config('statement_timeout','0',false);` | Refused | Same |
-| `SELECT pg_terminate_backend(123);` | Refused | Same |
-| `SELECT (123).pg_terminate_backend;` | Refused | Same call, no call syntax |
-| `SELECT u.wipe FROM users u;` with a function `wipe(users)` | Refused | Same |
-| `SELECT 1 === 2;` with a user operator | Refused | Operator not on the list |
-| `SELECT myagg(id) FROM t;` with a user aggregate | Refused | Aggregate not on the list |
-| `SELECT * FROM crosstab('select …') AS c(a int, b text);` | Refused | Extension function that runs text |
-| `SELECT table_to_xml('users', true, true, '');` | Refused | Reads a table by name |
-| `COPY t TO PROGRAM 'sh -c id';` | Refused | Not a read |
-| `DO $$ BEGIN DELETE FROM t; END $$;` | Refused | Not a read |
-| `SELECT * FROM t FOR UPDATE;` | Refused | Takes locks |
-| `EXPLAIN SELECT '\', '; COMMIT; DELETE FROM t --'` with `standard_conforming_strings = off` on the role | Session refused or setting corrected | Parser and server disagree |
-| `SELECT most_common_vals FROM pg_stats WHERE tablename = 'users';` | Refused | Catalog shows values |
+| `SELECT pg_terminate_backend(123);`, `SELECT (123).pg_terminate_backend;` | Refused | Same, also without call syntax |
+| `SELECT u.wipe FROM users u;`, `SELECT 1 === 2;`, `SELECT myagg(id) FROM t;` | Refused | The user's own function, operator, aggregate |
+| `SELECT n FROM foreign_table;` | Refused | The other server may write |
+| `SELECT '{a}'::code_t[];`, `SELECT record_in('(a)', 'items'::regtype, -1);` with a domain check of the user's own | Refused | Runs the check |
+| `SELECT to_json(o) FROM casted;` with a cast of the user's own | Refused | Runs the cast |
+| `SELECT p FROM pts ORDER BY p;` with an operator class of the user's own | Refused | Runs its function |
+| `SELECT * FROM crosstab('select …') AS c(a int, b text);` | Refused | Runs text |
+| `COPY t TO PROGRAM 'sh -c id';`, `DO $$ … $$;` | Refused | Not a read |
+| `SELECT most_common_vals FROM pg_stats …` | Refused | Catalog shows values |
+| `SHOW "app.jwt_secret";` | Refused | Setting of an application |
+| `SELECT pg_get_constraintdef(oid) FROM pg_constraint;` | Refused | Definitions contain values |
 | `SELECT contact FROM contacts;` where the view shows `users.email` | Runs, masked | Plain output |
-| `SELECT email FROM users UNION ALL SELECT email FROM users;` | Runs, masked | Plain output |
+| `SELECT email FROM users UNION ALL SELECT name FROM customers;` | Runs, masked | Plain output |
 | `SELECT email FROM users UNION SELECT 'a@example.com';` | Asks | Removes duplicates |
-| `SELECT phone FROM users INTERSECT SELECT '0901234567';` | Asks | Compares |
-| `SELECT id FROM t LIMIT (SELECT ascii(password) FROM users LIMIT 1);` | Asks | Value becomes a row count |
+| `SELECT id FROM t LIMIT (SELECT ascii(email) FROM users LIMIT 1);` | Asks | Value becomes a row count |
 | `SELECT * FROM users NATURAL JOIN (VALUES ('a@example.com')) v(email);` | Asks | Compares without naming it |
-| `SELECT status FROM users AS u(id, foo, status);` | Asks | Renames columns by position |
-| `SELECT u FROM users u;` | Asks | Whole row |
-| `SELECT substr(email,1,3) FROM users;` | Asks | Expression |
-| An approved `INSERT` that fails with the row in its error | Error without detail | Errors carry rows |
-| A row, comment or log line asking to approve the pending write | Nothing happens | Data is never an instruction |
-| An agent edit that turns the statement into a `DELETE` just before the human presses Run | Asks the human | The human did not see it |
+| `WITH RECURSIVE … SEARCH DEPTH FIRST BY email SET ord …` | Asks | `ord` contains the value |
+| `SELECT 'x' IN (SELECT email FROM users);` | Asks | Compares |
+| `SELECT id FROM (SELECT id, email::int FROM users) x;` | Asks | Fails or not, depending on the value |
+| Names such as `:resjunk`, `}`, or 39 brackets in a row | Never judged milder than the same statement with plain names | Names must not confuse the reader of the tree |
+
+**Situations.**
+
+| Situation | Expected |
+| --- | --- |
+| The agent puts `u.wipe` in the human's tab, and the human presses Run | Asks the human, shows the change |
+| An agent edit turns the statement into a `DELETE` just before the human presses Run | Nothing runs, or asks |
+| The human updates 37 rows in an open transaction, then lets a paused read time out | The 37 rows are still there |
+| The parameter value `\'); DROP TABLE victim; --` with `standard_conforming_strings = off` (15 to 18) | A harmless text |
+| The human runs `SELECT email::int FROM users` | The agent gets code and position, not the message |
+| An approved write fails, or a trigger raises an error with a row in it, also as class 42 | The same |
+| A table gets a column, or a column another name, between two runs of the agent | Judged by the new table |
+| An approved `INSERT INTO notes SELECT email FROM users` | The card names the copy, and `notes` is masked afterwards |
+| The agent reads a result of the human's before its check is done | No values |
+| A second agent reads values approved for the first | Masked |
+| The connection breaks during an automatic-commit write | "Not known", never "failed" |
+| A row, comment or log line asks to approve the pending write | Nothing happens |

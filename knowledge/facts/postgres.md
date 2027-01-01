@@ -29,6 +29,34 @@ Inside `READ ONLY`, after one query has run. The superuser column is **tested, a
 
 The last column was run as an ordinary role outside a read-only transaction, on 16.16.
 
+## The server's statement tree
+
+The basis of ADR 3. Proof in `../proof/`.
+
+- With `SET LOCAL client_min_messages = log, debug_pretty_print = off, debug_print_rewritten = on`, a `Parse` message returns the analysed and rewritten tree as the detail of a `LOG` notice titled "rewritten parse tree:". Nothing is planned or run. An ordinary role may do this, in a read-only transaction and on a read replica. (tested, all; replica on 18)
+- `tokio-postgres` delivers it through `Connection::poll_message` as `AsyncMessage::Notice`. It arrives before `prepare` returns. (tested, all)
+- Size is 1 to 16 KB for ordinary statements and about 50 KB for system views. A `Parse` took 0.3 ms longer. (tested, all)
+- The tree also goes to the server's own log unless `log_min_messages = fatal`. That needs a privilege, which `GRANT SET ON PARAMETER` gives from 15 on. Set it **before** the debug setting, or that statement itself is logged. (tested, all)
+- The locks `Parse` takes stay until the transaction ends. After `ROLLBACK TO` a savepoint, the settings are back to what they were. (tested, all)
+- Text is wrapped at 78 columns, **also inside names**, so a blank and a line break cannot be told apart. Only blanks, `(`, `)`, `{` and `}` end a token; a backslash protects the next character; quotes mean nothing. Read it exactly like that: names chosen by an attacker can look like labels. A name without a blank is cut after 78 bytes, so `(((…[` can leave a `[` that stands alone. A reader that skips `[ … ]` after any label then skips real parts of the tree, even a `DELETE`. Only `:constvalue` has `[ … ]`, with numbers inside. (tested, all)
+- A view's entry carries its object id from 16 on. On 15, the id is only in the first entry of the view's own list, a plain relation of kind `v` that is not in `FROM`. An alias `old` is not proof. (tested, all)
+- On 15, the trees of `CREATE TABLE AS`, `EXPLAIN` and `COPY (…) TO` do not show the inner query. (tested)
+- For an `ORDER BY` on a `UNION`, the target list names only the columns of the first branch. (tested, all)
+- `SELECT 1+1+…` with 6,000 terms gives a tree deeper than a recursive reader survives. (tested on 15, 19)
+- `Parse` runs a domain's check for array literals such as `'{a}'::code_t[]`. (tested, 18)
+- In the tree of an `INSERT` or `UPDATE`, each target entry names the column it fills. (tested, all)
+- The columns behind a generated column are in `pg_depend` through `pg_attrdef`. (tested, all)
+
+## Copies of values and code that runs unseen
+
+- A materialized view, a generated column, a partition read directly, and a table filled by `CREATE TABLE AS` show a column's values under another name or table. (tested, all)
+- Inside a read-only transaction, code ran that the statement does not name: row-level policies, domain checks, a user's default operator class in `ORDER BY`, and a remote view behind a foreign table, which could write. (tested; 19 refused the write)
+- So did a user's cast to JSON inside `to_json`, `json_agg` and `row_to_json`, a user's operator class inside `greatest`, and a domain's check inside `record_in`, `array_in` and `domain_in`, whose argument names the type. (tested)
+- An error of class 42 can come from a trigger (`USING ERRCODE = 'insufficient_privilege'`) or from text that a function runs, with row values in its message. (tested, all)
+- An unqualified `CREATE FUNCTION` with `pg_catalog` first in `search_path` creates it in `pg_catalog`. (tested on 15, 18, 19)
+- `invalid input syntax for type integer: "…"` shows a value in the message, not in the detail. (tested, all)
+- `SHOW "app.x"` shows settings stored with `ALTER DATABASE … SET`. (tested on 15, 19)
+
 ## Functions
 
 Declared volatility is a hint, not a guarantee. It is not used to decide what an agent may run (ADR 3).
@@ -63,6 +91,11 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 - `COMMIT` of an aborted transaction succeeds and reports `ROLLBACK`. `tokio-postgres` does not pass that on. (tested, all)
 - `pg_current_xact_id_if_assigned()` before, and `pg_xact_status()` after, tell whether a transaction was committed. (tested, all)
 - A statement with automatic commit can finish after the client has gone. (tested)
+- Cancelling a paused read aborts an open transaction: `COMMIT` then answers `ROLLBACK`. With a savepoint before the read and `ROLLBACK TO` after the cancel, earlier changes stay. (tested, all)
+- `ROLLBACK TO` a savepoint after `SELECT … FOR UPDATE` gives the row locks back: another session could write at once. `RELEASE` keeps them. (tested, all)
+- `now() = statement_timestamp()` is true outside an open transaction and false from the second statement inside one. The driver does not report the state, so this is how to ask. (tested, all)
+- `E'…'` with quote and backslash doubled is read the same with `standard_conforming_strings` on and off. Version 19 no longer allows off. (tested, all)
+- `PREPARE` refuses `CALL` and `EXPLAIN`. `DISCARD ALL` resets every setting made with `SET`. (tested, all)
 - Errors can contain the whole row: `Failing row contains (…)`. (tested)
 - `COPY … TO PROGRAM` is not undone by a rollback. A delete that cascades reports only its own rows. (tested)
 - `RETURNING old.*, new.*` exists from PostgreSQL 18 only. (tested, all)

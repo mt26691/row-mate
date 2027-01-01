@@ -86,6 +86,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SAFE-1 | Masking rules | 2 | brief | part |
 | SAFE-2 | Untrusted content | 2 | brief | n/a |
 | SAFE-3 | Audit log and daily review | 2 | brief, review inferred from "what did it do yesterday?" | no |
+| SAFE-4 | Allow a function for agents | 2 | inferred: the check refuses what it does not know | no |
 | NOTE-1 | Notes | 2 | brief (C3) | part |
 | NOTE-2 | Incident summary | 3 | inferred: incidents end in a report | no |
 | LOG-1 | Add a Google Cloud source | 3 | brief | no |
@@ -286,9 +287,9 @@ A named set of tabs, notes and layout, so last week's incident reopens as it was
 
 ### RUN-2 Row limit and "Load more" (Phase 1)
 
-- **Rules:** 10,000 rows, per tab up to 1,000,000†. The bar says "10,000 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read.
+- **Rules:** 10,000 rows, per tab up to 1,000,000†. The bar says "10,000 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read. Inside an open transaction this never touches what you changed. If the role has a short `statement_timeout`, the time shown is shorter†.
 - **Fails:** A result that reaches the memory cap stops there and says so.
-- **Check:** 25,000 rows load in three steps and end as "all loaded". After 61 idle seconds the tab holds no transaction on the server.
+- **Check:** 25,000 rows load in three steps and end as "all loaded". After 61 idle seconds the tab holds no transaction on the server, unless you opened one. Update 37 rows with manual commit, let a read time out, commit: 37 rows changed.
 
 ### RUN-3 Run several statements (Phase 1)
 
@@ -309,21 +310,21 @@ Automatic commit by default, manual on production, changeable per tab.
 ### RUN-5 Warn before a dangerous statement (Phase 1)
 
 - **Rules:** Asks before `UPDATE` or `DELETE` without `WHERE` anywhere, also in a CTE, and on production before `DROP`, `TRUNCATE` and what cannot be rolled back†. Shows source, statement and estimated rows; the button repeats it: "Delete all 8.4M rows". Enter does not confirm, and it cannot be switched off.
-- **Rules from Phase 2:** Also asks, in every environment, when the human runs anything but a read whose text or values the agent changed without the human accepting it†. Otherwise an agent edit that lands just before ⌘↩ is a write nobody approved (C18).
-- **Check:** `DELETE FROM t`, then Cancel: nothing reached the server. Let the agent turn a `SELECT` into a `DELETE … WHERE` and press ⌘↩: it asks and shows the agent's change.
+- **Rules from Phase 2:** Also asks, in every environment, when the human runs anything but a read whose text or values the agent changed without the human accepting it†. Here the full check decides, not the grammar. Running it after this question counts as accepting. Otherwise an agent edit that lands just before ⌘↩ is a write nobody approved (C18).
+- **Check:** `DELETE FROM t`, then Cancel: nothing reached the server. Let the agent turn a `SELECT` into a `DELETE … WHERE`, or into `SELECT u.wipe FROM users u`, and press ⌘↩: it asks and shows the agent's change.
 
 ### RUN-6 Runs lost in a crash (Phase 1)
 
-- **Rules:** At the next start, open runs are `lost` (C11): reads simply ended, open transactions were rolled back, and a write with automatic commit has an unknown outcome (RUN-7). Nothing runs again. Waiting approvals are gone.
-- **Agent:** `query_status` returns `lost`, not "unknown id".
-- **Check:** Kill the app in each of the three cases and compare message and data.
+- **Rules:** At the next start, open reads are `lost` (C11), and writes in an open transaction are `rolled_back`, because the server ends the transaction with the connection. A write with automatic commit, or one that was being committed, is `outcome_unknown` (RUN-7). Nothing runs again. Waiting approvals are gone.
+- **Agent:** `query_status` returns that state, not "unknown id".
+- **Check:** Kill the app in each of the four cases and compare message and data.
 
-### RUN-7 Commit with unknown outcome (Phase 1)
+### RUN-7 Unknown outcome (Phase 1)
 
-The connection drops after `COMMIT` was sent, by either of you.
+The connection drops after `COMMIT` was sent, or during a write that cannot be rolled back, by either of you.
 
-- **Rules:** "The connection was lost while committing. 37 rows may or may not have changed." After reconnecting, the app asks the server for the status of that transaction, if it is still the same server and timeline†. Without an answer it stays `commit_unknown` and offers a prepared `SELECT` for the affected rows. It never commits again.
-- **Agent:** `commit_unknown`, with the hint not to repeat the write.
+- **Rules:** "The connection was lost while committing. 37 rows may or may not have changed." After reconnecting, the app asks the server for the status of that transaction, if it is still the same server and timeline†. Without an answer it stays `outcome_unknown`. It offers a prepared `SELECT` for the affected rows if their keys were read before (one table, primary key, up to 50 rows†), otherwise it opens the table. It never commits again.
+- **Agent:** `outcome_unknown`, with the hint not to repeat the write.
 - **Check:** Cut the connection between `COMMIT` and the reply: never "committed" without the server's answer.
 
 ## Results
@@ -513,8 +514,8 @@ Marks, gutter dots, agent caret, tint, badges and the agent's state in the title
 
 ### AGT-9 Agent runs (Phase 2)
 
-- **Rules:** 1,000 rows by default, 10,000† at most; 30 s by default, 300 s† at most; lock timeout 2 s†. Two reads at once per source, the next 10† are `queued`. If the human's run is active in the tab, the agent is told to use another.
-- **Fails:** Refused by mode: the text stays in the tab for the human to run. Tab closed: the run ends with `stale_result`.
+- **Rules:** 1,000 rows by default, 10,000† at most; 30 s by default, 300 s† at most; lock timeout 2 s†. Two reads at once per source, the next 10† are `queued`. If the human's run is active in the tab, the agent is told to use another. If an agent's write in this tab waits for commit, ⌘↩ leads to its card first†.
+- **Fails:** Refused by mode: the text stays in the tab for the human to run. Tab closed: the run is `cancelled`, reason "tab closed", and its rows are `stale_result`.
 - **Agent:** `query_run`, `query_status`, `query_cancel` for its own runs.
 - **Check:** All hostile cases in `SECURITY.md`, in Read and in Write with approval.
 
@@ -539,7 +540,7 @@ A selection, row, error, run, log entry, note, history entry or saved query.
 
 What the human looks at, tabs, schema and samples of results, as specified in `MCP.md`.
 
-- **Rules:** Visible rows, results, errors, parameter values and notes pass the same masking. One setting per source, "Agents see only what I send them", hides everything else of the human's. A value compared with a masked column is masked like the column†. **Tab text is sent as typed,** including literals such as `'a@example.com'`, because the agent has to edit it. The setup screen says so (C19).
+- **Rules:** Visible rows, results, errors, parameter values and notes pass the same masking. One setting per source, "Agents see only what I send them", hides everything else of the human's. Which parameter values are masked is in `SECURITY.md`. A result of the human's is shown only after its check, usually within a second†. **Tab text is sent as typed,** including literals such as `'a@example.com'`, because the agent has to edit it. The setup screen says so (C19).
 - **Check:** With a masked value on screen, selected, in an error and in a parameter, no tool returns it.
 
 ### AGT-13 Activity (Phase 2)
@@ -560,8 +561,8 @@ What the human looks at, tabs, schema and samples of results, as specified in `M
 
 ### APR-2 Several requests and expiry (Phase 2)
 
-- **Rules:** Waiting requests are listed oldest first, then decided ones. One agent write per source can be open; the others say "Waiting for the open transaction". A request expires after 30 minutes†, because data and reasons age, and its text stays in the tab. Closing the tab rejects it†.
-- **Agent:** `cancelled` with the reason: expired, mode changed, edited, revoked.
+- **Rules:** Waiting requests are listed oldest first, then decided ones. One agent write per source can be open; the others say "Waiting for the open transaction". A request expires after 30 minutes†, because data and reasons age, and its text stays in the tab. Closing the tab cancels it, and so does running the statement yourself†.
+- **Agent:** `cancelled` with the reason: expired, mode changed, edited, revoked, tab closed, run by the human.
 - **Check:** With two requests, the second cannot start before the first is committed or rolled back.
 
 ### APR-3 Commit or roll back (Phase 2)
@@ -580,13 +581,13 @@ What the human looks at, tabs, schema and samples of results, as specified in `M
 
 The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must not look like one.
 
-- **Rules:** Names the masked columns, where they are used, and what leaves the machine: "Claude Code will receive values made from customers.email, up to 200 rows". Actions: "Run and send the values", Edit first, Reject with a note. Valid for one run. Plain masked columns in the same result stay masked. Possible in mode Read (C4).
+- **Rules:** Names the masked columns, where they are used, and what leaves the machine: "Claude Code will receive values made from customers.email, up to 200 rows". Actions: "Run and send the values", Edit first, Reject with a note. Valid for one run. Plain masked columns in the same result stay masked. Possible in mode Read (C4). Does not wait for an open write. If the agent's role may not read the column, no card appears and the agent is told which columns it may use. Only the agent that asked gets the values.
 - **Keys:** As APR-1.
 - **Check:** Nothing runs before approval, and the same statement asks again afterwards.
 
 ### APR-6 How an approved write ends (Phase 2)
 
-- **Rules:** Each ending has its own card until dismissed: committed; rolled back by the human or the timer; failed, with the error and "nothing changed"; lock not free after 10 s†; missing privilege, with the `GRANT` line (C6); `commit_unknown`. "Run it yourself" opens the editor and runs nothing.
+- **Rules:** Each ending has its own card until dismissed: committed; rolled back by the human or the timer; failed, with the error and "nothing changed"; lock not free after 10 s†; missing privilege, with the `GRANT` line (C6), but never for a masked column; `outcome_unknown`. "Run it yourself" opens the editor and runs nothing.
 - **Agent:** Same facts. A new attempt needs a new approval.
 - **Check:** Force each ending: card, activity, history and agent agree.
 
@@ -594,7 +595,7 @@ The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must
 
 ### SAFE-1 Masking rules (Phase 2)
 
-- **Rules:** Each source lists its masked columns and why: name, added by hand, or through a view. The human can add a column or log field, and unmask a false hit after reading that the agent will see real values. New columns are checked when the catalog is read. Value checks for tokens, keys and cards always stay on†.
+- **Rules:** Each source lists its masked columns and why: name, added by hand, or as a copy of a masked column: view, partition, generated column, or filled by an approved write. The human can add a column or log field, and unmask a false hit after reading that the agent will see real values. New columns are checked when the catalog is read. Value checks for tokens, keys and cards always stay on†.
 - **Agent:** Sees that a column is masked.
 - **Check:** Every masking case in `SECURITY.md`. Add `phone_2` by DDL: masked without any action.
 
@@ -610,6 +611,15 @@ The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must
 - **Rules:** One entry per agent call with the fields in `SECURITY.md`. Each day opens with counts: reads, writes by outcome, refusals, rows received, masked columns touched; then writes and refusals, then the rest. Filter by agent, source and decision. Export as JSON Lines warns about literals. Kept until the human deletes up to a date, which is itself recorded†.
 - **Fails:** Not writable: "Agent activity cannot be recorded, so agents are stopped", with the reason and Try again. The human's work continues.
 - **Check:** Make the file read-only: agent runs are refused, human runs work, and agents work after the fix without a restart. For a scripted day, counts and export agree.
+
+### SAFE-4 Allow a function for agents (Phase 2)
+
+The check refuses what it does not know, such as `price_with_tax(numeric)`. Without a way out, the human turns the protection off.
+
+- **Entry:** On the refused run: "Tandem does not know what price_with_tax(numeric) does", with "Allow on staging-primary…". The same list is in the source's settings, next to the masked columns.
+- **Rules:** For one function, operator or foreign table, by exact signature, on one source. The question shows its definition if the role may read it, and says what follows: "Claude Code can then use it in reads without asking you." What the definition shows to write or to run text is named first†. Its output counts as unknown for masking. If the definition changes, the permission ends†. Nothing runs by itself afterwards; the agent has to ask again.
+- **Agent:** `not_allowed`, naming the part. No tool can ask for the permission or grant it.
+- **Check:** Allow `f(int)`: `f(text)` stays refused. Change the function's body: refused again. Take the permission back: refused again.
 
 ### NOTE-1 Notes (Phase 2)
 
@@ -872,7 +882,7 @@ For the designer: what the mockups do not show yet.
 - RUN-3: several results in one tab, one failed
 - RUN-4: your transaction open, open for long, and aborted after an error
 - RUN-5: the warning
-- RUN-6, RUN-7: lost run; `commit_unknown` before and after the server answered
+- RUN-6, RUN-7: lost run; `outcome_unknown` before and after the server answered
 - GRID-2 to GRID-6: filter on a partial result, no loaded row matches, find; column list; copy-as menu; value viewer; single row; referring tables
 - GRID-7: pinned result; result no longer in memory, and the variant for a write
 - GRID-8, GRID-9, PLAN-1: export choice, progress and failure; notices; plan as text
@@ -897,6 +907,7 @@ For the designer: what the mockups do not show yet.
 - APR-5: card for a masked read
 - APR-6: one card for each ending
 - SAFE-1: add, unmask with its warning, masked through a view
+- SAFE-4: the refused run with its way out, the question with a definition, the list in the source's settings
 - SAFE-3: audit log with a day's counts; export warning; not writable, agents stopped
 - NOTE-1: "Only for this run"; row not in this result; edit and delete
 - GRID-10, APP-8: column summary; notification texts

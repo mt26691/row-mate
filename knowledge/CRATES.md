@@ -1,6 +1,6 @@
 # Rules per crate
 
-What is easy to get wrong in each crate. Read your section before you start. The dependency graph is in `ARCHITECTURE.md` section 2.
+What is easy to get wrong in each crate. Folders are `crates/core` and so on; packages are called `tandem-core` and so on, because a package named `core` breaks every crate that uses `serde` or `thiserror`. Read your section before you start. The dependency graph is in `ARCHITECTURE.md` section 2.
 
 ## core, policy, connector-api, testkit
 
@@ -10,15 +10,21 @@ Read: architecture 2, 3, 5, 6, 7 and `SECURITY.md`.
 - `Workspace::apply` is the only way to change state. A rejected command changes nothing.
 - Who may send what is decided here for every command, not in `mcp`.
 - No human keystroke is ever lost to an agent edit. Prove it with property tests over random interleavings.
-- `policy` is table-driven. Every hostile case in `SECURITY.md` is a row in a test.
+- `policy` is table-driven and only sees facts. The hostile statements themselves are tested in `connector-postgres`.
+- `StatementFacts` and the audit trait live in `core`, since `policy` and `store` need them.
+- Tests inside `core` that need `testkit` go to `tests/`, or its types exist twice.
 - These types are frozen before other crates are built in parallel. Changing one afterwards is a task of its own.
 
 ## connector-postgres
 
-Read: `facts/postgres.md`, architecture 8, `SECURITY.md`, ADRs 3 to 6.
+Read: `facts/postgres.md`, `proof/`, architecture 8, `SECURITY.md`, ADRs 3 to 6.
 
 - Report facts about a statement. Whether it may run is decided in `policy`.
-- What cannot be classified is `Unknown`. Never guess towards "read".
+- Facts come from the server's statement tree, never from our own name resolution. Anything unexpected in it is `Unknown`. Never guess towards "read".
+- Every case in `proof/` gives the same answer as the Python version. A lookup that fails means `Unknown`, and so does a walk that is too deep, too long or panics. The walk never recurses without a limit, because a stack overflow ends the whole app.
+- Never decide anything by a name that the statement can choose: no alias, no column name.
+- An open transaction belongs to the human. Before a read in it, set a savepoint. Release it afterwards; go back to it only after a cancel or an error.
+- Values become `E'…'` with quote and backslash doubled.
 - Agent text is sent only through the extended protocol, in a session whose settings were verified. Simple queries carry only our own text.
 - Agent reads use agent sessions, a cursor in a read-only transaction that has already run one query, and a deadline that we enforce ourselves.
 - A `COMMIT` that returns without an error proves nothing. Ask for the transaction id first.

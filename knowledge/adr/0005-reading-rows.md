@@ -16,10 +16,11 @@ When we stop reading a direct result, the driver stops taking data from the netw
 
 **Decision.**
 - *Human reads* run directly as a simple query and pause at the limit. "Load more" goes on reading. After 60 seconds the query is cancelled and the result is marked partial.
-- *With parameters,* a prepared statement at SQL level (`PREPARE`, then `EXECUTE` with quoted values) keeps the text format.
-- *Agent reads* use a cursor, whose text goes through the extended protocol. The server then refuses a second statement and data-modifying CTEs on its own. Agent limits are small, and here safety is worth more than speed.
+- *Inside an open transaction* of the human, a savepoint comes before each read. After a cancel or an error we go back to it; without one, the transaction would be aborted and the human's uncommitted rows lost (tested, all versions). After a read that ended normally it is **released**: going back would also undo what the statement did, such as the locks of `SELECT … FOR UPDATE` or the work of a function (tested, all versions). `FOR UPDATE` and `FOR SHARE` are therefore not reads here and run to their end.
+- *With parameters,* a prepared statement at SQL level (`PREPARE`, then `EXECUTE`) keeps the text format. Values are written as `E'…'` with quote and backslash doubled, which is safe under every server setting. `CALL` and `EXPLAIN` cannot be prepared this way and get their values through the extended protocol.
+- *Agent reads* use a cursor, whose text goes through the extended protocol. The server then refuses a second statement and data-modifying CTEs on its own. Agent limits are small, and here safety is worth more than speed. Rows from an agent's `RETURNING` come as text through `PREPARE`, itself sent by the extended protocol.
 - *Anything that is not a read* runs to its end. Rows beyond the limit are counted and not kept, because stopping would undo part of the work.
-- Types and origins come from preparing the statement first. Common types become Arrow columns, the rest stays text.
+- Types come from preparing the statement first. A value becomes a native Arrow value only if its exact text can be rebuilt from it: integers, booleans, finite dates and timestamps. Everything else keeps the server's text, numbers such as `1.50` included, and is parsed only for sorting and sums.
 
 **Rejected.**
 - *A cursor for everyone.* Two to three times slower on large aggregates, and a human does not need the protection.
