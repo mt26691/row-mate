@@ -11,7 +11,7 @@ use std::thread;
 
 use pg_query::protobuf::{ParseResult, ScanToken};
 
-/// One statement waits for another, and this many bytes take up to half a second. Nobody types that much by hand.
+/// One statement waits for another, and this many bytes take up to two seconds. Nobody types that much by hand.
 const LONGEST: usize = 1 << 20;
 
 /// PostgreSQL's scanner reads the rest of such a run again at every `/*` or `+` in it: 10,000 comments inside each other

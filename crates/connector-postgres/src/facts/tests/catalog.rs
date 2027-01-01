@@ -408,6 +408,34 @@ async fn while_the_parser_is_busy_nothing_is_said() {
     .await;
 }
 
+/// Each column of the result carries the masks of all columns that it was made of.
+#[tokio::test]
+async fn too_many_steps_end_as_not_known() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let columns: Vec<_> = (0..200).map(|at| format!("email_{at}")).collect();
+        let wide = columns.join(" text, ");
+        desk.db
+            .execute(&format!(
+                "CREATE TABLE wide ({wide} text); GRANT SELECT ON wide TO public"
+            ))
+            .await;
+        let of = |masks: usize| {
+            let parts = columns[..masks].chunks(50);
+            let parts: Vec<_> = parts.map(|part| format!("({})", part.join("||"))).collect();
+            let all = vec!["x"; 1600].join(", ");
+            let made = parts.join("||");
+            format!("select {all} from (select {made} as x from wide) w")
+        };
+        let few = desk.look(&of(50)).await.unwrap();
+        assert!(few.unknown.is_empty(), "{:?}", few.unknown);
+        let many = desk.look(&of(200)).await.unwrap();
+        assert!(many.unknown.contains(&UnknownPart::Tree));
+        assert_eq!(many.outputs, Outputs::NotKnown);
+    })
+    .await;
+}
+
 /// Both the reader and the walk go into the tree by calling themselves, on a thread with two megabytes.
 #[tokio::test]
 async fn a_deep_statement_ends_as_not_known() {
