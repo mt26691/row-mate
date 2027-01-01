@@ -19,7 +19,7 @@
 //! Nothing here waits, so nothing stands between a key press and the paint.
 
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 use tandem_core::{Actor, Applied, Command, Envelope, Event, Rejection, Reply, Source, Workspace};
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -36,6 +36,36 @@ pub struct Wiring {
     pub answers: Answers,
     /// The same that the runtime uses.
     pub ids: Ids,
+}
+
+/// Why there is nothing to work with, although the program runs. The window says so, and `strings::trouble` has the words.
+///
+/// The app never starts without the stored sources instead: an empty list looks as if they were lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoWiring {
+    pub trouble: Trouble,
+    /// Where the data is, if anybody knows.
+    pub folder: Option<PathBuf>,
+}
+
+/// The first seven are those of `store`, which this crate does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Another Tandem has the data.
+    InUse,
+    /// A newer Tandem wrote it.
+    Newer,
+    Damaged,
+    /// The data is fine, and the version that wrote it can still use it.
+    NotUpgraded,
+    /// Others can read the folder, and we cannot change that.
+    NotPrivate,
+    NotReadable,
+    NotWritable,
+    /// Nothing says where the data is.
+    NoFolder,
+    /// A fault of ours.
+    Broken,
 }
 
 pub struct Desk {

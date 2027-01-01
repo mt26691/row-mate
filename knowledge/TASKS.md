@@ -252,7 +252,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T115:** the place is `read/batch.rs`, where a row of texts becomes arrays. The real type of each column is `of` in `read/columns.rs`; the driver is told `text` for all of them (`connect/listener.rs`).
 - **For T703:** `ROLLBACK` and the list in `plan.rs` are what has to change. `ConnectionLost` has no room for the reason, so "an administrator ended the session" (`57P01`) is only in the log, as its code.
 - **On macOS** a network that goes away with a statement on its way is noticed only when the system gives up. Linux gives up after 60 s.
-- **Measured,** release build, version 18 on the same machine: 1,000,000 rows of five columns take 0.44 to 0.57 s through the runtime, and 0.69 to 0.71 s with `psql -qAt` to `/dev/null`. The server alone needs 0.44 s to make the text. We use 0.5 s of processor time beside it, half of it in the driver. Paused in a result of 1 TB, the process stayed at 9.4 MB for 60 s.
+- **Measured,** release build, version 18 on the same machine: 1,000,000 rows of five columns take 0.42 to 0.57 s through the runtime, and 0.66 to 0.71 s with `psql -qAt` to `/dev/null`. The server alone needs 0.31 to 0.44 s to make the text. We use 0.4 to 0.6 s of processor time beside it, half of it in the driver. Paused in a result of 1 TB, the process stayed at 9.4 MB for 60 s.
 
 **T106 · Sources are stored, passwords go to the keychain** · `review`
 `store` · SRC-1 · after T101
@@ -327,10 +327,16 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **Careful:** beyond row 645,000 slow scrolling can be swallowed, see `facts/gpui-kit.md`. Formatting our cells must fit in the 10 ms the kit leaves.
 
-**T112 · The app starts as one program** · `todo`
+**T112 · The app starts as one program** · `review`
 `desktop` · all of S1 · after T105, T106, T107, T109
 - **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it, at the most talkative log level too.
 - **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
+- **Order and ends** are in `ARCHITECTURE.md`, section 4. Measured in a release on Xvfb, 15 starts each: first picture after 177 ms, and 175 ms before this task.
+- **For T113:** `App::start_in(&home, …)` starts with a home of its own, and a second call with the same home finds what the first left. `add_source(name, address)` adds one through the form, which is the known source: nothing of ours writes into the database past the store. `life.rs` runs with every slice and covers starting, ends, refusals and the log. It takes about 25 s.
+- **Open until T105 is merged:** quitting while a statement runs on a real server, `pg_stat_activity` after it, and a marker as cell, notice and error text of a run. Add them to `life.rs`.
+- **For T210:** the second copy says "Tandem is already open" in a window of its own and ends with 1 when it is closed.
+- **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
+- **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
 
 **T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
 - **Also:** connect to one real source of the user, when they are there.
@@ -404,7 +410,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206
-- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201
