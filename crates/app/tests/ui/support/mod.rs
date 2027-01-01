@@ -276,6 +276,13 @@ impl Opened {
         self.settle(cx);
     }
 
+    /// What a screen reader gets: `nodes` by a short id, and the id of the one it is on as `active_descendant_focus`.
+    pub fn for_screen_reader(&self, cx: &mut TestAppContext) -> serde_json::Value {
+        VisualTestContext::from_window(self.window, cx).simulate_accessibility_activation();
+        let tree = self.look(cx, |window, _| window.debug_a11y_tree_json());
+        serde_json::from_str(&tree.unwrap()).unwrap()
+    }
+
     /// As if the human had closed it.
     pub fn close_window(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, _| window.remove_window())

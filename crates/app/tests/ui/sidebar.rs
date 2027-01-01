@@ -1,4 +1,7 @@
-use crate::support::{Given, config, has_focus, is_on};
+use crate::{
+    support::{Given, config, has_focus, is_on},
+    tabs::press,
+};
 use gpui_kit::{
     Role, TestAppContext,
     test::{TestQueryExt, TestWindowExt},
@@ -85,21 +88,20 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
         .source("billing-dev")
         .source("logs-dev")
         .open(cx);
-    opened.look(cx, |window, cx| {
-        window.press("tab", cx);
-        assert!(has_focus(window, "sidebar-filter"));
-        window.press("tab", cx);
-        assert!(has_focus(window, "sidebar-add"));
-        window.press("tab", cx);
-        assert!(is_on(window, FIRST), "the list is one stop");
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("down", cx);
-        assert!(is_on(window, THIRD), "the end is the end");
-        window.press("up", cx);
-        assert!(is_on(window, SECOND));
-        window.press("enter", cx);
-    });
+    for id in ["sidebar-filter", "sidebar-add"] {
+        press(&opened, &["tab"], cx);
+        opened.look(cx, |window, _| assert!(has_focus(window, id), "{id}"));
+    }
+    let on = |id: (&'static str, u64), why: &str, cx: &mut TestAppContext| {
+        opened.look(cx, |window, _| assert!(is_on(window, id), "{why}"));
+    };
+    press(&opened, &["tab"], cx);
+    on(FIRST, "the tree is one stop", cx);
+    press(&opened, &["down", "down", "down"], cx);
+    on(THIRD, "the end is the end", cx);
+    press(&opened, &["up"], cx);
+    on(SECOND, "and back", cx);
+    press(&opened, &["enter"], cx);
     opened.look(cx, |window, _| {
         assert_eq!(
             window.find("editor-source").label(),
@@ -111,12 +113,8 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
-    opened.look(cx, |window, cx| {
-        for _ in 0..3 {
-            window.press("tab", cx);
-        }
-        assert!(is_on(window, FIRST));
-    });
+    press(&opened, &["tab", "tab", "tab"], cx);
+    opened.look(cx, |window, _| assert!(is_on(window, FIRST)));
     opened
         .send(
             cx,
@@ -142,11 +140,7 @@ fn a_long_list_follows_the_keyboard(cx: &mut TestAppContext) {
         given = given.source(&format!("orders-{at}"));
     }
     let opened = given.open(cx);
-    opened.look(cx, |window, cx| {
-        for _ in 0..3 {
-            window.press("tab", cx);
-        }
-    });
+    press(&opened, &["tab", "tab", "tab"], cx);
     for (key, id) in [("end", 80u64), ("up", 79), ("home", 1), ("down", 2)] {
         opened.look(cx, |window, cx| window.press(key, cx));
         opened.look(cx, |window, _| {

@@ -113,7 +113,7 @@ impl Tree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         let events = [
             cx.subscribe(&desk, |tree, _, event, cx| match event {
                 Event::CatalogChanged(source) => tree.look_at(*source, cx),
@@ -178,6 +178,7 @@ impl Tree {
             _events: events,
         };
         tree.look_at_all(cx);
+        tree.follow_tabs(window, cx);
         tree
     }
 
@@ -919,7 +920,6 @@ impl Render for Tree {
             .test_support()
             .key_context(commands::CONTEXT)
             .track_focus(&self.focus)
-            .tab_index(0)
             .relative()
             .flex_1()
             .min_h_0()

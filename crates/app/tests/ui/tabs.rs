@@ -87,7 +87,7 @@ fn press_button(
 
 /// Presses the entry of an open menu that is called so.
 #[track_caller]
-fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
+pub fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
     opened.look(cx, |window, cx| {
         let entry = window
             .find_all_by_role(Role::MenuItem)
@@ -103,7 +103,7 @@ fn press_at(window: &mut Window, at: Point<Pixels>, cx: &mut gpui_kit::App) {
 }
 
 /// The text of the workspace's tab at this place in the bar.
-fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
+pub fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
     opened
         .desk
         .read_with(cx, |desk, _| desk.workspace().tabs()[at].text.to_string())
