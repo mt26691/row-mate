@@ -41,8 +41,9 @@ pub fn words(trouble: Trouble) -> (&'static str, String) {
         ),
         Trouble::NotReadable => (
             "The folder with your data cannot be read",
-            "Nothing was changed. Look whether its disk is connected, and whether the folder and the files in it \
-             belong to you. Then start Tandem again.",
+            // A disk that can only be read ends here too, because nothing can be locked there.
+            "Nothing was changed. Look whether its disk is connected and can be written, and whether the folder and \
+             the files in it belong to you. Then start Tandem again.",
         ),
         Trouble::NotWritable => (
             "The folder for your data cannot be written",
