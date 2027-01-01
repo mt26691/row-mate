@@ -30,9 +30,28 @@ impl MemoryStore {
         self.disk_is_full.store(full, Ordering::Relaxed);
     }
 
-    /// Whether it refuses every password from now on.
+    /// Whether it takes, gives and deletes no password from now on.
     pub fn lock_keychain(&self, locked: bool) {
         self.keychain_is_locked.store(locked, Ordering::Relaxed);
+    }
+
+    /// As if it had been stored before.
+    pub fn keep_password(&self, source: SourceId, password: &str) {
+        self.kept().passwords.push((source, Secret::new(password)));
+    }
+
+    /// Whether it has exactly this one. It does not say which one it has.
+    pub fn has_password(&self, source: SourceId, password: &str) -> bool {
+        let kept = self.kept();
+        let mut passwords = kept.passwords.iter();
+        passwords.any(|(other, kept)| *other == source && kept.expose() == password)
+    }
+
+    pub fn has_any_password(&self, source: SourceId) -> bool {
+        self.kept()
+            .passwords
+            .iter()
+            .any(|(other, _)| *other == source)
     }
 
     /// The tabs and the layout as they are on the disk now.
@@ -81,6 +100,9 @@ impl SourceStore for MemoryStore {
     }
 
     fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+        if self.keychain_is_locked.load(Ordering::Relaxed) {
+            return Err(StoreError::KeychainRefused);
+        }
         let kept = self.kept();
         let found = kept.passwords.iter().find(|(other, _)| *other == source);
         Ok(found.map(|(_, password)| password.clone()))

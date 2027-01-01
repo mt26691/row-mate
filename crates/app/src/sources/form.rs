@@ -6,6 +6,7 @@ use super::{
     address,
     field::{Field, Problem, blame},
     found::Found,
+    rows::paste_password,
 };
 use crate::{desk::Desk, strings::form as text};
 use gpui_kit::{
@@ -478,23 +479,17 @@ impl SourceForm {
         true
     }
 
-    /// Passwords are often copied together with the end of their line, which would become a space.
     fn paste_password(
         &mut self,
         pasted: &ClipboardItem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pasted) = pasted.text() else {
-            return false;
-        };
-        let password = pasted.trim_end_matches(['\n', '\r']).to_owned();
-        if password.len() == pasted.len() {
-            return false;
+        let dealt_with = paste_password(&self.inputs[&Field::Password], pasted, window, cx);
+        if dealt_with {
+            self.typed(Field::Password, window, cx);
         }
-        self.inputs[&Field::Password].update(cx, |input, cx| input.replace(password, window, cx));
-        self.typed(Field::Password, window, cx);
-        true
+        dealt_with
     }
 
     fn read_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,3 +1,5 @@
+mod menu;
+
 use crate::support::{Given, config, has_focus};
 use gpui_kit::{
     Role, TestAppContext,
@@ -5,9 +7,9 @@ use gpui_kit::{
 };
 use tandem_core::{Command, Environment, SourceConfig};
 
-const FIRST: (&str, u64) = ("source", 1);
-const SECOND: (&str, u64) = ("source", 2);
-const THIRD: (&str, u64) = ("source", 3);
+pub const FIRST: (&str, u64) = ("source", 1);
+pub const SECOND: (&str, u64) = ("source", 2);
+pub const THIRD: (&str, u64) = ("source", 3);
 
 #[gpui_kit::test]
 fn without_a_source_it_says_what_will_be_there(cx: &mut TestAppContext) {

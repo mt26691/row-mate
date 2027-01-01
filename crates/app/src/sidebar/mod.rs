@@ -1,23 +1,28 @@
 //! The sources. Where that stands and how wide it is, `shell` decides.
 
+mod mark;
+mod menu;
+
 use crate::{
+    commands,
     desk::Desk,
-    parts,
+    parts::{self, menu::OpenMenu},
     strings::sources as text,
     tabs::Tabs,
     theme::{self, tokens},
 };
 use gpui_kit::{
     App, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, Render, Role, ScrollHandle, SharedString,
+    MouseButton, MouseDownEvent, ParentElement, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     assets::IconName,
     base,
-    component::{h_flex, v_flex},
+    component::{h_flex, menu::ShowContextMenu, v_flex},
     div,
     prelude::FluentBuilder,
     px, relative,
 };
+use mark::Mark;
 use std::{collections::BTreeMap, sync::Arc};
 use tandem_core::{Environment, Event, Source, SourceId};
 
@@ -32,17 +37,24 @@ pub struct Sidebar {
     add: FocusHandle,
     around: FocusHandle,
     scroll: ScrollHandle,
+    menu: Option<OpenMenu>,
+    /// Whose menu was opened last.
+    menu_of: Option<SourceId>,
     _changes: [Subscription; 2],
 }
 
 impl Sidebar {
-    pub fn new(desk: Entity<Desk>, tabs: Entity<Tabs>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        desk: Entity<Desk>,
+        tabs: Entity<Tabs>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let changes = [
             cx.observe(&tabs, |_, _, cx| cx.notify()),
-            cx.subscribe(&desk, |_, _, event, cx| match event {
-                Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
-                    cx.notify();
-                }
+            cx.subscribe_in(&desk, window, |side, _, event, window, cx| match event {
+                Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
+                Event::SourceRemoved(source) => side.forget(*source, window, cx),
                 // Which source is chosen changes with some of them, and the tabs say so.
                 Event::TabOpened(_)
                 | Event::TabChanged(_)
@@ -61,6 +73,8 @@ impl Sidebar {
             add: cx.focus_handle(),
             around: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            menu: None,
+            menu_of: None,
             _changes: changes,
         }
     }
@@ -78,6 +92,29 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// The row goes. If the focus is in it or in its menu, the row next to it has it from now on.
+    fn forget(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
+        let of_menu = self.menu.is_some() && self.menu_of == Some(source);
+        if of_menu {
+            self.menu = None;
+        }
+        let row = self.rows.remove(&source);
+        if of_menu || row.is_some_and(|row| row.is_focused(window)) {
+            let next = self.rows.range(source..).next();
+            let next = next.or(self.rows.range(..source).next_back());
+            let next = next.map_or(&self.add, |(_, row)| row);
+            next.clone().focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The source whose row has the focus.
+    fn focused(&self, window: &Window) -> Option<SourceId> {
+        let mut rows = self.rows.iter();
+        rows.find(|(_, row)| row.is_focused(window))
+            .map(|(source, _)| *source)
+    }
+
     /// All of them, each with a handle for the focus.
     fn sources(&mut self, cx: &mut Context<Self>) -> Vec<Arc<Source>> {
         let sources: Vec<_> = self.desk.read(cx).workspace().sources().cloned().collect();
@@ -93,10 +130,7 @@ impl Sidebar {
 
     /// Where Tab gets into the list.
     fn stop(&self, sources: &[Arc<Source>], window: &Window, cx: &App) -> Option<SourceId> {
-        let mut rows = self.rows.iter();
-        let focused = rows.find(|(_, row)| row.is_focused(window));
-        focused
-            .map(|(id, _)| *id)
+        self.focused(window)
             .or(self.tabs.read(cx).chosen(cx))
             .or(sources.first().map(|source| source.id))
     }
@@ -135,13 +169,21 @@ impl Sidebar {
         let palette = theme::palette(cx);
         let (id, name) = (source.id, SharedString::from((*source.name).clone()));
         let production = source.environment == Environment::Production;
+        let mark = Mark::of(id, self.desk.read(cx).workspace());
+        let removing = mark == Some(Mark::Removing);
+        let in_menu = self.menu.is_some() && self.menu_of == Some(id);
+        let says = match production {
+            true => text::production(&name),
+            false => name.to_string(),
+        };
+        let says = match mark {
+            Some(mark) => format!("{says}, {}", mark.word()),
+            None => says,
+        };
         let tabs = self.tabs.clone();
         base::Button::new(("source", id.number()))
             .role(Role::ListBoxOption)
-            .accessibility_label(match production {
-                true => text::production(&name).into(),
-                false => name.clone(),
-            })
+            .accessibility_label(says)
             .aria_selected(chosen)
             .when_some(self.rows.get(&id), |row, focus| row.track_focus(focus))
             .tab_stop(stop)
@@ -157,8 +199,9 @@ impl Sidebar {
             .text_size(tokens::size::BODY)
             .line_height(relative(ROW_LINE))
             .when(!chosen, |row| row.hover(|style| style.bg(palette.hover)))
+            .when(in_menu && !chosen, |row| row.bg(palette.hover))
             .when(chosen, |row| row.bg(palette.human_tint))
-            .child(parts::small(IconName::Database).text_color(palette.text_3))
+            .child(mark::icon(id, &name, mark, palette))
             .child(div().min_w_0().truncate().child(name))
             .when(production, |row| {
                 row.child(parts::environment(
@@ -168,8 +211,22 @@ impl Sidebar {
                     palette,
                 ))
             })
+            .when(removing, |row| {
+                let word = div().text_size(tokens::size::META).child(text::REMOVING);
+                row.child(div().flex_1())
+                    .child(word.flex_none().text_color(palette.text_2))
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |side, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    side.open_menu(id, event.position, window, cx);
+                }),
+            )
             .on_click(move |_, window, cx| {
-                tabs.update(cx, |tabs, cx| tabs.choose(id, window, cx));
+                if !removing {
+                    tabs.update(cx, |tabs, cx| tabs.choose(id, window, cx));
+                }
             })
     }
 }
@@ -236,6 +293,20 @@ impl Render for Sidebar {
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
                         .on_key_down(cx.listener(Self::step))
+                        .on_action(cx.listener(|side, _: &ShowContextMenu, window, cx| {
+                            if !side.menu_by_key(window, cx) {
+                                cx.propagate();
+                            }
+                        }))
+                        // As its menu says: here, and not where the tab on top is.
+                        .on_action(cx.listener(|side, _: &commands::tabs::New, window, cx| {
+                            match side.focused(window) {
+                                Some(source) => side.tabs.update(cx, |tabs, cx| {
+                                    tabs.open(source, window, cx);
+                                }),
+                                None => cx.propagate(),
+                            }
+                        }))
                         .children(sources.iter().map(|source| {
                             self.row(
                                 source,
@@ -246,6 +317,7 @@ impl Render for Sidebar {
                         })),
                 )
             })
+            .children(self.menu.as_ref().map(OpenMenu::draw))
     }
 }
 
