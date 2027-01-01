@@ -134,7 +134,7 @@ all crates · serves everything
 - **Done when:** a fresh clone builds with `--locked`. Packages are called `tandem-*`. Every outside version is exact and stands once, in the root. After a full build, building one crate alone compiles no outside crate again. An `unwrap` outside tests and an `unsafe` without a reason both fail. The size of the target folder is written here.
 - **Careful:** pins are `gpui-kit` 1.2.0, `tokio-postgres` 0.7.19, `pg_query` 18.1.0, `rmcp` 3.17.1, `arrow` 60.3.0, `rusqlite` 0.44.0, `keyring` 4.2.0, Rust 1.100.1. Cut debug information of dependencies: the spike's target folder took 11 GB and 40 GB are free. The app's binary must not be called `Tandem`, since it would overwrite `tandem` from `cli` on a Mac.
 
-**T002 · One command checks everything** · `todo`
+**T002 · One command checks everything** · `doing`
 `scripts/check.sh`, `testkit` · removes the risk of having no CI · after T001
 - **Done when:** it runs format, clippy with warnings as errors, tests, licences and the dependency graph, prints the time of each, and stops with a clear line for each planted fault: bad format, a warning, a failing test, a GPL crate, an edge from `app` to `mcp`, and the driver among the default features.
 - **Careful:** `cargo-deny` is not installed yet; add it to `dev-env.sh`. MPL-2.0 is allowed.
@@ -144,7 +144,7 @@ all crates · serves everything
 - **Done when:** two worktrees with a different `core` each run their own code. The first build in a new one compiles only our crates and adds less than 2 GB†. Removing it frees the space.
 - **Careful:** build a seed folder, remove our own crates from it with `cargo clean -p`, copy it with `cp -al`, and delete the `.cargo*lock` files in the copy, or the two wait for each other. Tried with a small workspace, not with GPUI.
 
-**T004 · An empty window is tested, driven and photographed** · `todo` · **UI**
+**T004 · An empty window is tested, driven and photographed** · `doing` · **UI**
 `app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001
 - **Done when:** the window takes its colours from `design/tokens.json`, and changing a token changes the picture. One sample test exists for each of the three ways above. The proof fails if the release binary contains the driver. A test fails when two commands in one context share a key.
 - **Careful:** open windows with `gpui_kit::open_window`. One registry of commands with names and keys, and one strings module, both with a file per screen, so that two engineers do not collide.
