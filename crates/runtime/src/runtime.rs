@@ -6,8 +6,8 @@ use tandem_connector_api::{
     StatementSpan,
 };
 use tandem_core::{
-    Actor, ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, StorageState,
-    StoreError, TabText, WorkspaceStore,
+    Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceStore,
+    StorageState, StoreError, TabText, WorkspaceStore,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
@@ -203,12 +203,31 @@ impl Runtime {
         password: Option<Secret>,
     ) -> Pending<Result<SourceReport, ConnectError>> {
         let connector = self.connectors.of(&to).connector.clone();
-        let broken = || Err(broken());
-        Pending::start(&self.on, broken, async move {
-            let test = guard(async { connector.test(&to, password.as_ref()).await });
-            match timeout(FORM_PATIENCE, test).await {
-                Ok(tested) => tested.unwrap_or_else(|Broke| broken()),
-                Err(_) => Err(no_answer("No answer within a minute.")),
+        Pending::start(&self.on, || Err(broken()), test(connector, to, password))
+    }
+
+    /// The same for a source that is being changed, as long as nobody has typed another password. It uses the one that
+    /// the source has, but only for [the same login](SourceConfig::is_same_login): to another host it is never sent, and
+    /// then this is a test without a password.
+    ///
+    /// The keychain may ask the human first, so this can take a minute longer.
+    pub fn test_change(
+        &self,
+        of: Arc<Source>,
+        to: SourceConfig,
+    ) -> Pending<Result<SourceReport, ConnectError>> {
+        let connector = self.connectors.of(&to).connector.clone();
+        let (answer, found) = oneshot::channel();
+        let _ = self.work.send(Work::FindPassword {
+            of,
+            to: to.clone(),
+            answer,
+        });
+        Pending::start(&self.on, || Err(broken()), async move {
+            match found.await {
+                Ok(Ok(password)) => test(connector, to, password).await,
+                Ok(Err(_)) => Err(no_answer(NOT_HANDED_OVER)),
+                Err(_) => Err(broken()),
             }
         })
     }
@@ -248,6 +267,20 @@ impl Closer {
         })
     }
 }
+
+async fn test(
+    connector: Arc<dyn Connector>,
+    to: SourceConfig,
+    password: Option<Secret>,
+) -> Result<SourceReport, ConnectError> {
+    let test = guard(async { connector.test(&to, password.as_ref()).await });
+    match timeout(FORM_PATIENCE, test).await {
+        Ok(tested) => tested.unwrap_or_else(|Broke| Err(broken())),
+        Err(_) => Err(no_answer("No answer within a minute.")),
+    }
+}
+
+const NOT_HANDED_OVER: &str = "The keychain did not hand over the password of this source.";
 
 fn broken() -> ConnectError {
     no_answer("Tandem itself has a fault here. Its log says where.")

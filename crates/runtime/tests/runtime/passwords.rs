@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use tandem_core::{
-    Command, ConnectCause, Environment, Extent, PasswordState, Reply, RunEnd, RunError, Secret,
-    SourceChange, SourceId,
+    Command, Environment, Extent, PasswordNeed, PasswordState, Reply, RunEnd, Secret, SourceChange,
+    SourceId,
 };
-use tandem_testkit::{FakeConnector, connect_error, script};
+use tandem_testkit::{FakeConnector, script};
 
 use crate::support::{App, FakeStore, Lock, Mood, config, stored};
 
@@ -86,13 +86,12 @@ async fn nothing_waits_while_the_keychain_asks_the_human() {
     let source = add(&mut app, Some("right"));
     let other = add(&mut app, None);
     assert_eq!(run_in(&mut app, source).await, ALL, "we hold the password");
-    let wrong = connect_error(ConnectCause::WrongPassword);
-    let refused = RunEnd::Failed(RunError::Connect(wrong));
-    assert_eq!(
-        run_in(&mut app, other).await,
-        refused,
-        "its run came through"
-    );
+    let tab = app.tab_of(other, "SELECT 1");
+    let run = app.run(tab);
+    let question = app.until_asked(other).await;
+    assert_eq!(question.run, Some(run), "it came through to the server");
+    app.cancel(run);
+    app.until_over(run).await;
     assert_eq!(password_of(&app, source), PasswordState::Saving);
     assert!(app.workspace.is_saved(source));
     human.open();
@@ -120,19 +119,17 @@ async fn a_keychain_that_refuses_is_named_and_the_human_can_help() {
     let store = Arc::new(FakeStore::holding(source.clone()));
     store.set_keychain(Mood::Refuses);
     let mut app = app(&fake, &store);
-    match run_in(&mut app, source.id).await {
-        RunEnd::Failed(RunError::Connect(error)) => {
-            assert_eq!(error.cause, ConnectCause::Other);
-            assert!(error.message.contains("keychain"), "{}", error.message);
-        }
-        other => panic!("{other:?}"),
-    }
+    let tab = app.tab_of(source.id, "SELECT 1");
+    let run = app.run(tab);
+    let question = app.until_asked(source.id).await;
+    assert_eq!(question.why, PasswordNeed::NotHandedOver);
     let still = password_of(&app, source.id);
     assert_eq!(still, PasswordState::InKeychain, "it may answer next time");
     app.press(Command::SetPassword {
         source: source.id,
         password: Secret::new("right"),
     });
+    assert_eq!(app.until_over(run).await, ALL);
     assert_eq!(run_in(&mut app, source.id).await, ALL);
 }
 
@@ -150,11 +147,9 @@ async fn a_password_given_while_the_keychain_waits_is_used() {
         source: source.id,
         password: Secret::new("right"),
     });
-    // The password is on its way through a channel, and has arrived once a run that came later has ended.
+    assert_eq!(app.until_over(run).await, ALL, "the keychain still waits");
     assert_eq!(run_in(&mut app, source.id).await, ALL);
-    assert_eq!(app.end(run), None, "the keychain still waits");
     human.open();
-    assert_eq!(app.until_over(run).await, ALL);
 }
 
 #[tokio::test(start_paused = true)]

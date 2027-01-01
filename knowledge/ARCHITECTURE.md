@@ -225,9 +225,13 @@ States added to the brief, and why:
 | The app closes | `cancelled`, as if its tab was closed | dropped |
 | The human did not want to give the password | `cancelled`, and nothing was sent | there was none |
 
-**A missing password is a question, not an error.** If the keychain and the connector have none, or the server refuses the one we have, everything that needs the source waits: its runs stay `queued`, and there is one question for all of them (`PasswordQuestion`). One answer lets them all go on or ends them all. What was typed goes to the keychain only after the server has taken it.
+**A missing password is a question, not an error.** If the keychain and the connector have none, or the server refuses the one we have, everything that needs the source waits: its runs stay `queued`, and there is one question for all of them (`PasswordQuestion`). One answer lets them all go on or ends them all. What was typed goes to the keychain only after the server has taken it. Until the server has taken the newest password, only one of those who wait tries it: many wrong logins at once can lock a role.
 
-**When a source changes,** its name, environment and group count at once. A session that was opened with another config or password is `Outdated`: the next run opens a new one, and the human can close the old ones before.
+**When a source changes,** its name, environment and group count at once. A session that was opened with another config or password is `Outdated`: the next run opens a new one, and the human can close the old ones before. With another host, port or role the password is forgotten, because it must not reach a server that it was not given for. Runs that still wait for the old place end as `cancelled`.
+
+**When a source is removed,** its password leaves the keychain first, then the source leaves the disk, then memory. So a crash in between leaves a source that asks for its password, and never a password that nobody knows of. If the keychain refuses, the source stays as it was.
+
+**A connection that nobody wants** is closed at once, also while it is being opened: when its tab closes or gets another source, when its source is removed, and when the human ends it. The runtime says of every tab when it has a connection and when it is gone.
 
 A session is used again only if its state is known, and only after a cancel that was still on its way has arrived: it would hit the next statement.
 

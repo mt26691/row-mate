@@ -24,7 +24,7 @@ impl Done<'_> {
         self.the_screen_hears_of_what_changed();
         self.the_runtime_gets_its_work();
         self.a_group_changes_only_by_its_commands();
-        self.no_question_survives_another_host();
+        self.nothing_survives_another_host();
     }
 
     fn nobody_acts_on_what_they_did_not_see(&self) {
@@ -170,7 +170,7 @@ impl Done<'_> {
     /// Exactly what follows from the change, in an order in which it can be done.
     fn the_runtime_gets_its_work(&self) {
         let mut work = self.work_before_runs();
-        let mut starts = None;
+        let mut starts = Vec::new();
         for &id in self.runs {
             let new = self.after.run(id).unwrap();
             match self.before.run(id) {
@@ -178,7 +178,10 @@ impl Done<'_> {
                 None => {
                     let source = self.after.source(new.source).unwrap().clone();
                     let run = new.clone();
-                    starts = Some(Effect::StartRun { run, source });
+                    let tab = run.tab;
+                    let outdated = self.before.session(tab) == Some(SessionState::Outdated);
+                    starts.extend(outdated.then_some(Effect::EndSession { tab }));
+                    starts.push(Effect::StartRun { run, source });
                 }
             }
         }
@@ -223,12 +226,18 @@ impl Done<'_> {
             } => {
                 work.extend(differs(*source).then(|| save(*source)));
                 work.extend(self.ended_question(*source));
-                match password {
-                    PasswordChange::Keep => {}
-                    PasswordChange::Forget => {
-                        work.push(Effect::ForgetPassword { source: *source });
-                    }
-                    PasswordChange::New(password) => work.extend(keep(*source, password)),
+                let old = before.source(*source).unwrap();
+                let new = after.source(*source).unwrap();
+                if *password == PasswordChange::Forget || login(old) != login(new) {
+                    let stored = [PasswordState::InKeychain, PasswordState::Saving];
+                    work.push(Effect::ForgetPassword {
+                        source: *source,
+                        may_be_stored: stored.contains(&old.password)
+                            || before.has_left_password(*source),
+                    });
+                }
+                if let PasswordChange::New(password) = password {
+                    work.extend(keep(*source, password));
                 }
             }
             Command::SetPassword { source, password } => work.extend(keep(*source, password)),
@@ -344,15 +353,27 @@ impl Done<'_> {
         }
     }
 
-    /// Its answer would go to the old one.
-    fn no_question_survives_another_host(&self) {
+    /// The answer to a question would go to the old one, and the password that is there to the new one.
+    fn nothing_survives_another_host(&self) {
         for now in self.after.sources() {
-            let then = self.before.source(now.id);
-            if then.is_some_and(|then| then.config != now.config) {
+            let Some(then) = self.before.source(now.id) else {
+                continue;
+            };
+            if then.config != now.config {
                 assert_eq!(self.after.password_question(now.id), None);
+            }
+            if login(then) != login(now) {
+                let typed = now.password == PasswordState::Saving;
+                assert!(typed || now.password == PasswordState::NotGiven);
             }
         }
     }
+}
+
+/// What a password is for.
+fn login(source: &Source) -> (&str, u16, &str) {
+    let SourceConfig::Postgres(config) = &source.config;
+    (&config.host, config.port, &config.role)
 }
 
 /// Everything about a source that the interface shows.
@@ -362,13 +383,15 @@ type Shown = (
     bool,
     Option<PasswordQuestion>,
     Option<Removal>,
+    bool,
 );
 
 fn sources(workspace: &Workspace) -> BTreeMap<SourceId, Shown> {
     let about = |id, readable, unreadable| {
         let question = workspace.password_question(id).cloned();
         let (saved, removal) = (workspace.is_saved(id), workspace.removal(id));
-        (id, (readable, unreadable, saved, question, removal))
+        let left = workspace.has_left_password(id);
+        (id, (readable, unreadable, saved, question, removal, left))
     };
     let readable = workspace.sources();
     let readable = readable.map(|one| about(one.id, Some(Source::clone(one)), None));

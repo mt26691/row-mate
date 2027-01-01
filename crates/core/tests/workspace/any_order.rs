@@ -113,6 +113,8 @@ struct World {
     newest: BTreeMap<TabId, RunId>,
     /// Where the connections of a tab lead that are reported for it.
     leads_to: BTreeMap<TabId, Arc<Source>>,
+    /// How often the runtime has still to say that it has forgotten a password.
+    forgetting: BTreeMap<SourceId, u32>,
     /// Tabs that nobody has edited since the start.
     as_stored: BTreeSet<TabId>,
     /// What happened at least once, to prove that the steps get everywhere.
@@ -145,6 +147,7 @@ impl World {
             runs: BTreeSet::new(),
             newest: BTreeMap::new(),
             leads_to: BTreeMap::new(),
+            forgetting: BTreeMap::new(),
             as_stored: BTreeSet::new(),
             seen: BTreeSet::new(),
         }
@@ -234,6 +237,8 @@ impl World {
                 answer: answer.clone(),
             },
             What::PasswordIs { source, now } => change(source, SourceChange::Password(*now)),
+            What::HasForgotten { source } => change(source, SourceChange::Forgotten),
+            What::LeftPassword { source } => change(source, SourceChange::PasswordLeftBehind),
             What::IsSaved { source, saved } => change(source, SourceChange::Saved(*saved)),
             What::SetGroup { sources, group } => Command::SetGroup {
                 sources: sources.iter().map(|pick| self.source(pick)).collect(),
@@ -416,7 +421,24 @@ impl World {
                 let source = self.workspace.source(source).unwrap().clone();
                 self.leads_to.insert(*tab, source);
             }
+            Command::SourceChanged { source, change } => {
+                let left = self.forgetting.entry(*source).or_default();
+                match change {
+                    SourceChange::Forgotten => *left -= 1,
+                    SourceChange::Password(_)
+                    | SourceChange::Question(_)
+                    | SourceChange::PasswordLeftBehind => {
+                        assert_eq!(*left, 0, "that was about the password before");
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
+        }
+        for effect in &applied.effects {
+            if let Effect::ForgetPassword { source, .. } = effect {
+                *self.forgetting.entry(*source).or_default() += 1;
+            }
         }
         let created = match applied.reply {
             Reply::SourceAdded(source) => source.number(),
@@ -572,6 +594,7 @@ impl World {
         }
         self.newest.clear();
         self.leads_to.clear();
+        self.forgetting.clear();
         self.as_stored = self.texts.keys().copied().collect();
         self.check_state();
         self.check_disk();

@@ -1,12 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, Command, Environment, PasswordState, PostgresConfig, Progress, Reply, RunEnd, RunId,
-    RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
-    StoreError, StoredSources, StoredWorkspace, TabId, TextRange, TlsMode, Workspace, WorkspaceId,
-    WorkspaceStore,
+    Actor, Command, Envelope, Environment, PasswordAnswer, PasswordQuestion, PasswordState,
+    PostgresConfig, Progress, Reply, RunEnd, RunId, RunLimits, RunState, RunTarget, Secret, Source,
+    SourceConfig, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, TabId,
+    TextRange, TlsMode, Workspace, WorkspaceId, WorkspaceStore,
 };
 use tandem_runtime::{Answers, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -143,6 +143,10 @@ impl App {
     pub async fn hear(&mut self) -> Option<Command> {
         let hour = Duration::from_secs(3600);
         let envelope = timeout(hour, self.answers.next()).await.ok()??;
+        Some(self.take(envelope))
+    }
+
+    fn take(&mut self, envelope: Envelope) -> Command {
         let command = envelope.command.clone();
         assert_eq!(envelope.actor, Actor::System);
         // One that passed a command of ours is refused, and that is no fault.
@@ -152,7 +156,7 @@ impl App {
             runtime.carry_out(applied.effects);
         }
         self.heard.push((Instant::now(), command.clone()));
-        Some(command)
+        command
     }
 
     pub async fn until(&mut self, met: impl Fn(&Self) -> bool) {
@@ -183,6 +187,40 @@ impl App {
     pub async fn until_state(&mut self, run: RunId, state: RunState) {
         self.until(|app| app.workspace.run(run).unwrap().state == state)
             .await;
+    }
+
+    /// Until the human is asked for a password of this source, and can answer.
+    pub async fn until_asked(&mut self, source: SourceId) -> PasswordQuestion {
+        let asked = |app: &Self| {
+            let question = app.workspace.password_question(source).cloned();
+            question.filter(|question| !question.answered)
+        };
+        self.until(|app| asked(app).is_some()).await;
+        asked(self).unwrap()
+    }
+
+    pub fn answer(&mut self, source: SourceId, answer: PasswordAnswer) {
+        self.press(Command::AnswerPassword { source, answer });
+    }
+
+    /// Lets happen whatever happens by itself within this time.
+    pub async fn listen_for(&mut self, time: Duration) {
+        let _ = timeout(time, async { while self.hear().await.is_some() {} }).await;
+    }
+
+    /// The same while something holds a whole thread. Then the clock of a test stands still, and only real time passes.
+    pub async fn listen_really(&mut self, time: Duration) {
+        let start = std::time::Instant::now();
+        while start.elapsed() < time {
+            while let Some(envelope) = self.answers.try_next() {
+                self.take(envelope);
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    pub fn password(&self, source: SourceId) -> PasswordState {
+        self.workspace.source(source).unwrap().password
     }
 
     pub fn end(&self, run: RunId) -> Option<RunEnd> {
@@ -229,6 +267,9 @@ pub struct FakeStore {
     pub saves: Mutex<Vec<(Instant, StoredWorkspace)>>,
     /// Every time that somebody tried to save tabs.
     pub tries: Mutex<Vec<Instant>>,
+    /// Which sources and which passwords there were after each change. If the app had ended there, the next start would
+    /// have found this.
+    pub history: Mutex<Vec<(BTreeSet<SourceId>, BTreeSet<SourceId>)>>,
     /// Somebody claimed to know what is stored here, and was wrong.
     pub misled: Mutex<bool>,
 }
@@ -313,6 +354,12 @@ impl FakeStore {
         self.sources.lock().unwrap().get(&source).cloned()
     }
 
+    fn remember(&self) {
+        let sources = self.sources.lock().unwrap().keys().copied().collect();
+        let passwords = self.passwords.lock().unwrap().keys().copied().collect();
+        self.history.lock().unwrap().push((sources, passwords));
+    }
+
     pub fn stored_password(&self, source: SourceId) -> Option<Secret> {
         self.passwords.lock().unwrap().get(&source).cloned()
     }
@@ -330,6 +377,7 @@ impl SourceStore for FakeStore {
             .lock()
             .unwrap()
             .insert(source.id, source.clone());
+        self.remember();
         Ok(())
     }
 
@@ -346,6 +394,7 @@ impl SourceStore for FakeStore {
             .lock()
             .unwrap()
             .insert(source, password.clone());
+        self.remember();
         Ok(())
     }
 
@@ -358,12 +407,14 @@ impl SourceStore for FakeStore {
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
         self.passwords.lock().unwrap().remove(&source);
+        self.remember();
         Ok(())
     }
 
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
         Mood::act(&self.disk, StoreError::NotWritable)?;
         self.sources.lock().unwrap().remove(&source);
+        self.remember();
         Ok(())
     }
 }

@@ -170,6 +170,10 @@ fn all_of_them() -> (Desk, Vec<Command>) {
         },
         Command::SourceChanged {
             source: first,
+            change: SourceChange::PasswordLeftBehind,
+        },
+        Command::SourceChanged {
+            source: first,
             change: SourceChange::Question(Some(question)),
         },
         Command::SourceChanged {
