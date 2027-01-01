@@ -10,7 +10,7 @@
 //!
 //! - `sources`: there are four. Otherwise there is none yet.
 //! - `found`: files of other programs name three more, and one file was ignored.
-//! - `no-host`, `no-port`, `no-trust`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
+//! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved.
 //!
 //! The form understands the address `postgres://linh_ro:secret@replica-2.db.example.com:5432/billing`.
@@ -152,7 +152,6 @@ fn found() -> FoundSources {
 
 /// The words are those of PostgreSQL and of the systems, as far as they have any.
 fn connecting(asked: impl Fn(&str) -> bool) -> Script {
-    let issuer = Some(String::from("Example Internal Root CA").into());
     let failures = [
         (
             "no-host",
@@ -168,9 +167,16 @@ fn connecting(asked: impl Fn(&str) -> bool) -> Script {
         ),
         (
             "no-trust",
-            ConnectCause::UntrustedCertificate { issuer },
+            ConnectCause::UntrustedCertificate,
             None,
-            "This computer does not trust the certificate of the server.",
+            "The certificate of the server was issued by “Example Internal Root CA”, and this computer does not know \
+             that authority. If you do, name its certificate file in the source. Your password was not sent.",
+        ),
+        (
+            "bad-certificate",
+            ConnectCause::BadCertificate,
+            None,
+            "The certificate of the server expired on 2026-11-30. Your password was not sent.",
         ),
         (
             "no-login",

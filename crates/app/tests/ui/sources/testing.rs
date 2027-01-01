@@ -41,10 +41,7 @@ fn report() -> SourceReport {
 }
 
 #[gpui_kit::test]
-fn each_of_the_six_failures_marks_its_field_with_words_of_its_own(cx: &mut TestAppContext) {
-    let untrusted = ConnectCause::UntrustedCertificate {
-        issuer: Some(String::from("Example Root CA").into()),
-    };
+fn each_failure_marks_its_field_with_words_of_its_own(cx: &mut TestAppContext) {
     let cases = [
         (
             ConnectCause::UnknownHost,
@@ -52,7 +49,16 @@ fn each_of_the_six_failures_marks_its_field_with_words_of_its_own(cx: &mut TestA
             "No server has this name.",
         ),
         (ConnectCause::ClosedPort, "port", "on port 5432"),
-        (untrusted, "tls", "“Example Root CA”"),
+        (
+            ConnectCause::UntrustedCertificate,
+            "tls",
+            "does not trust the server’s certificate.",
+        ),
+        (
+            ConnectCause::BadCertificate,
+            "tls",
+            "certificate is not valid.",
+        ),
         (
             ConnectCause::WrongPassword,
             "password",
@@ -77,15 +83,21 @@ fn each_of_the_six_failures_marks_its_field_with_words_of_its_own(cx: &mut TestA
             assert!(note.visible());
             let note = note.label().unwrap().to_owned();
             assert!(note.contains(words), "{note}");
-            let said = window.find("form-server");
-            assert!(said.visible());
-            assert_eq!(said.label(), Some(&*format!("XX000: {SAID}")));
+            if field == "tls" {
+                assert!(note.contains(SAID), "the connector explains it: {note}");
+            } else {
+                let said = window.find("form-server");
+                assert!(said.visible());
+                assert_eq!(said.label(), Some(&*format!("XX000: {SAID}")));
+            }
             assert_eq!(window.find("form-test").label(), Some("Test again"));
             if field != "tls" {
                 let id = gpui_kit::ElementId::Name(format!("form-{field}").into());
                 assert!(has_focus(window, id), "{field} can be corrected at once");
             }
         });
+        let is_said_apart = says(&opened, cx, "form-server").is_some();
+        assert_eq!(is_said_apart, field != "tls", "nothing is said twice");
         cx.quit();
     }
 }
@@ -295,32 +307,17 @@ fn a_failure_does_not_take_the_cursor_from_another_field(cx: &mut TestAppContext
     opened.look(cx, |window, _| assert!(has_focus(window, "form-schema")));
 }
 
-/// The cause is the same for a certificate of another host, and then no file helps. Only the message tells.
 #[gpui_kit::test]
-fn a_certificate_file_is_no_remedy_for_everything(cx: &mut TestAppContext) {
-    let reason =
-        "The certificate of the server is for db2.example.com, and not for db.example.com.";
-    for issuer in [None, Some(String::from("Example Root CA").into())] {
-        let given = Given::new();
-        given.connector.on_connect(script().fail(ConnectError {
-            message: reason.into(),
-            ..connect_error(ConnectCause::UntrustedCertificate { issuer })
-        }));
-        let opened = filled(given, cx);
-        test(&opened, cx);
-        let note = says(&opened, cx, "form-tls-note").unwrap();
-        assert!(note.contains("If only"), "{note}");
-        assert!(note.contains("Your password was not sent."), "{note}");
-        let said = says(&opened, cx, "form-server").unwrap();
-        assert!(said.contains(reason), "{said}");
-        cx.quit();
-    }
+fn a_certificate_file_is_no_remedy_for_a_bad_certificate(cx: &mut TestAppContext) {
+    let opened = filled(fails_with(ConnectCause::BadCertificate), cx);
+    test(&opened, cx);
+    assert_eq!(marked(&opened, cx), ["tls"]);
+    assert!(says(&opened, cx, "form-certificate").is_none());
 }
 
 #[gpui_kit::test]
 fn an_unknown_authority_can_be_trusted_by_its_file(cx: &mut TestAppContext) {
-    let untrusted = ConnectCause::UntrustedCertificate { issuer: None };
-    let opened = filled(fails_with(untrusted), cx);
+    let opened = filled(fails_with(ConnectCause::UntrustedCertificate), cx);
     assert!(says(&opened, cx, "form-certificate").is_none());
     test(&opened, cx);
     opened.look(cx, |window, cx| window.click("form-certificate", cx));

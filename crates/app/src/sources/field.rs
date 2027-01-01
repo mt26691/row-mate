@@ -97,9 +97,13 @@ pub fn blame(
     let (field, words) = match &error.cause {
         ConnectCause::UnknownHost => (Some(Field::Host), text::unknown_host()),
         ConnectCause::ClosedPort => (Some(Field::Port), text::closed_port(asked.port)),
-        ConnectCause::UntrustedCertificate { issuer } => (
+        // These two are explained by the connector, which knows what is wrong with the certificate.
+        ConnectCause::UntrustedCertificate => {
+            (Some(Field::Tls), text::untrusted(error.message.trim()))
+        }
+        ConnectCause::BadCertificate => (
             Some(Field::Tls),
-            text::untrusted(issuer.as_ref().map(|issuer| issuer.as_str())),
+            text::bad_certificate(error.message.trim()),
         ),
         ConnectCause::WrongPassword if with_password => {
             (Some(Field::Password), text::wrong_password(&asked.role))
@@ -112,11 +116,14 @@ pub fn blame(
         ConnectCause::NoFreeSlot => (Some(Field::Host), text::no_free_slot()),
         ConnectCause::Other => (None, text::other_failure()),
     };
-    let said = text::said(error.code.as_deref(), error.message.trim());
+    let said = match field {
+        Some(Field::Tls) => String::new(),
+        _ => text::said(error.code.as_deref(), error.message.trim()),
+    };
     let problem = Problem {
         words,
         said: (!said.is_empty()).then(|| said.into()),
-        certificate: field == Some(Field::Tls),
+        certificate: error.cause == ConnectCause::UntrustedCertificate,
     };
     (field, problem)
 }

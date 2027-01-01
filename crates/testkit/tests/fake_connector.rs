@@ -160,7 +160,8 @@ async fn a_connection_fails_for_every_cause() {
     for cause in [
         ConnectCause::UnknownHost,
         ConnectCause::ClosedPort,
-        ConnectCause::UntrustedCertificate { issuer: None },
+        ConnectCause::UntrustedCertificate,
+        ConnectCause::BadCertificate,
         ConnectCause::WrongPassword,
         ConnectCause::UnknownDatabase,
         ConnectCause::NoFreeSlot,

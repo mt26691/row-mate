@@ -295,22 +295,16 @@ pub fn closed_port(port: u16) -> Words {
         },
     )
 }
-/// Also if it is for another host or has expired. The cause does not tell, only the message that stands below.
-pub fn untrusted(issuer: Option<&str>) -> Words {
-    let issued = match issuer {
-        Some(issuer) => format!(
-            "It was issued by “{issuer}”. If only that authority is unknown here, choose its certificate file."
-        ),
-        None => {
-            "If only the authority that issued it is unknown here, choose its certificate file."
-                .to_owned()
-        }
-    };
+/// `why` is a whole explanation, made for a human.
+pub fn untrusted(why: &str) -> Words {
     let here = capital(HERE);
     words(
         format!("{here} does not trust the server’s certificate."),
-        format!("{issued} Your password was not sent."),
+        why,
     )
+}
+pub fn bad_certificate(why: &str) -> Words {
+    words("The server’s certificate is not valid.", why)
 }
 pub fn wrong_password(role: &str) -> Words {
     words(
