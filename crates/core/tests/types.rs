@@ -106,3 +106,32 @@ fn what_a_command_creates_is_named_after_it() {
     assert_eq!(RunId::from(id).to_string(), "run_42");
     assert_eq!(TabId::from(id), TabId::new(42));
 }
+
+#[test]
+fn a_source_starts_without_tls_only_on_this_machine() {
+    for here in [
+        "localhost",
+        "LocalHost",
+        "127.0.0.1",
+        "127.9.9.9",
+        "::1",
+        "::ffff:127.0.0.1",
+        "/var/run/postgresql",
+    ] {
+        assert_eq!(TlsMode::at_first(here), TlsMode::Off, "{here}");
+    }
+    for elsewhere in [
+        "",
+        "db.example.com",
+        "localhost.example.com",
+        "127.0.0.1.example.com",
+        "10.0.0.1",
+        "::2",
+    ] {
+        assert_eq!(
+            TlsMode::at_first(elsewhere),
+            TlsMode::VerifyFull,
+            "{elsewhere}"
+        );
+    }
+}

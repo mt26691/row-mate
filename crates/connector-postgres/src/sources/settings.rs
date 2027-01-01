@@ -1,7 +1,6 @@
 //! The parameters that PostgreSQL's own tools know, and what becomes of each of them.
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 use std::path::PathBuf;
 
 use tandem_connector_api::{
@@ -227,7 +226,7 @@ impl Settings {
             // `prefer` is also what libpq does when nothing is said. So it counts as not said.
             "" | "allow" | "prefer" => {
                 if certificate.is_empty() && !bound {
-                    (as_the_form_starts(host), None)
+                    (TlsMode::at_first(host), None)
                 } else {
                     (TlsMode::VerifyFull, named)
                 }
@@ -261,18 +260,6 @@ impl Settings {
             (false, TlsMode::Off) => Ok((TlsMode::Off, None)),
             (false, tls) => Ok((tls, authority)),
         }
-    }
-}
-
-/// Off only where the connection does not leave this machine.
-pub(super) fn as_the_form_starts(host: &str) -> TlsMode {
-    let loopback = host
-        .parse::<IpAddr>()
-        .is_ok_and(|ip| ip.to_canonical().is_loopback());
-    if loopback || host.starts_with('/') || host.eq_ignore_ascii_case("localhost") {
-        TlsMode::Off
-    } else {
-        TlsMode::VerifyFull
     }
 }
 

@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet};
 
 use tandem_connector_api::{
     FoundSource, FoundSources, IgnoredFile, IgnoredWhy, PostgresConfig, Secret, SourceConfig,
-    SourceDraft,
+    SourceDraft, TlsMode,
 };
 
 use super::FoundPassword;
 use super::places::{Contents, Places, read_private};
-use super::settings::{PORT, as_the_form_starts};
+use super::settings::PORT;
 
 /// The folders that libpq is built with: PostgreSQL's own, and that of the Linux distributions.
 const USUAL_SOCKET_FOLDERS: [&str; 3] = ["/tmp", "/var/run/postgresql", "/run/postgresql"];
@@ -194,7 +194,7 @@ fn config(line: Line) -> Option<PostgresConfig> {
         port.parse().ok().filter(|p: &u16| p.to_string() == port)?
     };
     Some(PostgresConfig {
-        tls: as_the_form_starts(&host),
+        tls: TlsMode::at_first(&host),
         host,
         port,
         database: line.database.for_the_form()?,

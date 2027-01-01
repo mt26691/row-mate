@@ -18,7 +18,7 @@ pub trait Connector: Send + Sync {
     /// Shared, so that a long text can be read away from the UI thread.
     fn language(&self) -> Arc<dyn Language>;
 
-    /// Reads a pasted URL.
+    /// Reads a pasted URL. This can read the disk too, if the address names a file, so never call it on the UI thread.
     fn read_address(&self, address: &str) -> Result<SourceDraft, AddressError>;
 
     /// What files of other programs on this machine name. Reads the disk.

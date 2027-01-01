@@ -1,4 +1,5 @@
 use std::fmt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,7 @@ impl fmt::Debug for PostgresConfig {
     }
 }
 
-/// How sure we have to be about the server. Starts at `VerifyFull`, for localhost at `Off`.
+/// How sure we have to be about the server. [`Self::at_first`] is where a new source starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TlsMode {
     Off,
@@ -65,6 +66,20 @@ pub enum TlsMode {
     VerifyAuthority,
     /// It must also be for this host.
     VerifyFull,
+}
+
+impl TlsMode {
+    /// What a source gets while nobody has chosen. Off only where the connection does not leave this machine.
+    pub fn at_first(host: &str) -> Self {
+        let loopback = host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback());
+        if loopback || host.starts_with('/') || host.eq_ignore_ascii_case("localhost") {
+            Self::Off
+        } else {
+            Self::VerifyFull
+        }
+    }
 }
 
 /// Where the password of a source is.
