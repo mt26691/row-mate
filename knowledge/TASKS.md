@@ -304,12 +304,12 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T303 · The server's statement tree is fetched and read strictly** · `todo`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
-- **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed. Where the role may set `log_min_messages`, nothing is in the server's log.
+- **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed, and the locks of the `Parse` are still held: another session's `ALTER TABLE` waits until the transaction ends. So no savepoint around it. Where the role may set `log_min_messages`, nothing is in the server's log.
 - **Careful:** first move the cases into a data file that Python and Rust both read, so that a new attack counts for both. The Python side needs `psycopg`, which `dev-env.sh` does not install yet.
 
 **T313 · The tree yields the same facts as the proof** · `todo`
 `connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
-- **Done when:** all 589 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Done when:** all 605 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
 - **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
 
 **T304 · Everything an agent does passes one door** · `todo`

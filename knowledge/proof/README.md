@@ -5,7 +5,7 @@ Shows that PostgreSQL's own statement tree is enough to decide whether an agent'
 | File | Holds |
 | --- | --- |
 | `statement_tree.py` | The walker: what is not known, where output columns come from, which masked columns are used otherwise, what a write copies, what a value is compared with |
-| `statement_tree_cases.py` | The lists of allowed functions and catalogs, a small schema, 494 attacks, 95 everyday statements, and the expected answers |
+| `statement_tree_cases.py` | The lists of allowed functions and catalogs, a small schema, 507 attacks, 98 everyday statements, and the expected answers |
 | `statement_tree_fuzz.py` | Random names. None may make a statement look safer than it does with plain names. |
 
 Needs the servers from `scripts/dev-env.sh pg` and `psycopg` 3. Creates its own databases and the role `tree_agent`, and removes them.

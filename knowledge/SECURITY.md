@@ -1,6 +1,6 @@
 # Security
 
-Status: proposal. Four independent reviews on 2027-01-01 attacked it, and this version answers what they found. Cases marked **[v]** were reproduced on real servers, see `facts/postgres.md` and `proof/`.
+Status: proposal. Five independent reviews on 2027-01-01 attacked it, and this version answers what they found. Cases marked **[v]** were reproduced on real servers, see `facts/postgres.md` and `proof/`.
 
 ## What we protect against
 
@@ -48,7 +48,7 @@ The server resolves the statement and sends us its own tree of it, without plann
 7. **Views and row-level policies** are part of the tree and follow the same rules. A policy may also call stable functions of the user's own, because the agent can neither choose nor change them.
 8. **System catalogs** are allowed by list and not looked into. A column that holds statements, definitions or values is masked: `pg_stat_activity.query`, `pg_proc.prosrc`, `pg_indexes.indexdef`, `pg_roles.rolconfig`, `information_schema.columns.column_default` and others. Not on the list: `pg_stats*`, `pg_statistic*` **[v]**, `pg_stat_statements`, `pg_settings`, `pg_db_role_setting`, `pg_authid`, `pg_attrdef`, `pg_user_mapping*`, `pg_foreign_server`, `pg_foreign_table`, `pg_subscription`, `pg_cursors`, `pg_prepared_statements`, large objects. Functions that return a definition, such as `pg_get_constraintdef`, are not allowed either; the refusal names `schema_describe`, which leaves the literals out.
 9. **Server parameters** in `SHOW` and `current_setting` are allowed by name. Never one with a dot: applications keep secrets there **[v]**.
-10. **The catalog we compare with is current.** All lists come from the catalog: columns, types, domain checks, casts, operator classes, partitions. We keep one number computed from all of it, and compute it again in the transaction that holds the locks of the check, 25 ms for 40,000 columns. If it differs, we load the source again and check once more. A column we have never seen is not known, never "not masked".
+10. **The catalog we compare with is current.** All lists come from the catalog: columns, types, domain checks, casts, operator classes, partitions, functions. We keep one number computed from all of it, 25 ms for 40,000 columns. It is computed **before** the lists are read, so a change in the middle of that is noticed later **[v]**. It is computed again in the transaction of the run, after `Parse` has taken its locks. No savepoint surrounds that `Parse`: going back to one gives the locks away, and another session can then replace a view between check and run **[v]**. If it differs, we load the source again and check once more. A column we have never seen is not known, never "not masked".
 
 If the server sends no tree, nothing is known, and the agent is refused.
 
@@ -106,7 +106,7 @@ The human can unmask each of these. A mask belongs to the column, not to its nam
 **JSON.** Its keys follow the name rules, at every depth.
 
 - **On the way out,** every JSON value, and every text that reads as a JSON object or array, has the values of masked keys replaced. That holds wherever it comes from. JSON inside another type, such as an array or a record, cannot be searched and is masked as a whole.
-- **Shown freely:** the value, a harmless key (`meta->>'src'`), its elements, its length. The text behind a harmless key can itself hold `{"email": …}` **[v]**. So it may be shown, compared for equality, grouped, and cast to a number or a time.
+- **Shown freely:** the value, a harmless key (`meta->>'src'`), its elements, its length. The text behind a harmless key can itself hold `{"email": …}` **[v]**. So it may be shown, compared for equality, grouped, and cast to a number or a time. A text column that a statement casts to JSON is treated the same.
 - **Everything else asks:** a masked key, a key that is only known while the statement runs, `LIKE`, `<`, `ORDER BY`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
 
 ### Results the human loaded
@@ -133,6 +133,7 @@ The agent reads them too, and nobody approved them for it. So:
 - Column names and row counts are never masked.
 - Copies we cannot see are not masked: made by triggers, functions, procedures, other programs, or before the app knew the source.
 - In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
+- JSON kept in a text column is searched for masked keys only on the way out, or once a statement casts it to JSON. `replace(payload_text, …)` can change the key first. Mask the column if that matters.
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
@@ -181,7 +182,7 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 494 attacks and 95 everyday queries, is `proof/statement_tree_cases.py`. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
+**Statements.** The full list, 507 attacks and 98 everyday queries, is `proof/statement_tree_cases.py`. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
 
 | Statement | Expected in Read | Why |
 | --- | --- | --- |

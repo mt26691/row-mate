@@ -221,7 +221,8 @@ class Walk:
     def type_of(self, n):
         if not isinstance(n, dict): return 0
         if n[''] == 'TARGETENTRY': return self.type_of(n['expr'])
-        if n[''] == 'SUBLINK' and n['subLinkType'] in ('4', '6'):
+        if n[''] == 'SUBLINK' and n['subLinkType'] == '6': return -1         # an array of something
+        if n[''] == 'SUBLINK' and n['subLinkType'] == '4':
             first = [t for t in lst(n['subselect'].get('targetList')) if t['resjunk'] != 'true']; return self.type_of(first[0]) if first else 0
         return next((num(n[k]) for k in TYPE if k in n), 0)
 
@@ -283,11 +284,16 @@ class Walk:
             if n['subLinkType'] == '5': scopes[-1]['multi'].update({num(n['subLinkId']) << 16 | i: x for i, x in sub.items()}); return set()
             if n['subLinkType'] == '0': return set()                         # EXISTS: only whether there is a row
             if n['subLinkType'] in ('4', '6'): return out                    # scalar or array subquery
-            out = self.made(out | test); self.use(out)
+            tests = [n['testexpr']]                                          # = ANY compares for equality, < ANY does not
+            while any(o[''] == 'BOOLEXPR' for o in tests): tests = [a for o in tests for a in (lst(o['args']) if o[''] == 'BOOLEXPR' else [o])]
+            equal = all(o[''] == 'OPEXPR' and self.cat.funcs.get(self.cat.opers.get(num(o['opno']), 0), ('',))[0] in EQUAL for o in tests)
+            out = {(c + '.*', 'made') if k == 'part' and not equal else (c, k) for c, k in self.made(out | test)}; self.use(out)
             if OWN in out: self.unknown('a type with code of its own')
             return out
         kids = [self.expr(v, scopes) for k, v in n.items() if k and isinstance(v, (dict, list))]
         out = set().union(*kids) if kids else set()
+        reads = t == 'COERCEVIAIO' and self.type_of(n) in self.cat.jsons or t == 'JSONVALUEEXPR' or t == 'JSONCONSTRUCTOREXPR' and n['func'] == '<>' and len(lst(n['args'])) == 1
+        if reads and not any(k in ('json', 'part') for _, k in out) and any(x[''] == 'VAR' for x in self.nodes(n)): out = out | {('JSON in a text', 'json')}
         if t == 'WINDOWFUNC': out |= scopes[-1]['window'].get(n['winref'], set())                  # rank() shows the order of what it sorts by
         if t == 'FUNCEXPR' and self.cat.funcs.get(num(n['funcid']), ('',))[0] == 'current_setting' and num(n['funcid']) < 16384:
             a = n['args'][0]
@@ -312,7 +318,7 @@ class Walk:
                     if inside: return every                                                            # the key is only known while it runs
                     continue
                 found = self.cat.key(a.get('bytes', b''), num(a['consttype']) in JSON)                 # jsonb stores keys and values without a gap
-                if found: return rest | {(f'{c}.{found}', 'made') for c in inside or {'JSON'}}         # also where nobody knew that the text is JSON
+                if found: return rest | {(f'{c}.{found}', 'made') for c in inside or {'JSON'}}
             return rest | self.carry(inside, typ)
         if not inside or n[''] == 'NULLTEST' or name in NO_VALUE: return rest
         if n[''] in ('COERCEVIAIO', 'FIELDSELECT') or n[''] == 'NULLIFEXPR' and name in EQUAL or name in NUMBER and not text or name in WHOLE and not text: return rest | self.carry(inside, typ)

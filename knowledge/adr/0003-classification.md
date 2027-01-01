@@ -1,16 +1,16 @@
 # 3. PostgreSQL itself tells us what a statement touches
 
-Proposed, 2027-01-01. Third version. The first trusted declared volatility, the second resolved names itself. Both were broken in review. The third and fourth review broke the walker in several places but not the decision; their attacks are cases in `../proof/` now.
+Proposed, 2027-01-01. Third version. The first trusted declared volatility, the second resolved names itself. Both were broken in review. The third, fourth and fifth review broke the walker in several places but not the decision; their attacks are cases in `../proof/` now.
 
 **Situation.** Before an agent's statement runs we must know every table, function and operator in it, and where each result column comes from. Names hide that: `u.wipe` calls a function, `=` belongs to `citext` in some databases, a view or a row-level policy runs code nobody sees in the text. Resolving names ourselves means rebuilding the most intricate part of PostgreSQL. Our attempt let an agent delete a row through `u.wipe` and refused 20 of 28 ordinary queries once `citext` was installed.
 
 **Decision.** We ask the server. Inside a read-only transaction we switch on `debug_print_rewritten` and send the statement with `Parse`, which neither plans nor runs it. The server answers with its own statement tree: names resolved to object ids, operators chosen by type, views and row-level policies expanded. We walk that tree with an allow list for node types, functions, types and relations. **What is not on a list is not a read.** Connectors report facts, `policy` decides.
 
-- *Agent reads* are checked in the same transaction that runs them. `Parse` keeps its locks, so nothing can change in between. Everything our lists are made of is compared with the catalog in that transaction as well.
+- *Agent reads* are checked in the same transaction that runs them. `Parse` keeps its locks until the transaction ends, so nothing can change in between. That holds only without a savepoint around it: going back to one gives the locks away. Everything our lists are made of is compared with the catalog in that transaction as well.
 - *Approved statements* are checked again when they start. Other facts than the approved ones cancel the run.
 - *`pg_query`* stays for what needs no catalog: splitting, parameters, completion, a missing `WHERE`, and the human's commit mode.
 
-**Proof.** `../proof/` holds a small version of the walker with 494 hostile and 95 everyday statements. All give the expected answer on PostgreSQL 15 to 19, with `citext` and `pg_trgm` installed, as an ordinary role. In some 20,000 statements with random names, none looked safer than with plain names. It also works on a read replica, and the Rust driver receives the tree.
+**Proof.** `../proof/` holds a small version of the walker with 507 hostile and 98 everyday statements. All give the expected answer on PostgreSQL 15 to 19, with `citext` and `pg_trgm` installed, as an ordinary role. In some 20,000 statements with random names, none looked safer than with plain names. It also works on a read replica, and the Rust driver receives the tree.
 
 **Rejected.**
 - *A list of dangerous functions.* Fails open.
