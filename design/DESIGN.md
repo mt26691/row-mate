@@ -7,7 +7,7 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
 | `shots/` | The first state of every screen in light, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
-| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. `cloud` holds the databases of a Google Cloud project. |
+| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. `cloud` holds the databases of a Google Cloud project, `bigquery` what its name says; both use `cloud.css`. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
@@ -19,7 +19,7 @@ Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0
 
 ## Find a screen
 
-Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states`, `schema-states`, `google-states` and `first-agent-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
+Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states`, `schema-states`, `google-states`, `bigquery-states` and `first-agent-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
@@ -112,6 +112,17 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | GCP-4 How an instance is reached | 1, G1 | `google-cloud` Databases to tick<br>`google-states` Trying the addresses · No address at all · How an instance is reached · Cloud SQL’s certificate · AlloyDB’s certificate, asked once for all |
 | GCP-5 Look again | 1, G1 | `google-again` What has changed · Could not be checked<br>`google-states` The menu of the group · Gone, after Apply · Gone, in a folded group · A source cannot be reached · Nothing has changed · The network goes away · Changes, and a new cluster ticked |
 | GCP-6 When Google says no | 1, G1 | `google-states` the group “When Google says no” · One kind refused, the other works · AlloyDB is switched off |
+| BQ-1 Add a BigQuery source | 1, B1 | `bigquery-form` Tested<br>`bigquery-states` Queries work, the list does not · The list works, queries do not · Among the databases of a project<br>Words, keys: [BigQuery](#bigquery) |
+| BQ-2 Browse datasets and tables | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` Daily tables are one row · A table with nested columns · Views and tables outside · A dataset without permission |
+| BQ-3 Look at a table for free | 1, B1 | `bigquery` Preview of a table<br>`bigquery-states` A view has no stored rows · Several days |
+| BQ-4 See what a statement will read | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` The number beside Run |
+| BQ-5 Stop an expensive run | 1, B1 | `bigquery` Question before an expensive run · Rows, and what they cost<br>`bigquery-form` Tested<br>`bigquery-states` Above the second limit · BigQuery cannot say how much · A model is billed on its own · The tables grew since the check · No limit at all |
+| BQ-6 Run and cancel in BigQuery | 1, B1 | `bigquery-states` Not a SELECT · Other things that do not run · From Run to the rows · Cancelled · The network is lost |
+| BQ-7 More rows, also after a restart | 1, B1 | `bigquery` After a restart<br>`bigquery-states` The rows are no longer there · Tandem closed before it was sent · Quitting, said once<br>Load more: as `states` Partial |
+| BQ-8 Show BigQuery’s values truthfully | 1, B1 | `bigquery` A nested value<br>`bigquery-states` To the second · What gets lost on the way |
+| BQ-9 Write GoogleSQL | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` Other things that do not run |
+| BQ-10 When BigQuery says no | 1, B1 | `bigquery-states` the group “When BigQuery says no” · A dataset without permission |
+| BQ-11 Keep agents out of BigQuery | 1, B1 | `bigquery-states` The mode stays Off |
 | PIV-1 Pivot rules | 3 | `pivot-rules` New rule tried · Cannot be saved · Broken rule |
 | PIV-2 From a log entry to rows | 3 | `logs`<br>`pivot-states` Value has the wrong type · No rows, and the replica is late · You edited the tab of this rule |
 | PIV-3 From a cell to logs | 3 | `logs`<br>`pivot-states` Cell without a rule · Time cell · Logs around a time · Time without a zone · Awkward value, no entries |
@@ -151,6 +162,7 @@ Two people ride this window. At any moment you can tell who did what without rea
 **Toolbar of an SQL tab.** Always the same, in this order: source with its environment, Run, Run all, Cancel, Explain, then at the right the commit mode and Send to agent. What someone just did to the tab takes the place of Send to agent: "Claude Code changed 2 lines", Undo. In a narrow pane first the key hints go, then Run all, then the word "commit". Source, Run and commit mode always stay.
 
 - Cancel is off while nothing runs. Run stays on when the connection is lost, and connects again.
+- A BigQuery tab has source, Run, the number of bytes and Cancel. What it cannot do is not there, also not greyed.
 - The commit mode is a button that says "Manual commit" or "Automatic commit". It is per tab.
 
 **Results.** Tabs are Results, Plan, Raw. Chart joins after Results in Phase 4. Raw shows a number when the server sent messages.
@@ -231,6 +243,8 @@ An error says what happened, then what to do. Sentence case except environment l
 | Real times for a plan | It runs the statement, so a write is asked about first: "Run this UPDATE to measure it?" |
 | Rows edited in the grid | All changes go as one transaction. UPDATE compares the old values, DELETE the whole row. |
 | Databases of a Google Cloud project | One tab that grows, not steps. With steps, a row that failed would have to be left behind or block the next step, and the way back would be a walk through pages. Here the row keeps its reason and its own way out, beside the rows that worked. |
+| What a BigQuery statement costs | The look changes only where Run would do something else: quiet as long as it runs, bold when it asks, amber when it refuses. A number that always shouts is not read after a week. |
+| The question before an expensive run | The button is not blue and the focus is on “Do not run”, because money is lost like rows are. |
 | Log histogram | Folds to one line for a trace and for entries around one entry. |
 | "Load older" | "Asks for up to 1,000 more". It never promises a number. |
 | Incident summary | Row values and log lines are off until ticked. |
@@ -335,6 +349,35 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown project | **Google does not know the project “shop-prd”** It does not exist, or linh@example.com has no role in it. Google does not say which. | Another project / Try again |
 | Too many requests | **Google takes no more requests for shop-prod right now** Its limit holds for everybody who uses the project. It is over in about a minute. | Try again |
 | Silent | **gcloud gave no answer for 60 s** Tandem ended it. | Try again / Copy gcloud command |
+
+### BigQuery
+
+| When | Text | Buttons |
+| --- | --- | --- |
+| Beside Run | Checking · Reads 1.2 GiB · Reads 1.2 GiB, about $0.01 · Reads 317 MiB, under $0.01 · Reads at most 18 GiB · Reads at least 3.1 GiB · BigQuery cannot say · From the cache, free · Error in line 2 · Checked when you run · Not checked, no network | |
+| Tooltip of at most, and of 0 B | The table is clustered. It can be much less. · With row policies BigQuery always says 0 B. The limit of 20 GiB still holds. | |
+| Above the first limit | **Read 340 GiB in BigQuery?** Source, price, tables, today so far. **LIMIT 500 does not make it cheaper.** Naming the columns you need does, and fewer days: _TABLE_SUFFIX >= '20261226' | Read 340 GiB / Do not run · Change the limits… |
+| No number | **Run without knowing how much it reads?** billing_export.rates is a table outside BigQuery. Tandem tells BigQuery to stop at 20 GiB, and then nothing is charged. | Run, 20 GiB at most / Do not run |
+| A model | **Run AI.GENERATE?** Google bills models separately. The 1.2 GiB beside Run do not contain that, and the limit of 20 GiB may not stop it. | Run with the model / Do not run |
+| Above the second limit | **2.4 TiB is more than shop-events allows** Its limit is 1 TiB. Nothing was sent, and nothing was charged. | Open the source settings / Go to the statement |
+| The tables grew | **Nothing was charged** It would read more than the 374 GiB you agreed to, because the tables have grown. | Check again |
+| Not a SELECT | **This version only reads. This is an INSERT.** It was not run, and nothing was charged. · **This is a script of 3 statements.** This version runs one SELECT at a time. · **Tandem cannot fill in parameters for BigQuery yet.** Write the value in place of @order_id. | Go to the statement · Go to the second · Go to it |
+| A run | Checking what this reads · Waiting in BigQuery for 2 s · Running in BigQuery for 6 s · Reading the first 500 rows | Cancel |
+| Afterwards | Billed 1.2 GiB, tooltip: Today on shop-events: 3.4 GiB in 41 runs, counted by Tandem on this machine | |
+| Cancelled | **Cancelled after 6 s.** BigQuery may still charge up to 1.2 GiB. · BigQuery billed 310 MiB. | Run again |
+| No answer to Cancel | **BigQuery does not react to Cancel.** The query may go on, and is paid for. | Cancel again / Copy the job’s id |
+| Network lost | **The query goes on in BigQuery.** The connection to Google is lost. Tandem asks for its rows when it is back, and does not send it again. | Ask now |
+| After a restart | **BigQuery has these rows until about 18:40 tomorrow** Tandem was closed meanwhile. The query ran once and is paid for. Loading its rows costs nothing. | Load rows, free / Run again |
+| Rows gone · never sent | **BigQuery no longer has this result** It keeps one for about a day. Run again reads 1.2 GiB. · **It did not reach BigQuery** Nothing was charged. | Run again · Run |
+| Quitting | **One query goes on in BigQuery** “double clicks” is paid for either way. Its rows can be loaded after the next start, for about a day. | Quit / Stay in Tandem |
+| Preview | **Preview of events_20270101, free.** Not the result of the statement above. · 500 stored rows, more available · **press_pay_daily is a view, so there is nothing to preview** Its rows exist only when it runs. That reads 86 GiB. | Load more · Run… |
+| Values | TIMESTAMP, to the second. Tooltip: BigQuery’s own program cuts off fractions of a second. Write STRING(event_at) in the query to see them. · 1 of 2 fields is missing · [] or NULL | |
+| Tree | 1,097 days · 1 January 2024 to 1 January 2027, newest first · Show 100 more, of 1,097 · 12 GiB. Needs a filter on created_at · The first 50,000 tables. Write the name of another one in a statement. | |
+| No permission for a dataset | **marketing cannot be read** linh@example.com has no role there. Ask for roles/bigquery.dataViewer on this dataset. | Copy role name |
+| Test | **14 datasets** can be listed in shop-events-prod. · **linh@example.com may run queries**, paid by shop-events-prod. Half of it: You can save it. Write the names of the tables yourself, the tree stays empty. · You can save it, look at tables and preview their rows. | Save source / Test again, free |
+| First limit 0 | **It has to be more than 0.** With 0, BigQuery would get no limit at all. | |
+| Agents | Tandem cannot yet tell what to mask in BigQuery. | |
+| BigQuery says no | bq is missing beside gcloud · Google Cloud login has expired · linh@example.com may not run queries in shop-events-prod · … may not read marketing.campaigns · There is no table events_20270102 in web_events · orders_mirror needs a filter on created_at · These tables are in two regions · shop-events-prod has used up its quota for today · Too many queries run in shop-events-prod | Copy command · Copy role name · Go to the error · Try again |
 
 ### Editor, tabs and library
 
@@ -711,6 +754,55 @@ Screens `google-cloud`, `google-again` and `google-states`, features GCP-1 to GC
 - **Gone** needs a complete answer. Applied, the source has an amber triangle in the place of its icon, and selecting it says why in the foot of the sidebar. It works as before until you remove it.
 
 **Screen reader.** The list is a tree with levels and ticks: “checkout-read, read pool, 2 nodes, in AlloyDB checkout, Production because of prod in shop-prod, ticked, level 2, 1 of 2”. A cluster with one of two ticked is “partly ticked”. Polite: “AlloyDB, 2 clusters”, “billing-db, 2 databases, 1 ticked”. At once: “catalog-main, no answer”. The blue button is read anew when its text changes, at most once in 2 seconds. In Look again: “New address, billing-db / billing, from 203.0.113.20 to 203.0.113.41, ticked”.
+
+## BigQuery
+
+Screens `bigquery`, `bigquery-form` and `bigquery-states`, features BQ-1 to BQ-11, built with B1.
+
+**The number beside Run.** A statement is paid by what it reads, so the number stands where the hand goes. Three looks, one for each thing that Run can do:
+
+| Look | Run | When |
+| --- | --- | --- |
+| Quiet, `text` and `text-2` | runs | Up to the first limit, or from the cache |
+| Bold, and the button says “Run…” | asks | More than the first limit, or BigQuery cannot say |
+| Bold with an amber triangle, and “Run…” | refuses | More than the second limit |
+
+- Its place is 214 px wide, also while it is empty, and Run is as wide as “Run…”, so Cancel stays where it is. The longest text is “Reads at most 340 GiB, about $2.08”. In a pane below 760 px the place shrinks with its text and the money goes into the tooltip.
+- With the next key the number goes at once. The ring comes only when a check is sent, and stays 1.5 to 3 s, because `bq` needs that to start. After a restart nothing is checked until you type or press Run, because nothing connects by itself.
+- `⌘↩` without a number that fits waits for the check. Then it runs, asks or refuses. Pressing it again meanwhile does nothing.
+- An error found by the check is underlined as after a run. Run then goes to the error and sends nothing.
+
+**The question.** It has the number in its title and on its button. “Today so far” stands below the price, because 340 GiB means little alone and much beside 3.4 GiB. The line about `LIMIT` appears only if the statement has one, and what it suggests fits the table: fewer days for daily tables, the partition column for others. With a number that is “at most”, it says “It can be much less, because orders_mirror is clustered.” The focus is on “Do not run”. Agreeing holds for this text and this number; the next run of the same text asks again, unless the cache answers.
+
+**Rows and stored rows never look alike.** A result fills the place below the editor and has the tabs Results and Raw. A preview has the tab Preview, a frame, a title that says what it is, and no row numbers, because stored rows have no order. After the first run Results and Raw come first, and Preview stays behind them as the last tab, where you can look up a column. The bar of a preview has no Export and no Filter.
+
+**After a run** the results bar says “Billed 1.2 GiB”, before everything else at its right end. In a narrow pane it is the last to go. The status bar names the project that pays.
+
+**Amber in a run** only where you may pay for something you do not get: no answer to Cancel, and a lost network. A cancelled run is neutral.
+
+**“To the second” is the fallback.** `bq`’s raw answer has the fraction of a second, its ordinary one cuts it (`knowledge/facts/bigquery.md`, section 4). While the raw answer can be read, a `TIMESTAMP` looks as everywhere and its head says only TIMESTAMP. If it cannot, the head says so, as drawn.
+
+**The tree.**
+
+- Datasets are like schemas. Tables come by name, then views and the rest, each with its word at the right: view, materialized, external.
+- Daily tables are one row with the number of days. First and last day are in the tooltip, and above the days when it is unfolded: at 256 px there is no room for both in the row. The days lose their front when they are cut, as partitions do.
+- Rows and size are known only after a table was unfolded, so before that nothing stands at the right. “Needs a filter on created_at” stands above the columns.
+- On a column, “partition” and “cluster 1” stand before the type, because the type is cut first. Fields of a STRUCT or ARRAY are one step further in. Deeper than that nothing moves in any further, and the tooltip has the whole path.
+- `⌘C` on the row of daily tables copies the name with `*`, on a day its own name.
+
+**The form.** PostgreSQL and BigQuery are two buttons beside “New source”. Left is what the source is, right what a run may read. “Refuse above” must be at least as much as “Ask above”. A price is never guessed: the field is empty at first, and empty means that no money appears anywhere.
+
+**Agents.** Off is chosen and Draft is greyed with its reason below. This is the one place where a mode is greyed, because other sources have it. “Masked columns…” and “Hide my tabs and results” are not in the menu, and no word about agents stands above the rows.
+
+| Key | Does |
+| --- | --- |
+| `⌘↩`, `⌘.` | Runs, cancels, as everywhere |
+| `F2` | Goes to the error, also before a run |
+| Tab after Run | Reaches the number and shows its tooltip |
+| Enter on a table or a day | Opens its preview and runs nothing |
+| `→` on “Show 100 more”, Enter | Shows them |
+
+**Screen reader.** When typing pauses and the check is done, politely: “Reads 1.2 gibibytes”, “Reads 340 gibibytes, about 2 dollars 8, Run asks first”. At once: “Error in line 2”. Run is read with the number: “Run, reads 1.2 gibibytes”. The question is announced with its title, price and tables. The preview is a table called “Preview of events_20270101, not a result”. A run says “Running in BigQuery” once, then “7 rows, billed 1.2 gibibytes”. Nested values are read as their number of fields or elements, and the viewer has them whole.
 
 ## The first agent, S3
 
