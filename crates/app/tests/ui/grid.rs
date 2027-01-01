@@ -655,6 +655,11 @@ fn a_statement_without_a_result_says_that_it_ran(cx: &mut TestAppContext) {
     let more = says(&opened, "run-more", cx).unwrap();
     assert!(more.ends_with("and returned no rows."), "{more}");
     assert!(!there(&opened, "table", cx));
+    // "0 rows, all loaded" would be true of a query that found nothing.
+    assert_eq!(
+        says(&opened, ("status", 0usize), cx).as_deref(),
+        Some("SET is done")
+    );
 }
 
 #[gpui_kit::test]

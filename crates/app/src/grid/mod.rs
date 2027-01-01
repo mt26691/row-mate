@@ -191,9 +191,13 @@ fn look(run: &Run, rows: Option<ResultRows>) -> (Shown, Option<(ResultRows, usiz
 }
 
 /// What the status bar says about the newest run of this tab: its rows, and the time it took.
-pub fn status(workspace: &Workspace, tab: TabId) -> Vec<SharedString> {
-    let Some(run) = newest_run(workspace, tab) else {
+pub fn status(desk: &Desk, tab: TabId) -> Vec<SharedString> {
+    let Some(run) = newest_run(desk.workspace(), tab) else {
         return Vec::new();
+    };
+    let has_no_columns = || {
+        let rows = desk.runtime().results().rows(run.id);
+        rows.is_some_and(|rows| rows.columns().is_empty())
     };
     let title = || match run.tally.rows {
         rows if rows > 0 && errors::has_failed(run) => words::failed_after(rows),
@@ -208,7 +212,11 @@ pub fn status(workspace: &Workspace, tab: TabId) -> Vec<SharedString> {
             vec![title().into(), progress::took(run).into()]
         }
         RunState::Finished(RunEnd::Succeeded(_)) => {
-            vec![title().into(), progress::took(run).into()]
+            let title = match run.tally.rows {
+                0 if has_no_columns() => words::no_result(run).title,
+                _ => title(),
+            };
+            vec![title.into(), progress::took(run).into()]
         }
     }
 }
