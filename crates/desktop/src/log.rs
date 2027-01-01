@@ -266,6 +266,8 @@ mod tests {
             tracing::error!(target: "tokio_postgres::connection", "MARKER");
             tracing::error!(target: "a_crate_nobody_has_thought_about", "MARKER");
             tracing::warn!(target: "gpui_base::text::format::markdown", "unsupported: MARKER");
+            tracing::error!(target: "gpui_platform_linux::linux::x11::client", "a link: MARKER");
+            tracing::error!(target: "gpui_platform_linux::linux::wayland::client", "a link: MARKER");
             tracing::debug!(target: "tandem_runtime::run", "MARKER");
             tracing::warn!(target: "gpui::window", "slow frame");
             tracing::info!(target: "tandem_runtime::run", run = 7, "finished");
