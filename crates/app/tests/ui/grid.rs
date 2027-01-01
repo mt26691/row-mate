@@ -516,6 +516,23 @@ fn a_person_loads_all_rows_step_by_step(cx: &mut TestAppContext) {
     assert_eq!(opened.connector.statements().len(), 1);
 }
 
+/// As in the time that stands there at the end, or it would jump.
+#[gpui_kit::test]
+fn the_time_of_a_run_goes_on_after_load_more_without_the_pause(cx: &mut TestAppContext) {
+    let (first, more) = (Gate::new(), Gate::new());
+    let slow = script().hold(&first).rows(10_500).hold(&more).rows(500);
+    let opened = run(slow, cx);
+    opened.pass(cx, SECOND * 4);
+    first.open();
+    arrive(&opened, cx);
+    opened.pass(cx, SECOND * 8);
+    opened.look(cx, |window, cx| window.click("load-more", cx));
+    opened.pass(cx, SECOND * 2);
+    let time = says(&opened, "run-more", cx);
+    let time = time.as_deref().unwrap_or_default();
+    assert!(time.starts_with("Running for 6."), "{time}");
+}
+
 #[gpui_kit::test]
 fn loading_more_needs_no_mouse_and_gives_the_keys_back_to_the_rows(cx: &mut TestAppContext) {
     let opened = run(script().rows(15_000), cx);

@@ -81,7 +81,7 @@ struct Told {
 }
 
 /// Since when the run is in its state, and until when it waits at the limit, on the clock that the timers follow. The
-/// workspace's clock can be set back.
+/// workspace's clock can be set back. What it worked before a pause counts as if there had been none.
 struct Clock {
     run: RunId,
     what: Counts,
@@ -213,10 +213,17 @@ impl Bar {
             }
             (None, _) => None,
         };
+        let before = match what {
+            Counts::Work => run.tally.took,
+            Counts::Cancelling | Counts::Wait => Duration::ZERO,
+        };
         Some(Clock {
             run: run.id,
             what,
-            since: known.map_or(now, |clock| clock.since),
+            since: known.map_or_else(
+                || now.checked_sub(before).unwrap_or(now),
+                |clock| clock.since,
+            ),
             until,
         })
     }

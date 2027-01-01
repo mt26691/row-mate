@@ -380,15 +380,17 @@ const FIELDS: [&str; 5] = [
 
 const VIETNAMESE: &str = "Nguyễn Ất Dậu, đối soát công nợ, tiếng Việt";
 
-/// What a person types for it. The last syllable is still being composed when the keys are over.
-const KEYS: [(&str, &str); 2] = [
+/// What a person types for it, and for one more word. The last syllable is still being composed when the keys are over.
+const KEYS: [(&str, &str, &str); 2] = [
     (
         "telex",
         "Nguyeenx Aats Daauj, ddoosi soats coong nowj, tieengs Vieetj",
+        "mowis",
     ),
     (
         "vni",
         "Nguye6n4 A61t Da6u5, d9o6i1 soa1t co6ng no75, tie6ng1 Vie65t",
+        "mo7i1",
     ),
 ];
 
@@ -396,7 +398,7 @@ const KEYS: [(&str, &str); 2] = [
 #[ignore = "run scripts/prove.sh S1"]
 async fn edit_6_unikey_writes_the_test_string_in_each_place_and_a_shortcut_does_not_disturb_it() {
     let db = Database::on(18).await;
-    for (way, keys) in KEYS {
+    for (way, keys, one_more) in KEYS {
         let unikey = Unikey::start(way);
         let mut app = unikey.start_app();
         app.until("id:sidebar-add");
@@ -422,13 +424,9 @@ async fn edit_6_unikey_writes_the_test_string_in_each_place_and_a_shortcut_does_
         app.press("ctrl+Return");
         app.until_says("id:run-state", "1 row, all loaded");
         assert_eq!(app.cell(0, 0).as_deref(), Some(VIETNAMESE), "{way}");
-        press_letters(" mowis");
+        press_letters(&format!(" {one_more}"));
         app.press("ctrl+Return");
-        let more = match way {
-            "telex" => format!("{VIETNAMESE} mới"),
-            _ => format!("{VIETNAMESE} mowis"),
-        };
-        app.wait_for_cell(&more);
+        app.wait_for_cell(&format!("{VIETNAMESE} mới"));
         app.photograph(&format!("edit-6-{way}-editor"));
     }
 }

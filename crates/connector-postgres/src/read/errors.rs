@@ -141,14 +141,14 @@ pub(super) fn zero_byte(at: usize) -> DatabaseError {
     )
 }
 
-/// Something that arrived looks like something else, or could not be read at all.
+/// Something that arrived looks like something else, or could not be read at all. All in the message, because a hint is
+/// shown as one from PostgreSQL.
 pub(super) fn another_encoding() -> DatabaseError {
     DatabaseError {
-        hint: Some("A function that the statement calls sets client_encoding.".to_owned()),
         ran: true,
         ..ours(
             SqlState::CHARACTER_NOT_IN_REPERTOIRE,
-            "client_encoding was changed while the statement ran, so what came back cannot be trusted",
+            "a function that the statement calls changed client_encoding, so what came back cannot be trusted",
             None,
         )
     }
