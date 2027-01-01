@@ -219,10 +219,14 @@ thrown away · removes a risk of AGT-8 · before T401
 `connector-postgres`, module `connect` · SRC-1 · after T101, T108
 - **Done when:** unknown host, closed port, wrong password, untrusted certificate, unknown database and no free slot give six different errors. The report names time, version, TLS and what the role can read and write.
 
-**T104 · The statement under the cursor is found and looked at** · `todo`
+**T104 · The statement under the cursor is found and looked at** · `review`
 `connector-postgres`, module `language` · EDIT-3, later RUN-4 and RUN-5 · after T101
 - **Done when:** `split` keeps semicolons in strings, comments and `$$` bodies together. After the semicolon and on the empty line below, it is the statement above. Text that does not parse still has a statement. `quick_look` calls `SELECT my_function()`, `SET`, a CTE with `DELETE`, and broken text "not clearly a read", and recognises `BEGIN`, `COMMIT`, DDL and a missing `WHERE`. At 50,000 lines typing is not delayed.
 - **Careful:** positions are bytes, characters or UTF-16 depending on who asks. Test with Vietnamese comments.
+- **Decided:** a comment above is outside `range`, as in the design, but a cursor in it means the statement below. Only a hint for the planner, `/*+ … */`, runs with it. `reach` ends with the line of the statement and one empty line; further away is nothing. A `psql` command such as `\d` is a statement of its own line, and the server refuses it. Unlike in `psql`, a forgotten `)` does not swallow the statements below.
+- **For T105:** the rows behind `COPY … FROM stdin;` are in `reach` and not in `range`. Refuse that statement. Parse only through `language/parser.rs` and open it to the crate when you need it.
+- **For T110:** `statement_at` returns `None` in comments that stand alone and after the second empty line. Then there is no bracket and nothing to run. `split` takes 14 ms for 50,000 lines in a release build: not on the UI thread.
+- **For T703 and T709:** `quick_look` needs `$1` instead of `:name`. Every function call is `Unknown`, also `count(*)`. More than 1 MB, or about 47 operators in a chain, is `Unknown` with `CannotTell`. `SELECT u.wipe FROM users u` is a `Read` here although it can call a function: only the server's tree shows that (ADR 3).
 
 **T105 · Rows pause at the limit and stop on cancel** · `todo`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103

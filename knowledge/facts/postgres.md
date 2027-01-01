@@ -122,6 +122,23 @@ What libpq does. Checked with `psql` against a server of our own that asks for t
 - `sslmode=require` checks the authority if `sslrootcert` or `~/.postgresql/root.crt` exists, and nothing otherwise. With a certificate that does not fit, `prefer`, which is the default, logs in **without encryption**. `allow` starts without it. `verify-ca` and `verify-full` refuse if there is no certificate file. (tested on 15, 19)
 - `tokio-postgres` takes a host that starts with `@` for a name, libpq for a socket without a file. (source, 0.7.19, `config.rs`)
 
+## Reading SQL text without a server
+
+`pg_query` 18.1.0 contains the grammar of 18.6. Limits were found with a probe in debug and release builds on Linux.
+
+- Every thread that calls `pg_query` takes one of the process's 1,024 pthread keys and never gives it back. After 1,100 short threads none was left. So all parsing runs on one thread, `language/parser.rs`. (tested; macOS has fewer keys, unverified)
+- With a stack of 64 KB it overflowed and ended the process. From 128 KB on, 3,000 levels of nesting gave an error and no crash, and so did 200,000 levels with 8 MB. It limits itself to the stack that is left, at most 2 MB. (tested, source)
+- **Runs of operator characters take quadratic time**: 10,000 comments inside each other without a blank between them, 40 KB, took 1.7 s in a release build. 200,000 did not end within two minutes in a debug build. PostgreSQL's scanner reads the whole run again at each `/*`. (tested, source)
+- A release build parses 1 MB of `VALUES` in 0.3 s and 10 MB in 3.5 s. One string of 10 MB takes 60 ms. (tested)
+- A NUL byte gives an error. Broken text gives an error too, and then there is **no token at all**, not even those before the fault. So the scanner of `pg_query` cannot split a text somebody is typing. (tested)
+- **`pg_query::scan_tokens` on a text without tokens, such as `""`, ends a debug build**: it makes a slice from a null pointer, which is undefined in a release build. `scan` does not. (tested, source)
+- Its Rust side reads at most 100 nested messages. 47 operators in a chain, 47 joins or 16 subqueries inside each other fail with "recursion limit reached". A list of `AND` is flat and not affected. (tested)
+- Positions are bytes of UTF-8, also behind composed, decomposed and emoji characters. `stmt_len` 0 means to the end. (tested)
+- A semicolon inside a statement exists in two places of the grammars of 15 to 19: between the statements of a `BEGIN ATOMIC` body, and in the parentheses of `CREATE RULE`. (source, `gram.y`)
+- Where a string, quoted name, comment, dollar quote or number ends is the same in the scanners of 15 to 19. (source; 81,000 random texts on `psql` 15 and 19, 2,200 on all five)
+- `psql` holds a semicolon while **any** parenthesis is open. In a function body it also counts columns called `begin`, `case` and `end`. It forgets that `E'a'` goes on with its escapes in the next line, which the server does not. (tested, all; `begin` and `case` only in the source, the server on 18)
+- `psql -f` leaves out empty lines inside a statement and comments in front with `--`, but sends comments in front with `/* */`, and the semicolon. (tested, all)
+
 ## Servers for testing
 
 `scripts/dev-env.sh pg` installs and starts PostgreSQL 15 to 19 on `127.0.0.1:5515` to `5519`, user `postgres`, no password. `scripts/dev-pg.sh up` and `down` start and stop them. Each test creates its own database and drops it. (tested)

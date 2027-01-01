@@ -253,7 +253,7 @@ pub trait Session {
 
 /// Reads and writes query text. Pure functions, no network.
 pub trait Language {
-    fn split(&self, text: &str) -> Vec<StatementSpan>;          // with the parameters found in each
+    fn split(&self, text: &str) -> Vec<StatementSpan>;          // parameters come with EDIT-4
     fn quick_look(&self, statement: &str) -> QuickLook;         // clearly a read (not FOR UPDATE), missing WHERE, DDL, BEGIN or COMMIT
     fn complete(&self, text: &str, at: usize, catalog: &CatalogView) -> Vec<Completion>;
     fn format(&self, text: &str) -> Result<String, FormatError>;
