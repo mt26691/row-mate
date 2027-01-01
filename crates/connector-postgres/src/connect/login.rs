@@ -2,14 +2,13 @@
 
 use std::error::Error;
 use std::io;
-use std::sync::atomic::Ordering;
 
 use tandem_connector_api::{ConnectCause, ConnectError, IgnoredFile, IgnoredWhy, PostgresConfig};
 use tokio_postgres::Config;
 use tokio_postgres::config::{SslMode, SslNegotiation};
 use tokio_postgres::error::{DbError, SqlState};
 
-use super::doorman::{Doorman, Stop};
+use super::doorman::{ACCEPTED, CLEAR_TEXT, Doorman, NOT_ASKED, Progress, Stop};
 use super::way::{Line, Ready, Way, broken, hung_up, not_postgres};
 use super::{Deadline, failure, one_line, other};
 use crate::session::PostgresSession;
@@ -26,17 +25,18 @@ pub(super) async fn log_in(
     by: Deadline,
 ) -> Result<PostgresSession, ConnectError> {
     let tls = line.tls.take();
-    let (doorman, asked) = Doorman::new(password.password.is_some(), way.carries_clear_text());
-    line.doorman = Some(doorman);
+    let progress = Progress::new();
+    line.doorman = Some(Doorman::new(
+        password.password.is_some(),
+        way.carries_clear_text(),
+        progress.clone(),
+    ));
 
     let logged_in = async {
         config(to, &password)
             .connect_raw(line, Ready)
             .await
-            .map_err(|error| {
-                let asked = asked.load(Ordering::Relaxed);
-                explain(&error, asked, password.ignored.as_ref(), places)
-            })
+            .map_err(|error| explain(&error, &progress, password.ignored.as_ref(), places))
     };
     let (client, connection) = by
         .keep("The server did not finish the login", logged_in)
@@ -112,15 +112,14 @@ fn check_settings<'a>(
     Ok(())
 }
 
-/// `asked` says whether the server had begun with a login when it ended it.
 fn explain(
     error: &tokio_postgres::Error,
-    asked: bool,
+    progress: &Progress,
     ignored: Option<&IgnoredFile>,
     places: &Places,
 ) -> ConnectError {
     if let Some(error) = error.as_db_error() {
-        return refused(error, asked);
+        return refused(error, progress);
     }
     let broke = error
         .source()
@@ -161,14 +160,26 @@ fn no_password(ignored: Option<&IgnoredFile>, places: &Places) -> ConnectError {
 }
 
 /// Only codes decide, and how far the login got. The text is in the language of the server.
-fn refused(error: &DbError, asked: bool) -> ConnectError {
+fn refused(error: &DbError, progress: &Progress) -> ConnectError {
+    let mut message = said(error);
     let code = error.code();
     let cause = if *code == SqlState::INVALID_PASSWORD {
         ConnectCause::WrongPassword
-    } else if *code == SqlState::INVALID_AUTHORIZATION_SPECIFICATION && asked {
-        // The role does not exist or may not log in. Without having begun a login, it is a rule about the address, the
-        // role and the encryption together, and then a new password does not help.
-        ConnectCause::WrongPassword
+    } else if *code == SqlState::INVALID_AUTHORIZATION_SPECIFICATION {
+        match progress.request() {
+            // A rule about the address, the role and the encryption together. Another password does not help.
+            NOT_ASKED => ConnectCause::Other,
+            // The role does not exist or may not log in, or LDAP and the like did not take the password.
+            ACCEPTED | CLEAR_TEXT => ConnectCause::WrongPassword,
+            // SCRAM has its own code for a wrong password. This is about what the login was bound to.
+            _ => {
+                message.push_str(
+                    "\nThe server has another certificate than the one that arrived here. Somebody in between may be \
+                     reading along. Your password was not sent.",
+                );
+                ConnectCause::Other
+            }
+        }
     } else if *code == SqlState::INVALID_CATALOG_NAME {
         ConnectCause::UnknownDatabase
     } else if *code == SqlState::TOO_MANY_CONNECTIONS {
@@ -176,7 +187,6 @@ fn refused(error: &DbError, asked: bool) -> ConnectError {
     } else {
         ConnectCause::Other
     };
-    let mut message = said(error);
     if *code == SqlState::PROTOCOL_VIOLATION {
         message.push_str(
             "\nA pooler such as PgBouncer says this when it does not know the settings of a session. Connect to the \

@@ -7,11 +7,12 @@ use socket2::{Domain, SockAddr, Socket, Type};
 use tandem_connector_api::{
     ConnectCause, ConnectError, Connector, PostgresConfig, Secret, SourceConfig, TlsMode, TlsReport,
 };
+use tandem_testkit::DifficultServer;
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::runtime::Handle;
 
 use super::super::tls::Tls;
-use super::super::way::{Address, reach};
+use super::super::way::{Address, Way, reach};
 use super::super::{Deadline, LIMIT, open};
 use super::certificates::{AUTHORITY, Certificates, Version, made};
 use super::server::{Client, Server, refuse, request, welcome};
@@ -808,4 +809,82 @@ async fn a_source_that_is_not_filled_in_is_not_sent_anywhere() {
             .all(|cause| *cause == ConnectCause::Other)
     );
     assert_eq!(server.outside.bytes(), b"");
+}
+
+/// Without a check of the certificate, TLS alone does not notice him. A login with SCRAM does.
+#[tokio::test]
+async fn somebody_in_the_middle_is_found_out_even_if_the_certificate_is_not_checked() {
+    let real = DifficultServer::take().await;
+    let login = real.login();
+    let SourceConfig::Postgres(mut to) = login.config.clone();
+    to.tls = TlsMode::Encrypt;
+    let open =
+        async |to: &PostgresConfig| open(to, login.password.as_ref(), &nowhere(), LIMIT).await;
+    assert!(open(&to).await.is_ok());
+
+    let behind = to.clone();
+    let middle = Server::behind_tls(
+        made().server("good", &TLS13),
+        Vec::new(),
+        move |mut client: Client| {
+            let behind = behind.clone();
+            async move {
+                let (_, mut line) = Way::find(&behind, Deadline::after(LIMIT)).await.unwrap();
+                client.pass_on(&mut line).await
+            }
+        },
+    )
+    .await;
+    to.port = middle.port;
+    let error = open(&to).await.err().unwrap();
+    assert_eq!(error.cause, ConnectCause::Other);
+    assert_eq!(error.code.as_deref(), Some("28000"));
+    assert!(
+        error.message.contains("Somebody in between"),
+        "{}",
+        error.message
+    );
+}
+
+/// The same code says three things, depending on how far the login got.
+#[tokio::test]
+async fn a_refused_role_is_told_from_a_refused_address() {
+    // A rule in `pg_hba.conf`.
+    let by_rule = Server::start(async |mut client: Client| {
+        client.listen_to_start().await?;
+        client.say(&refuse("28000", b"no entry")).await?;
+        client.listen().await
+    })
+    .await;
+    let error = refusal_of(&by_rule, TlsMode::Off).await;
+    assert_eq!(error.cause, ConnectCause::Other);
+    assert_eq!(error.message, "no entry");
+
+    // No password needed, but there is no such role.
+    let without_role = Server::start(async |mut client: Client| {
+        client.listen_to_start().await?;
+        client.say(&request(0)).await?;
+        client.say(&refuse("28000", b"no such role")).await?;
+        client.listen().await
+    })
+    .await;
+    let error = refusal_of(&without_role, TlsMode::Off).await;
+    assert_eq!(error.cause, ConnectCause::WrongPassword);
+
+    // What PostgreSQL says if it asks an LDAP server and that one says no.
+    let made = made();
+    let by_ldap = Server::behind_tls(
+        made.server("good", &TLS13),
+        Vec::new(),
+        async |mut client: Client| {
+            client.listen_to_start().await?;
+            client.say(&request(3)).await?;
+            client.listen_to_message().await?;
+            client.say(&refuse("28000", b"LDAP says no")).await?;
+            client.listen().await
+        },
+    )
+    .await;
+    let error = refusal_of(&by_ldap, TlsMode::VerifyFull).await;
+    assert_eq!(error.cause, ConnectCause::WrongPassword);
 }

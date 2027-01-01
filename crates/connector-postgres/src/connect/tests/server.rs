@@ -134,6 +134,15 @@ impl Client {
         self.listen_to_start().await
     }
 
+    /// Lets the client talk to somebody else.
+    pub async fn pass_on(
+        &mut self,
+        to: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    ) -> io::Result<()> {
+        tokio::io::copy_bidirectional(&mut self.stream, to).await?;
+        Ok(())
+    }
+
     /// Reads until the client hangs up.
     pub async fn listen(&mut self) -> io::Result<()> {
         tokio::io::copy(&mut self.stream, &mut tokio::io::sink()).await?;
