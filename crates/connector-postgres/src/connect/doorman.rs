@@ -64,21 +64,21 @@ impl Doorman {
         }
     }
 
-    /// Gets what comes from the server, in whatever pieces.
-    pub fn look(&mut self, mut bytes: &[u8]) -> Result<(), Stop> {
+    /// Gets what comes from the server, in whatever pieces. Returns what does not belong to the login any more.
+    pub fn look<'a>(&mut self, mut bytes: &'a mut [u8]) -> Result<&'a mut [u8], Stop> {
         while !self.is_done && !bytes.is_empty() {
             if self.rest > 0 {
                 let known = self.rest.min(bytes.len());
                 self.rest -= known;
-                bytes = &bytes[known..];
+                bytes = &mut bytes[known..];
                 continue;
             }
-            let (new, later) = bytes.split_at(bytes.len().min(HEAD - self.head.len()));
-            self.head.extend(new);
+            let (new, later) = bytes.split_at_mut(bytes.len().min(HEAD - self.head.len()));
+            self.head.extend_from_slice(new);
             bytes = later;
             self.look_at_head()?;
         }
-        Ok(())
+        Ok(bytes)
     }
 
     fn look_at_head(&mut self) -> Result<(), Stop> {
@@ -102,7 +102,8 @@ impl Doorman {
             return Ok(());
         };
         if self.head[0] == b'E' {
-            self.is_done = true;
+            // The server hangs up now, so whatever follows is a part of this.
+            self.rest = usize::MAX;
             return Ok(());
         }
         self.progress.0.store(request, Ordering::Relaxed);

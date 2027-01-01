@@ -13,6 +13,7 @@
 //!   translate those.
 
 mod doorman;
+mod listener;
 mod login;
 mod report;
 #[cfg(test)]
@@ -25,6 +26,7 @@ use std::time::Duration;
 use tandem_connector_api::{ConnectCause, ConnectError, PostgresConfig, Secret};
 use tokio::time::{Instant, timeout_at};
 
+pub(crate) use listener::Heard;
 pub(crate) use report::look_around;
 pub(crate) use way::{Line, Ready, Way};
 

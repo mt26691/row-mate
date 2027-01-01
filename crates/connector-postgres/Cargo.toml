@@ -13,6 +13,7 @@ tandem-connector-api.workspace = true
 
 arrow.workspace = true
 async-trait.workspace = true
+futures-core.workspace = true
 pg_query.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true

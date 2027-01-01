@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::io;
+use std::sync::Arc;
 
 use tandem_connector_api::{ConnectCause, ConnectError, IgnoredFile, IgnoredWhy, PostgresConfig};
 use tokio_postgres::Config;
@@ -9,6 +10,7 @@ use tokio_postgres::config::{SslMode, SslNegotiation};
 use tokio_postgres::error::{DbError, SqlState};
 
 use super::doorman::{Doorman, NOT_ASKED, Progress, SASL, SASL_CONTINUE, Stop};
+use super::listener::{Heard, Listener};
 use super::way::{Line, Ready, Way, broken, hung_up, not_postgres};
 use super::{Deadline, failure, one_line, other};
 use crate::session::PostgresSession;
@@ -26,11 +28,13 @@ pub(super) async fn log_in(
 ) -> Result<PostgresSession, ConnectError> {
     let tls = line.tls.take();
     let progress = Progress::new();
-    line.doorman = Some(Doorman::new(
+    let heard = Arc::new(Heard::default());
+    let doorman = Doorman::new(
         password.password.is_some(),
         way.carries_clear_text(),
         progress.clone(),
-    ));
+    );
+    line.watched = Some((doorman, Listener::new(heard.clone())));
 
     let is_encrypted = tls.is_some();
     let logged_in = async {
@@ -47,7 +51,7 @@ pub(super) async fn log_in(
         .await?;
 
     check_settings(to, |name| connection.parameter(name))?;
-    Ok(PostgresSession::start(client, connection, way, tls))
+    Ok(PostgresSession::start(client, connection, way, tls, heard))
 }
 
 fn config(to: &PostgresConfig, password: &FoundPassword) -> Config {
