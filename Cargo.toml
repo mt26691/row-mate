@@ -34,6 +34,8 @@ rmcp = { version = "=3.17.1", default-features = false, features = [
     "transport-streamable-http-client-reqwest",
     "transport-streamable-http-server",
 ] }
+# The version and the features that gpui-kit asks for. Then the editor's text and ours are one type, compiled once.
+ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"] }
 # Bundled, because the SQLite of the system differs between macOS and Linux.
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "cache"] }
 # `ring` and not the default aws-lc-rs: one cryptography library in the app, and no second large C build.

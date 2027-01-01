@@ -65,7 +65,8 @@ pub struct Envelope {
     pub command: Command,
 }
 
-// What the sender saw. `core` cuts the statement out of the frozen text of that revision.
+// What the sender saw. `core` freezes the whole text of that revision. The runtime finds the statement in it with
+// `Language::split` and reports where it stands, because parsing is an effect.
 RunTab { tab: TabId, revision: Revision, target: RunTarget, limits: RunLimits, reason: Option<String> }
 pub enum RunTarget { AtCursor(usize), Selection(TextRange), All }
 
@@ -174,6 +175,7 @@ Left out of the pictures, because it is true everywhere: a run that has not fini
 
 States added to the brief, and why:
 
+- **`paused` and `cancelling`.** At the limit a run waits up to 60 seconds for "Load more", and a cancelled one waits for the server's answer. Both are shown, so both are states. `paused` can go back to `streaming`.
 - **`checking`.** The check needs the server, so it cannot happen inside `apply`. The text is frozen when the run is created; the check, the approval and the execution all use that copy. If the tab's text changes while an agent run is being checked, the run is cancelled, so no card appears for text that is gone.
 - **Queued again after approval.** One agent write per source is open at a time. An approved one may have to wait, and says what for. An approved read does not wait for writes.
 - **`committing`.** Once `COMMIT` is on its way, neither the timer nor a button can change anything.
@@ -223,14 +225,23 @@ sequenceDiagram
 
 ## 7. Connector contract
 
-The brief's trait stays, in two parts. Connectors report facts; `policy` decides.
+The brief's trait stays, in three parts. Connectors report facts; `policy` decides.
 
 ```rust
-/// Talks to the server.
+/// One kind of server. Also reads pasted addresses and finds sources in files of other programs.
 #[async_trait]
 pub trait Connector {
-    async fn classify(&self, statement: &Statement, on: SessionRef) -> Result<StatementFacts, ClassifyError>;
-    // connect, catalog, run, cancel, commit, roll back, outcome of a transaction: see the brief
+    async fn test(&self, to: &SourceConfig, password: Option<&Secret>) -> Result<SourceReport, ConnectError>;
+    async fn connect(&self, to: &SourceConfig, password: Option<&Secret>) -> Result<Arc<dyn Session>, ConnectError>;
+}
+
+/// One connection with at most one running statement. Dropping the last `Arc` closes it.
+#[async_trait]
+pub trait Session {
+    async fn run(&self, statement: &Statement, limits: RunLimits, rows: &mut dyn RowSink) -> Result<RunSummary, RunError>;
+    async fn cancel(&self);
+    async fn classify(&self, statement: &Statement) -> Result<StatementFacts, ClassifyError>;
+    // catalog, commit, roll back, outcome of a transaction: see the brief
 }
 
 /// Reads and writes query text. Pure functions, no network.
@@ -244,20 +255,22 @@ pub trait Language {
     fn hide_secrets(&self, text: &str) -> String;               // password literals, for history
 }
 
-pub struct StatementFacts {                                     // lives in `core`
-    pub class: StatementClass,           // Read, Write, Ddl, Session, Transaction, Unknown
-    pub unknown: Vec<UnknownPart>,       // syntax, function, operator, type, relation: what we could not vouch for
-    pub relations: Vec<RelationRef>,
-    pub outputs: Vec<Output>,            // per result column: Clean, Plain(columns), Made(columns), Json(column), Unknown
-    pub other_uses: Vec<ColumnRef>,      // columns used anywhere but as a plain output
-    pub fills: Vec<Fill>,                // for a write: target column and the columns it is filled from
-    pub parameters: Vec<ParameterUse>,   // per value: compared only with one column, or anything else
-    pub undo: Undo,                      // Yes, No, CannotTell
-    pub side_effects: Vec<SideEffect>,   // cascades and triggers
-    pub missing_where: bool,
+pub struct StatementFacts {                                     // lives in `core`, has no default
+    pub class: StatementClass,           // Read, Write, Ddl, Session, Transaction(step), Unknown
+    pub unknown: BTreeSet<UnknownPart>,  // syntax, function, operator, type, relation: what we could not vouch for
+    pub relations: BTreeSet<RelationRef>,
+    pub outputs: Outputs,                // NotKnown, or per column: Clean, Plain(origins), Made(origins), Json(origins), Unknown
+    pub other_uses: BTreeSet<MaskedUse>, // masked values used for more than being shown, and whether only for `= value`
+    pub fills: BTreeMap<ColumnRef, Output>,       // for a write: each column that gets something masked
+    pub parameters: BTreeMap<u32, ParameterUse>,  // per value: compared only with these unmasked columns, or anything else
+    pub undo: Answer,                    // Yes, No, CannotTell
+    pub side_effects: BTreeSet<SideEffect>,       // cascades and triggers
+    pub missing_where: Answer,
 }
 ```
 
+- Facts are sets and maps, so that two checks of one statement compare equal in whatever order they found things.
+- Connectors depend on `connector-api` alone. It hands on the types of `core` that they need.
 - `app` may not know which connector it has. It calls `Language` through `runtime`, and shows or hides features by `Capabilities`.
 - `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.

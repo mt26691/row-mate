@@ -194,11 +194,16 @@ thrown away · removes a risk of AGT-8 · before T401
 
 `T101 → T102 | T104 | T108 | T114 → T103 | T107 | T109 | T110 → T105 | T106 | T116 | T117 → T111 | T112 | T115 → T113`
 
-**T101 · Types for sources, tabs, runs and facts** · `todo`
+**T101 · Types for sources, tabs, runs and facts** · `review`
 `core`, `connector-api` · all of S1 · after T001
 - **`core`:** the ids; `Envelope`, `Actor`, `Applied`, `Rejection`, `Event`, `Effect`; `Source` with `Environment`; `Tab`, `Revision`, `TextRange`; `Run`, `RunState`, `CancelReason`, `RunTarget`, `RunLimits`; `StatementFacts` with all its parts; the commands `AddSource`, `OpenTab`, `EditTab`, `RunTab`, `CancelRun`, `LoadMore`, `RunProgress`, `RunFinished`, `ResultEvicted`.
 - **`connector-api`:** `Connector` with connect, run and cancel; `Language`, `Statement`, `StatementSpan`, `QuickLook`; `Capabilities`, `SourceConfig`, `Secret`, `SourceReport`; `ConnectError` with its six causes, `DatabaseError` with a cause for the plain sentence; `ColumnMeta`, `RowBatch`, `RowSink`.
 - **Careful:** `StatementFacts` is frozen here already, because T303 starts beside S2.
+- **For T102:** `Workspace::apply` rejects everything with `NotBuilt`; remove that variant with the last command. Check positions with `TextRange::fits` first, because `Rope::try_slice` panics behind the end.
+- **For T104:** the bracket and the run both use `statement_at`, so the rules about semicolons and empty lines go into `StatementSpan::reach`.
+- **For T105:** ask `limit_reached` only when one more row exists. The 60 seconds are the connector's, and it reports how many are left.
+- **For T107:** ids come from the sender, and must not repeat after a restart. `app` may not use `connector-api`, so hand on what it needs.
+- **For T108:** `fake_connector.rs` and `headless.rs` in `testkit` are stubs.
 
 **T102 · `Workspace` carries sources, tabs and reads** · `todo`
 `core` · RUN-1, RUN-2, EDIT-3 · after T101

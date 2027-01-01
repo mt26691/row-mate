@@ -7921,6 +7921,7 @@ name = "tandem-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "ropey",
  "serde",
  "thiserror 2.0.30",
 ]
