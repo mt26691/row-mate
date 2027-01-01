@@ -1,14 +1,17 @@
 //! The app itself: creates every part and connects them, without behaviour of its own.
 //!
-//! The window comes first. What needs the disk happens beside it, see `opening`, and nothing at all connects to a server
-//! or asks the keychain before the human wants something.
+//! The window comes first, unless there is one already, see `single`. What needs the disk happens beside it, see
+//! `opening`, and nothing at all connects to a server or asks the keychain before the human wants something.
 
 mod data;
 mod end;
 mod log;
 mod opening;
 mod panics;
+mod scratch;
+mod single;
 
+use single::Found;
 use std::{
     io::{self, Write},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -31,8 +34,15 @@ fn main() -> ExitCode {
             return failed("The system gives Tandem no threads to work with.");
         }
     };
+    // Before signals wait for a window: until there is one, nothing could be lost by ending at once.
+    let (found, asked) = single::look(workers.handle(), folder.clone());
+    tracing::info!(?found, "looked for another Tandem");
+    if found == Found::Shown {
+        log.finish();
+        return ExitCode::SUCCESS;
+    }
     let quit = end::asked_for(workers.handle(), log.clone());
-    let (wiring, closer) = opening::start(workers.handle(), folder);
+    let (wiring, closer) = opening::start(workers.handle(), folder, found == Found::Silent);
     let end = Rc::new(end::End::new(workers, closer, log));
 
     let before_exit = {
@@ -40,7 +50,7 @@ fn main() -> ExitCode {
         move || end.reach()
     };
     let ran = catch_unwind(AssertUnwindSafe(|| {
-        tandem_app::run_with(wiring, quit, before_exit)
+        tandem_app::run_with(wiring, quit, single::show(asked), before_exit)
     }));
     // A window that never opened or that panicked does not come to its own end.
     end.reach();

@@ -94,3 +94,13 @@
 .g-app{width:32px;height:32px;border:1px solid var(--line-strong);border-radius:8px;display:flex;align-items:center;justify-content:center;gap:3px;background:var(--canvas);grid-row:1/3;position:relative}
 .g-app i{width:9px;height:9px;background:var(--agent)}.g-app i:first-child{border-radius:50%;background:var(--human)}
 .g-badge{position:absolute;right:-7px;top:-7px;min-width:18px;height:18px;border-radius:9px;background:var(--text);color:var(--canvas);font:600 11px/18px var(--ui);text-align:center}
+
+/* the first agent: what agents get from a result, the modes in the menu of a source */
+.f-card{right:10px;top:36px;white-space:normal}.f-card .g-pad{padding:12px 14px;gap:10px}
+.f-menu{width:328px}.f-menu .f-mode{display:grid;grid-template-columns:16px 44px 1fr;gap:6px}
+.f-menu .tick{margin:0 -4px 0 0}
+.g-tb.f-calls td{height:28px;padding-top:5px;padding-bottom:5px;vertical-align:top}
+.f-tick{all:unset;display:flex;align-items:center;gap:7px}.f-tick:focus-visible{outline:2px solid var(--human)}
+.f-bars{display:grid;font-size:12px}.f-bars>div{padding:8px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;min-height:44px}.f-bars>div:first-child{border-top:0}
+.f-bars p{flex:1}
+.g-frame.f-all{border:0;border-radius:0}

@@ -20,7 +20,9 @@ pub use connector::{
     AddressError, Capabilities, Connector, FoundSource, FoundSources, IgnoredFile, IgnoredWhy,
     RunSummary, Session, SourceDraft, SourceReport, Statement, TlsReport,
 };
-pub use language::{Language, QuickLook, StatementSpan, StatementWish, statement_at};
+pub use language::{
+    Language, LineState, QuickLook, StatementSpan, StatementWish, Syntax, statement_at,
+};
 pub use rows::{ColumnKind, ColumnMeta, Flow, RowBatch, RowSink};
 
 pub use tandem_core::{

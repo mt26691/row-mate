@@ -177,9 +177,9 @@ fn a_value_looks_the_same_in_whichever_form_it_arrives(cx: &mut TestAppContext) 
 /// Nobody else says it to a person who does not see the screen. Once, and not each time the tab is shown again.
 #[gpui_kit::test]
 fn a_screen_reader_hears_how_a_run_has_ended(cx: &mut TestAppContext) {
-    let opened = run(script().rows(25_000), cx);
+    let opened = run(script().rows(1_250), cx);
     let said = |cx: &mut TestAppContext| says(&opened, "rows-announced", cx);
-    let first = "10,000 rows, more available";
+    let first = "500 rows, more available";
     assert_eq!(said(cx).as_deref(), Some(first));
     opened.pass(cx, SECOND * 4);
     assert_eq!(said(cx), None);
@@ -187,7 +187,7 @@ fn a_screen_reader_hears_how_a_run_has_ended(cx: &mut TestAppContext) {
     assert_eq!(said(cx), None);
     opened.look(cx, |window, cx| window.click("load-more", cx));
     arrive(&opened, cx);
-    let second = "20,000 rows, more available";
+    let second = "1,000 rows, more available";
     assert_eq!(said(cx).as_deref(), Some(second));
 }
 
@@ -336,7 +336,7 @@ fn a_screen_reader_finds_a_grid_with_its_size(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_keys_move_the_active_cell_and_the_view_follows(cx: &mut TestAppContext) {
-    let opened = run(script().rows(5_000), cx);
+    let opened = run(script().rows(500), cx);
     opened.look(cx, |window, _| assert!(is_active(window, 0, 1)));
     press(&opened, &["f6", "down", "right", "down"], cx);
     assert_eq!(active(&opened, cx), Some((2, 2)));
@@ -350,12 +350,12 @@ fn the_keys_move_the_active_cell_and_the_view_follows(cx: &mut TestAppContext) {
 
     press(&opened, &["secondary-down"], cx);
     opened.look(cx, |window, _| {
-        assert!(is_active(window, 4_999, 1));
-        assert_eq!(label(window, cell(4_999, 1)).as_deref(), Some("5000"));
+        assert!(is_active(window, 499, 1));
+        assert_eq!(label(window, cell(499, 1)).as_deref(), Some("500"));
     });
     // Nothing is below the last row, and the first one is not below it either.
     press(&opened, &["down"], cx);
-    opened.look(cx, |window, _| assert!(is_active(window, 4_999, 1)));
+    opened.look(cx, |window, _| assert!(is_active(window, 499, 1)));
     press(&opened, &["secondary-up"], cx);
     opened.look(cx, |window, _| assert!(is_active(window, 0, 1)));
 }
@@ -495,21 +495,21 @@ fn texts_column() -> ColumnMeta {
 
 #[gpui_kit::test]
 fn a_person_loads_all_rows_step_by_step(cx: &mut TestAppContext) {
-    let opened = run(script().rows(25_000), cx);
-    let state = "10,000 rows, more available";
+    let opened = run(script().rows(1_250), cx);
+    let state = "500 rows, more available";
     assert_eq!(says(&opened, "run-state", cx).as_deref(), Some(state));
     press(&opened, &["f6", "down", "alt-right"], cx);
     let chosen = width(&opened, 1, cx);
     opened.look(cx, |window, cx| window.click("load-more", cx));
     arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
-    assert_eq!(state.as_deref(), Some("20,000 rows, more available"));
+    assert_eq!(state.as_deref(), Some("1,000 rows, more available"));
     assert_eq!(active(&opened, cx), Some((1, 1)), "nobody has moved it");
     assert_eq!(width(&opened, 1, cx), chosen);
     opened.look(cx, |window, cx| window.click("load-more", cx));
     arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
-    assert_eq!(state.as_deref(), Some("25,000 rows, all loaded"));
+    assert_eq!(state.as_deref(), Some("1,250 rows, all loaded"));
     for button in ["load-more", "rerun", "run-again"] {
         assert!(!there(&opened, button, cx), "{button}");
     }
@@ -520,7 +520,7 @@ fn a_person_loads_all_rows_step_by_step(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_time_of_a_run_goes_on_after_load_more_without_the_pause(cx: &mut TestAppContext) {
     let (first, more) = (Gate::new(), Gate::new());
-    let slow = script().hold(&first).rows(10_500).hold(&more).rows(500);
+    let slow = script().hold(&first).rows(600).hold(&more).rows(500);
     let opened = run(slow, cx);
     opened.pass(cx, SECOND * 4);
     first.open();
@@ -535,7 +535,7 @@ fn the_time_of_a_run_goes_on_after_load_more_without_the_pause(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn loading_more_needs_no_mouse_and_gives_the_keys_back_to_the_rows(cx: &mut TestAppContext) {
-    let opened = run(script().rows(15_000), cx);
+    let opened = run(script().rows(750), cx);
     press(&opened, &["f6"], cx);
     opened.look(cx, |window, cx| {
         assert!(has_focus(window, "table"));
@@ -546,24 +546,24 @@ fn loading_more_needs_no_mouse_and_gives_the_keys_back_to_the_rows(cx: &mut Test
     });
     arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
-    assert_eq!(state.as_deref(), Some("15,000 rows, all loaded"));
+    assert_eq!(state.as_deref(), Some("750 rows, all loaded"));
     opened.look(cx, |window, _| assert!(has_focus(window, "table")));
 }
 
 #[gpui_kit::test]
 fn after_a_minute_only_a_rerun_gets_more(cx: &mut TestAppContext) {
-    let opened = run(script().rows(25_000), cx);
+    let opened = run(script().rows(1_250), cx);
     opened.pass(cx, SECOND * 8);
     bar_says(
         &opened,
-        "10,000 rows, more available",
+        "500 rows, more available",
         "More can be loaded for 52 s.",
         cx,
     );
     opened.pass(cx, SECOND * 53);
     bar_says(
         &opened,
-        "10,000 rows, more available",
+        "500 rows, more available",
         "Rows may differ after a rerun.",
         cx,
     );
@@ -575,7 +575,7 @@ fn after_a_minute_only_a_rerun_gets_more(cx: &mut TestAppContext) {
     });
     arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
-    assert_eq!(state.as_deref(), Some("20,000 rows, more available"));
+    assert_eq!(state.as_deref(), Some("1,000 rows, more available"));
     assert_eq!(opened.connector.statements(), ["SELECT 1", "SELECT 1"]);
 }
 
@@ -583,7 +583,7 @@ fn after_a_minute_only_a_rerun_gets_more(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_rerun_sends_the_same_statement_or_nothing(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1", cx);
-    opened.connector.on("SELECT 1", script().rows(25_000));
+    opened.connector.on("SELECT 1", script().rows(1_250));
     press(&opened, &["secondary-enter"], cx);
     assert_eq!(says(&opened, "run-older", cx), None);
     press(&opened, &["home"], cx);
@@ -619,7 +619,7 @@ fn what_is_no_statement_any_more_cannot_run_again(cx: &mut TestAppContext) {
     for button in ["rerun", "run-again"] {
         let opened = a_tab_with(one, cx);
         let script = match button {
-            "rerun" => script().rows(25_000),
+            "rerun" => script().rows(1_250),
             _ => script().rows(3).wait(SECOND * 60),
         };
         opened.connector.on(one, script);
@@ -702,7 +702,7 @@ fn an_edit_that_takes_the_button_away_gives_the_keys_to_the_rows(cx: &mut TestAp
 #[gpui_kit::test]
 fn a_piece_of_a_statement_runs_again_only_while_nobody_changes_the_text(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1 + 1", cx);
-    opened.connector.on("SELECT 1", script().rows(25_000));
+    opened.connector.on("SELECT 1", script().rows(1_250));
     press(&opened, &["end", "left", "left", "left", "left"], cx);
     press(&opened, &["shift-home", "secondary-enter"], cx);
     opened.pass(cx, SECOND * 61);
@@ -861,7 +861,15 @@ fn a_result_that_reaches_the_cap_stops_and_says_so(cx: &mut TestAppContext) {
     opened
         .desk
         .update(cx, |desk, _| desk.runtime().keep_results_within(1 << 20));
-    let wide = texts_of(8_000, "x".repeat(1_000));
+    // The first batch has room, and the second has not.
+    let wide = |rows: std::ops::Range<u64>| {
+        let rows = rows.map(|_| "x".repeat(3_000));
+        records(vec![Arc::new(StringArray::from_iter_values(rows))])
+    };
+    let columns = || vec![texts("note")];
+    let wide = script()
+        .made(columns(), 200, wide)
+        .made(columns(), 200, wide);
     opened.connector.on("SELECT 1", wide);
     press(&opened, &["secondary-enter"], cx);
     opened.pass(cx, SECOND * 3);
@@ -907,7 +915,7 @@ fn a_cancel_without_an_answer_does_not_say_that_no_rows_match(cx: &mut TestAppCo
 /// There were rows, and not one of them had room. "No rows match" would be wrong.
 #[gpui_kit::test]
 fn rows_without_room_are_not_called_no_rows(cx: &mut TestAppContext) {
-    let wide = |rows| texts_of(rows, "x".repeat(1_000));
+    let wide = |rows| texts_of(rows, "x".repeat(1_750));
     let (title, more) = (
         "No room for a single row. Run again to load.",
         "The statement returned rows, but other results fill the memory, or the first row alone is too large for it.",
@@ -919,9 +927,9 @@ fn rows_without_room_are_not_called_no_rows(cx: &mut TestAppContext) {
         .desk
         .update(cx, |desk, _| desk.runtime().keep_results_within(1 << 20));
     let gate = Gate::new();
-    opened.connector.on("SELECT 1", wide(8_000));
-    let second = script().hold(&gate).made(vec![texts("note")], 700, |rows| {
-        let rows = rows.map(|_| "y".repeat(1_000));
+    opened.connector.on("SELECT 1", wide(500));
+    let second = script().hold(&gate).made(vec![texts("note")], 400, |rows| {
+        let rows = rows.map(|_| "y".repeat(1_750));
         records(vec![Arc::new(StringArray::from_iter_values(rows))])
     });
     opened.connector.on("SELECT 2", second);
@@ -935,12 +943,12 @@ fn rows_without_room_are_not_called_no_rows(cx: &mut TestAppContext) {
     press(&opened, &["ctrl-tab"], cx);
     bar_says(&opened, title, more, cx);
     assert!(!there(&opened, "rows-empty", cx));
-    opened.connector.on("SELECT 2", wide(700));
+    opened.connector.on("SELECT 2", wide(400));
     opened.look(cx, |window, cx| window.click("run-again", cx));
     opened.pass(cx, SECOND * 3);
     assert_eq!(
         says(&opened, "run-state", cx).as_deref(),
-        Some("700 rows, all loaded")
+        Some("400 rows, all loaded")
     );
 
     // One cell alone.
@@ -958,7 +966,7 @@ fn rows_without_room_are_not_called_no_rows(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_error_stays_when_its_rows_have_to_go(cx: &mut TestAppContext) {
-    let many = || texts_of(700, "x".repeat(1_000));
+    let many = || texts_of(400, "x".repeat(1_750));
     let failed = many().fail(database_error("22012", "division by zero"));
     let opened = a_tab_with("SELECT 1", cx);
     opened
@@ -972,7 +980,7 @@ fn an_error_stays_when_its_rows_have_to_go(cx: &mut TestAppContext) {
     press(&opened, &["secondary-enter"], cx);
     opened.pass(cx, SECOND * 3);
     press(&opened, &["ctrl-shift-tab"], cx);
-    let gone = "It had 700 rows. Newer results needed the space.";
+    let gone = "It had 400 rows. Newer results needed the space.";
     bar_says(&opened, "No longer in memory", gone, cx);
     assert!(there(&opened, "error-said", cx));
     assert!(!there(&opened, "run-again", cx), "it would fail again");
@@ -981,7 +989,7 @@ fn an_error_stays_when_its_rows_have_to_go(cx: &mut TestAppContext) {
 /// A tab that is not on top gives its rows away when another one needs the room, and says so when it is back.
 #[gpui_kit::test]
 fn a_hidden_result_makes_room_and_runs_again(cx: &mut TestAppContext) {
-    let wide = || texts_of(700, "x".repeat(1_000));
+    let wide = || texts_of(400, "x".repeat(1_750));
     let opened = a_tab_with("SELECT 1", cx);
     opened
         .desk
@@ -996,14 +1004,14 @@ fn a_hidden_result_makes_room_and_runs_again(cx: &mut TestAppContext) {
     opened.pass(cx, SECOND * 3);
     assert_eq!(
         says(&opened, "run-state", cx).as_deref(),
-        Some("700 rows, all loaded"),
+        Some("400 rows, all loaded"),
         "the hidden tab has let go of its rows"
     );
     press(&opened, &["ctrl-shift-tab"], cx);
     bar_says(
         &opened,
         "No longer in memory. Run again to load.",
-        "It had 700 rows. Newer results needed the space.",
+        "It had 400 rows. Newer results needed the space.",
         cx,
     );
     assert!(!there(&opened, "table", cx));
@@ -1011,13 +1019,13 @@ fn a_hidden_result_makes_room_and_runs_again(cx: &mut TestAppContext) {
     opened.pass(cx, SECOND * 3);
     assert_eq!(
         says(&opened, "run-state", cx).as_deref(),
-        Some("700 rows, all loaded")
+        Some("400 rows, all loaded")
     );
 }
 
 #[gpui_kit::test]
 fn each_tab_keeps_its_place(cx: &mut TestAppContext) {
-    let opened = run(script().rows(5_000), cx);
+    let opened = run(script().rows(500), cx);
     press(
         &opened,
         &["f6", "secondary-down", "up", "right", "alt-right"],
@@ -1027,7 +1035,7 @@ fn each_tab_keeps_its_place(cx: &mut TestAppContext) {
     press(&opened, &["secondary-t"], cx);
     assert!(!there(&opened, "table", cx));
     press(&opened, &["ctrl-shift-tab"], cx);
-    opened.look(cx, |window, _| assert!(is_active(window, 4_998, 2)));
+    opened.look(cx, |window, _| assert!(is_active(window, 498, 2)));
     assert_eq!(width(&opened, 2, cx), chosen);
 }
 

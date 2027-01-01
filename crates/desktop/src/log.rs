@@ -5,12 +5,15 @@
 //!
 //! `TANDEM_LOG=trace` makes our own crates say more, and no other.
 
-use crate::{data::without_home, say};
+use crate::{
+    data::{self, without_home},
+    say,
+};
 use std::{
     env,
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -88,12 +91,8 @@ fn kept(ours: LevelFilter) -> Targets {
     Targets::new().with_targets(KEPT).with_target(OURS, ours)
 }
 
-/// `store` closes the folder to others if it was there before. The file is private in any case.
 fn open(folder: &Path) -> io::Result<File> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
+    data::create(folder)?;
     let path = folder.join("tandem.log");
     if fs::metadata(&path).is_ok_and(|file| file.len() > LARGE) {
         fs::rename(&path, folder.join("tandem.log.1"))?;

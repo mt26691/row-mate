@@ -7,45 +7,46 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
 | `shots/` | The first state of every screen in light, and the main screens in dark as well. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
-| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. |
+| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
 node design/shoot.cjs /tmp/shots 2 run-states,solo dark # any screen, every state, any theme, needs Playwright
-node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 8 MB
+node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10 MB
 ```
 
 Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0.
 
 ## Find a screen
 
-Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states`, and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
+Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states`, `schema-states` and `first-agent-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
 | SRC-1 Add and test a PostgreSQL source | 1 | `source-form` Tested · Found on this Mac · Test failed · Keychain refused<br>`first-use` No source<br>`source-states` Unknown host · Closed port · Untrusted certificate · Unknown database · No free slot · URL pasted with a password |
-| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Tab whose source is gone |
+| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
 | SRC-3 Keep sessions usable | 1 | `source-form` Tested<br>`source-states` New session, settings lost · Lost during a transaction · Session limit reached |
 | SRC-4 Mark environments | 1 | `source-form` Tested<br>`source-states` Write refused by “Read-only for me” · Label chosen from the name |
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
 | SRC-6 Give the agent its own role | 2 | `source-form` With agents and logs<br>`write-endings` Privilege missing · Masked read, privilege taken away<br>`agent-setup` Script for Read · Script for Write with approval · Test passed · Test finds masked columns it can read |
 | SRC-7 SSH tunnel | 4 | `connect-extras` Entered by hand · Alias from the SSH config · First time, unknown host key · Host key has changed · SSH failed · SSH works, PostgreSQL failed |
-| SCH-1 Browse the schema | 1 | `solo` Ready<br>`source-states` Filtered · Partitions folded into one row · Schema without privileges · Read again after an error |
-| SCH-2 Object details and definition | 1 | `object` Details · Definition<br>`source-states` Short card, F1 on a name |
-| SCH-3 Open a table's rows | 1 | `object` Details<br>`export` Choose |
+| SRC-8 Sources in groups | 1 | `solo` Sources in groups<br>`schema-states` All folded · One open, down to a table · A folded group needs something · Filter · Sources this version cannot use · From the menu of a source, ⌘G · Dragged onto a group · Dragged out, all others have a group · Menu of a group · Renamed to one that exists · Ungrouped · Put together<br>`source-form` Tested<br>`source-states` Choosing a group in the form · Typing a new name · In the form, chosen · The list of sources above a tab<br>Words, keys: [Sources in groups](#sources-in-groups) |
+| SCH-1 Browse the schema | 1 | `solo` Ready<br>`schema-states` all, with Read again after an error · Read again, and it is in another schema · Read again, the server gave no place<br>Words, keys: [Schema tree](#schema-tree) |
+| SCH-2 Object details and definition | 1 | `object` Details · Definition<br>`schema-states` Short card, F1 on a name |
+| SCH-3 Open a table's rows | 1 | `schema-states` Menu of a table<br>`object` Details<br>`export` Choose |
 | EDIT-1 Write SQL | 1 | `solo` Ready<br>`editor-states` Find and replace · Text that cannot be formatted |
 | EDIT-2 Completion | 1 | `agent-edit` You are typing<br>`editor-states` Completion while the schema loads · Join condition from a foreign key |
 | EDIT-3 Show which statement runs | 1 | `solo` Ready<br>`own-transaction` Open · Dangerous statement<br>`states` First use |
 | EDIT-4 Parameters | 1 | `solo` Ready<br>`editor-states` Value missing · Wrong type · NULL is not empty text · The last values |
 | EDIT-5 Errors where they happened | 1 | `run-all` One failed<br>`own-transaction` Aborted after an error<br>`states` Error<br>`editor-states` Stopped by the replica · Missing privilege · Time limit of the server |
 | EDIT-6 Vietnamese everywhere | 1 | `foundations`<br>`history` Search |
-| TAB-1 Manage tabs | 1 | `own-transaction` Quitting<br>`editor-states` Menu of a tab · Closing with an open transaction<br>`activity-notes` Its tab is closed |
-| TAB-2 Never lose typed text | 1 | `solo` After a crash · Not being saved · Damaged file<br>`editor-states` Restored tab |
+| TAB-1 Manage tabs | 1 | `tabs` What other tabs are doing · Twelve tabs · Sixty tabs, one wanted · No tab is open<br>`tab-states` all<br>`own-transaction` Quitting<br>`activity-notes` Its tab is closed<br>Words, keys: [Tabs](#tabs) |
+| TAB-2 Never lose typed text | 1 | `tabs` After a restart<br>`tab-states` After a restart · Reopened · After a restart, and nothing had run<br>`solo` After a crash · Not being saved · Damaged file |
 | TAB-3 Earlier versions of a tab | 2 | `versions` Comparison · Restored<br>`working-together` Undo refused |
 | TAB-4 Keep agent tabs manageable | 2 | `working-together` Close finished agent tabs · Refused, seen in Activity |
 | TAB-5 One workspace per incident | 3 | `incident` Workspace menu · Question when switching<br>`pivot-states` New workspace · Delete a workspace · The agent asks for a closed workspace |
-| RUN-1 Run and cancel | 1 | `solo` Ready<br>`states` Loading · Streaming · Disconnected<br>`run-states` Queued · Checking · Cancelling · Cancel gets no answer, transaction open · Cancelled · Connection lost during a read |
-| RUN-2 Row limit and "Load more" | 1 | `export` Choose<br>`states` Partial<br>`run-states` More rows, still connected · After 60 seconds · Stopped at the memory cap |
+| RUN-1 Run and cancel | 1 | `solo` Ready<br>`states` Loading · Streaming · Disconnected<br>`run-states` Before, during and after a run · Queued · Checking · Cancelling · Cancel gets no answer, transaction open · Cancelled · Connection lost during a read |
+| RUN-2 Row limit and "Load more" | 1 | `export` Choose<br>`states` Partial<br>`run-states` More rows, still connected · After 60 seconds · Stopped at the memory cap<br>With S6: `run-states` Choosing a number · Typing a number that is too large · After choosing 10,000 |
 | RUN-3 Run several statements | 1 | `run-all` Three results · One failed · One failed, manual commit<br>`run-states` Statement 2 of 5 running |
 | RUN-4 Your own writes | 1 | `own-transaction` Open · Open for long · Aborted after an error · Quitting<br>`run-states` Commit mode of a tab · Committing · Committed · Rolled back · Commit refused · A write with automatic commit |
 | RUN-5 Warn before a dangerous statement | 1 | `own-transaction` Dangerous statement<br>`run-changed` Text changed · Value changed<br>`run-states` No WHERE, hidden in a CTE · Emptying a table · Dropping a table · Cannot be rolled back |
@@ -69,18 +70,18 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | LIB-2 Saved queries | 1 | `solo` Ready<br>`editor-states` Saved query with unsaved changes · Its source is gone · Renaming, deleting and undoing |
 | LIB-3 Starter queries | 1 | `editor-states` Starter queries · Who blocks whom · Extension missing |
 | LIB-4 Open and save .sql files | 1 | `editor-states` File refused, not UTF-8 · File refused, too large |
-| AGT-1 Connect an agent | 2 | `first-use` Connect an agent<br>`agent-setup` First call arrived · No call after 2 minutes · Token no longer shown |
-| AGT-2 Manage connected agents | 2 | `agents` List · Revoke · New token<br>`write-endings` Agent revoked<br>`agent-setup` Token no longer shown · Two agents with the same initial |
-| AGT-3 MCP server state | 2 | `agents` List · Wrong tokens · Port taken<br>`agent-setup` Server switched off · Port changed |
-| AGT-4 Agent modes | 2 | `source-form` With agents and logs<br>`write-endings` Mode lowered<br>`agent-setup` Mode menu · Mode menu on production · Switch for writes on production<br>`working-together` Refused by mode |
-| AGT-5 Pause agents | 2 | `workspace` Agents paused<br>`requests` Agents paused<br>`states` Agents paused<br>`write-endings` Paused while it ran |
+| AGT-1 Connect an agent | 2 | **S3:** `first-agent` Connect an agent<br>`first-agent-states` Another client, by address · Another client, by program · Copied, waiting · Connected, with nothing to see yet · A call came, with another token · A second one of the same kind · Statements stay in the server’s log<br>**From S5:** `first-use` Connect an agent<br>**Both:** `agent-setup` First call arrived · No call after 2 minutes · Token no longer shown |
+| AGT-2 Manage connected agents | 2 | **S3:** `first-agent` Agents and their last calls<br>`first-agent-states` Wrong tokens · Revoking · A new token<br>**Later:** `agents` List · Revoke · New token<br>`write-endings` Agent revoked<br>`agent-setup` Token no longer shown · Two agents with the same initial |
+| AGT-3 MCP server state | 2 | `first-agent-states` The title bar, in every state<br>`agents` List · Wrong tokens · Port taken<br>`agent-setup` Server switched off · Port changed |
+| AGT-4 Agent modes | 2 | **S3, Off and Draft:** `first-agent-states` Menu of a source, off · Menu of a source on production · Question on production · Off again<br>**Later:** `source-form` With agents and logs<br>`write-endings` Mode lowered<br>`agent-setup` Mode menu · Mode menu on production · Switch for writes on production<br>`working-together` Refused by mode |
+| AGT-5 Pause agents | 2 | **S3:** `first-agent` Agents paused<br>**Later:** `workspace` Agents paused<br>`requests` Agents paused<br>`states` Agents paused<br>`write-endings` Paused while it ran |
 | AGT-6 Follow and reveal | 2 | `agent-edit` Edit applied · You are typing<br>`workspace` Agent working |
 | AGT-7 See who did what | 2 | `workspace` Agent working<br>`agent-edit` Edit applied<br>`foundations`<br>`agent-setup` Two agents with the same initial |
 | AGT-8 Agent edits and proposals | 2 | `agent-edit` Edit applied · You are typing<br>`working-together` Two suggestions in one tab · Suggestion that no longer fits · Undo refused |
 | AGT-9 Agent runs | 2 | `workspace` Agent working<br>`allow-function` Refused<br>`masked-read` Refused<br>`working-together` Queued · Refused by mode · Stopped at the time limit · Refused, seen in Activity |
 | AGT-10 The agent arranges a result | 2 | `working-together` The agent offers a view · The agent’s view is showing · Refused, seen in Activity |
 | AGT-11 Send to agent | 2 | `workspace` Agent working<br>`working-together` Handed over · Not handed over |
-| AGT-12 What the agent can read | 2 | `masked-read` Refused<br>`source-form` With agents and logs<br>`agent-setup` What masking does not cover |
+| AGT-12 What the agent can read | 2 | **S3:** `first-agent` Beside your work · What agents get<br>`first-agent-states` What masking does not cover · Only the schema is left · the group “What agents get from a result of yours”<br>**Later:** `masked-read` Refused<br>`source-form` With agents and logs<br>`agent-setup` What masking does not cover |
 | AGT-13 Activity | 2 | `workspace` Agent working<br>`states` Agent panel, no client yet · Agent panel, client went quiet<br>`activity-notes` Failed and refused calls · Since you last looked · Filter open · Its tab is closed |
 | APR-1 Approve, edit or reject a write | 2 | `approval` Waiting for approval<br>`states` Waiting for approval<br>`approval-cards` With parameter values · Copies a masked column · No estimate · Other tables change too<br>`write-endings` Edited: a line, not a card |
 | APR-2 Several requests and expiry | 2 | `requests` One transaction open · Agents paused<br>`write-endings` Expired · Mode lowered · Agent revoked · Edited: a line, not a card · Tab closed: only in the panel |
@@ -88,9 +89,9 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | APR-4 Statements that cannot be rolled back | 2 | `approval` Cannot be rolled back<br>`write-endings` Cancelled, no rollback |
 | APR-5 Approve a masked read | 2 | `masked-read` Waiting for approval · Values sent · Refused<br>`write-endings` Masked read, privilege taken away<br>`working-together` Refused, seen in Activity |
 | APR-6 How an approved write ends | 2 | `write-endings` Committed · Rolled back by you · Rolled back by the timer · Connection lost before commit · Commit with unknown outcome · Lost when Tandem quit · Failed · Lock not free · Privilege missing · Paused while it ran · Rejected |
-| SAFE-1 Masking rules | 2 | `masking` Rules · Unmask a false hit · Add a column<br>`approval-cards` Copies a masked column<br>`working-together` Summary of a masked column |
-| SAFE-2 Untrusted content | 2 | `approval-cards` Other tables change too |
-| SAFE-3 Audit log and daily review | 2 | `audit-log` A day · Export · Cannot be recorded<br>`activity-notes` Delete old audit entries |
+| SAFE-1 Masking rules | 2 | **S3:** `first-agent` Masked columns<br>`first-agent-states` A new table · The columns were not read yet · Unmasking a copy · Unmasking a column that has copies<br>**From S5:** `masking` Rules · Unmask a false hit · Add a column<br>`approval-cards` Copies a masked column<br>`working-together` Summary of a masked column |
+| SAFE-2 Untrusted content | 2 | `first-agent-states` Its last calls: every reason<br>`approval-cards` Other tables change too |
+| SAFE-3 Audit log and daily review | 2 | **S3:** `first-agent` Cannot be recorded · Agents and their last calls<br>**S10:** `audit-log` A day · Export · Cannot be recorded<br>`activity-notes` Delete old audit entries |
 | SAFE-4 Allow a function for agents | 2 | `allow-function` Refused · The question · The question, it writes · In the source settings |
 | NOTE-1 Notes | 2 | `workspace` Notes<br>`activity-notes` Only for this run · Its row is not here · Edit your own note · Deleted, with the way back |
 | NOTE-2 Incident summary | 3 | `incident` Summary · Summary with values |
@@ -108,11 +109,11 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | PIV-1 Pivot rules | 3 | `pivot-rules` New rule tried · Cannot be saved · Broken rule |
 | PIV-2 From a log entry to rows | 3 | `logs`<br>`pivot-states` Value has the wrong type · No rows, and the replica is late · You edited the tab of this rule |
 | PIV-3 From a cell to logs | 3 | `logs`<br>`pivot-states` Cell without a rule · Time cell · Logs around a time · Time without a zone · Awkward value, no entries |
-| APP-1 Window, panels and split | 1 | `solo` Ready<br>`workspace` Agent working<br>`logs` |
+| APP-1 Window, panels and split | 1 | `solo` Ready<br>`split` all<br>`workspace` Agent working<br>`logs` |
 | APP-2 Palette and search | 1 | `solo` Search<br>`workspace` Command palette |
 | APP-3 Shortcuts and keymaps | 1 | `settings` Shortcuts |
 | APP-4 Settings, appearance, time zone | 1 | `settings` General · Results and files<br>`foundations` |
-| APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Damaged file |
+| APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Damaged file<br>`split` Not being saved · Not being saved, 1240 wide |
 | APP-6 Diagnostics | 1 | `settings` Diagnostics |
 | APP-7 Accessibility | 1 | `foundations`<br>Also [Accessibility](#accessibility) |
 | APP-8 Notifications | 2 | `activity-notes` Notifications, only while Tandem is in the background · Which ones, and the Dock icon |
@@ -148,7 +149,7 @@ Two people ride this window. At any moment you can tell who did what without rea
 
 **Results.** Tabs are Results, Plan, Raw. Chart joins after Results in Phase 4. Raw shows a number when the server sent messages.
 
-**Status bar.** Left: connection, version, replica delay, rows, time, revision. Right: the log requests left when there is a log source, then always the time zone, "Times in UTC+7".
+**Status bar.** It is never empty, `run-states` has its words for every moment. Left: connection, version, replica delay, rows, time, revision. Right: the log requests left when there is a log source, then always the time zone, "Times in UTC+7".
 
 **Lines across a tab.** One thing to know, with its buttons at the right. Neutral for facts, amber for a risk, red for a failure. They cover nothing.
 
@@ -168,13 +169,13 @@ Two people ride this window. At any moment you can tell who did what without rea
 | "Connect again", "Connect and run again" | Reconnect |
 | "Try again" | Retry |
 | "Go to the tab", "Open the source settings" | Show, View, Manage |
-| "10,000 rows, more available" | 10,000+ |
+| "500 rows, more available" | 500+ |
 | "It is not known whether this was committed" | Probably committed, Commit failed |
 | "agents" for settings and rules, the name for what one did | The AI |
 
 An error says what happened, then what to do. Sentence case except environment labels. No exclamation marks, no apologies.
 
-**Phase 1 window.** The same window without who-marks, workspace menu, Follow, Pause and agent panel. The title is "Tandem". In the mockups `shell({ solo: 1 })`.
+**Phase 1 window.** The same window without who-marks, workspace menu, Follow, Pause and agent panel. The title is "Tandem". In the mockups `shell({ solo: 1 })`. With the first agent (S3) its state and Pause join at the right of the title bar, `shell({ solo: 1, agent })`. See [The first agent](#the-first-agent-s3).
 
 ## Agent presence
 
@@ -217,7 +218,7 @@ An error says what happened, then what to do. Sentence case except environment l
 | The port of the MCP server changes | Agents set up with the address get "Copy new address". Tokens stay valid, because only their hash is kept and no new command can be shown. |
 | You pause agents while an approved write runs | The run is cancelled: "You paused agents", nothing changed. A write that waits for commit stays, and its countdown goes on. |
 | A write copies a masked column | The card says so: "Copies customers.email into notes.body. notes.body will be masked too." |
-| Tandem is still checking what a result of yours contains | The agent gets no values of it until the check ends. Silent, no screen. |
+| Tandem is still checking what a result of yours contains | The agent gets no values of it until the check ends. Your rows never wait. The results bar says “Agents: checking”, nothing else. If the check fails, nothing is shared. |
 | You allow a function for agents | For the exact signature, on one source, for every agent there. It ends when the definition changes. Nothing runs by itself. On a source with masked columns agents receive `[masked]` instead of its result. |
 | A transaction of yours stays open | Its line is neutral at first and amber after 5 minutes. After an error it is red and only Roll back works. |
 | Lost write with automatic commit | No number of rows, because no answer came. |
@@ -238,12 +239,12 @@ The results panel is drawn on `states`. The other panels use these words.
 | State | Sources | Editor | Logs | Agent panel |
 | --- | --- | --- | --- | --- |
 | First use | Sources you add appear here. | Write SQL, or open a table from the sidebar. | Choose a time range and run. | No agent connected. Connect Claude Code and everything it does is listed here. |
-| Empty | No tables in this schema. | as first use | No entries in this range. Widen it or change the filter. | Nothing yet. Claude Code is connected. |
-| Loading | Reading public… | not used | Running for 2.1 s. gcloud takes a moment to start. | not used |
-| Streaming | 120 tables so far | not used | 400 entries so far | Live entry, tinted, with Cancel |
+| Empty | No tables in this schema. · This database has no tables yet | as first use | No entries in this range. Widen it or change the filter. | Nothing yet. Claude Code is connected. |
+| Loading | Reading the schemas… · Reading public… | not used | Running for 2.1 s. gcloud takes a moment to start. | not used |
+| Streaming | 1,200 so far | not used | 400 entries so far | Live entry, tinted, with Cancel |
 | Partial | Some schemas need privileges you do not have. | not used | Loaded back to 10:11:57. Load older. | not used |
-| Error | Could not read billing: permission denied. Try again. | Underline at the position, hint inline | Google Cloud login has expired. Run this in your terminal, then try again. | Could not edit attempts for 8841. You had changed the same line. It was given the current text. |
-| Disconnected | Connection lost. Connect again. | no change, editing and Run both work | not used | Claude Code last called at 10:34. This app cannot wake it. |
+| Error | billing could not be read, with the server’s text. Try again. | Underline at the position, hint inline | Google Cloud login has expired. Run this in your terminal, then try again. | Could not edit attempts for 8841. You had changed the same line. It was given the current text. |
+| Disconnected | Connection to prod-replica lost. This schema was read 48 min ago and may have changed since. Connect again. | no change, editing and Run both work | not used | Claude Code last called at 10:34. This app cannot wake it. |
 | Waiting for approval | Badge on the source | Replaced by the approval card | not used | Approvals (1) |
 | Agents paused | no change | no change | no change | You paused agents. New calls are told you paused them. Nothing runs until you resume. |
 
@@ -257,9 +258,28 @@ The results panel is drawn on `states`. The other panels use these words.
 | Certificate that no file helps with | The server’s certificate is not valid. Then why: expired, or for another host | none |
 | Unknown database | There is no database “biling” on this server. | |
 | No free slot | The server has no free connection. | |
-| Wrong password | PostgreSQL refused this password for linh_ro. | Test again |
+| Wrong password | PostgreSQL refused this password for linh_ro. | Test again, in the question Open the source settings |
 | Keychain refused | macOS did not let Tandem use the keychain. | Store in the keychain again |
-| Removing | Remove staging-primary? | Roll back and remove / Keep the source |
+| Password missing | **Password for prod-primary** PostgreSQL asks for the password of linh_rw. Tandem has none. | Connect and run · Connect and read the schema / Do not connect |
+| Keychain does not give it | macOS did not let Tandem use the keychain, where this password is. | Ask the keychain again |
+| Keychain does not take it | Connected, but the password was not stored. | Store in the keychain again |
+| You did not connect | **Not connected** prod-primary needs a password. The statement was not sent. | Enter the password |
+| Another tab asks already | **Waiting for the password of prod-primary** The question is in “check order 8841”. | Go to the question |
+| Cannot be read by this version | 2 sources cannot be used · This version cannot use reports-archive | Remove… / Close · Choose a source |
+| Removing | Remove staging-primary? | Roll back and remove, without a transaction Remove the source / Keep the source |
+| Edited while connected | **Saved.** 2 tabs still have a connection from before. Their next run opens a new one by itself. | Close both connections |
+| Being removed | removing, in its row · macOS may ask you now whether Tandem may use its password. Nothing runs on this source meanwhile. | |
+| Keychain keeps the password | **staging-primary was not removed** macOS did not let Tandem delete the password. Nothing was removed, and the source works as before. | Try again / Remove all but the password / Keep it |
+| Removed without it | **staging-primary is removed.** Its password is still in the keychain. Delete it in Keychain Access: entry “Tandem”, account 3f…c9/source_7. | Copy the account |
+| A name does not exist | **Tandem has read the schema again.** Neither public nor billing has an order_notes now. | Go to the error / Search every source |
+| It is in another schema | There is a settlements in billing. Write billing.settlements to use it. | Go to the error |
+| The server gave no place | The server did not say where in your statement the error is. The name may stand inside a function or a view that it uses. | Search every source |
+| Schema not read | The schema could not be read · billing could not be read · The functions could not be read, then the server’s text | Try again |
+| Filter finds nothing | **Nothing is called “paymet”** Tandem looked at the tables, views, functions and types of public, read 2 h ago. billing is not read yet. | Clear the filter / Read billing too |
+| Group | No group · New group “kho hàng” · A group only sorts the list. The environment decides what Tandem asks before it runs. | |
+| Group renamed to an existing one | prod exists already. ↩ puts both together, Esc keeps test. · “test” is part of “prod” now | Undo |
+| Ungroup, in the menu with "keeps 2 sources" | **“test” is no longer a group** Its 2 sources stand above the groups now. | Undo |
+| Folded group | 1 lost · 1 not read · password · reading · 2 need you | |
 | Source gone | Source removed. Choose another. | Choose a source |
 | Settings of a session lost | This is a new session. The old one was lost while the Mac slept, and with it: | Put both statements in this tab |
 | Lost in a transaction | Your transaction was lost with the connection | Connect again |
@@ -283,7 +303,12 @@ The results panel is drawn on `states`. The other panels use these words.
 | Line with the error changed | The line with the error has changed since. | Go to the error, switched off |
 | Server time limit | The server stops this role after 30 s. | Run again / Explain |
 | Closing a tab | Close “release stuck orders”? | Roll back and close / Keep the tab open |
-| Restored tab | Results are not kept after a restart. Run again. | Run |
+| After a restart | **Results are not kept after a restart. Run again.** Text and values are back. Nothing has connected yet. | Run |
+| Reopened | **Results are not kept when a tab is closed. Run again.** Text and values are back. | Run |
+| Nothing has run | **Nothing has run here yet** Put the cursor in a statement. | |
+| Source changed | **This tab is on staging-primary now** Nothing has run there yet. The text is unchanged. | Run |
+| No tab | **No tab is open** Open a table from the sidebar, or start with an empty tab. | New tab on prod-replica / Reopen “refunds today” |
+| No such tab | **No tab is called “invoice”** 60 open and 23 closed tabs were searched. | Clear the filter |
 | Restored version | You restored revision 4 | Undo |
 | Saved query changed | Not saved. | Save / Save as new / Undo changes |
 | Saved query, source gone | This query was saved for staging-old | Choose a source |
@@ -299,8 +324,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | --- | --- | --- |
 | Before the run | Waiting for a connection · Checking what this statement does | Cancel |
 | Cancelling | Cancelling… · prod-primary does not react | Close it and roll back / Keep waiting |
-| Cancelled | Cancelled after 4.2 s. 3,500 rows had arrived. | Run again |
-| Lost during a read | Connection lost after 3,500 rows. More rows exist. | Connect and run again |
+| Cancelled | Cancelled after 4.2 s. 320 rows had arrived. | Run again |
+| Lost during a read | Connection lost after 320 rows. More rows exist. | Connect and run again |
 | Transaction | Transaction open for 2:10, 37 rows changed. | Commit 37 rows / Roll back |
 | Aborted | An error ended this transaction. | Roll back 37 rows |
 | Dangerous | Delete every row in orders? · Empty payment_attempts? · Drop refunds_backup? · Create this index on production? | Delete all 8.4M rows · Empty the table · Drop the table · Run without rollback / Do not run |
@@ -316,11 +341,12 @@ The results panel is drawn on `states`. The other panels use these words.
 
 | When | Text | Buttons |
 | --- | --- | --- |
-| Row limit | 10,000 rows, more available | Load more, after 60 s Rerun to load more |
+| Row limit | 500 rows, more available | Load more, after 60 s Rerun to load more, after another number was chosen Load 10,000 more |
+| Another number (S6) | Only for this tab. Its next runs also stop after as many rows. · At most 1,000,000 at a time. For more, export all rows. | Load 500 more · Load 1,000 more · Load 10,000 more · Load 100,000 more · Load [20,000] more |
 | Memory | Stopped at 512 MB, 812,000 rows. · Stopped after 61,000 rows | Export all rows · Unpin orders by status |
 | No longer kept | No longer in memory. Run again to load. | Run again, for a write Open the run in History |
 | No room | No room for a single row. Run again to load. · The statement returned rows, but other results fill the memory, or the first row alone is too large for it. | Run again |
-| Filter | 2,912 of 10,000 loaded rows. More rows exist. · No loaded row matches | Apply in the query / Clear the filter |
+| Filter | 146 of 500 loaded rows. More rows exist. · No loaded row matches | Apply in the query / Clear the filter |
 | Old result | Result of revision 4. The text has changed since. | Show that text |
 | Export | Runs the query again, without the row limit, straight to the file | Run again and export all rows / Do not export |
 | Export stopped | The export stopped because the disk is full. The unfinished file was removed. | Choose another folder / Export again |
@@ -330,8 +356,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Changes as SQL | 4 changes as SQL | Run and commit 4 changes, on production Run without committing / Keep editing |
 | Row conflict | **Nothing was written** Order 8841 was changed by someone else after you loaded it. | Drop my change to 8841 / Replace “refunded” with “paid” |
 | Not editable | These rows come from 3 tables | Open order 8841 in orders |
-| Storage full | Tabs and history are not being saved. | Try saving again / Save this tab as a file |
-| Storage damaged | Your tabs and history could not be read | Show the file in Finder / Copy its path |
+| Storage full | Tabs and history are not being saved. The disk is full. · Tandem may not write to its folder. | Try saving again / Save “orders by status” as a file |
+| Storage damaged | Your sources, tabs and history could not be read | Show the file in Finder / Copy its path |
 | Updates | Tandem 1.4.1 is ready · Tandem 1.4.1 waits for your transaction · Tandem 1.4.1 was not installed · Tandem 1.4.1 could not start | Quit and install · Go to the tab · Download again · Try again when I quit |
 
 ### Agents, approval, safety, notes
@@ -351,11 +377,20 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown function | Tandem does not know what price_with_tax(numeric) does, so it cannot tell that this is only a read. | Run it yourself / Allow on staging-primary… |
 | Allowing it | Allow price_with_tax(numeric) for agents? Claude Code can then use it in reads without asking you. | Allow price_with_tax(numeric) / Do not allow |
 | Allowed functions | Ended on 30 December, its definition changed | Take back · Allow again… |
-| Unmasking | Show the real values of customers.email_verified to agents? | Unmask email_verified / Keep it masked |
+| Unmasking | Show the real values of customers.email_verified to agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
+| Mode, S3 | Off: They do not know this source · Draft: See what you see, run nothing · Hide my tabs and results | |
+| Draft on production | **Let agents see prod-replica?** Every agent, from now on. They run nothing. They see: | Let agents see it / Masked columns… / Keep it off |
+| Off again | **Agents no longer see prod-replica.** What they have received cannot be taken back. | |
+| Above the rows | Agents: 1 column masked · every column masked · checking · not shared · paused · stopped | |
+| Not shared | Loaded before agents could see prod-replica · This result could not be checked · You hide your tabs and results here | Run again · Check again · Share tabs and results |
+| Not known | Tandem does not know what price_with_tax(numeric) reads · Tandem cannot follow this statement | |
+| New table | **New: refund_contacts** Its column phone is masked because of its name. Agents can see the other 4. | Look at its columns, then Mask recipient too / Leave them visible |
+| Columns not read | The list of columns of prod-replica could not be read. Until it is, agents get nothing from this source. | Read the schema again |
+| Last calls | **Nothing.** Then the reason: You loaded it before agents could see prod-replica. · Tandem was still checking it. · It was told that there is none. · You had paused agents. | |
 | Writes on production | Write requests on prod-primary | Allow on prod-primary / Keep it at Read |
-| Connecting | No call from Claude Code yet · Claude Code is connected · The token cannot be shown again | Copy command · Go to your tabs · Make a new token |
-| Revoking | Revoke Claude Code? | Revoke and end its query / Keep it connected |
-| Server | Port 7433 is used by another program, so agents cannot connect. · The MCP server is off · Wrong token, 10 times | Use this port · Turn on · Dismiss |
+| Connecting | No call from Claude Code yet · A program called with a token that Tandem does not know. · Claude Code is connected · The full token cannot be copied again | Copy command, once · Go to your tabs · Make a new token |
+| Revoking | Revoke Claude Code? Its next call is refused like one from a stranger. | Revoke Claude Code, from S5 on Revoke and end its query / Keep it connected |
+| Server | Port 7433 is used by another program, so agents cannot connect. · The MCP server is off · Wrong token, 10 times. Further ones are slowed down. Agents with a valid token are not. | Use this port · Turn on · Dismiss |
 | Audit log | Agent activity cannot be recorded, so agents are stopped. | Show the file / Try again |
 | Deleting entries | Delete audit entries up to a date | Delete 318 entries / Keep them |
 | View | Claude Code suggests a view · Claude Code’s view | Show its view / Dismiss · Back to your view |
@@ -397,7 +432,8 @@ Notifications name the source and the kind, never the statement or a value.
 | Line with buttons | `bar(text, buttons, class)`, class empty, `w` or `e` | Transactions, exports, lost connections, limits |
 | Message in the middle | `.mid-c` | Empty, failed, waiting |
 | Note in a card | `.note`, with `.w`, `.e`, `.g-quiet` | Warning, error, why it waits |
-| Question | `veil` around `.card`, `safe` for the safe answer | See Questions |
+| Question | `veil` around `.card`, `safe` for the safe answer. The colour is the token `veil`, its strength is in the token's description: 22 % in light, 50 % in dark, where less is hardly seen | See Questions |
+| Tab | `t1` with `mark`, `from`, `rename`; `many` for a bar that is too full | `tabs`, `tab-states`, `split` |
 | Approval card and endings | `.card.agent`, `.g-done`, `.g-told` | `approval`, `write-endings` |
 | Comparison | `.g-diff`, `.g-out` | Versions, changed before a run |
 | Log list | `.l-list`, `.l-head`, `.l-raw` | Every log tab |
@@ -416,7 +452,198 @@ Notifications name the source and the kind, never the statement or a value.
 | Spacing | 4, 8, 12, 16, 24, 32 px |
 | Corners | 4 px controls, 6 px cards and menus |
 
-Minimum window is 1240 × 680. Below 1400 px wide, opening a split hides the agent panel first, then the sidebar. In a split, only the focused pane has the blue tab line. Pages such as Agents, Masking, Audit log and Settings are tabs. Versions and the details of an audit entry take the place of the agent panel.
+Minimum window is 1240 × 680. What a split does is under [Split and panels](#split-and-panels). Pages such as Agents, Masking, Audit log and Settings are tabs. Versions and the details of an audit entry take the place of the agent panel.
+
+## Tabs
+
+Screens `tabs` and `tab-states`.
+
+**What a tab says while you are in another one.** The mark takes the place of its icon. The word stands at the right while there is room.
+
+| Mark | Word | When | Goes |
+| --- | --- | --- | --- |
+| Ring that turns, neutral | running | Its statement works | when it ends |
+| Dot, neutral | done | It ended, also at the row limit | when you go to the tab |
+| `!` in a circle, red | failed | An error, or the connection was lost during the run | when you go to the tab |
+| `!` in a triangle, amber | no answer | You cancelled, and the server did not say so | when you go to the tab |
+
+- The tab on top never has a mark, and a run you cancelled leaves none. The ring turns also with reduced motion, slower: it is the only sign that something works.
+- If two marks fit, the stronger one shows: failed, no answer, running, done.
+- The tab shows no time and no number of rows. Its tooltip and the list do: whole name, source with environment, "Done 3 min ago, 34 rows".
+
+**Widths.** A name takes at most 220 px. If not all tabs fit:
+
+1. The words "running", "done" and so on go. The marks stay.
+2. All tabs narrow together, down to 120 px, or 200 px for a name with its source. The tab on top never narrows.
+3. Then the row scrolls. The tab on top is always in view, and a cut end fades. `+` and the list button stay at the right.
+
+The list button shows the number of tabs, and the strongest mark among those out of sight. It exists only while not all tabs fit at their full width.
+
+**Names.** Two open tabs of one name on two sources show the source behind it. On the same source the later one is "payments 2". A new tab goes to the end, a duplicate right behind its original.
+
+**The list, `⌘3`.** It works with any number of tabs. Open tabs in the order of the bar, then the closed ones, the last one first. Typing looks at name, source and the state word, and "hoan" finds "hoàn". It starts at the tab on top and shows 14 rows before it scrolls.
+
+**Renaming.** Double click, `⇧F6` or the menu. The field stands in the tab with the whole name selected. Enter or leaving the field keeps the name, Esc the old one. An empty field gives the tab its own name back, which follows the text. Enter during a Telex or VNI composition only ends the composition.
+
+**Closing.** The × lies over the end of a tab while the mouse is on it or it has the focus, so that nothing moves. A middle click closes too. Then the right neighbour comes up, else the left one. Reopened, a tab stands where it stood. With no tab open, `⌘W` does nothing.
+
+**Changing the source.** The result goes and a running read is cancelled. An open transaction asks first, as when closing.
+
+**After a restart or reopening.** The text "Results are not kept…" stands only in a tab that had run. Before values exist (EDIT-4) it says "The text is back."
+
+"Save as .sql file…" appears in the menu with LIB-4, not before.
+
+| Action | macOS | Linux |
+| --- | --- | --- |
+| New, close, reopen | `⌘T`, `⌘W`, `⌘⇧T` | `Ctrl` in place of `⌘` |
+| Next, previous tab | `⌃Tab`, `⌃⇧Tab` | the same |
+| List of all tabs | `⌘3`† | `Ctrl+3`† |
+| Rename | `⇧F6`† | `Shift+F6`† |
+| Menu of the tab | `⇧F10`†, right click | `Shift+F10`†, the menu key |
+| Move left, right | `⌃⇧PgUp`†, `⌃⇧PgDn`† | the same |
+| To the other side, go to the other side | `⌘\`, `⌥⌘\`† | `Ctrl+\`, `Ctrl+Alt+\`† |
+
+† is our choice, as in `FEATURES.md`. In the tab bar itself `←` and `→` go from tab to tab.
+
+**Screen reader.** The bar is a tab list. A tab is read as "refunds today, done, prod-replica, Production, tab 3 of 12". When a run ends in another tab it says "refunds today: done, 18 rows" or "failed captures: failed", politely and at most once in 5 seconds; several at once become "3 tabs are done, 1 failed". The list says "4 of 60 open tabs, 2 of 23 closed tabs" when typing pauses.
+
+## Split and panels
+
+Screen `split`, each window at its real size.
+
+| Window | One side | Split |
+| --- | --- | --- |
+| 1400 px and wider | Sidebar and pane | Sidebar and two panes, 592 px each at 1440 |
+| 1240 to 1399 px | Sidebar and pane | The sidebar hides, 620 px each at 1240 |
+| Narrower, only if a window manager forces it | Sidebar and pane | As above, 512 px each at 1024 |
+
+- The rule behind it: each side needs 570 px. The agent panel goes first, then the sidebar. They come back when there is room again, unless you changed them yourself.
+- `⌘1` puts the focus into the sidebar, and hides it if the focus is there already. A sidebar that the split has hidden comes back over the left side, and goes with Esc or after opening something.
+- `⌘\` moves the tab on top to the other side. The only tab stays where it is, and the other side gets an empty tab on the same source. The split ends when a side has no tab left.
+- Each side has its own tab bar. Only the side with the focus has the blue tab line, and the status bar speaks about that side.
+- The divider moves with the mouse, and with `←` and `→` when it has the focus. A double click makes both sides equal.
+- In a narrow pane, below 560 px, the word "commit" and Explain go. Explain stays in the search box. The note "Filter and sort apply to loaded rows" goes below 640 px and is then the tooltip of Filter.
+- The line about our own storage stands above sidebar and both sides. Its button names the tab of the side with the focus. Until there is a history it says "Your tabs are not being saved.", and until LIB-4 it has only "Try saving again". Announced at once, and "Your tabs are being saved again" when it is over.
+
+## Schema tree
+
+Screen `schema-states`, at the real width of the sidebar.
+
+- **Order.** Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. The number beside a schema counts its tables.
+- **Numbers.** Rows are the server's estimate. A table it never counted shows none, not 0. Partitions are one row with their number.
+- **Reading.** A ring takes the place of the icon. Rows can be used as they arrive, and so can every other schema.
+- **Failing.** The message stands where the missing part would be, with the server's own text and "Try again". What was read stays.
+- **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. A lost connection also puts the red `!` in the place of the source's icon. The right end of a source row stays free for the agent mode of Phase 2.
+- **After "does not exist".** The schema is read again by itself. PostgreSQL names the missing thing in no field of its own, so Tandem takes the word at the error's position in the statement, with its schema if one is written. It names the schemas it looked in, or the one that has it. Without a position it names nothing and offers no "Go to the error". It never takes the name out of the server's message and never changes your text.
+- **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. It reads nothing by itself.
+- **5,000 tables.** The rows of the source and the schema stay at the top while you scroll.
+- **After a restart** every source is folded, because nothing connects by itself.
+
+| Key or click | Does |
+| --- | --- |
+| `↑` `↓`, Home, End | Go through the rows |
+| `→`, or the arrow | Unfolds. On a source this connects |
+| `←` | Folds, then goes to the parent |
+| Enter, double click | On a table or view opens its rows. On a source goes to its last tab, or opens one |
+| Click | Selects, on a source as Enter |
+| `⌘C` | Copies the name, with its schema and quotes where needed |
+| `⇧F10`†, right click | Menu |
+| Letters | Filter. Esc clears it, a second Esc goes back to the tab |
+
+Enter on a table whose unchanged tab is open brings that tab forward. If the tab lost its result in a restart, it runs again. Enter on a function or type does nothing until SCH-2.
+
+**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row.
+
+## Sources in groups
+
+Screens `schema-states` and `source-states`, feature SRC-8. A group is a name on a source, and a source has one or none. It only sorts the list. What Tandem asks before it runs something depends on the environment alone, so PROD stands on a source in the group "test" as well.
+
+- **Order.** Sources without a group come first, in the order they were added, as today. Then the groups by name, upper and lower case alike, "test 2" before "test 10". Inside a group the sources stand in the order they were added. Nobody can change the order: whoever wants a group first puts a number before its name.
+- **What gives way in 256 px: the indent.** A group is a heading with a line above it, and its sources stand as far left as without one. That is why sources without a group come first. Below the groups they would seem to belong to the last one.
+- **Without groups** there is no heading and no line.
+- **The row of a group** has an arrow, the name, and the number of its sources. A long name ends with `…` and its tooltip has all of it. While a table list scrolls, only source and schema stay at the top, not the group.
+- **Folding.** A group stays as you left it, also after a restart. Unfolding one connects nothing. A source that you add or move unfolds its group.
+- **Names.** "Prod" and "prod" are one group, and the spelling that exists stays. Renaming changes the spelling. Spaces at the ends go. An empty name keeps the old one.
+- **Putting a source in, and taking it out.** In the form, field Group. In the tree with `⌘G` or the menu: a field with the names that exist, and "No group" at the top. A name that does not exist makes a group. With the mouse: drag the source to any row of a group, folded or not. Dropped among the sources without a group it has none. If there are none, a row "No group" stands at the top while you drag. Nothing is connected, closed or asked.
+- **A group without sources does not exist.** When its last source leaves or is removed, its heading goes without a word.
+- **Ungroup** and putting two groups together ask nothing, because no source is lost. The foot of the sidebar says what happened and offers Undo until the next change, or until Esc.
+- **"Fold all others"** folds the other groups and is missing if there is only one.
+- **A copy** of a source is in the same group. Sources move one at a time.
+- **Log sources** (Phase 3) have the same field after Label and stand in the same groups.
+- **The list of sources above a tab** has the same order, with the names of the groups as headings. Nothing is folded there, and the arrow keys skip the headings. Every other list of sources to choose from is the same.
+- **Filter.** Groups without a match go, the others are open and show no number. Clearing the filter folds them as they were. It looks at names of tables, views, functions and types, not at names of groups.
+- **Sources this version cannot read** are one line below all groups, with a line above it. Their group is not shown. Renaming or ungrouping counts for them too, so that no old name comes back with a newer Tandem.
+
+**A folded group speaks for its sources.** What one of them needs stands in place of the number. If several need something: the strongest mark and "2 need you". The tooltip has a line for each: "prod-replica: connection lost". Unfolded, the group shows its number again and the source has the mark.
+
+| Mark, strongest first | Word | When |
+| --- | --- | --- |
+| `!` in a circle, red | 1 lost | The connection is lost |
+| `!` in a circle, red | 1 not read | Its schema could not be read |
+| Key, neutral | password | Tandem waits for its password |
+| Ring, neutral | reading | It connects or reads the schema |
+
+| Key or click on a group | Does |
+| --- | --- |
+| Enter, click | Folds or unfolds |
+| `→` `←` | Unfolds, folds. `←` on a folded source goes to its group |
+| `⇧F6`† | Renames in its place, as in the menu. Not a double click, because a click folds. Enter keeps the name, Esc the old one |
+| `⇧F10`†, right click | Menu |
+| `⌘G`†, on a source | Chooses its group. Linux `Ctrl+G` |
+| `⌘Z`, in the sidebar | Undoes the last Ungroup or joining, while the foot offers it |
+
+**Screen reader.** "prod, group, 3 sources, folded, level 1", then what needs something: "prod-replica, connection lost". A source in a group is one level deeper for the ear, though not for the eye. Polite: "staging-primary is in prod now", "staging-primary has no group now", "test is no longer a group, its 2 sources stay". Trouble in a folded group is announced like any other. While renaming: "prod exists already, Enter puts both together".
+
+## Sources that need something
+
+Screen `source-states`, and `solo` Password needed.
+
+- **Password.** Tandem asks when the source is used, and never at the start. First it tries the keychain, then `~/.pgpass`. The question covers the tab. If it came from the tree it covers the tab on top, or its place if none is open. The field has the focus. Keeping it in the keychain is the default; "Until you quit" never touches the disk.
+- There is one question per source. Other tabs wait for it and say so. "Do not connect" answers for all of them.
+- A wrong password is not stored. After a refusal the question stays, with the field selected.
+- The password is never read aloud, and never stands in an error or a log.
+- **A copy** of a source has no password. Otherwise changing the host would send it to another server.
+- **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
+- **Removing** takes the password out of the keychain first, then the source. Meanwhile its row says "removing", and nothing covers the window, because the keychain has its own question. If the keychain refuses, nothing is removed. The question then says what would stay behind and where to delete it. "Remove all but the password" appears only after such a refusal. If the disk refuses, the same question says so, with Try again and Keep it alone.
+- The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
+- **Sources this version cannot read** are one row at the end of the list. The card names them with their environment, because both are stored apart from the rest. Nothing about them is changed unless you remove one. Their tabs keep the text and ask for another source.
+- **Screen reader.** The question is announced with its title and text. A refusal at once. The row says "Warning, 2 sources cannot be used".
+
+## The first agent, S3
+
+Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you look at. It writes nothing and runs nothing.
+
+**What is not there.** No later mode, also not greyed or locked. No agent role, no allowed function, no "Send to agent", Follow, Activity panel, who-marks on tabs, or view of the audit log. The screens `agents`, `agent-setup` and `masking` show those and are for S5 and later. Taken from them as they are: No call after 2 minutes, Server switched off, Port taken, Port changed, Unmask a false hit, Add a column.
+
+**Off and Draft.**
+
+- **Every source starts at Off,** also a new one, a copy, and all that existed before the first agent. Connecting an agent shows it nothing.
+- Draft says what it does now: "See what you see, run nothing". With S4 it becomes "Writes SQL in tabs. You press Run."
+- On production Draft asks, once for each source. Elsewhere it holds at once. If a source is relabelled as production, its mode goes back to Off.
+- Going to Off never asks and holds from the next call. "masked for agents" and the word above the rows go too.
+- "Hide my tabs and results" leaves only the schema. It gets the name "Agents see only what I send them" when sending exists (S10).
+- The question says what the server's log keeps, if the role may not switch that off. `first-agent-states` Statements stay in the server’s log has the way out.
+
+**Above the rows** one word says what agents get of this result, and its card says why. With Off it is not there. It is green while something can leave, grey when nothing does.
+
+- A result from before the mode was set is not shared until you run it again.
+- What Tandem cannot follow is masked. If that is a part, only the columns made from it.
+- The card lists at most 8 columns, masked ones first.
+
+**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. A copy that also has a reason of its own, such as its name or a mask set by hand, stays masked and is not in that list. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
+
+**Connecting.**
+
+- An agent exists once its command was copied. Leaving the page before that leaves nothing behind.
+- The full token is copied once, by you. Afterwards the button is "Make a new token", also after 2 minutes without a call.
+- A revoked token, an old one and a wrong one are the same to Tandem. It says "a token that Tandem does not know" and never guesses whose it was.
+- Two terminals with one token cannot be told apart. The page says so and does not pretend to notice.
+
+**Stopping.** Pause is in the title bar from the first connected agent on and stays on after a restart. Off, Revoke and the switch of the server work as well. None of them touches your own work.
+
+**Last calls** on the page of an agent are the last 50 entries of its audit log, in plain words: what it asked, and what it got or why not. Never a value. Several equal calls are one line. They follow you into Activity with S4.
+
+**Keys and screen reader.** The state in the title bar, the word above the rows and every row of the menu are reached with Tab and arrow keys. Esc closes the card and returns to the rows. The card is read as "What agents get: 34 rows, 1 of 8 columns masked". "Agents stopped" is announced at once, calls are not announced.
 
 ## Type
 
@@ -436,9 +663,10 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - Some values look the same and are not, and nothing says so: letters and digits of two alphabets, other signs that look alike, an accent that stands twice on its letter, numbers in another order beside Hebrew or Arabic, and characters for which the computer has no font.
 - A value that the computer cannot draw whole is a dashed `cannot be drawn` label on the grey patch. No part of it stands there as if it were all.
 - A value that does not fit ends with `…` on that patch, never in the middle of a letter. `⌥→`, `⌥←` and `⌥↓` widen, narrow and fit the column of the active cell, and so does its edge with the mouse.
-- No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts are, such as 10,000 rows. The mockups still draw `1,290,000`.
+- No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts and sums are, such as 8,412,077 rows.
 - Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".
-- There is one results bar, above the rows, with at most one button. "Load more" stands there and not in a line below the rows as in the mockups, where it would be 10,000 rows away.
+- There is one results bar, above the rows, with at most one button. "Load more" stands there, because a line below the rows would be 500 rows away or more.
+- A run stops after 500 rows, and "Load more" brings 500 more. **With S6** the button gets an arrow for more at a time, drawn in `run-states` Choosing a number. Choosing one loads that many at once and keeps the number for this tab, also after a restart. The button then names it: "Load 10,000 more". A typed number may have commas, dots or spaces between its digits. `↓` on the button opens the choices. A screen reader hears "Rows at a time, for this tab, 500, menu". The number for new tabs is in Settings, "Rows at a time". Before S6 the arrow is nowhere.
 - While a statement runs, a whole line of 2 px stands above its place. It never shows a share, because nobody knows how much is left.
 - Masked columns say "masked for agents" in the header, and "sent to agent" where you allowed it. You always see full values.
 - Notes put a small corner on the cell in the colour of whoever wrote them.
@@ -464,13 +692,14 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 | Go to the error, short card of a name | `F2`, `F1` |
 | Columns | `⌘F12` |
 | First action of a cell's menu, add a note | `⌥↩`, `⌥⌘N` |
-| Hide the agent panel, move a tab to the other side | `⌘2`, `⌘\` |
+| Hide the agent panel | `⌘2` |
+| Tabs, split, schema tree | Their own sections above |
 
 The approval keys use `⌃⌘` because `⌘⇧R`, `⌘⇧K` and `⌘⇧N` have other meanings in the DataGrip keymap, and habit must never run or commit a write. The DataGrip keys are from memory; jetbrains.com could not be reached. Check them in DataGrip before Phase 1 ends.
 
 ## Accessibility
 
-- `build.mjs` checks 136 pairs: 4.5:1 for text and 3:1 for control outlines, bars and chart series, in both themes. Chart series stand on `canvas` only.
+- `build.mjs` checks 136 pairs: 4.5:1 for text and 3:1 for control outlines, bars and chart series, in both themes. Four more checks see that a card stands out from the veil, by its surface or its edge. Chart series stand on `canvas` only.
 - The focus ring is 2 px blue. Every hover action is also reachable by keyboard.
 - A tab comes back with the focus where it was, in the text or in the rows. Otherwise the next key would change the statement.
 - In a list, the arrow keys scroll to where they go.
@@ -498,7 +727,7 @@ What the user still has to decide is in `knowledge/README.md`, "Waiting for the 
 | Not drawn | Use instead |
 | --- | --- |
 | Confirmation of "Delete all history…" | The pattern of `activity-notes` Delete old audit entries |
-| Renaming in place | A field in the row, Enter saves, Esc leaves it |
+| Renaming a saved query in place | As renaming a tab, in `tab-states` |
 | Export of a write's result | As `export` Choose, with All rows off, because it would run the write again |
 | Several carets in the editor | As the editor of GPUI Kit draws them |
 | Where a trusted SSH host key is forgotten | A line in the source form, beside the SSH settings |

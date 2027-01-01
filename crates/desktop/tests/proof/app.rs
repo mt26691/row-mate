@@ -52,6 +52,15 @@ impl App {
         )
     }
 
+    /// A start that is not expected to open a window, because there is one already.
+    pub fn start_again(home: &Path) -> Self {
+        Self::spawn(
+            home,
+            Path::new(env!("CARGO_BIN_EXE_tandem-desktop")),
+            |_| {},
+        )
+    }
+
     /// Another build that has the driver.
     pub fn start_binary(home: &Path, binary: &Path, change: impl FnOnce(&mut Command)) -> Self {
         let mut app = Self::spawn(home, binary, change);
@@ -301,14 +310,23 @@ impl App {
 
     /// As the system does when the person logs out.
     pub fn terminate(&self) {
-        run("kill", &["-TERM", &self.child.id().to_string()]);
+        self.signal("TERM");
+    }
+
+    pub fn signal(&self, name: &str) {
+        run("kill", &["-s", name, &self.child.id().to_string()]);
+    }
+
+    /// How it ended, if it did.
+    pub fn ended(&mut self) -> Option<ExitStatus> {
+        self.child.try_wait().unwrap()
     }
 
     /// Waits until the app has ended by itself.
     pub fn end(&mut self) -> ExitStatus {
         let started = Instant::now();
         loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
+            if let Some(status) = self.ended() {
                 return status;
             }
             assert!(started.elapsed() < PATIENCE, "the app does not end");
@@ -339,7 +357,7 @@ impl App {
             if let Some(ready) = ready() {
                 return ready;
             }
-            if let Some(status) = self.child.try_wait().unwrap() {
+            if let Some(status) = self.ended() {
                 panic!(
                     "the app ended with {status} before {what}: {}",
                     self.stderr()
@@ -357,6 +375,16 @@ impl Drop for App {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The id of the window that has the keyboard. Without one there is nothing in front.
+pub fn in_front() -> Option<String> {
+    let found = Command::new("xdotool")
+        .arg("getactivewindow")
+        .output()
+        .unwrap();
+    let found = String::from_utf8(found.stdout).unwrap();
+    found.lines().next().map(String::from)
 }
 
 pub fn run(program: &str, arguments: &[&str]) -> Output {

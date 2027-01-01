@@ -31,6 +31,9 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | 2027-01-01 | Deadline: Tuesday 2027-01-05, 04:00 in Australia. Read as Sydney time, the earliest there: 2027-01-04 17:00 UTC. | user |
 | 2027-01-01 | Finish each feature properly before starting the next one | user |
 | 2027-01-01 | Finished work goes to `main` through a pull request and is merged without waiting. | user |
+| 2027-01-01 | A run of the human stops at 500 rows, as in DataGrip, and no longer at 10,000. Agents keep their 1,000. | user |
+| 2027-01-01 | SQL gets its colours in S2, and no longer in S11 | user |
+| 2027-01-01 | Sources can be put into groups with names of one's own (SRC-8) | user |
 
 The ADRs are proposals until the user accepts them.
 
@@ -46,6 +49,8 @@ The ADRs are proposals until the user accepts them.
 | 6 | Are your logs in the project itself or in a central log bucket? | In the project; bucket fields are optional |
 | 7 | Is there a PgBouncer in transaction mode in front of production? | No; the source has a setting for it |
 | 8 | On Linux, two libraries have a mistake of a few lines each. `zed-xim-ctext` (MIT) loses letters of Vietnamese typed on X11. `cosmic-text` (MIT or Apache-2.0) leaves out a number that stands before the first Hebrew or Arabic letter of a line, so the editor can show less than what is sent. May we keep corrected copies in this repository, and report both to their authors? | No copies here and no reports. macOS is not affected. The grid works around the second one, the editor cannot. The first fix is used for our own tests only. |
+| 9 | Do ⌘3 for the list of all tabs and ⇧F6 for renaming a tab fit what your hands know from DataGrip? | Yes, until you say otherwise |
+| 10 | When Tandem asks for a password it does not have, should it be kept in the keychain unless you choose otherwise? | Yes. The other choice keeps it until you quit |
 
 ## Adding a fact
 

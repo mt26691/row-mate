@@ -7,9 +7,11 @@
 //! | `bracket` | shows it beside the line numbers |
 //! | `place` | where the error of the newest run is in the text |
 //! | `mark` | underlines it |
+//! | `colors` | colors the words, strings and comments |
 //! | `progress` | how far the newest run has come. Stands in the lower half. |
 
 mod bracket;
+mod colors;
 mod mark;
 mod place;
 mod progress;
@@ -29,6 +31,7 @@ use crate::{
     strings::{editor as words, errors, sources},
     theme::{self, tokens},
 };
+use colors::Colors;
 use gpui_kit::{
     App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures,
     InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
@@ -113,8 +116,10 @@ impl Editor {
         let opened = workspace.tab(tab);
         let revision = opened.map_or(Revision::FIRST, |tab| tab.revision);
         let content = opened.map_or_else(String::new, |tab| tab.text.to_string());
+        let source = opened.and_then(|tab| workspace.source(tab.source));
+        let language = source.map(|source| desk.read(cx).runtime().language(&source.config));
         let state = cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut state = EditorState::new(window, cx)
                 .language("sql")
                 .folding(false)
                 // One line of the text is one row, as in the mockups, so the numbers and the columns of a query stand.
@@ -122,7 +127,11 @@ impl Editor {
                 // T1107 brings our own find bar.
                 .searchable(false)
                 .placeholder(words::WRITE_HERE)
-                .default_value(content)
+                .default_value(content);
+            if let Some(language) = language {
+                Colors::new(language).show_in(&mut state, cx);
+            }
+            state
         });
         let watching = [
             // Every key, every step of the cursor and every letter of a composition ends up here, before anything else

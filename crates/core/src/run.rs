@@ -87,10 +87,10 @@ impl RunLimits {
     }
 }
 
-/// What a human's run gets.
+/// What a human's run gets: as many as a page in DataGrip, by the user's wish.
 impl Default for RunLimits {
     fn default() -> Self {
-        Self { rows: 10_000 }
+        Self { rows: 500 }
     }
 }
 

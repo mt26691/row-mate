@@ -2,7 +2,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { screens, foundations } from './src/screens.mjs';
 import { screens as data } from './src/data.mjs';
+import { screens as tabs } from './src/tabs.mjs';
 import { screens as agents } from './src/agents.mjs';
+import { screens as firstAgent } from './src/first-agent.mjs';
 import { screens as logs } from './src/logs.mjs';
 const at = p => new URL(p, import.meta.url), T = JSON.parse(readFileSync(at('tokens.json')));
 
@@ -15,23 +17,27 @@ const C = T.color, all = ['canvas', 'chrome', 'raised', 'hover'], pairs = [
   ...['error-tint', 'warning-tint'].map(b => ['text', b, 4.5]), ...['syn-keyword', 'syn-string', 'syn-number'].flatMap(f => ['canvas', 'chrome', 'agent-tint', 'human-tint'].map(b => [f, b, 4.5])),
   ...['canvas', 'chrome', 'raised'].map(b => ['line-strong', b, 3]), ...['error-mark', 'warning-mark', 'quiet-mark', 'series-1', 'series-2', 'series-3', 'series-4'].map(f => [f, 'canvas', 3]),
 ];
+// The app's build takes only #RRGGBB, so how strong the veil is stands in its description. A card must stand out from it by its surface or by its edge.
+const veil = T.color.veil.use.match(/at (\d+) % in light and (\d+) % in dark/), part = { light: veil[1] / 100, dark: veil[2] / 100 };
+const under = (c, m) => '#' + [1, 3, 5].map(i => Math.round(parseInt(C[c][m].slice(i, i + 2), 16) * (1 - part[m]) + parseInt(C.veil[m].slice(i, i + 2), 16) * part[m]).toString(16).padStart(2, '0')).join('');
 let bad = 0;
+for (const b of ['canvas', 'chrome']) for (const m of ['light', 'dark']) { const r = Math.max(...['raised', 'line-strong'].map(c => ratio(C[c][m], under(b, m)))); if (r < 1.6) { bad++; console.error(`contrast ${r.toFixed(2)} < 1.6: a card on the veil over ${b}, ${m}`); } }
 for (const [f, b, min] of pairs) for (const m of ['light', 'dark']) { const r = ratio(C[f][m], C[b][m]); if (r < min) { bad++; console.error(`contrast ${r.toFixed(2)} < ${min}: ${f} on ${b}, ${m}`); } }
 if (bad) process.exit(1);
 
-const vars = m => Object.entries(C).map(([k, v]) => `--${k}:${v[m]}`).join(';');
+const vars = m => Object.entries(C).map(([k, v]) => `--${k}:${v[m]}${k === 'veil' ? Math.round(part[m] * 255).toString(16).padStart(2, '0') : ''}`).join(';');
 const css = `:root{--ui:${T.type.ui};--mono:${T.type.mono};--row:${T.row.regular}px}
 :root,:root[data-theme=light]{color-scheme:light;${vars('light')}}
 @media(prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;${vars('dark')}}}
 :root[data-theme=dark]{color-scheme:dark;${vars('dark')}}
 ${Object.entries(T.row).map(([k, v]) => `:root[data-density=${k}]{--row:${v}px}`).join('')}
-${['app', 'data', 'agents', 'logs'].map(f => readFileSync(at(`src/${f}.css`), 'utf8')).join('\n')}`;
-const list = [...screens, ...data, ...agents, ...logs, foundations(T, ratio)];
+${['app', 'data', 'tabs', 'agents', 'logs'].map(f => readFileSync(at(`src/${f}.css`), 'utf8')).join('\n')}`;
+const list = [...screens, ...data, ...tabs, ...agents, ...firstAgent, ...logs, foundations(T, ratio)];
 const ids = list.map(s => s.id); if (new Set(ids).size !== ids.length) throw new Error('two screens share an id');
 // The phase in which a screen is built first. States that come later are marked in DESIGN.md.
 const phases = {
-  'Phase 1': 'solo first-use source-form object own-transaction run-all export history settings states source-states editor-states run-states grid-tools foundations',
-  'Phase 2': 'workspace agent-edit approval masked-read requests approval-cards write-endings agents agent-setup masking allow-function audit-log versions run-changed working-together activity-notes',
+  'Phase 1': 'solo tabs split first-use source-form object own-transaction run-all export history settings states tab-states schema-states source-states editor-states run-states grid-tools foundations',
+  'Phase 2': 'first-agent first-agent-states workspace agent-edit approval masked-read requests approval-cards write-endings agents agent-setup masking allow-function audit-log versions run-changed working-together activity-notes',
   'Phase 3': 'logs log-source log-tab log-states pivot-rules pivot-states incident',
   'Phase 4': 'chart row-edit plan-tree connect-extras',
 };
@@ -44,4 +50,4 @@ const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta n
 <div class="stage">${list.map(s => Object.entries(s.states).map(([n, h]) => `<article class="screen${s.sheet ? ' sheet' : ''}" data-s="${s.id}" data-n="${n}">${h}</article>`).join('')).join('')}</div><div id="tip"></div>
 <script>${readFileSync(at('src/viewer.js'), 'utf8')}</script></body></html>`;
 writeFileSync(process.argv[2] ?? at('mockups.html'), html);
-console.log(`${pairs.length * 2} contrast checks pass, ${list.length} screens, ${(html.length / 1024).toFixed(0)} KB`);
+console.log(`${pairs.length * 2 + 4} contrast checks pass, ${list.length} screens, ${(html.length / 1024).toFixed(0)} KB`);

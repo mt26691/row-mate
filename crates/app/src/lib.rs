@@ -45,9 +45,12 @@ pub mod tabs;
 pub mod theme;
 
 use desk::{NoWiring, Trouble, Wiring};
-use gpui_kit::{App, QuitMode};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, QuitMode};
 use shell::Shell;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+/// The window is brought forward no more often than this.
+const BETWEEN_TWO: Duration = Duration::from_millis(100);
 
 /// Why the app could not start.
 #[derive(Debug, thiserror::Error)]
@@ -78,11 +81,16 @@ pub fn init(cx: &mut App) -> Result<(), StartError> {
 /// - `wiring` may take as long as the disk does, because the window does not wait for it. Without one, the window says
 ///   why, and this returns [`StartError::NoWiring`] when the human has closed it.
 /// - `quit` ends the app as the human would, for a signal of the system.
+/// - `show` returns when somebody asks for the window, and calling it again says that this is done. Done means that the
+///   window was asked to come forward, also if it was minimised or on another workspace, and not that the human sees
+///   it: the window manager decides that. The first call comes when the window is open. Once the window is gone, `show`
+///   is dropped, and for whoever was waiting then nothing was done.
 /// - `before_exit` runs in any case, and may block: no window is left by then. On macOS the process ends inside this
 ///   call and nothing after it is reached.
 pub fn run_with(
     wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
     quit: impl Future<Output = ()> + 'static,
+    show: impl AsyncFnMut() + 'static,
     before_exit: impl FnOnce() + 'static,
 ) -> Result<(), StartError> {
     let failure = Failure::default();
@@ -108,7 +116,7 @@ pub fn run_with(
                     cx.update(|cx| cx.quit());
                 })
                 .detach();
-                if let Err(error) = open(wiring, failure.clone(), cx) {
+                if let Err(error) = open(wiring, show, failure.clone(), cx) {
                     stop(error, &failure, cx);
                 }
             }
@@ -120,6 +128,7 @@ type Failure = Rc<RefCell<Option<StartError>>>;
 
 fn open(
     wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    show: impl AsyncFnMut() + 'static,
     failure: Failure,
     cx: &mut App,
 ) -> Result<(), StartError> {
@@ -142,9 +151,10 @@ fn open(
         Shell::open(wiring, window, cx)
     });
     cx.spawn(async move |cx| match window.await {
-        Ok(_) => {
+        Ok((window, _)) => {
             tracing::info!("window open");
             cx.update(|cx| cx.activate(true));
+            bring_forward(window, show, cx).await;
         }
         Err(error) => {
             let error = StartError::Window(format!("{error:#}"));
@@ -153,6 +163,23 @@ fn open(
     })
     .detach();
     Ok(())
+}
+
+/// Until the window is gone.
+async fn bring_forward(window: AnyWindowHandle, mut show: impl AsyncFnMut(), cx: &mut AsyncApp) {
+    loop {
+        show().await;
+        let asked = window.update(cx, |_, window, cx| {
+            // macOS brings forward the program, and Linux only knows windows.
+            cx.activate(true);
+            window.activate_window();
+        });
+        if asked.is_err() {
+            return;
+        }
+        // Somebody who asks without end must not take the interface away from the human.
+        cx.background_executor().timer(BETWEEN_TWO).await;
+    }
 }
 
 fn stop(error: StartError, failure: &Failure, cx: &mut App) {

@@ -1,3 +1,6 @@
+use std::fmt;
+use std::sync::Arc;
+
 use crate::{Answer, RelationRef, StatementClass, TextRange};
 
 /// Reads and writes query text. Pure functions without network, but not free: for a long text call them off the UI thread.
@@ -14,6 +17,19 @@ pub trait Language: Send + Sync {
     ///
     /// The same wish always gives the same text. So a tab that still has exactly this text was not changed since.
     fn build(&self, wish: &StatementWish) -> String;
+
+    /// The colors of one line, for an editor that draws only the lines it shows and reads on from the line that
+    /// changed. The only method for the UI thread: it takes as long as the line is.
+    ///
+    /// `line` includes its line break. `above` is what this method returned for the line above, and the default for the
+    /// first line. What is found goes into `found` in the order of the line, without overlap. Everything else, such as
+    /// names, has no color.
+    fn color(
+        &self,
+        line: &str,
+        above: &LineState,
+        found: &mut Vec<(TextRange, Syntax)>,
+    ) -> LineState;
 }
 
 /// What a statement is to do, without knowing how the server wants it written.
@@ -21,6 +37,35 @@ pub trait Language: Send + Sync {
 pub enum StatementWish {
     /// All columns and rows, such as `SELECT * FROM public.orders;`. The limit of the run ends it, not the text.
     OpenTable(RelationRef),
+}
+
+/// What a piece of query text is, if it has a color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Syntax {
+    Keyword,
+    String,
+    /// Parameters too.
+    Number,
+    Comment,
+}
+
+/// What the lines above say about a line, such as that it stands in a comment. Only the [`Language`] that made it can
+/// read it. Two that are equal color the same text in the same way, so an editor can stop there.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LineState {
+    pub code: u64,
+    /// What ends the open string, if that is not always the same.
+    pub until: Option<Arc<str>>,
+}
+
+/// `until` is from the text of the person, which never goes into a log.
+impl fmt::Debug for LineState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LineState")
+            .field("code", &self.code)
+            .field("until", &self.until.as_ref().map(|until| until.len()))
+            .finish()
+    }
 }
 
 /// Where a statement stands in the text it was found in.

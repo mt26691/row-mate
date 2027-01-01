@@ -80,7 +80,7 @@ fn a_range_selected_backwards_is_the_same_range() {
 
 #[test]
 fn a_run_has_a_sensible_limit_whatever_was_asked() {
-    assert_eq!(RunLimits::default().max_rows(), 10_000);
+    assert_eq!(RunLimits::default().max_rows(), 500);
     assert_eq!(RunLimits::rows(0).max_rows(), 1);
     assert_eq!(RunLimits::rows(u64::MAX).max_rows(), 1_000_000);
 }
