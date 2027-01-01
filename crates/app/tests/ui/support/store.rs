@@ -1,0 +1,71 @@
+//! Sources and passwords in memory. `examples/look.rs` uses it too.
+
+use std::sync::{
+    Arc, Mutex, MutexGuard,
+    atomic::{AtomicBool, Ordering},
+};
+use tandem_core::{Secret, Source, SourceId, SourceStore, StoreError};
+
+/// Keeps sources and passwords as long as the test runs. Clones are the same store.
+#[derive(Clone, Default)]
+pub struct MemoryStore {
+    kept: Arc<Mutex<Kept>>,
+    disk_is_full: Arc<AtomicBool>,
+    keychain_is_locked: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Kept {
+    sources: Vec<Source>,
+    passwords: Vec<(SourceId, Secret)>,
+}
+
+impl MemoryStore {
+    /// Whether it refuses every source from now on.
+    pub fn fill_disk(&self, full: bool) {
+        self.disk_is_full.store(full, Ordering::Relaxed);
+    }
+
+    /// Whether it refuses every password from now on.
+    pub fn lock_keychain(&self, locked: bool) {
+        self.keychain_is_locked.store(locked, Ordering::Relaxed);
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept
+            .lock()
+            .expect("whoever held the store has panicked")
+    }
+}
+
+impl SourceStore for MemoryStore {
+    fn sources(&self) -> Result<Vec<Source>, StoreError> {
+        Ok(self.kept().sources.clone())
+    }
+
+    fn save_source(&self, source: &Source) -> Result<(), StoreError> {
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::NotWritable);
+        }
+        let mut kept = self.kept();
+        kept.sources.retain(|other| other.id != source.id);
+        kept.sources.push(source.clone());
+        Ok(())
+    }
+
+    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+        if self.keychain_is_locked.load(Ordering::Relaxed) {
+            return Err(StoreError::KeychainRefused);
+        }
+        let mut kept = self.kept();
+        kept.passwords.retain(|(other, _)| *other != source);
+        kept.passwords.push((source, password.clone()));
+        Ok(())
+    }
+
+    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+        let kept = self.kept();
+        let found = kept.passwords.iter().find(|(other, _)| *other == source);
+        Ok(found.map(|(_, password)| password.clone()))
+    }
+}

@@ -1,0 +1,145 @@
+use crate::support::{Given, config, has_focus};
+use gpui_kit::{
+    Role, TestAppContext,
+    test::{TestQueryExt, TestWindowExt},
+};
+use tandem_core::{Command, Environment, SourceConfig};
+
+const FIRST: (&str, u64) = ("source", 1);
+const SECOND: (&str, u64) = ("source", 2);
+const THIRD: (&str, u64) = ("source", 3);
+
+#[gpui_kit::test]
+fn without_a_source_it_says_what_will_be_there(cx: &mut TestAppContext) {
+    let opened = Given::new().open(cx);
+    opened.look(cx, |window, _| {
+        let add = window.find("sidebar-add");
+        assert_eq!(
+            (add.role(), add.label()),
+            (Some(Role::Button), Some("Add source"))
+        );
+        assert!(window.find("sources-none").visible());
+        assert!(window.try_find("sources").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn production_is_marked_with_a_word_that_is_also_read_out(cx: &mut TestAppContext) {
+    let opened = Given::new()
+        .source("orders-dev")
+        .source_of("orders-primary", Environment::Production)
+        .open(cx);
+    opened.look(cx, |window, _| {
+        assert_eq!(window.find("sources").role(), Some(Role::ListBox));
+        assert_eq!(window.find(FIRST).role(), Some(Role::ListBoxOption));
+        assert_eq!(window.find(FIRST).label(), Some("orders-dev"));
+        assert_eq!(
+            window.find(SECOND).label(),
+            Some("orders-primary, Production")
+        );
+        assert!(window.find(("source-environment", 2u64)).visible());
+        assert!(window.try_find(("source-environment", 1u64)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn choosing_a_source_opens_a_tab_on_it_and_choosing_it_again_goes_back_there(
+    cx: &mut TestAppContext,
+) {
+    let opened = Given::new()
+        .source("orders-dev")
+        .source("billing-dev")
+        .open(cx);
+    opened.look(cx, |window, cx| window.click(FIRST, cx));
+    opened.look(cx, |window, cx| {
+        assert_eq!(window.find(FIRST).selected(), Some(true));
+        assert_eq!(window.find("editor-source").label(), Some("orders-dev"));
+        window.click(SECOND, cx);
+    });
+    opened.look(cx, |window, cx| {
+        assert_eq!(window.find(FIRST).selected(), Some(false));
+        assert_eq!(window.find(SECOND).selected(), Some(true));
+        assert_eq!(window.find("editor-source").label(), Some("billing-dev"));
+        window.click(FIRST, cx);
+    });
+    opened.look(cx, |window, cx| {
+        assert_eq!(window.find("editor-source").label(), Some("orders-dev"));
+        assert_eq!(opened.desk.read(cx).workspace().tabs().len(), 2);
+    });
+    assert_eq!(opened.connector.connections(), 0, "only a run connects");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext) {
+    let opened = Given::new()
+        .source("orders-dev")
+        .source("billing-dev")
+        .source("logs-dev")
+        .open(cx);
+    opened.look(cx, |window, cx| {
+        window.press("tab", cx);
+        assert!(has_focus(window, "sidebar-add"));
+        window.press("tab", cx);
+        assert!(has_focus(window, FIRST), "the list is one stop");
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        assert!(has_focus(window, THIRD), "the end is the end");
+        window.press("up", cx);
+        assert!(has_focus(window, SECOND));
+        window.press("enter", cx);
+    });
+    opened.look(cx, |window, _| {
+        assert_eq!(window.find("editor-source").label(), Some("billing-dev"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppContext) {
+    let opened = Given::new().source("orders-dev").open(cx);
+    opened.look(cx, |window, cx| {
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert!(has_focus(window, FIRST));
+    });
+    opened
+        .send(
+            cx,
+            Command::AddSource {
+                name: "billing-dev".into(),
+                environment: Environment::Local,
+                config: SourceConfig::Postgres(config("localhost")),
+                password: None,
+            },
+        )
+        .unwrap();
+    opened.look(cx, |window, _| {
+        assert_eq!(window.find_all_by_role(Role::ListBoxOption).len(), 2);
+        assert!(has_focus(window, FIRST));
+    });
+}
+
+#[gpui_kit::test]
+fn a_long_list_follows_the_keyboard(cx: &mut TestAppContext) {
+    let mut given = Given::new();
+    for at in 1..=80 {
+        given = given.source(&format!("orders-{at}"));
+    }
+    let opened = given.open(cx);
+    opened.look(cx, |window, cx| {
+        window.press("tab", cx);
+        window.press("tab", cx);
+    });
+    for (key, id) in [("end", 80u64), ("up", 79), ("home", 1), ("down", 2)] {
+        opened.look(cx, |window, cx| window.press(key, cx));
+        opened.look(cx, |window, _| {
+            assert!(has_focus(window, ("source", id)), "{key}");
+            let (list, row) = (window.find("sources"), window.find(("source", id)));
+            let (list, row) = (list.bounds(), row.bounds());
+            assert!(
+                row.top() >= list.top() && row.bottom() <= list.bottom(),
+                "{key}: {row:?} in {list:?}"
+            );
+        });
+    }
+}

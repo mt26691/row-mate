@@ -1,0 +1,534 @@
+//! The whole window on a fake connector and a store in memory, for looking at a screen that `desktop` cannot show yet.
+//! Nothing in it is real, and nothing of it is in the app that people get.
+//!
+//! ```bash
+//! cargo build -p tandem-desktop --lib -p tandem-app --example look --features tandem-app/driver,tandem-desktop/driver
+//! ```
+//!
+//! Then start `target/debug/examples/look` on a display, with `GPUI_KIT_DRIVER` to press buttons from outside. Runs
+//! answer as the fake connector is told to below. Arguments, in any order:
+//!
+//! - `sources`: there are four. Otherwise there is none yet.
+//! - `found`: files of other programs name three more, and one file was ignored.
+//! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
+//! - `no-keychain`, `no-disk`: what refuses a source that is saved.
+//! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
+//!   `not-writable`, `no-folder`, `broken`: it cannot be used.
+//!
+//! The form understands the address `postgres://linh_ro:secret@replica-2.db.example.com:5432/billing`.
+//!
+//! What a run does depends on the word in its statement:
+//!
+//! | In the statement | |
+//! | --- | --- |
+//! | `pg_sleep` | nothing comes until Cancel |
+//! | `generate_series` | 500 rows, twice a second |
+//! | `lost` | the connection is lost after 3,500 rows |
+//! | `deaf` | 3,500 rows, then nothing, and no answer to Cancel either |
+//! | `amont` | there is no such column, and the server says where |
+//! | `vacuumed`, `payouts`, `slow`, `busy`, `aborted` | the five common causes, `vacuumed` after 300 rows |
+//! | `partition` | a message of 20 lines, a detail of 5,000 characters in one |
+//! | `wrong` | an error without a place and a cause |
+//! | `broken` | Tandem itself has a fault |
+//! | `orders` | 34 rows of several types |
+//! | `difficult` | values that a careless grid shows alike |
+//! | `directions` | numbers and marks in text that goes from right to left |
+//! | `signs` | signs that look like a hyphen, a comma, a point, a colon or an apostrophe |
+//! | `events` | 25,000 rows, so the run stops at the limit |
+//! | `steadily` | the same, and after the first 10,000 they come twice a second |
+//! | `division` | an error after 300 rows |
+//! | `nobody` | no rows |
+//! | `wide` | 100,000 rows of 50 columns |
+//! | `late` | the same, after three seconds |
+//! | `SET` | no result |
+//! | anything else | two rows |
+//!
+//! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go. Go back
+//! to its tab before `late` has its rows, and not one of them has room.
+
+#[path = "../tests/ui/support/store.rs"]
+mod store;
+
+use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
+use std::{env, error::Error, future::pending, sync::Arc, time::Duration};
+use store::MemoryStore;
+use tandem_app::desk::{NoWiring, Trouble, Wiring};
+use tandem_core::{
+    ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, PasswordState,
+    PostgresConfig, Secret, Source, SourceConfig, SourceId, TlsMode,
+};
+use tandem_runtime::{
+    ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
+    SourceDraft, SourceReport, TlsReport, Workers,
+};
+use tandem_testkit::{FakeConnector, Script, column, database_error, records, script};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let asked: Vec<_> = env::args().skip(1).collect();
+    let asked = |what: &str| asked.iter().any(|asked| asked == what);
+    let sources = match asked("sources") {
+        true => vec![
+            source(1, "orders-replica", Environment::Production),
+            source(2, "orders-primary", Environment::Production),
+            source(3, "orders-staging", Environment::Staging),
+            source(4, "checkout_dev", Environment::Development),
+        ],
+        false => Vec::new(),
+    };
+    let connector = FakeConnector::new();
+    connector.on_any(|statement| {
+        let pause = Duration::from_millis(500);
+        let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
+        let has = |word| statement.contains(word);
+        if let Some(error) = refusing(statement) {
+            let rows = if has("vacuumed") { 300 } else { 0 };
+            return Some(script().wait(pause).rows(rows).fail(error));
+        }
+        Some(match () {
+            () if has("pg_sleep") => script().hang(),
+            () if has("generate_series") => {
+                (0..100).fold(script(), |script, _| script.rows(500).wait(pause))
+            }
+            () if has("lost") => script().rows(3_500).wait(pause).lose_connection(),
+            () if has("deaf") => script().rows(3_500).deaf().hang(),
+            () if has("broken") => script().panic(),
+            () if has("orders") => orders(),
+            () if has("difficult") => difficult(),
+            () if has("directions") => directions(),
+            () if has("signs") => signs(),
+            () if has("events") => script().rows(25_000),
+            () if has("steadily") => {
+                let more = |script: Script, _| script.rows(500).wait(pause);
+                (0..30).fold(script().rows(10_001), more)
+            }
+            () if has("division") => script()
+                .rows(300)
+                .fail(database_error("22012", "division by zero")),
+            () if has("nobody") => script().text(["id", "full_name"], &[] as &[[Option<&str>; 2]]),
+            () if has("wide") => wide(script()),
+            () if has("late") => wide(script().wait(pause * 6)),
+            () if statement.starts_with("SET") => script(),
+            () => script().text(["id", "full_name"], &rows),
+        })
+    });
+    let replica = postgres("replica-2.db.example.com", "billing", "linh_ro");
+    connector.on_address(
+        "postgres://linh_ro:secret@replica-2.db.example.com:5432/billing",
+        SourceDraft {
+            config: replica,
+            password: Some(Secret::new("secret")),
+        },
+    );
+    connector.on_connect(connecting(&asked));
+    connector.set_report(SourceReport {
+        took: Duration::ZERO,
+        server: "PostgreSQL 16.4".into(),
+        tls: Some(TlsReport {
+            version: "TLS 1.3".into(),
+            verified: true,
+        }),
+        role: "linh_ro".into(),
+        readable_tables: 18,
+        writable_tables: 0,
+    });
+    if asked("found") {
+        connector.set_found(found());
+    }
+    let store = MemoryStore::default();
+    store.lock_keychain(asked("no-keychain"));
+    store.fill_disk(asked("no-disk"));
+
+    let workers = Workers::start()?;
+    let ids = Ids::unsaved();
+    let parts = Parts {
+        postgres: Arc::new(connector),
+        store: Arc::new(store),
+        ids: ids.clone(),
+    };
+    let (runtime, answers) = Runtime::start(workers.handle(), parts);
+    if asked("little-memory") {
+        runtime.keep_results_within(4 << 20);
+    }
+    let closer = runtime.closer();
+    let wiring = Wiring {
+        sources,
+        runtime,
+        answers,
+        ids,
+    };
+    let (slow, trouble) = (asked("slow"), trouble(&asked));
+    let opening = async move {
+        if slow {
+            pending::<()>().await;
+        }
+        match trouble {
+            Some(trouble) => Err(NoWiring {
+                trouble,
+                folder: Some("/home/linh/.local/share/tandem".into()),
+            }),
+            None => Ok(wiring),
+        }
+    };
+    tandem_app::run_with(opening, pending(), move || workers.finish(&closer))?;
+    Ok(())
+}
+
+fn trouble(asked: &impl Fn(&str) -> bool) -> Option<Trouble> {
+    let all = [
+        ("in-use", Trouble::InUse),
+        ("newer", Trouble::Newer),
+        ("damaged", Trouble::Damaged),
+        ("not-upgraded", Trouble::NotUpgraded),
+        ("not-private", Trouble::NotPrivate),
+        ("not-readable", Trouble::NotReadable),
+        ("not-writable", Trouble::NotWritable),
+        ("no-folder", Trouble::NoFolder),
+        ("broken", Trouble::Broken),
+    ];
+    let found = all.into_iter().find(|(name, _)| asked(name));
+    found.map(|(_, trouble)| trouble)
+}
+
+fn orders() -> Script {
+    let columns = vec![
+        column("id", "bigint", ColumnKind::Integer),
+        column("customer", "text", ColumnKind::Text),
+        column("status", "order_status", ColumnKind::Other),
+        column("amount", "numeric(14,0)", ColumnKind::Number),
+        column("paid", "boolean", ColumnKind::Boolean),
+        column(
+            "created_at",
+            "timestamp with time zone",
+            ColumnKind::TimestampTz,
+        ),
+        column("note", "text", ColumnKind::Text),
+    ];
+    let names = [
+        "Nguyễn Thị Hằng",
+        "Trần Quốc Bảo",
+        "Lê Ngọc Ánh",
+        "Phạm Hữu Đức",
+        "Hoàng Thuỳ Dương",
+        "Đặng Văn Lộc",
+        "Vũ Khánh Huyền",
+    ];
+    let notes = [
+        None,
+        Some(""),
+        Some("Giao buổi sáng, gọi trước 30 phút"),
+        None,
+        Some("  "),
+    ];
+    script().made(columns, 34, move |rows| {
+        let at = |of: &dyn Fn(usize) -> String| -> ArrayRef {
+            let all = rows.clone().map(|row| of(row as usize));
+            Arc::new(StringArray::from_iter_values(all))
+        };
+        let ids = rows.clone().map(|row| 8_841 - row as i64);
+        let moments = rows
+            .clone()
+            .map(|row| 1_798_773_423_120_000 - row as i64 * 421_000_000);
+        records(vec![
+            Arc::new(Int64Array::from_iter_values(ids)),
+            at(&|row| names[row * 5 % 7].into()),
+            at(&|row| ["paid", "pending", "refunded"][row % 3].into()),
+            at(&|row| (1_290_000 + row * 37_500).to_string()),
+            Arc::new(BooleanArray::from_iter(
+                rows.clone().map(|row| Some(row % 3 != 1)),
+            )),
+            Arc::new(TimestampMicrosecondArray::from_iter_values(moments).with_timezone("UTC")),
+            Arc::new(StringArray::from_iter(
+                rows.clone().map(|row| notes[row as usize % 5]),
+            )),
+        ])
+    })
+}
+
+fn difficult() -> Script {
+    let long = "Chuyển khoản lần hai, khách báo đã trừ tiền. ".repeat(40);
+    let rows = [
+        [Some("NULL"), None],
+        [Some("the word NULL"), Some("NULL")],
+        [Some("empty text"), Some("")],
+        [Some("one space"), Some(" ")],
+        [Some("spaces around and inside"), Some("  paid  twice ")],
+        [Some("tab, line break"), Some("a\tb\r\nc")],
+        [Some("backslash N"), Some("\\N")],
+        [Some("no-break space"), Some("1\u{a0}290\u{a0}000")],
+        [Some("zero-width space"), Some("pa\u{200b}id")],
+        [
+            Some("turns the direction"),
+            Some("\u{202e}diap\u{202c} 1.50"),
+        ],
+        [Some("control characters"), Some("\u{1b}[31mred\0")],
+        [Some("Vietnamese, composed"), Some("Nguyễn Thị Hằng")],
+        [
+            Some("Vietnamese, decomposed"),
+            Some("Nguye\u{302}\u{303}n Thi\u{323} Ha\u{306}\u{300}ng"),
+        ],
+        [Some("Hebrew, Arabic"), Some("שלום, مرحبا")],
+        [Some("Chinese, emoji"), Some("订单 已付款 👍")],
+        [Some("ends with dots"), Some("and so on…")],
+        [Some("long"), Some(long.as_str())],
+        [Some("like an operator"), Some(">= <> != ->")],
+    ];
+    script().text(["what", "value\u{202e}"], &rows)
+}
+
+/// Beside each value its characters in the order in which they are stored.
+fn directions() -> Script {
+    stored(&[
+        "100 درهم",
+        "1,500.00 درهم",
+        "2027-01-01 א",
+        "#4711 א",
+        "7א",
+        "200 100 א",
+        "-5 שלום",
+        "+84 912 345 678 א",
+        "INV 200 100 א",
+        "12 א 34 ב 56",
+        "  12 א",
+        "12\tא\u{200b}ב",
+        "א\tב",
+        "א→ב",
+        "a א\tב c",
+        "a א→ב c",
+        "لا إله، لله",
+        "👍🏽 🇻🇳 हिन्दी ที่นี่",
+        "100",
+    ])
+}
+
+fn signs() -> Script {
+    stored(&[
+        "-500",
+        "\u{2010}500",
+        "\u{2011}500",
+        "\u{2212}500",
+        "–500",
+        "1,000",
+        "1\u{201a}000",
+        "1.000",
+        "1\u{2024}000",
+        "10:30",
+        "10\u{2236}30",
+        "'5",
+        "’5",
+        "\u{2032}5",
+        "2 – 3 — “khách” ‘hàng’…",
+    ])
+}
+
+fn stored(values: &[&str]) -> Script {
+    let codes = |text: &str| {
+        let ascii = |c: char| match c {
+            '!'..='~' => c.to_string(),
+            c => format!("<{:x}>", u32::from(c)),
+        };
+        text.chars().map(ascii).collect::<String>()
+    };
+    let codes: Vec<_> = values.iter().map(|text| codes(text)).collect();
+    let rows = values.iter().zip(&codes);
+    let rows: Vec<_> = rows
+        .map(|(text, codes)| [Some(*text), Some(&**codes)])
+        .collect();
+    script().text(["value", "stored"], &rows)
+}
+
+fn wide(script: Script) -> Script {
+    let columns = (1..=50).map(|at| column(&format!("column_{at}"), "text", ColumnKind::Text));
+    script.made(columns.collect(), 100_000, |rows| {
+        let of = |at| StringArray::from_iter_values(rows.clone().map(|row| format!("{row} {at}")));
+        records((1..=50).map(|at| Arc::new(of(at)) as _).collect())
+    })
+}
+
+fn source(id: u64, name: &str, environment: Environment) -> Source {
+    Source {
+        id: SourceId::new(id),
+        name: name.into(),
+        environment,
+        config: postgres("localhost", "orders", "tester"),
+        password: PasswordState::NotGiven,
+    }
+}
+
+fn postgres(host: &str, database: &str, role: &str) -> SourceConfig {
+    SourceConfig::Postgres(PostgresConfig {
+        host: host.into(),
+        port: 5432,
+        database: database.into(),
+        role: role.into(),
+        schema: None,
+        tls: TlsMode::at_first(host),
+        authority: None,
+    })
+}
+
+fn found() -> FoundSources {
+    let found = |name: &str, place: &str, config| FoundSource {
+        name: name.into(),
+        place: place.into(),
+        draft: SourceDraft {
+            config,
+            password: None,
+        },
+    };
+    FoundSources {
+        sources: vec![
+            found(
+                "replica-1.db.example.com / checkout",
+                "~/.pgpass",
+                postgres("replica-1.db.example.com", "checkout", "linh_ro"),
+            ),
+            found(
+                "localhost:5432 / checkout_dev",
+                "~/.pgpass",
+                postgres("localhost", "checkout_dev", "linh"),
+            ),
+            found(
+                "service “staging”",
+                "~/.pg_service.conf",
+                postgres("staging.db.example.com", "checkout", ""),
+            ),
+        ],
+        ignored: vec![IgnoredFile {
+            path: env::home_dir().unwrap_or_default().join("old/.pgpass"),
+            why: IgnoredWhy::OthersCanRead,
+        }],
+    }
+}
+
+/// As PostgreSQL 16 words it.
+fn refusing(statement: &str) -> Option<DatabaseError> {
+    let because = |cause, code, message| DatabaseError {
+        cause: Some(cause),
+        ..database_error(code, message)
+    };
+    if let Some(position) = statement.find("amont") {
+        return Some(DatabaseError {
+            hint: Some("Perhaps you meant to reference the column \"orders.amount\".".into()),
+            position: Some(position),
+            ..database_error("42703", "column \"amont\" does not exist")
+        });
+    }
+    let has = |word| statement.contains(word);
+    Some(match () {
+        () if has("vacuumed") => DatabaseError {
+            detail: Some(
+                "User query might have needed to see row versions that must be removed.".into(),
+            ),
+            ..because(
+                DatabaseCause::StoppedByReplica,
+                "40001",
+                "canceling statement due to conflict with recovery",
+            )
+        },
+        () if has("payouts") => DatabaseError {
+            table: Some("payouts".into()),
+            ..because(
+                DatabaseCause::MissingPrivilege,
+                "42501",
+                "permission denied for table payouts",
+            )
+        },
+        () if has("slow") => because(
+            DatabaseCause::TimeLimit {
+                after: Some(Duration::from_secs(30)),
+            },
+            "57014",
+            "canceling statement due to statement timeout",
+        ),
+        () if has("busy") => because(
+            DatabaseCause::NoFreeConnection,
+            "53300",
+            "remaining connection slots are reserved for roles with the SUPERUSER attribute",
+        ),
+        () if has("aborted") => because(
+            DatabaseCause::AbortedTransaction,
+            "25P02",
+            "current transaction is aborted, commands ignored until end of transaction block",
+        ),
+        () if has("partition") => {
+            let lines = (1..20).map(|n| format!("  partition orders_2026_{n:02} đã bị khoá"));
+            DatabaseError {
+                detail: Some("0123456789 ".repeat(5_000 / 11)),
+                ..database_error(
+                    "P0001",
+                    &format!("không đọc được:\n{}", lines.collect::<Vec<_>>().join("\n")),
+                )
+            }
+        }
+        () if has("wrong") => database_error("XX000", "could not open relation with OID 24601"),
+        () => return None,
+    })
+}
+
+/// The words are those of PostgreSQL and of the systems, as far as they have any.
+fn connecting(asked: &impl Fn(&str) -> bool) -> Script {
+    let failures = [
+        (
+            "no-host",
+            ConnectCause::UnknownHost,
+            None,
+            "failed to lookup address information: Name or service not known",
+        ),
+        (
+            "no-port",
+            ConnectCause::ClosedPort,
+            None,
+            "Connection refused (os error 111)",
+        ),
+        (
+            "no-trust",
+            ConnectCause::UntrustedCertificate,
+            None,
+            "The certificate of the server was issued by “Example Internal Root CA”, and this computer does not know \
+             that authority. If you do, name its certificate file in the source. Your password was not sent.",
+        ),
+        (
+            "bad-certificate",
+            ConnectCause::BadCertificate,
+            None,
+            "The certificate of the server expired on 2026-11-30. Your password was not sent.",
+        ),
+        (
+            "no-login",
+            ConnectCause::WrongPassword,
+            Some("28P01"),
+            "password authentication failed for user \"linh_ro\"",
+        ),
+        (
+            "no-database",
+            ConnectCause::UnknownDatabase,
+            Some("3D000"),
+            "database \"billing\" does not exist",
+        ),
+        (
+            "no-slot",
+            ConnectCause::NoFreeSlot,
+            Some("53300"),
+            "sorry, too many clients already",
+        ),
+        (
+            "no-idea",
+            ConnectCause::Other,
+            Some("57P03"),
+            "the database system is starting up",
+        ),
+    ];
+    let wait = script().wait(Duration::from_millis(42));
+    if asked("no-answer") {
+        return wait.hang();
+    }
+    let failure = failures.into_iter().find(|(name, ..)| asked(name));
+    match failure {
+        Some((_, cause, code, message)) => wait.fail(ConnectError {
+            cause,
+            code: code.map(Into::into),
+            message: message.into(),
+        }),
+        None => wait,
+    }
+}

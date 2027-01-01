@@ -15,7 +15,7 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | `MCP.md` | You touch the MCP server, its tools or the bridge |
 | `proof/` | You touch classification or masking |
 | `adr/` | You are about to question a decision, or make a new one |
-| `facts/` | You use GPUI Kit, PostgreSQL, gcloud, rmcp or cargo |
+| `facts/` | You use GPUI Kit, PostgreSQL, gcloud, rmcp, tokio, SQLite, the keychain or cargo |
 | `../design/DESIGN.md` | You touch anything a person sees |
 
 ## Decisions that change the brief
@@ -45,7 +45,7 @@ The ADRs are proposals until the user accepts them.
 | 5 | Which DataGrip keymap do you use? | The macOS default |
 | 6 | Are your logs in the project itself or in a central log bucket? | In the project; bucket fields are optional |
 | 7 | Is there a PgBouncer in transaction mode in front of production? | No; the source has a setting for it |
-| 8 | On Linux with X11, Vietnamese input loses letters because of one line in the library `zed-xim-ctext` (MIT). May we keep a corrected copy in this repository, and report the bug to its author? | No copy here and no report. macOS is not affected. The fix is used for our own tests only. |
+| 8 | On Linux, two libraries have a mistake of a few lines each. `zed-xim-ctext` (MIT) loses letters of Vietnamese typed on X11. `cosmic-text` (MIT or Apache-2.0) leaves out a number that stands before the first Hebrew or Arabic letter of a line, so the editor can show less than what is sent. May we keep corrected copies in this repository, and report both to their authors? | No copies here and no reports. macOS is not affected. The grid works around the second one, the editor cannot. The first fix is used for our own tests only. |
 
 ## Adding a fact
 

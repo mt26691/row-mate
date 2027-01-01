@@ -254,6 +254,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown host | No server has this name. | |
 | Closed port | The server refused the connection on port 5433. | |
 | Certificate | This Mac does not trust the server’s certificate. | Choose the certificate file |
+| Certificate that no file helps with | The server’s certificate is not valid. Then why: expired, or for another host | none |
 | Unknown database | There is no database “biling” on this server. | |
 | No free slot | The server has no free connection. | |
 | Wrong password | PostgreSQL refused this password for linh_ro. | Test again |
@@ -278,6 +279,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Cannot format | Not formatted. Line 3 has a bracket that never closes. | Go to line 3 |
 | Stopped by the replica | The replica had to apply a change from the primary and stopped your query. | Run again |
 | Missing privilege | linh_ro may not read billing.payouts. | Go to the error |
+| Error of a run | The server’s own text, whole, and below it how long the run took and how many rows had arrived. An error after some rows stands below them | Go to the error / Copy the error |
+| Line with the error changed | The line with the error has changed since. | Go to the error, switched off |
 | Server time limit | The server stops this role after 30 s. | Run again / Explain |
 | Closing a tab | Close “release stuck orders”? | Roll back and close / Keep the tab open |
 | Restored tab | Results are not kept after a restart. Run again. | Run |
@@ -316,6 +319,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Row limit | 10,000 rows, more available | Load more, after 60 s Rerun to load more |
 | Memory | Stopped at 512 MB, 812,000 rows. · Stopped after 61,000 rows | Export all rows · Unpin orders by status |
 | No longer kept | No longer in memory. Run again to load. | Run again, for a write Open the run in History |
+| No room | No room for a single row. Run again to load. · The statement returned rows, but other results fill the memory, or the first row alone is too large for it. | Run again |
 | Filter | 2,912 of 10,000 loaded rows. More rows exist. · No loaded row matches | Apply in the query / Clear the filter |
 | Old result | Result of revision 4. The text has changed since. | Show that text |
 | Export | Runs the query again, without the row limit, straight to the file | Run again and export all rows / Do not export |
@@ -427,6 +431,15 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - A thin bracket beside the line numbers shows which statement `⌘↩` will run. Other statements are not dimmed, so their text keeps its contrast.
 - When the text is newer than the result, the results bar says so.
 - NULL is grey italic, an empty string is a dashed `empty` label, whitespace is shown as dots on a grey patch. The word NULL as data is plain text.
+- Whatever else nobody would see stands on the same grey patch: a tab as `→`, a line break as `↵`, a no-break space as `␣`, an accent that is a character of its own as `◌̂`, and all others as their number, such as `U+200B`. Single spaces between words stay as they are. The same holds for the names of columns.
+- So does a sign that passes for one of `- , . : '`, such as U+2212 in front of a number. Dashes and curly quotes of ordinary writing stay as they are.
+- Some values look the same and are not, and nothing says so: letters and digits of two alphabets, other signs that look alike, an accent that stands twice on its letter, numbers in another order beside Hebrew or Arabic, and characters for which the computer has no font.
+- A value that the computer cannot draw whole is a dashed `cannot be drawn` label on the grey patch. No part of it stands there as if it were all.
+- A value that does not fit ends with `…` on that patch, never in the middle of a letter. `⌥→`, `⌥←` and `⌥↓` widen, narrow and fit the column of the active cell, and so does its edge with the mouse.
+- No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts are, such as 10,000 rows. The mockups still draw `1,290,000`.
+- Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".
+- There is one results bar, above the rows, with at most one button. "Load more" stands there and not in a line below the rows as in the mockups, where it would be 10,000 rows away.
+- While a statement runs, a whole line of 2 px stands above its place. It never shows a share, because nobody knows how much is left.
 - Masked columns say "masked for agents" in the header, and "sent to agent" where you allowed it. You always see full values.
 - Notes put a small corner on the cell in the colour of whoever wrote them.
 - The results bar states the scope: "Filter and sort apply to loaded rows".
@@ -459,6 +472,8 @@ The approval keys use `⌃⌘` because `⌘⇧R`, `⌘⇧K` and `⌘⇧N` have o
 
 - `build.mjs` checks 136 pairs: 4.5:1 for text and 3:1 for control outlines, bars and chart series, in both themes. Chart series stand on `canvas` only.
 - The focus ring is 2 px blue. Every hover action is also reachable by keyboard.
+- A tab comes back with the focus where it was, in the text or in the rows. Otherwise the next key would change the statement.
+- In a list, the arrow keys scroll to where they go.
 - Screen readers get the agent's activity as polite announcements, grouped to at most one every 5 seconds. Approval requests are announced at once.
 - Dragging over the histogram has no keyboard version. The time picker gives the same result.
 - Not verified yet: VoiceOver with the GPUI grid and editor, and keyboard use of these screens. The mockups are static.

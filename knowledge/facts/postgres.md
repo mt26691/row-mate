@@ -13,6 +13,28 @@ Tested on 2027-01-01. Facts marked **tested** ran on PostgreSQL 16.16; facts mar
 - `statement_timeout` applies to each `FETCH` separately, so it does not limit a whole run. (tested)
 - With `standard_conforming_strings = off`, server and `pg_query` read different statements in the same text. (tested)
 
+Checked with `read/tests/`, and by hand with programs of our own:
+
+- A paused result of 25 MB fitted into the buffers of a connection to the same machine, so the server had finished although nobody read. One of 200 MB did not. (tested, 18; the system lets the receiving side grow to 32 MB here)
+- A server that waits for us to read (`ClientWrite`) ends the statement at `pg_cancel_backend` sometimes at once, and sometimes only when somebody reads again. Seen both ways on 15, so read on while cancelling. (tested, all)
+- Statements sent together with the `ROLLBACK` behind them leave no time in which the server waits inside a transaction. `idle_in_transaction_session_timeout` of 300 ms did not end a pause of 1 s. (tested, all)
+- On a replica, a paused read holds up the replay for `max_standby_streaming_delay` and is then cancelled with `40001`, like one that is at work. Nobody hears of it before reading on. (tested, 18, with a primary and a replica of our own)
+- `generate_series` behind `FROM` writes all its rows to disk before the first one is sent, and in the list of `SELECT` it does not. (tested, 18)
+- The server describes a domain as the type behind it. Its name is in `pg_attribute`, through the origin of the column, and for an expression nowhere. (tested, all)
+
+### The text of values
+
+Checked with `read/tests/values.rs`, which compares every type in `pg_type` with the `psql` of the same version:
+
+- Only the ISO style of `DateStyle` writes a date that begins with the year and dashes. `SQL` and `German` write `01/02/2026` and `01.02.2026`, where the first two numbers change places with `DMY` and `MDY`. (tested, all)
+- A year has at least four digits, more from 10000 on, and ` BC` stands at the very end: `0001-12-31 00:00:00+07:06:30 BC`. (tested, all)
+- `timestamp` and `timestamptz` drop zeros at the end of the fraction: `.120` is written `.12`, and `.000` not at all. (tested, all)
+- In the ISO style, `timestamptz` has an offset, with seconds for old dates: `+07:06:30` in Asia/Ho_Chi_Minh before 1911-05-01. In the other styles it has the name of the zone instead, such as `LMT`, `PLMT` or `+07`, and nobody can safely read the moment back. (tested, all)
+- A function that calls `set_config('DateStyle', …, false)` changes the text of the values behind it in the same row and in all rows after it. (tested, all)
+- `oid8` and `regdatabase` exist only in 19. `interval 'infinity'` works from 17 on. (tested, all)
+- `pg_node_tree`, `pg_ndistinct`, `pg_dependencies`, `pg_mcv_list`, `gtsvector`, `ghstore` and the two `pg_brin_…_summary` types take no text as input. 19 does for `pg_ndistinct` and `pg_dependencies`. (tested, all)
+- `psql --no-align --record-separator=…` ends the last row with a line break and not with the separator. (tested, all)
+
 ## Read-only transactions are not a sandbox
 
 Inside `READ ONLY`, after one query has run. The superuser column is **tested, all**.
@@ -25,9 +47,25 @@ Inside `READ ONLY`, after one query has run. The superuser column is **tested, a
 | `pg_read_file(…)` | not tested | denied |
 | `set_config('statement_timeout','0',…)` | **allowed** | **allowed** |
 | `pg_notify`, advisory locks | **allowed** | not tested |
+| `lo_create` | **allowed** on 15, blocked from 16 on | not tested |
+| `RESET transaction_read_only` inside a function or `DO`, then `INSERT` | **allowed** on 15, blocked from 16 on (0A000) | not tested |
+| `ANALYZE`, `REINDEX`, `DISCARD PLANS` | **allowed** (tested on 15, 19) | not tested |
+| `COMMIT` inside a procedure or `DO`, `ALTER SYSTEM`, `DISCARD ALL` | blocked, because a transaction is open (2D000, 25001) | not tested |
 | `pg_terminate_backend(…)` | not tested | call allowed; only some sessions can be ended |
 
 The last column was run as an ordinary role outside a read-only transaction, on 16.16.
+
+`BEGIN READ ONLY` wins over `default_transaction_read_only = off`. What came through is gone after `ROLLBACK`, except what left the transaction. That holds only if the text cannot bring a `COMMIT` of its own: a simple query runs every statement in it, and how many those are depends on settings, see below. (tested, all, `read/tests/only_reads.rs`)
+
+### How a text is read
+
+- Two settings decide where a string ends: `standard_conforming_strings` (15 to 18; 19 knows only `on`) and `client_encoding`. In GBK, SJIS and others a byte of `€` or `₃` takes the backslash behind it with it, so `E'₃\'…'` ends earlier than in UTF-8. `backslash_quote` can only forbid a text, `escape_string_warning` only warn. (source: `scan.l`, `mbutils.c` of all five; tested, all, with every value of every boolean and enum setting that a role can change)
+- **Preparing a statement can run functions**, such as the check of a domain for `'{a}'::code_t[]`, and they can change both settings. So a text that was one statement when it was prepared can be four as a simple query, and `; COMMIT; BEGIN READ WRITE; DELETE …` runs. Set both directly before every reading. (tested, all)
+- A simple query is read as a whole before its first statement runs, so no statement in it changes how the rest is read. (source, 18)
+- SQL's `EXECUTE` runs what the protocol prepared and answers with text. It fails behind PgBouncer with `max_prepared_statements`, which renames what the protocol prepares and not the name in `EXECUTE`. (documentation of PgBouncer, not tested)
+- The server reports a changed `client_encoding` only at the end of a request. So it does not say when rows begin to come in another one. It says nothing at all if the setting is back at the end, and if the request ended with an error or a cancel, as a read does that stops at its limit. The values before that can look like others: `Ã©` in LATIN1 has the bytes of `é`. (tested, all)
+- `COPY … TO STDOUT (ENCODING 'LATIN1')` sends LATIN1 and reports nothing. (tested, all)
+- A database with the encoding SQL_ASCII can hold any bytes, but with `client_encoding = UTF8` the server itself refuses to send what is not UTF-8 (22021). (tested, all)
 
 ## The server's statement tree
 
@@ -96,6 +134,10 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 - `pg_current_xact_id_if_assigned()` before, and `pg_xact_status()` after, tell whether a transaction was committed. (tested, all)
 - A statement with automatic commit can finish after the client has gone. (tested)
 - Cancelling a paused read aborts an open transaction: `COMMIT` then answers `ROLLBACK`. With a savepoint before the read and `ROLLBACK TO` after the cancel, earlier changes stay. (tested, all)
+- While a read is paused with unread rows, `DROP DATABASE` waits, also for any other database on that server. It waits for every session to answer (`ProcSignalBarrier`), and one that is stuck sending does not. So our 60 seconds for "Load more" are also the longest time we hold up such a command. (tested, all)
+- A small result is already sent in full when a read pauses. Cancelling then brings no error from the server, so the connector has to end the run as stopped at the limit itself. (tested, all)
+- `CancelToken::cancel_query` of `tokio-postgres` 0.7.19 returns before the server has handled the cancel. Then 14 to 29 of 500 cancels hit the **next** statement of the session. After waiting until the server closes the connection that carried the cancel: 0 of 2,500. (source, and tested, all)
+- With `superuser_reserved_connections`, an ordinary role gets `53300` with another text than when all slots are taken. Tell them apart by the code. (tested, 18)
 - `ROLLBACK TO` a savepoint after `SELECT … FOR UPDATE` gives the row locks back: another session could write at once. `RELEASE` keeps them. (tested, all)
 - `now() = statement_timestamp()` is true outside an open transaction and false from the second statement inside one. The driver does not report the state, so this is how to ask. (tested, all)
 - `E'…'` with quote and backslash doubled is read the same with `standard_conforming_strings` on and off. Version 19 no longer allows off. (tested, all)
@@ -103,6 +145,63 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 - Errors can contain the whole row: `Failing row contains (…)`. (tested)
 - `COPY … TO PROGRAM` is not undone by a rollback. A delete that cascades reports only its own rows. (tested)
 - `RETURNING old.*, new.*` exists from PostgreSQL 18 only. (tested, all)
+
+## Connecting
+
+Checked with the raw protocol, with `connect/tests/`, and on servers of our own with `log_error_verbosity = verbose`.
+
+- One code, several causes. `28000` **before** any request for a login is a rule in `pg_hba.conf`. **After** the login was accepted, the role does not exist or may not log in. (tested, all) Inside a SCRAM login over TLS it means that the certificate differs, so somebody is in between (tested, 18). After a password in clear text it means that LDAP said no (tested, 17 to 19, with an LDAP server that is not there).
+- A wrong password and an unknown role are both `28P01`, and the server even asks an unknown role for SCRAM. (tested, all)
+- Settings in `options` of the start message win over `ALTER ROLE … SET` and are what `RESET` returns to. A backslash protects a space there. (tested, all) Servers report `default_transaction_read_only` at once; `search_path` only from 18 on. (tested, all)
+- PgBouncer 1.22 refuses a start with `08P01` if `options` holds a setting that it does not know. With `ignore_startup_parameters = options` it drops all of them **without a word**, and the session could write. With `track_extra_parameters` it passes them on, but in front of a server before 18 it reports our `search_path` although the session has another one. (tested with 15 and 18 behind it)
+- After the client has gone, a statement that computes runs on until it has something to send. (tested, all)
+- A connection that is just closed leaves two lines in the server's log with TLS, and none without. (tested, 18)
+- TCP keepalive of 30 s, 10 s and 3 tries notices a dead network after 60 s, but only if nothing was sent since. With a statement on its way the system repeats that one instead, and had not given up after 150 s. (tested on Linux, in a network of its own that was switched off)
+- `TCP_USER_TIMEOUT` of 60 s ends that on Linux after 60.6 s. It counts only what nobody has acknowledged, so a statement of 100 s was not touched. It also replaces the number of tries of keepalive, which then ended after 59.7 s. On macOS `TCP_RXT_CONNDROPTIME` should do the same (from memory, unverified); `socket2` 0.6.7 and `libc` do not know it. (tested on Linux in the same way)
+- `has_any_column_privilege` looks at every column. For 50,000 tables with 10 columns it takes about 2 s for an ordinary role and 0.2 s for a superuser. Asked only where `pg_attribute.attacl` is set, less than 0.5 s. (tested on 15, 18)
+
+`tokio-postgres` 0.7.19 and `rustls` 0.23.49:
+
+- The driver sends the password in clear text to every server that asks, whatever `SslMode` says, and tries the next address of a host after **any** error, so a wrong password counts twice. (source, `connect_raw.rs`, `connect.rs`)
+- `Connection` used as a future logs the text of every notice at info level. Driven with `poll_message` it does not. (tested)
+- At debug level the driver logs the text of every statement. (source, and tested)
+- `prepare` asks the server for every type that it does not know, one after the other, with statements of its own that a `DEALLOCATE ALL` of the human removes for good. It asks for none if `RowDescription` says `text`. (source, `prepare.rs`; tested, all)
+- It names what it prepares `s0`, `s1` and so on, counted for the whole process. After a human's `PREPARE s1`, its own fails once with `42P05`. (tested, 18, `tests/names.rs`)
+- The answers of each request wait in a channel for one message, and when one is full, nothing is read any more. So read the answers to several requests in the order in which they were sent. (source, `connection.rs`)
+- `rustls` refuses what `psql` with `verify-full` accepts: a name that stands in the common name only, X.509 version 1, and a server's certificate with `CA:TRUE`, which `openssl req -x509` makes. (tested against `psql` 18)
+- `getaddrinfo` gives Rust a text and no code, so a name that does not exist and a name server that does not answer look the same. Without an answer glibc gives up after 10 s. (tested on Linux)
+- While a test starts another program, that one holds all open sockets for a moment. So a listener that was just dropped can still accept. (tested)
+
+## Addresses, `.pgpass` and the service file
+
+What libpq does. Checked with `psql` against a server of our own that asks for the password in clear text (`sources/psql.rs`), and with 900,000 random addresses, 45,000 service files and 24,000 password files on 15, 18 and 19.
+
+- In a URL only an `@` before the first `/` counts, and the first one wins. `postgres://an:12/pw@db/x` connects to host `an`, port 12, database `pw@db/x`; `postgres://an:p@pw@db` to host `pw@db`. So a password that was not escaped becomes a host or a database. (tested, all)
+- A space inside a URL is refused from 18 on, and spaces around a part are dropped. Before, both counted. (tested, all)
+- Of two equal keywords the last one counts in a URL and in `key=value` text, and the first one in a service file. (tested, all)
+- A service file knows no quotes, no spaces around `=` and no comment behind a value: `host = a` makes the service fail, and `host=a # b` names the host `a # b`. `ssl=true` and `requiressl=1` are for addresses only. The first section of a name wins, even if it is empty. (tested, all)
+- If `PGSERVICEFILE` names a file that does not exist, that is an error, and the system-wide file is not tried. (source, all)
+- In `.pgpass` the first line that fits ends the search, even if its password is empty. A colon in the password that is not escaped ends it. Hosts are compared as text, with upper and lower case. A byte order mark spoils the first line. (tested, all)
+- `localhost` in `.pgpass` stands for one socket folder, the one that libpq was built with (`/tmp` here), and a line that names this folder is then never used. Other socket folders do not get the password of `localhost`. (tested, all)
+- `sslmode=require` checks the authority if `sslrootcert` or `~/.postgresql/root.crt` exists, and nothing otherwise. With a certificate that does not fit, `prefer`, which is the default, logs in **without encryption**. `allow` starts without it. `verify-ca` and `verify-full` refuse if there is no certificate file. (tested on 15, 19)
+- `tokio-postgres` takes a host that starts with `@` for a name, libpq for a socket without a file. (source, 0.7.19, `config.rs`)
+
+## Reading SQL text without a server
+
+`pg_query` 18.1.0 contains the grammar of 18.6. Limits were found with a probe in debug and release builds on Linux.
+
+- Every thread that calls `pg_query` takes one of the process's 1,024 pthread keys and never gives it back. After 1,100 short threads none was left. So all parsing runs on one thread, `language/parser.rs`. (tested; macOS has fewer keys, unverified)
+- With a stack of 64 KB it overflowed and ended the process. From 128 KB on, 3,000 levels of nesting gave an error and no crash, and so did 200,000 levels with 8 MB. It limits itself to the stack that is left, at most 2 MB. (tested, source)
+- **Runs of operator characters take quadratic time**: 10,000 comments inside each other without a blank between them, 40 KB, took 1.7 s in a release build. 200,000 did not end within two minutes in a debug build. PostgreSQL's scanner reads the whole run again at each `/*`. (tested, source)
+- A release build parses 1 MB of `VALUES` in 0.3 s and 10 MB in 3.5 s. One string of 10 MB takes 60 ms. (tested)
+- A NUL byte gives an error. Broken text gives an error too, and then there is **no token at all**, not even those before the fault. So the scanner of `pg_query` cannot split a text somebody is typing. (tested)
+- **`pg_query::scan_tokens` on a text without tokens, such as `""`, ends a debug build**: it makes a slice from a null pointer, which is undefined in a release build. `scan` does not. (tested, source)
+- Its Rust side reads at most 100 nested messages. 47 operators in a chain, 47 joins or 16 subqueries inside each other fail with "recursion limit reached". A list of `AND` is flat and not affected. (tested)
+- Positions are bytes of UTF-8, also behind composed, decomposed and emoji characters. `stmt_len` 0 means to the end. (tested)
+- A semicolon inside a statement exists in two places of the grammars of 15 to 19: between the statements of a `BEGIN ATOMIC` body, and in the parentheses of `CREATE RULE`. (source, `gram.y`)
+- Where a string, quoted name, comment, dollar quote or number ends is the same in the scanners of 15 to 19. (source; 81,000 random texts on `psql` 15 and 19, 2,200 on all five)
+- `psql` holds a semicolon while **any** parenthesis is open. In a function body it also counts columns called `begin`, `case` and `end`. It forgets that `E'a'` goes on with its escapes in the next line, which the server does not. (tested, all; `begin` and `case` only in the source, the server on 18)
+- `psql -f` leaves out empty lines inside a statement and comments in front with `--`, but sends comments in front with `/* */`, and the semicolon. (tested, all)
 
 ## Servers for testing
 

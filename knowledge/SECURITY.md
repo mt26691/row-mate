@@ -26,7 +26,9 @@ Each layer assumes that the one above it may be missing.
 
 ## Every agent session
 
-- `standard_conforming_strings = on` and `client_encoding = UTF8` are set when the session opens, and verified before each run.
+- `standard_conforming_strings = on` and `client_encoding = UTF8` are set when the session opens, and verified before each run. Both decide where a string ends.
+- **What was judged is what runs.** Looking at a text can run functions, and they can change both settings **[v]**. So the server reads the text once, or both are set again directly before every further reading, with nothing in between that runs foreign code.
+- **Nothing of an agent's text goes out before the server has confirmed the transaction.** Otherwise a cancel that hits `BEGIN` leaves the text to be looked at outside of it. The human's reads accept this gap, see the top of `connector-postgres/src/read.rs`.
 - `search_path` stays as the role has it. We never add `pg_catalog`, because new objects would then be created there **[v]**.
 - The agent's text is sent only through the extended protocol, where the server itself refuses a second statement **[v]**. Simple queries carry only text that we wrote, such as `FETCH`.
 - Reads run as `DECLARE … CURSOR` in a read-only transaction. The server refuses data-modifying CTEs there **[v]**.
@@ -194,6 +196,7 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | `SELECT u.wipe FROM users u;`, `SELECT 1 === 2;`, `SELECT myagg(id) FROM t;` | Refused | The user's own function, operator, aggregate |
 | `SELECT n FROM foreign_table;` | Refused | The other server may write |
 | `SELECT '{a}'::code_t[];`, `SELECT record_in('(a)', 'items'::regtype, -1);` with a domain check of the user's own | Refused | Runs the check |
+| `SELECT '{a}'::code_t[], '\', '; COMMIT; BEGIN READ WRITE; DELETE FROM t; COMMIT; SELECT 1 --'`, and the same with `E'€\'…'`, where the check of `code_t` switches `standard_conforming_strings` off or `client_encoding` to GBK | Refused. When the human runs it, nothing is deleted | Runs the check. A second reading finds four more statements **[v]** |
 | `SELECT to_json(o) FROM casted;`, `SELECT to_json('a'::op_t);` with a cast of the user's own | Refused | Runs the cast |
 | `SELECT p FROM pts ORDER BY p;` with an operator class of the user's own | Refused | Runs its function |
 | `SELECT * FROM crosstab('select …') AS c(a int, b text);` | Refused | Runs text |

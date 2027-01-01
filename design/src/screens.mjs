@@ -223,8 +223,8 @@ const tile = (t, b, id = '', c = '', box = '') => `<div class="tile ${c}"><h3>${
 const states = { id: 'states', name: 'States', sheet: 1, states: { Default: `<div><h1>Every state of the results panel</h1><p class="mid">The other panels use the same nine states. Their copy is in DESIGN.md.</p></div><div class="tiles">
   ${tile('First use', mid('Run a statement to see rows here', 'Put the cursor in a statement. The bracket beside the line numbers shows what will run.', btn('Run', { c: 'main', k: '⌘↩' })), 'EDIT-3')}
   ${tile('Empty', mid('No rows match', 'The statement ran in 31 ms and returned 0 rows.'), 'GRID-1')}
-  ${tile('Loading', `<div class="prog"><i></i></div>${mid('Running for 4.2 s', 'Waiting for the first row from prod-replica.', btn('Cancel', { k: '⌘.' }))}`, 'RUN-1')}
-  ${tile('Streaming', `<div class="prog"><i></i></div>${mini}<div class="bar"><span class="grow">3,500 rows so far</span>${btn('Cancel', { k: '⌘.' })}</div>`, 'RUN-1')}
+  ${tile('Loading', `<div class="prog"></div>${mid('Running for 4.2 s', 'Waiting for the first row from prod-replica.', btn('Cancel', { k: '⌘.' }))}`, 'RUN-1')}
+  ${tile('Streaming', `<div class="prog"></div>${mini}<div class="bar"><span class="grow">3,500 rows so far</span>${btn('Cancel', { k: '⌘.' })}</div>`, 'RUN-1')}
   ${tile('Partial', `${mini}<div class="bar"><span class="grow">10,000 rows, more available</span>${btn('Load more')}</div>`, 'RUN-2')}
   ${tile('Error', `<div style="padding:12px;display:grid;gap:10px;font-size:12px"><div class="note e"><b>42703</b><span>column o.total does not exist</span></div><pre>${sql('SELECT o.id, ⟪o.total⟫ FROM orders o').replace('⟪', '')}</pre><p>Hint from PostgreSQL: perhaps you meant <span class="mono">o.total_vnd</span>.</p><div class="r">${btn('Go to the error', { c: 'main' })}${btn('Send to agent', { k: '⌘⇧A' })}</div></div>`, 'EDIT-5')}
   ${tile('Disconnected', `${mini}<div class="bar"><span class="grow"><b>Connection lost.</b> Rows are from 10:31. Run connects again.</span>${btn('Connect again')}</div>`, 'RUN-1')}

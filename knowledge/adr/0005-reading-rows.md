@@ -20,7 +20,7 @@ When we stop reading a direct result, the driver stops taking data from the netw
 - *With parameters,* a prepared statement at SQL level (`PREPARE`, then `EXECUTE`) keeps the text format. Values are written as `E'…'` with quote and backslash doubled, which is safe under every server setting. `CALL` and `EXPLAIN` cannot be prepared this way and get their values through the extended protocol.
 - *Agent reads* use a cursor, whose text goes through the extended protocol. The server then refuses a second statement and data-modifying CTEs on its own. Agent limits are small, and here safety is worth more than speed. Rows from an agent's `RETURNING` come as text through `PREPARE`, itself sent by the extended protocol.
 - *Anything that is not a read* runs to its end. Rows beyond the limit are counted and not kept, because stopping would undo part of the work.
-- Types come from preparing the statement first. A value becomes a native Arrow value only if its exact text can be rebuilt from it: integers, booleans, finite dates and timestamps. Everything else keeps the server's text, numbers such as `1.50` included, and is parsed only for sorting and sums.
+- Types come from preparing the statement first. A value becomes a native Arrow value only if its exact text can be rebuilt from it: integers, booleans, finite dates and timestamps without a time zone. Everything else keeps the server's text, numbers such as `1.50` included, and is parsed only for sorting and sums.
 
 **Rejected.**
 - *A cursor for everyone.* Two to three times slower on large aggregates, and a human does not need the protection.

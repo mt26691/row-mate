@@ -1,0 +1,16 @@
+//! The runtime as the interface sees it: effects go in, answers come out, and rows can be read.
+#![cfg(test)]
+
+mod cancelling;
+mod closing;
+mod forms;
+mod memory;
+mod numbers;
+mod odd;
+mod passwords;
+mod reports;
+mod runs;
+mod side_by_side;
+mod speed;
+mod support;
+mod trouble;

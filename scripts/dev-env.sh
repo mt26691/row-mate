@@ -1,7 +1,8 @@
 #!/bin/bash
 # dev-env.sh [check|pg|ui|all] — what the tests need on a Linux machine without a screen. Run as root, safe to repeat.
 #   check  cargo-deny, for scripts/check.sh. Needs neither root nor Linux.
-#   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only.
+#   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only. And one on 5520
+#       on which a connection can fail in many ways, see dev-pg.sh.
 #   ui  libraries and a virtual display for building, driving and photographing the app.
 set -euo pipefail
 D=${TANDEM_DEV:-/opt/tandem-dev}; HERE=$(cd "$(dirname "$0")" && pwd); WHAT=${1:-all}
@@ -28,7 +29,7 @@ if [ "$WHAT" != pg ]; then
   dpkg -s $P >/dev/null 2>&1 || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $P >/dev/null; }
   # X11 input methods lose letters after characters like "ế" (knowledge/facts/gpui-kit.md). Fixed here for our own
   # tests only, in a copy outside the repository. Use it with:
-  #   cargo ... --config 'patch.crates-io.zed-xim-ctext.path="/opt/tandem-dev/xim-ctext"'
+  #   cargo ... --config 'paths=["/opt/tandem-dev/xim-ctext"]'
   if [ ! -d "$D/xim-ctext" ]; then
     curl -fsSL https://static.crates.io/crates/zed-xim-ctext/zed-xim-ctext-0.3.0.crate | tar -xz -C "$D"
     sed -i 's/(Some(0x25), Some(0x40)) => {}/(Some(0x25), Some(0x40)) => result.push_str(\&encoding_rs::mem::decode_latin1(iter.as_slice())),/' "$D/zed-xim-ctext-0.3.0/src/lib.rs"

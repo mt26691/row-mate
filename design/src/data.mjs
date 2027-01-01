@@ -8,7 +8,7 @@ const ed = (ls, o = {}) => editor(ls.map(l => typeof l === 'string' ? [l, { in: 
 const t1 = (name, { on, badge = '', bad, icon = 'table' } = {}) => `<div class="tab ${on ? 'on' : ''}">${icon ? ic(icon) : ''}${name}${badge ? `<span class="badge mine ${bad ? 'e' : ''}">${badge}</span>` : ''}</div>`;
 const strip = (...t) => `<div class="tabs">${t.join('')}<div class="tab" title="New tab ⌘T">${ic('plus')}</div></div>`;
 const low = (text, acts = '') => `<div class="bar"><span class="grow">${text}</span>${acts}</div>`;
-const prog = '<div class="prog"><i></i></div>';
+const prog = '<div class="prog"></div>';
 const caret = '<span class="caret h"></span>';
 const menu = (items, style, { foot = '' } = {}) => `<div class="pop" role="menu" style="${style}"><ul>${items.map(i => i === '-' ? '<li class="d-rule"></li>' : typeof i === 'string' ? `<li class="d-head">${i}</li>` : `<li role="menuitem" class="${i[2] ?? ''}">${i[0]}${i[1] ? `<span class="end">${i[1]}</span>` : ''}</li>`).join('')}</ul>${foot ? `<div class="d-foot">${foot}</div>` : ''}</div>`;
 const k = s => `<kbd>${s}</kbd>`;
@@ -384,6 +384,7 @@ const runSheet = sheet('run-states', 'Runs and commits', 'Runs, commits and lost
     T('RUN-1', 'Cancelling', `${prog}${mid('Cancelling…', 'prod-replica was asked to stop 1 s ago. After 5 s Tandem closes the connection.')}`),
     T('RUN-1', 'Cancel gets no answer, transaction open', ask('prod-primary does not react', 'production', `<p>Closing the connection stops the run. It also rolls back your open transaction with 37 changed rows.</p>`, btn('Close it and roll back', { c: 'big' }) + safe('Keep waiting'))),
     T('RUN-1', 'Cancelled', miniBar('<b>Cancelled after 4.2 s.</b> 3,500 rows had arrived.', btn('Run again'))),
+    T('RUN-1', 'Cancel gets no answer', miniBar('<b>Cancel got no answer.</b> prod-replica did not react for 5 s, so Tandem closed the connection. The statement may still run there. 3,500 rows had arrived.', btn('Run again'))),
     T('RUN-1', 'Connection lost during a read', miniBar('<b>Connection lost after 3,500 rows.</b> More rows exist.', btn('Connect and run again', { c: 'main' }))),
     T('RUN-3', 'Statement 2 of 5 running', `${prog}<div class="d-split">${series([[names5[0], '1 row, committed', '9 ms'], [names5[1], 'Running', '1.2 s'], [names5[2], 'Waiting', '', 'no'], [names5[3], 'Waiting', '', 'no'], [names5[4], 'Waiting', '', 'no']], 1)}<div class="d-main">${mid('Running for 1.2 s', '1 is committed already.', btn('Cancel', { k: '⌘.' }))}</div></div>`, 'w2'),
     T('RUN-4', 'Commit mode of a tab', `<div class="tools">${source('staging-primary', 'staging')}<span class="grow"></span><button class="btn bare" aria-expanded="true">Automatic commit${ic('down')}</button></div>${menu([[`<span style="width:14px">${ic('ok')}</span>Automatic commit`, 'after each statement'], ['<span style="width:14px"></span>Manual commit', 'when you press Commit']], 'right:10px;top:38px;width:320px', { foot: 'For this tab. On production a tab starts with manual commit. A transaction begins with the first change, not with a read.' })}`)),

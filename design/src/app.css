@@ -264,7 +264,7 @@ h2{font-size:15px;line-height:1.3}.form>section>h2:first-child,.form .r>h2{line-
 .tile h3 .id{font-weight:400;color:var(--text-3);margin-left:6px}
 .tile .card h3{font-size:15px;margin:0}
 .bar{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;border-top:1px solid var(--line);background:var(--chrome);margin-top:auto;position:relative;z-index:2}
-.prog{height:2px;background:var(--line);flex:none}.prog i{display:block;height:100%;width:38%;background:var(--human)}
+.prog{height:2px;background:var(--human);flex:none}
 .sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px 20px}
 .sw div{display:grid;grid-template-columns:36px 1fr;gap:10px;font-size:12px;align-items:center}
 .sw i{height:36px;border-radius:4px;border:1px solid var(--line-strong)}

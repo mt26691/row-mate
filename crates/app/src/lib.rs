@@ -2,20 +2,54 @@
 //!
 //! | Folder | One file per screen with |
 //! | --- | --- |
-//! | `shell` | how it looks and reacts |
 //! | `commands` | what can be done there, with names and keys |
 //! | `strings` | its texts |
-//! | `theme` | not per screen: colours, sizes and type from `design/tokens.json` |
+//!
+//! | Folder of a screen | Shows |
+//! | --- | --- |
+//! | `shell` | the window around everything, and the start screen |
+//! | `sidebar` | the sources |
+//! | `tabs` | the tab bar, and what is below it in one tab |
+//! | `editor` | the upper half of a SQL tab |
+//! | `grid` | the lower half |
+//! | `errors` | why a run failed, in the lower half |
+//! | `status` | the bar at the bottom |
+//!
+//! | For all of them | Holds |
+//! | --- | --- |
+//! | `desk` | the workspace and the runtime. Every command goes through it. |
+//! | `parts` | small pieces that several screens share |
+//! | `theme` | colours, sizes and type from `design/tokens.json` |
 
+// The tests in `tests/ui` and the few in here share what they stand on.
+#[cfg(test)]
+extern crate self as tandem_app;
+#[cfg(test)]
+#[path = "../tests/ui/support/mod.rs"]
+#[expect(dead_code, reason = "the tests in here need only a part of it")]
+mod support;
+
+mod assets;
 pub mod commands;
+pub mod desk;
+pub mod editor;
+mod errors;
+pub mod grid;
+pub mod parts;
 pub mod shell;
+pub mod sidebar;
+pub mod sources;
+pub mod status;
 pub mod strings;
+pub mod tabs;
 pub mod theme;
 
+use desk::{NoWiring, Trouble, Wiring};
 use gpui_kit::{App, QuitMode};
+use shell::Shell;
 use std::{cell::RefCell, rc::Rc};
 
-/// Why there is no window.
+/// Why the app could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error("Tandem needs a display. Neither DISPLAY nor WAYLAND_DISPLAY names one.")]
@@ -26,6 +60,9 @@ pub enum StartError {
     Theme(#[from] serde_json::Error),
     #[error("The window could not be opened: {0}")]
     Window(String),
+    /// There was a window, which has said the same.
+    #[error("{}. {}", strings::trouble::words(*.0).0, strings::trouble::words(*.0).1)]
+    NoWiring(Trouble),
 }
 
 /// Makes the kit, our theme and our commands ready. Everything that opens a window calls it first, tests included.
@@ -36,25 +73,42 @@ pub fn init(cx: &mut App) -> Result<(), StartError> {
     Ok(())
 }
 
-/// Opens the window and returns when the app quits. `before_exit` runs in any case: on macOS the process ends inside
-/// this call and nothing after it is reached.
-pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
-    let failure = Rc::new(RefCell::new(None));
+/// Opens the window and returns when the app quits.
+///
+/// - `wiring` may take as long as the disk does, because the window does not wait for it. Without one, the window says
+///   why, and this returns [`StartError::NoWiring`] when the human has closed it.
+/// - `quit` ends the app as the human would, for a signal of the system.
+/// - `before_exit` runs in any case, and may block: no window is left by then. On macOS the process ends inside this
+///   call and nothing after it is reached.
+pub fn run_with(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    quit: impl Future<Output = ()> + 'static,
+    before_exit: impl FnOnce() + 'static,
+) -> Result<(), StartError> {
+    let failure = Failure::default();
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run({
             let failure = failure.clone();
             move |cx| {
                 let mut before_exit = Some(before_exit);
                 cx.on_app_quit(move |_| {
-                    if let Some(before_exit) = before_exit.take() {
-                        before_exit();
+                    let before_exit = before_exit.take();
+                    // GPUI closes the windows first and then runs this to its end, however long it takes.
+                    async move {
+                        if let Some(before_exit) = before_exit {
+                            before_exit();
+                        }
                     }
-                    async {}
                 })
                 .detach();
-                if let Err(error) = open(failure.clone(), cx) {
+                cx.spawn(async move |cx| {
+                    quit.await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+                if let Err(error) = open(wiring, failure.clone(), cx) {
                     stop(error, &failure, cx);
                 }
             }
@@ -64,13 +118,29 @@ pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
 
 type Failure = Rc<RefCell<Option<StartError>>>;
 
-fn open(failure: Failure, cx: &mut App) -> Result<(), StartError> {
+fn open(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    failure: Failure,
+    cx: &mut App,
+) -> Result<(), StartError> {
     // GPUI then runs without showing anything, and the app would never end.
     if cfg!(target_os = "linux") && cx.displays().is_empty() {
         return Err(StartError::NoDisplay);
     }
     init(cx)?;
-    let window = gpui_kit::open_window(shell::window_options(cx), cx, shell::Shell::open);
+    let wiring = {
+        let failure = failure.clone();
+        async move {
+            let wiring = wiring.await;
+            if let Err(why) = &wiring {
+                failure.replace(Some(StartError::NoWiring(why.trouble)));
+            }
+            wiring
+        }
+    };
+    let window = gpui_kit::open_window(shell::window_options(cx), cx, |window, cx| {
+        Shell::open(wiring, window, cx)
+    });
     cx.spawn(async move |cx| match window.await {
         Ok(_) => {
             tracing::info!("window open");

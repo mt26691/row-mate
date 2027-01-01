@@ -1,0 +1,145 @@
+//! The desk everyone works at: the workspace, the runtime that carries out its effects, and the ids of both.
+//!
+//! **A screen** holds an `Entity<Desk>` and does two things with it. It sends what the human wants and has the answer
+//! at once:
+//!
+//! ```no_run
+//! # use gpui_kit::{App, Entity};
+//! # use tandem_app::desk::Desk;
+//! # use tandem_core::{Command, Rejection, RunId};
+//! # fn cancel(desk: &Entity<Desk>, run: RunId, cx: &mut App) -> Result<(), Rejection> {
+//! desk.update(cx, |desk, cx| desk.send(Command::CancelRun { run }, cx))?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! And it subscribes with `cx.subscribe(&desk, …)` and calls `cx.notify()` only for an [`Event`] about what it shows.
+//! An event says where to look. The state itself is in [`Desk::workspace`].
+//!
+//! Nothing here waits, so nothing stands between a key press and the paint.
+
+use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
+use std::{path::PathBuf, time::Duration};
+use tandem_core::{Actor, Applied, Command, Envelope, Event, Rejection, Reply, Source, Workspace};
+use tandem_runtime::{Answers, Ids, Runtime};
+
+/// How many answers of the runtime are applied before a key press gets its turn.
+pub const AT_ONCE: usize = 64;
+/// How long the interface then has for itself. Short enough that several turns fit in one frame.
+pub const PAUSE: Duration = Duration::from_millis(4);
+
+/// What the desk is made of. `desktop` puts it together, and a test does with stand-ins.
+pub struct Wiring {
+    /// Everything the store knows.
+    pub sources: Vec<Source>,
+    pub runtime: Runtime,
+    pub answers: Answers,
+    /// The same that the runtime uses.
+    pub ids: Ids,
+}
+
+/// Why there is nothing to work with, although the program runs. The window says so, and `strings::trouble` has the words.
+///
+/// The app never starts without the stored sources instead: an empty list looks as if they were lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoWiring {
+    pub trouble: Trouble,
+    /// Where the data is, if anybody knows.
+    pub folder: Option<PathBuf>,
+}
+
+/// The first seven are those of `store`, which this crate does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Another Tandem has the data.
+    InUse,
+    /// A newer Tandem wrote it.
+    Newer,
+    Damaged,
+    /// The data is fine, and the version that wrote it can still use it.
+    NotUpgraded,
+    /// Others can read the folder, and we cannot change that.
+    NotPrivate,
+    NotReadable,
+    NotWritable,
+    /// Nothing says where the data is.
+    NoFolder,
+    /// A fault of ours.
+    Broken,
+}
+
+pub struct Desk {
+    workspace: Workspace,
+    runtime: Runtime,
+    ids: Ids,
+    _listening: Task<()>,
+}
+
+/// Arrives when the update that caused it is over, in the order in which things happened.
+impl EventEmitter<Event> for Desk {}
+
+impl Desk {
+    pub fn new(wiring: Wiring, cx: &mut App) -> Entity<Self> {
+        let Wiring {
+            sources,
+            runtime,
+            answers,
+            ids,
+        } = wiring;
+        cx.new(|cx| Self {
+            workspace: Workspace::new(sources),
+            runtime,
+            ids,
+            _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
+        })
+    }
+
+    /// Sends a command of the human. What comes of it later, such as rows, arrives as [`Event`]s.
+    pub fn send(&mut self, command: Command, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
+        self.apply(self.ids.envelope(Actor::Human, command), cx)
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    /// For rows, and for everything that changes no state and so needs no command.
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
+        let Applied {
+            reply,
+            events,
+            effects,
+        } = self.workspace.apply(envelope)?;
+        self.runtime.carry_out(effects);
+        for event in events {
+            cx.emit(event);
+        }
+        Ok(reply)
+    }
+}
+
+async fn listen(desk: WeakEntity<Desk>, mut answers: Answers, cx: &mut AsyncApp) {
+    while let Some(first) = answers.next().await {
+        let taken = desk.update(cx, |desk, cx| {
+            let mut next = Some(first);
+            let mut taken = 0;
+            while let Some(envelope) = next {
+                // A refusal means that a command of the human passed this one on its way, such as a cancel.
+                let _ = desk.apply(envelope, cx);
+                taken += 1;
+                next = (taken < AT_ONCE).then(|| answers.try_next()).flatten();
+            }
+            taken
+        });
+        match taken {
+            Ok(AT_ONCE) => cx.background_executor().timer(PAUSE).await,
+            Ok(_) => {}
+            // The window is gone, and with it everybody who wanted to know.
+            Err(_) => return,
+        }
+    }
+}

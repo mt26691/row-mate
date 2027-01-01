@@ -1,6 +1,6 @@
 # Architecture
 
-Status: proposal, reviewed independently twice on 2027-01-01. No product code exists yet. Facts behind the choices are in `facts/`, hard-to-reverse choices in `adr/`.
+Status: reviewed independently twice on 2027-01-01, and built slice by slice. What exists is in the status column of `TASKS.md`; everything else here is the plan. Facts behind the choices are in `facts/`, hard-to-reverse choices in `adr/`.
 
 ## 1. In one paragraph
 
@@ -65,7 +65,8 @@ pub struct Envelope {
     pub command: Command,
 }
 
-// What the sender saw. `core` cuts the statement out of the frozen text of that revision.
+// What the sender saw. `core` freezes the whole text of that revision. The runtime finds the statement in it with
+// `Language::split` and reports where it stands, because parsing is an effect.
 RunTab { tab: TabId, revision: Revision, target: RunTarget, limits: RunLimits, reason: Option<String> }
 pub enum RunTarget { AtCursor(usize), Selection(TextRange), All }
 
@@ -96,6 +97,9 @@ Rules:
 - Time comes from `Envelope::at`. `core` never reads a clock, so tests control it.
 - `apply` finishes in well under a millisecond. Parsing, sorting and anything that grows with data is an effect.
 - A rejection changes nothing.
+- What a command creates takes its id. An id that has created something, of whatever kind, creates nothing else.
+- A report about a run that is over or unknown is refused like any other command. Whoever sent it can ignore that.
+- Numbers never repeat in one data folder. The file `starts` counts the starts of the app and is the upper half of every number, so a clock that is set back does no harm.
 
 ## 4. Threads
 
@@ -110,17 +114,29 @@ After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged t
 
 A full envelope channel slows the agent, never the human. Human commands do not use it.
 
+**Starting.** The window comes first and waits for nothing. Beside it, on a blocking thread: the folder, the store with its lock, the sources, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
+
+**Ending.** The last window, the key for quitting, SIGTERM, SIGINT and SIGHUP take the same way: the windows close, then the runtime lets servers go and finishes what is being saved, for 2 s at most, then the log is written, for 0.5 s at most. Usually that is under 0.1 s. A second signal, or 5 s, ends the process at once. SIGHUP is left alone under `nohup`. A panic on the UI thread ends the app on the same way.
+
 ## 5. Text: who owns it
 
 The editor component owns what is on screen, and `Workspace` owns what counts. See [ADR 2](adr/0002-text-ownership.md).
 
 **One rule for both directions:** whenever the editor reports a change, `app` compares its text with the workspace's. Equal means it was our own edit coming back, and nothing happens. Different means the human typed: `app` takes the smallest difference and sends it as `EditTab { actor: Human }` in the same frame. GPUI delivers the report before any other update runs, so no agent edit can land in between. The texts are compared again at every run, also in release builds.
 
-Comparing is fast enough, a few hundred microseconds for 50,000 lines, and it is needed: after a composition the editor reports one edit that replaces the whole document, which would otherwise conflict with everything.
+The comparison is needed: after a composition the editor reports one edit that replaces the whole document, which would otherwise conflict with everything. After a key, `app` compares the editor's text with what it was when both were equal last. Those two share their memory, so only about a kilobyte around the change is read and of the rest only the addresses are compared. In 50,000 lines that takes 0.25 ms. Byte by byte with the workspace's text is compared at every run, and in debug builds after every change.
 
 **Agent edit.** `apply` decides, then `app` calls `replace_ranges`.
 
-**Composition.** While Telex or VNI composition is open, the editor reports nothing, and an outside edit would break it. `app` watches `is_composing()` on every notification from the editor, not only on edits, because a cancelled composition produces none. It sends `SetComposing`, and `core` turns every agent edit for that tab into a proposal until composition ends.
+**The revision of a run** is that of the newest text the human has seen or typed. An agent edit that arrived after the last frame therefore stops the run, and fast typing never does.
+
+**What Run would send** is shown by the bracket, from `Runtime::statements`, and takes a moment. Until the answer is there, the old bracket moves along with the edit and leaves when the cursor leaves it, or after half a second. Run waits for none of this: the runtime finds the statement in the revision it was given. Only if it is already known that there is none, or that several are selected, `app` says so and sends nothing, because a run drops the result of the one before.
+
+**The place of an error** is the start of the statement in the text of the run plus the position in the error. `app` leads it through every change since the run started, whoever made it, and marks the word that is there now. The mark belongs to its line: it goes when the line says something else, and nothing brings it back but the next run.
+
+**Several edits in one command** all refer to the text before any of them and are applied in the order of `replace_ranges`. If one does not fit or two overlap, all are refused.
+
+**Composition.** While Telex or VNI composition is open, the editor reports nothing, and an outside edit would break it. `app` watches `is_composing()` on every notification from the editor, not only on edits, because a cancelled composition produces none. Composed letters go to the workspace like all others, so what it holds is always what is on the screen. Run and Cancel do not end a composition. Run sends the text with the letters that are still composed: the editor could end it, but not tell the input method, which would then send its letters once more. From S4 on `app` also sends `SetComposing`, and `core` turns every agent edit for that tab into a proposal until composition ends.
 
 How an agent edit is decided, in order:
 
@@ -174,6 +190,7 @@ Left out of the pictures, because it is true everywhere: a run that has not fini
 
 States added to the brief, and why:
 
+- **`paused` and `cancelling`.** At the limit a run waits up to 60 seconds for "Load more", and a cancelled one waits for the server's answer. Both are shown, so both are states. `paused` can go back to `streaming`.
 - **`checking`.** The check needs the server, so it cannot happen inside `apply`. The text is frozen when the run is created; the check, the approval and the execution all use that copy. If the tab's text changes while an agent run is being checked, the run is cancelled, so no card appears for text that is gone.
 - **Queued again after approval.** One agent write per source is open at a time. An approved one may have to wait, and says what for. An approved read does not wait for writes.
 - **`committing`.** Once `COMMIT` is on its way, neither the timer nor a button can change anything.
@@ -188,6 +205,23 @@ States added to the brief, and why:
 - Exception: if the text or a value contains an agent's change that the human has neither accepted nor run before, the full check comes first, and `awaiting_approval` is then the question of RUN-5, asked and answered by the same person.
 - With manual commit, the first statement that is not clearly a read opens a transaction. Later runs join it. A `BEGIN` the human types does the same.
 - While the tab's own agent write waits for commit, Run leads to its card.
+- Run is refused while another run of the human works in the tab, also until the server has answered a cancel.
+- Run ends a paused one at once, as stopped at the limit and not as cancelled. The effects say so to the runtime before they start the new one.
+- A tab shows its newest run only. So each run drops the rows of the one before, and keeps the rest of its record. Without its rows a paused run cannot load more.
+
+**How a run ends** is decided by `runtime`, from what the connector returns. It sends exactly one `RunFinished` for every run that was started, also if it never reached a server.
+
+| What happened | The run | Its session |
+| --- | --- | --- |
+| Cancelled, and the server confirms it with `57014` and no other cause, or the read stops at its limit | `cancelled` | kept |
+| Cancelled, but all rows or another error came first | `succeeded` or `failed`, because that is what happened | kept |
+| Cancelled, or stopped at the limit or for memory, and no end after 5 seconds | `abandoned`: it may still run on the server, and both the human and the agent are told | dropped |
+| The server reports an error | `failed` | kept |
+| The connection is lost | `failed` | dropped |
+| The connector panics or breaks its contract | `failed`, as a fault of ours | dropped |
+| The app closes | `cancelled`, as if its tab was closed | dropped |
+
+A session is used again only if its state is known, and only after a cancel that was still on its way has arrived: it would hit the next statement.
 
 An approval stores a hash of text, parameter values, source and facts. `apply` compares the first three when the run starts, and the connector repeats the check inside the run's own transaction and compares the facts.
 
@@ -223,19 +257,28 @@ sequenceDiagram
 
 ## 7. Connector contract
 
-The brief's trait stays, in two parts. Connectors report facts; `policy` decides.
+The brief's trait stays, in three parts. Connectors report facts; `policy` decides.
 
 ```rust
-/// Talks to the server.
+/// One kind of server. Also reads pasted addresses and finds sources in files of other programs.
 #[async_trait]
 pub trait Connector {
-    async fn classify(&self, statement: &Statement, on: SessionRef) -> Result<StatementFacts, ClassifyError>;
-    // connect, catalog, run, cancel, commit, roll back, outcome of a transaction: see the brief
+    async fn test(&self, to: &SourceConfig, password: Option<&Secret>) -> Result<SourceReport, ConnectError>;
+    async fn connect(&self, to: &SourceConfig, password: Option<&Secret>) -> Result<Arc<dyn Session>, ConnectError>;
+}
+
+/// One connection with at most one running statement. Dropping the last `Arc` closes it.
+#[async_trait]
+pub trait Session {
+    async fn run(&self, statement: &Statement, limits: RunLimits, rows: &mut dyn RowSink) -> Result<RunSummary, RunError>;
+    async fn cancel(&self);
+    async fn classify(&self, statement: &Statement) -> Result<StatementFacts, ClassifyError>;
+    // catalog, commit, roll back, outcome of a transaction: see the brief
 }
 
 /// Reads and writes query text. Pure functions, no network.
 pub trait Language {
-    fn split(&self, text: &str) -> Vec<StatementSpan>;          // with the parameters found in each
+    fn split(&self, text: &str) -> Vec<StatementSpan>;          // parameters come with EDIT-4
     fn quick_look(&self, statement: &str) -> QuickLook;         // clearly a read (not FOR UPDATE), missing WHERE, DDL, BEGIN or COMMIT
     fn complete(&self, text: &str, at: usize, catalog: &CatalogView) -> Vec<Completion>;
     fn format(&self, text: &str) -> Result<String, FormatError>;
@@ -244,20 +287,22 @@ pub trait Language {
     fn hide_secrets(&self, text: &str) -> String;               // password literals, for history
 }
 
-pub struct StatementFacts {                                     // lives in `core`
-    pub class: StatementClass,           // Read, Write, Ddl, Session, Transaction, Unknown
-    pub unknown: Vec<UnknownPart>,       // syntax, function, operator, type, relation: what we could not vouch for
-    pub relations: Vec<RelationRef>,
-    pub outputs: Vec<Output>,            // per result column: Clean, Plain(columns), Made(columns), Json(column), Unknown
-    pub other_uses: Vec<ColumnRef>,      // columns used anywhere but as a plain output
-    pub fills: Vec<Fill>,                // for a write: target column and the columns it is filled from
-    pub parameters: Vec<ParameterUse>,   // per value: compared only with one column, or anything else
-    pub undo: Undo,                      // Yes, No, CannotTell
-    pub side_effects: Vec<SideEffect>,   // cascades and triggers
-    pub missing_where: bool,
+pub struct StatementFacts {                                     // lives in `core`, has no default
+    pub class: StatementClass,           // Read, Write, Ddl, Session, Transaction(step), Unknown
+    pub unknown: BTreeSet<UnknownPart>,  // syntax, function, operator, type, relation: what we could not vouch for
+    pub relations: BTreeSet<RelationRef>,
+    pub outputs: Outputs,                // NotKnown, or per column: Clean, Plain(origins), Made(origins), Json(origins), Unknown
+    pub other_uses: BTreeSet<MaskedUse>, // masked values used for more than being shown, and whether only for `= value`
+    pub fills: BTreeMap<ColumnRef, Output>,       // for a write: each column that gets something masked
+    pub parameters: BTreeMap<u32, ParameterUse>,  // per value: compared only with these unmasked columns, or anything else
+    pub undo: Answer,                    // Yes, No, CannotTell
+    pub side_effects: BTreeSet<SideEffect>,       // cascades and triggers
+    pub missing_where: Answer,
 }
 ```
 
+- Facts are sets and maps, so that two checks of one statement compare equal in whatever order they found things.
+- Connectors depend on `connector-api` alone. It hands on the types of `core` that they need.
 - `app` may not know which connector it has. It calls `Language` through `runtime`, and shows or hides features by `Capabilities`.
 - `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
@@ -275,11 +320,11 @@ pub struct StatementFacts {                                     // lives in `cor
 | | Human | Agent |
 | --- | --- | --- |
 | Rows | Direct, as text, paused at the row limit | `DECLARE … CURSOR`, `FETCH 500`, as text |
-| Transaction | None for a read. Inside an open one, a savepoint first: released at the end, back to it after a cancel or an error | `READ ONLY`, local timeouts, then `SELECT 1` and the check |
+| Transaction | `BEGIN READ ONLY` of its own, with `ROLLBACK` sent right behind the statement. `SET`, `RESET` and `DISCARD` end with `COMMIT`. Inside an open one (S7), a savepoint first: released at the end, back to it after a cancel or an error | `READ ONLY`, local timeouts, then `SELECT 1` and the check |
 | Load more | Goes on reading for 60 seconds | Next `FETCH` for 60 seconds |
 | Afterwards | Cancelled, result marked partial | Cursor closed, result marked partial |
 
-Integers, booleans, finite dates and timestamps become Arrow values, because their exact text can be rebuilt. Everything else keeps the server's text, such as `1.50` or `infinity`, with its type name. Sorting and sums parse it. A batch ends at 500 rows or 4 MB, whichever comes first. A result that reaches the memory cap stops there and says so.
+Integers, booleans, finite dates and timestamps without a time zone become Arrow values, because their exact text can be rebuilt. Everything else keeps the server's text, such as `1.50`, `infinity` or any `timestamptz`, with its type name. Sorting and sums parse it. A batch of a human's read ends at 8,192 rows or 1 MB, whichever comes first. A result that reaches the memory cap stops there and says so.
 
 **Parameters.** `:order_id` and `$1` are found with the SQL grammar, not with a search, so `'12:30'::time` has none. The connector rewrites names to `$1`, `$2` and keeps a map for error positions. Values are bound, or written as `E'…'` with quote and backslash doubled where a simple query needs them (ADR 5). Classification and the approval hash use the rewritten text and the values.
 
@@ -309,8 +354,13 @@ What differs is who decides. An agent write always waits for approval and then f
 ## 10. Results, and the agent's door
 
 - `runtime` owns the store: Arrow batches, 512 MB, least recently viewed evicted first, pinned results kept.
+- Only a result whose run is over can be evicted, and never the one on the screen. If that is not enough for the next batch, nothing is evicted and the run that asked stops with what it has, as `Extent::Memory`. This also holds for a run on the screen.
+- Several runs that fill the memory together usually all stop in the same moment, and each keeps its share. Only if one of them is over before another one asks, it can be evicted for that one. Paused runs are not over and keep their rows, so many of them can leave no room for a new run.
+- What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
+- **Rows never stand beside the words of another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. From Run to the first row there is no table, and the rows of the run before are let go at once.
+- "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
 - **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 
 The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database.
@@ -319,7 +369,7 @@ The masking engine itself is in `policy`, as plain functions over columns, so it
 
 SQLite, in the user's data folder, readable only by the user: sources without secrets, masks and allowed functions, tabs with their text, values and earlier versions, closed tabs, run history, saved queries, notes, handed-over items, pivot rules, settings and layout, clients with a hash of their token, audit log. Each slice adds its own tables. Secrets go to the OS keychain. Results are never written.
 
-- **One process per data folder.** `desktop` holds a lock there and listens on a local socket. A second start finds the lock, asks the first to show its window, and ends.
+- **One process per data folder.** The lock of SQLite keeps a second one out, which says so and ends. From T210 on, `desktop` also listens on a local socket, and a second start asks the first to show its window.
 - Tab text is saved 500 ms after the last change. After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 
@@ -342,6 +392,7 @@ SQLite, in the user's data folder, readable only by the user: sources without se
 | Network drops during a write with automatic commit | `outcome_unknown`. The app never repeats it. |
 | The app crashes | Open transactions are rolled back. A statement with automatic commit may still finish. Tabs return as of the last save, and each open run says what may have happened (section 6). |
 | A connector panics | Caught at the task boundary. The run fails and the app stays up. |
+| Anything else of ours panics | Its place is in the log and on stderr, and its text nowhere, because that can hold a value |
 | MCP port is taken | The app starts without MCP and says which port and how to change it |
 | SQLite cannot be written | Work continues, a banner says so, and **agents stop**, because every call must be audited |
 

@@ -1,0 +1,216 @@
+//! The sources, on the left of the window.
+
+use crate::{
+    desk::Desk,
+    parts,
+    strings::sources as text,
+    tabs::Tabs,
+    theme::{self, tokens},
+};
+use gpui_kit::{
+    Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, TestSupportExt, Window,
+    assets::IconName,
+    base,
+    component::{h_flex, v_flex},
+    div,
+    prelude::FluentBuilder,
+    px, relative,
+};
+use std::collections::BTreeMap;
+use tandem_core::{Environment, Event, Source, SourceId};
+
+/// The kit's buttons have 1, which cuts off `g` and everything above and below a Vietnamese vowel.
+const ROW_LINE: f32 = 1.5;
+
+pub struct Sidebar {
+    desk: Entity<Desk>,
+    tabs: Entity<Tabs>,
+    /// Of every source that was drawn.
+    rows: BTreeMap<SourceId, FocusHandle>,
+    scroll: ScrollHandle,
+    _changes: [Subscription; 2],
+}
+
+impl Sidebar {
+    pub fn new(desk: Entity<Desk>, tabs: Entity<Tabs>, cx: &mut Context<Self>) -> Self {
+        let changes = [
+            cx.observe(&tabs, |_, _, cx| cx.notify()),
+            cx.subscribe(&desk, |_, _, event, cx| match event {
+                Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
+                Event::TabOpened(_) | Event::TabEdited { .. } | Event::RunChanged { .. } => {}
+            }),
+        ];
+        Self {
+            desk,
+            tabs,
+            rows: BTreeMap::new(),
+            scroll: ScrollHandle::new(),
+            _changes: changes,
+        }
+    }
+
+    /// The arrow keys go through the list, so that Tab can leave it with one press.
+    fn step(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(at) = self.rows.values().position(|row| row.is_focused(window)) else {
+            return;
+        };
+        let last = self.rows.len() - 1;
+        let to = match event.keystroke.key.as_str() {
+            "up" => at.saturating_sub(1),
+            "down" => last.min(at + 1),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        if let Some(row) = self.rows.values().nth(to) {
+            row.focus(window, cx);
+            self.scroll.scroll_to_item(to);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn row(
+        &self,
+        source: &Source,
+        chosen: bool,
+        stop: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let palette = theme::palette(cx);
+        let (id, name) = (source.id, SharedString::from((*source.name).clone()));
+        let production = source.environment == Environment::Production;
+        let tabs = self.tabs.clone();
+        base::Button::new(("source", id.number()))
+            .role(Role::ListBoxOption)
+            .accessibility_label(match production {
+                true => text::production(&name).into(),
+                false => name.clone(),
+            })
+            .aria_selected(chosen)
+            .when_some(self.rows.get(&id), |row, focus| row.track_focus(focus))
+            .tab_stop(stop)
+            .justify_start()
+            .w_full()
+            .flex_none()
+            .h(px(24.))
+            .px(px(10.))
+            .gap(px(6.))
+            .border_2()
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(|style| style.border_color(palette.human))
+            .text_size(tokens::size::BODY)
+            .line_height(relative(ROW_LINE))
+            .when(!chosen, |row| row.hover(|style| style.bg(palette.hover)))
+            .when(chosen, |row| row.bg(palette.human_tint))
+            .child(parts::small(IconName::Database).text_color(palette.text_3))
+            .child(div().min_w_0().truncate().child(name))
+            .when(production, |row| {
+                row.child(parts::environment(
+                    ("source-environment", id.number()).into(),
+                    source.environment,
+                    text::PROD,
+                    palette,
+                ))
+            })
+            .on_click(move |_, window, cx| {
+                tabs.update(cx, |tabs, cx| tabs.choose(id, window, cx));
+            })
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let sources: Vec<_> = self.desk.read(cx).workspace().sources().cloned().collect();
+        self.rows
+            .retain(|id, _| sources.iter().any(|source| source.id == *id));
+        for source in &sources {
+            self.rows
+                .entry(source.id)
+                .or_insert_with(|| cx.focus_handle());
+        }
+        let chosen = self.tabs.read(cx).chosen(cx);
+        let focused = self.rows.iter().find(|(_, row)| row.is_focused(window));
+        let focused = focused.map(|(id, _)| *id);
+        let stop = focused
+            .or(chosen)
+            .or(sources.first().map(|source| source.id));
+
+        v_flex()
+            .id("sidebar")
+            .test_support()
+            .flex_none()
+            .w(px(256.))
+            .h_full()
+            .border_r_1()
+            .border_color(palette.line)
+            .bg(palette.chrome)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .px(px(12.))
+                    .pt(px(10.))
+                    .pb(px(4.))
+                    .min_h(px(38.))
+                    .child(
+                        div()
+                            .id("sidebar-sources")
+                            .role(Role::Heading)
+                            .aria_label(text::SOURCES)
+                            .test_support()
+                            .flex_1()
+                            .text_size(tokens::size::BODY)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text::SOURCES),
+                    )
+                    .child(
+                        parts::icon_button("sidebar-add", IconName::Plus, text::ADD).on_click(
+                            cx.listener(|side, _, window, cx| {
+                                side.tabs.update(cx, |tabs, cx| tabs.add(None, window, cx));
+                            }),
+                        ),
+                    ),
+            )
+            .when(sources.is_empty(), |side| side.child(none_yet(palette)))
+            .when(!sources.is_empty(), |side| {
+                side.child(
+                    v_flex()
+                        .id("sources")
+                        .role(Role::ListBox)
+                        .aria_label(text::SOURCES)
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .on_key_down(cx.listener(Self::step))
+                        .children(sources.iter().map(|source| {
+                            self.row(
+                                source,
+                                chosen == Some(source.id),
+                                stop == Some(source.id),
+                                cx,
+                            )
+                        })),
+                )
+            })
+    }
+}
+
+fn none_yet(palette: &tokens::Palette) -> impl IntoElement + use<> {
+    div()
+        .id("sources-none")
+        .role(Role::Label)
+        .aria_label(text::NONE_YET)
+        .test_support()
+        .px(px(12.))
+        .text_size(tokens::size::BODY)
+        .text_color(palette.text_2)
+        .child(text::NONE_YET)
+}

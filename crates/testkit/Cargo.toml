@@ -16,7 +16,9 @@ tandem-runtime.workspace = true
 
 arrow.workspace = true
 async-trait.workspace = true
-tokio.workspace = true
+# `test-util` so that every test that uses this crate can stop the clock: #[tokio::test(start_paused = true)].
+tokio = { workspace = true, features = ["test-util"] }
+tokio-postgres.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
