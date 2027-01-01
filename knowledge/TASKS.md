@@ -686,6 +686,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T507 · Agent runs are limited and queued** · `todo`
 `runtime`, module `agent_runs` · AGT-9 · after T505, T506
 - **Done when:** two run per source, ten wait, the next is refused. The human's run in a tab cancels the agent's read there. Pausing, revoking, a lower mode and closing the tab each end a run within 1 s and give their reason. Editing during the check cancels the run.
+- **Decided on 2027-01-01:** an agent's statement may be 100 KB long, and a source checks one of them at a time. Everything that parses shares one thread, so a longer one would delay a person's run. A longer text is refused before it is parsed, with the limit in the answer.
 
 **T508 · The agent runs, waits and cancels** · `todo`
 `mcp`, module `tools` · AGT-9 · after T507
