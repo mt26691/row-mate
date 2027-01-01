@@ -107,6 +107,71 @@ fn what_a_command_creates_is_named_after_it() {
     assert_eq!(TabId::from(id), TabId::new(42));
 }
 
+fn tab(id: u64) -> Tab {
+    Tab {
+        id: TabId::new(id),
+        source: SourceId::new(1),
+        title: None,
+        from_text: None,
+        side: Side::Left,
+        text: "SELECT 1".into(),
+        revision: Revision::FIRST,
+        run: None,
+        no_run: NoRun::Never,
+    }
+}
+
+/// Two things under one id would be taken for each other, in the history too. A tab can be the last one that names a
+/// source that was removed, or a run whose record is gone.
+#[test]
+fn every_number_that_was_ever_given_counts_for_the_next_one() {
+    let with = |one: Tab| Stored {
+        workspace: StoredWorkspace {
+            tabs: vec![tab(7).into(), one.into()],
+            ..StoredWorkspace::default()
+        },
+        ..Stored::default()
+    };
+    assert_eq!(Stored::default().highest_number(), None);
+    assert_eq!(with(tab(9)).highest_number(), Some(9));
+    let ran = Tab {
+        run: Some(RunId::new(20)),
+        ..tab(9)
+    };
+    assert_eq!(with(ran).highest_number(), Some(20));
+    let orphan = Tab {
+        source: SourceId::new(30),
+        ..tab(9)
+    };
+    assert_eq!(with(orphan).highest_number(), Some(30));
+
+    let mut stored = with(tab(9));
+    stored.workspace.closed.push(ClosedTab {
+        tab: tab(40).into(),
+        closed_at: Timestamp::from_micros(0),
+        index: 0,
+    });
+    assert_eq!(stored.highest_number(), Some(40));
+    stored.sources.unreadable.push(UnreadableSource {
+        id: SourceId::new(50),
+        name: "reports-archive".into(),
+        environment: None,
+        group: None,
+        why: Unreadable::Config,
+    });
+    assert_eq!(stored.highest_number(), Some(50));
+}
+
+#[test]
+fn a_name_that_someone_gave_wins_over_the_one_in_the_text() {
+    let mut tab = tab(1);
+    assert_eq!(tab.name(), None);
+    tab.from_text = Some("orders".into());
+    assert_eq!(tab.name(), Some(&"orders".into()));
+    tab.title = Some("Stuck payments".into());
+    assert_eq!(tab.name(), Some(&"Stuck payments".into()));
+}
+
 #[test]
 fn a_source_starts_without_tls_only_on_this_machine() {
     for here in [

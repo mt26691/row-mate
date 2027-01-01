@@ -70,6 +70,13 @@ impl Tabs {
             // The name of a source is on its tabs, and the start screen depends on whether there is one.
             Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
             Event::TabEdited { .. } | Event::RunChanged { .. } => {}
+            // The workspace refuses what leads to these until the interface can show them.
+            Event::SourceRemoved(_)
+            | Event::TabChanged(_)
+            | Event::TabClosed(_)
+            | Event::LayoutChanged
+            | Event::CatalogChanged(_)
+            | Event::StorageChanged => {}
         });
         let found = cx.new(|cx| Found::new(desk.clone(), cx));
         let start = cx.new(|cx| Start::new(desk.clone(), found.clone(), cx));

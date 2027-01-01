@@ -4,6 +4,8 @@
 //!
 //! What only the server knows, such as whether a cancelled statement is really gone there, is not checked here.
 
+mod catalog;
+
 use std::future::{Future, poll_fn};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,6 +22,8 @@ use tandem_core::Rope;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::{AtLimit, Collector, Gate, Login};
+
+pub use catalog::{GivenCatalog, check_catalog};
 
 /// What the checks have to know about one kind of server. They only read. For PostgreSQL:
 ///

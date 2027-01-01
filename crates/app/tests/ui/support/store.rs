@@ -4,7 +4,7 @@ use std::sync::{
     Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
-use tandem_core::{Secret, Source, SourceId, SourceStore, StoreError};
+use tandem_core::{Secret, Source, SourceId, SourceStore, StoreError, StoredSources};
 
 /// Keeps sources and passwords as long as the test runs. Clones are the same store.
 #[derive(Clone, Default)]
@@ -39,8 +39,8 @@ impl MemoryStore {
 }
 
 impl SourceStore for MemoryStore {
-    fn sources(&self) -> Result<Vec<Source>, StoreError> {
-        Ok(self.kept().sources.clone())
+    fn sources(&self) -> Result<StoredSources, StoreError> {
+        Ok(self.kept().sources.clone().into())
     }
 
     fn save_source(&self, source: &Source) -> Result<(), StoreError> {
@@ -50,7 +50,15 @@ impl SourceStore for MemoryStore {
         let mut kept = self.kept();
         kept.sources.retain(|other| other.id != source.id);
         kept.sources.push(source.clone());
+        kept.sources.sort_by_key(|source| source.id);
         Ok(())
+    }
+
+    fn save_sources(&self, sources: &StoredSources) -> Result<(), StoreError> {
+        sources
+            .readable
+            .iter()
+            .try_for_each(|source| self.save_source(source))
     }
 
     fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
@@ -67,5 +75,21 @@ impl SourceStore for MemoryStore {
         let kept = self.kept();
         let found = kept.passwords.iter().find(|(other, _)| *other == source);
         Ok(found.map(|(_, password)| password.clone()))
+    }
+
+    fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
+        if self.keychain_is_locked.load(Ordering::Relaxed) {
+            return Err(StoreError::KeychainRefused);
+        }
+        self.kept().passwords.retain(|(other, _)| *other != source);
+        Ok(())
+    }
+
+    fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::NotWritable);
+        }
+        self.kept().sources.retain(|other| other.id != source);
+        Ok(())
     }
 }

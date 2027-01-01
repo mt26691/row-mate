@@ -151,7 +151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let closer = runtime.closer();
     let wiring = Wiring {
-        sources,
+        stored: sources.into(),
         runtime,
         answers,
         ids,
@@ -351,6 +351,7 @@ fn source(id: u64, name: &str, environment: Environment) -> Source {
         environment,
         config: postgres("localhost", "orders", "tester"),
         password: PasswordState::NotGiven,
+        group: None,
     }
 }
 

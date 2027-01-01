@@ -7,12 +7,17 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Capabilities, ColumnMeta, ConnectError, Connector, Extent, Flow, FoundSources,
-    Language, PostgresConfig, RowBatch, RowSink, RunError, RunLimits, RunSummary, Secret, Session,
-    SourceConfig, SourceDraft, SourceReport, Statement, TlsMode,
+    AddressError, Capabilities, CatalogPart, CatalogScope, CatalogSink, ColumnKind, ColumnMeta,
+    ConnectError, Connector, Extent, Flow, FoundSources, Function, Index, Key, KeyKind, KeyPart,
+    Language, NoAccess, Partition, Partitions, PostgresConfig, QuickLook, Relation, RowBatch,
+    RowSink, RunError, RunLimits, RunSummary, Schema, SchemaList, Secret, Session, SourceConfig,
+    SourceDraft, SourceReport, Statement, StatementSpan, StatementWish, TlsMode, TypeKind,
+    UserType,
 };
-use tandem_testkit::contract::{self, Given};
-use tandem_testkit::{FakeConnector, Login, database_error, script};
+use tandem_testkit::contract::{self, Given, GivenCatalog};
+use tandem_testkit::{
+    FakeConnector, FakeLanguage, Login, column, database_error, schema_list, script, table,
+};
 use tokio::sync::Mutex;
 
 fn login(password: &str) -> Login {
@@ -62,6 +67,249 @@ async fn the_fake_connector_keeps_the_contract() {
     assert_eq!(fake.open_sessions(), 0);
 }
 
+/// Everything that the checks want to see in an open schema, and a closed one.
+fn catalog() -> (SchemaList, Schema) {
+    let id = ("id", "int8");
+    let key = |name: &str, column: &str, kind| Key {
+        name: name.into(),
+        columns: vec![column.into()],
+        kind,
+    };
+    let customers = Relation {
+        keys: vec![key("customers_pkey", "id", KeyKind::Primary)],
+        ..table("public", "customers", &[id, ("email", "text")])
+    };
+    let items = Relation {
+        keys: vec![key(
+            "items_customer_fkey",
+            "customer",
+            KeyKind::Foreign {
+                to: customers.relation.clone(),
+                columns: vec!["id".into()],
+            },
+        )],
+        indexes: vec![Index {
+            name: "items_customer_idx".into(),
+            parts: vec![
+                KeyPart::Column("customer".into()),
+                KeyPart::Expression("lower(note)".into()),
+            ],
+            unique: false,
+            method: "btree".into(),
+            condition: None,
+            valid: true,
+        }],
+        ..table("public", "Order Items", &[id, ("customer", "int8")])
+    };
+    let part = |year, rows| Partition {
+        relation: table("public", &format!("payments_{year}"), &[]).relation,
+        bound: format!("FOR VALUES IN ({year})").into(),
+        rows,
+        partitions: None,
+    };
+    let payments = Relation {
+        rows: Some(30),
+        partitions: Some(Partitions {
+            by: vec![KeyPart::Column("year".into())],
+            all: vec![part(2026, Some(20)), part(2027, Some(10))],
+        }),
+        ..table("public", "payments", &[id, ("year", "int4")])
+    };
+    let public = Schema {
+        relations: [items, customers, payments].map(Arc::new).into(),
+        functions: Ok(vec![Function {
+            name: "refund".into(),
+            arguments: "int8".into(),
+            returns: None,
+            comment: None,
+        }]),
+        types: Ok(vec![UserType {
+            name: "payment_status".into(),
+            kind: TypeKind::Enum,
+            comment: None,
+        }]),
+        ..Schema::new("public")
+    };
+    let mut list = schema_list(&[Schema::new("audit"), public.clone()]);
+    list.path = vec!["public".into()];
+    list.schemas[0].no_access = Some(NoAccess {
+        role: "reader".into(),
+        owner: "owner".into(),
+        remedy: "GRANT USAGE ON SCHEMA audit TO reader;".into(),
+    });
+    (list, public)
+}
+
+fn given_catalog() -> GivenCatalog {
+    GivenCatalog {
+        open: "public".into(),
+        closed: "audit".into(),
+        missing: "nowhere".into(),
+    }
+}
+
+/// Also lets every table of it be read.
+fn contain(fake: &FakeConnector, list: SchemaList, contents: Vec<Schema>) {
+    for one in contents.iter().flat_map(|schema| &schema.relations) {
+        let text = FakeLanguage.build(&StatementWish::OpenTable(one.relation.clone()));
+        let columns = one.columns.iter();
+        let columns = columns.map(|one| column(&one.name, &one.type_name, ColumnKind::Integer));
+        let rows = script().made(columns.collect(), 0, |_| unreachable!("there are no rows"));
+        fake.on(text.trim_end_matches(';'), rows);
+    }
+    fake.set_catalog(list, contents);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fake_connector_keeps_the_contract_of_the_catalog() {
+    let (fake, given) = fake_and_given();
+    let (list, public) = catalog();
+    contain(&fake, list, vec![public]);
+    contract::check_catalog(&fake, &given, &given_catalog()).await;
+    assert_eq!(fake.open_sessions(), 0);
+}
+
+/// A connector that says something about the schemas that cannot be true.
+#[tokio::test(start_paused = true)]
+async fn a_catalog_that_contradicts_itself_is_found() {
+    type Break = fn(&mut SchemaList, &mut Schema, &mut Vec<Schema>);
+    fn relation(schema: &mut Schema, at: usize) -> &mut Relation {
+        Arc::make_mut(&mut schema.relations[at])
+    }
+    let cases: [(Break, &str); 13] = [
+        (
+            |list, _, _| list.schemas.reverse(),
+            "the schemas come once, with those that are closed: schemas out of order",
+        ),
+        (
+            |list, _, _| list.path.insert(0, "audit".into()),
+            "the schemas come once, with those that are closed: the path leads to audit",
+        ),
+        (
+            |list, _, _| list.schemas[0].no_access = None,
+            "the schemas come once, with those that are closed: the closed schema does not say so",
+        ),
+        (
+            |list, _, _| {
+                let closed = list.schemas[0].no_access.as_mut();
+                closed.unwrap().remedy = "".into();
+            },
+            "the schemas come once, with those that are closed: the closed schema has no remedy",
+        ),
+        (
+            |list, _, _| list.schemas[1].tables += 2,
+            "a schema is complete and agrees with itself: assertion `left == right` failed: the number",
+        ),
+        (
+            |_, public, _| public.relations.reverse(),
+            "a schema is complete and agrees with itself: relations out of order",
+        ),
+        (
+            |_, public, _| relation(public, 1).keys[0].columns = vec!["gone".into()],
+            "a schema is complete and agrees with itself: customers has no column gone",
+        ),
+        (
+            |_, public, _| {
+                let KeyKind::Foreign { columns, .. } = &mut relation(public, 0).keys[0].kind else {
+                    unreachable!()
+                };
+                columns.push("email".into());
+            },
+            "a schema is complete and agrees with itself: assertion `left == right` failed: Order Items: the two sides",
+        ),
+        (
+            |_, public, _| {
+                let key = relation(public, 0).keys[0].name.clone();
+                relation(public, 0).indexes[0].name = key;
+            },
+            "a schema is complete and agrees with itself: Order Items: an index of a key is listed twice",
+        ),
+        (
+            |list, public, _| {
+                list.schemas[1].tables += 1;
+                let part = table("public", "payments_2026", &[("id", "int8")]);
+                public.relations.push(part.into());
+            },
+            "a schema is complete and agrees with itself: the partition payments_2026 stands beside",
+        ),
+        (
+            |_, public, _| {
+                let partitions = relation(public, 2).partitions.as_mut();
+                partitions.unwrap().all[0].rows = None;
+            },
+            "a schema is complete and agrees with itself: assertion `left == right` failed: the rows of payments",
+        ),
+        (
+            |_, public, _| public.types = Ok(Vec::new()),
+            "a schema is complete and agrees with itself: a type is missing",
+        ),
+        (
+            |_, _, others| others.push(Schema::new("nowhere")),
+            "a schema that does not exist is an error: expected an error of the server",
+        ),
+    ];
+    for (break_it, rule) in cases {
+        let (fake, given) = fake_and_given();
+        let ((mut list, mut public), mut others) = (catalog(), Vec::new());
+        break_it(&mut list, &mut public, &mut others);
+        others.push(public);
+        contain(&fake, list, others);
+        expect_found(fake, given, rule).await;
+    }
+}
+
+async fn expect_found(connector: impl Connector + 'static, given: Given, rule: &str) {
+    let checks = tokio::spawn(async move {
+        contract::check_catalog(&connector, &given, &given_catalog()).await;
+    });
+    let Err(error) = checks.await else {
+        panic!("nobody noticed what belongs to {rule:?}");
+    };
+    let message = error.into_panic().downcast::<String>().unwrap();
+    let expected = format!("The connector breaks its contract. {rule}");
+    assert!(
+        message.starts_with(&expected),
+        "not {rule:?} but {message:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_fault_in_reading_the_catalog_is_found_by_its_rule() {
+    let cases = [
+        (
+            Fault::ForgetsTheFunctions,
+            "a schema is complete and agrees with itself: the functions never came",
+        ),
+        (
+            Fault::SendsTypesTwice,
+            "a schema is complete and agrees with itself: a list came twice",
+        ),
+        (
+            Fault::ClosedLooksEmpty,
+            "a closed schema is an error and not an empty one: expected an error of the server",
+        ),
+        (
+            Fault::DeadAfterAnError,
+            "a schema that does not exist is an error: assertion `left == right` failed: the next statement",
+        ),
+        (
+            Fault::QuotesNothing,
+            "every table can be opened under its name: SELECT * FROM public.Order Items",
+        ),
+    ];
+    for (fault, rule) in cases {
+        let (fake, given) = fake_and_given();
+        let (list, public) = catalog();
+        contain(&fake, list, vec![public]);
+        let faulty = Faulty {
+            fake,
+            fault,
+            one_at_a_time: Arc::default(),
+        };
+        expect_found(faulty, given, rule).await;
+    }
+}
+
 /// The fake connector with one fault, as somebody could build it into a real one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fault {
@@ -75,6 +323,10 @@ enum Fault {
     DeadAfterAnError,
     OneSessionAtATime,
     ConnectsToAnything,
+    ForgetsTheFunctions,
+    SendsTypesTwice,
+    ClosedLooksEmpty,
+    QuotesNothing,
 }
 
 #[tokio::test(start_paused = true)]
@@ -154,7 +406,10 @@ impl Connector for Faulty {
     }
 
     fn language(&self) -> Arc<dyn Language> {
-        self.fake.language()
+        match self.fault {
+            Fault::QuotesNothing => Arc::new(Unquoted),
+            _ => self.fake.language(),
+        }
     }
 
     fn read_address(&self, address: &str) -> Result<SourceDraft, AddressError> {
@@ -189,6 +444,22 @@ impl Connector for Faulty {
             cancelled: AtomicBool::new(false),
             dead: AtomicBool::new(false),
         }))
+    }
+}
+
+struct Unquoted;
+
+impl Language for Unquoted {
+    fn split(&self, text: &str) -> Vec<StatementSpan> {
+        FakeLanguage.split(text)
+    }
+
+    fn quick_look(&self, statement: &str) -> QuickLook {
+        FakeLanguage.quick_look(statement)
+    }
+
+    fn build(&self, wish: &StatementWish) -> String {
+        FakeLanguage.build(wish).replace('"', "")
     }
 }
 
@@ -240,6 +511,25 @@ impl Session for FaultySession {
         end
     }
 
+    async fn catalog(
+        &self,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        let fault = self.fault;
+        let mut between = FaultyCatalog { found, fault };
+        let end = self.inner.catalog(scope, &mut between).await;
+        if end.is_err() && fault == Fault::DeadAfterAnError {
+            self.dead.store(true, Ordering::Relaxed);
+        }
+        match scope {
+            CatalogScope::Schema(name) if name == "audit" && fault == Fault::ClosedLooksEmpty => {
+                Ok(())
+            }
+            _ => end,
+        }
+    }
+
     async fn cancel(&self) {
         match self.fault {
             Fault::DeafToCancel => {}
@@ -248,6 +538,22 @@ impl Session for FaultySession {
             }
             _ => self.inner.cancel().await,
         }
+    }
+}
+
+struct FaultyCatalog<'a> {
+    found: &'a mut dyn CatalogSink,
+    fault: Fault,
+}
+
+impl CatalogSink for FaultyCatalog<'_> {
+    fn take(&mut self, part: CatalogPart) {
+        match (self.fault, &part) {
+            (Fault::ForgetsTheFunctions, CatalogPart::Functions(_)) => return,
+            (Fault::SendsTypesTwice, CatalogPart::Types(_)) => self.found.take(part.clone()),
+            _ => {}
+        }
+        self.found.take(part);
     }
 }
 

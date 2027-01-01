@@ -20,7 +20,7 @@
 
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
-use tandem_core::{Actor, Applied, Command, Envelope, Event, Rejection, Reply, Source, Workspace};
+use tandem_core::{Actor, Applied, Command, Envelope, Event, Rejection, Reply, Stored, Workspace};
 use tandem_runtime::{Answers, Ids, Runtime};
 
 /// How many answers of the runtime are applied before a key press gets its turn.
@@ -31,7 +31,7 @@ pub const PAUSE: Duration = Duration::from_millis(4);
 /// What the desk is made of. `desktop` puts it together, and a test does with stand-ins.
 pub struct Wiring {
     /// Everything the store knows.
-    pub sources: Vec<Source>,
+    pub stored: Stored,
     pub runtime: Runtime,
     pub answers: Answers,
     /// The same that the runtime uses.
@@ -81,13 +81,13 @@ impl EventEmitter<Event> for Desk {}
 impl Desk {
     pub fn new(wiring: Wiring, cx: &mut App) -> Entity<Self> {
         let Wiring {
-            sources,
+            stored,
             runtime,
             answers,
             ids,
         } = wiring;
         cx.new(|cx| Self {
-            workspace: Workspace::new(sources),
+            workspace: Workspace::new(stored),
             runtime,
             ids,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),

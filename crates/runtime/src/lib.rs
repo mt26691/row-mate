@@ -52,6 +52,9 @@ pub use workers::Workers;
 
 // `app` may not know `connector-api`, so it takes from here what passes through.
 pub use tandem_connector_api::{
-    AddressError, Capabilities, ColumnKind, ColumnMeta, FoundSource, FoundSources, IgnoredFile,
-    IgnoredWhy, SourceDraft, SourceReport, StatementSpan, TlsReport, statement_at,
+    AddressError, Cached, Capabilities, CatalogScope, CatalogView, Column, ColumnDefault,
+    ColumnKind, ColumnMeta, FoundSource, FoundSources, Function, IgnoredFile, IgnoredWhy, Index,
+    Key, KeyKind, KeyPart, Known, Listed, NoAccess, Partition, Partitions, Reading, Relation,
+    RelationKind, Schema, SchemaInfo, SchemaList, SourceDraft, SourceReport, StatementSpan,
+    StatementWish, TlsReport, TypeKind, UserType, statement_at,
 };

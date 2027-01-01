@@ -168,6 +168,6 @@ fn the_real_migrations_start_from_nothing_and_from_every_version() {
         drop(Database::open(&place.data(), &crate::migrations::ALL[..version]).unwrap());
         let store = place.open().unwrap();
         store.save_source(&source(1)).unwrap();
-        assert_eq!(store.sources().unwrap().len(), 1);
+        assert_eq!(store.sources().unwrap().readable.len(), 1);
     }
 }

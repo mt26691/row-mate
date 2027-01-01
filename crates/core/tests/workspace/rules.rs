@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use tandem_core::*;
 
-use crate::desk::{Desk, add_source, agent, edit, edit_tab, open_tab, run_tab, source, tally};
+use crate::desk::{
+    Desk, add_source, agent, config, edit, edit_tab, open_tab, run_tab, source, tally,
+};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -75,6 +77,215 @@ fn everyone_sends_only_what_is_theirs() {
                 assert_eq!(result, Err(Rejection::NotAllowed), "{actor:?} {command:?}");
             }
         }
+    }
+}
+
+/// What S2 adds. Who may send it is decided already; T202 builds it, and then it moves to the table above.
+#[test]
+fn what_is_not_built_says_so_and_only_to_those_who_may_send_it() {
+    let (human, an_agent, system) = (Actor::Human, agent(), Actor::System);
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let source = SourceId::new(1);
+    let question = PasswordQuestion {
+        why: PasswordNeed::NotHandedOver,
+        run: None,
+        answered: false,
+    };
+    let group = || GroupName::new("test").unwrap();
+    let Command::AddSource {
+        name,
+        environment,
+        config: to,
+        password,
+        group: None,
+    } = add_source(None)
+    else {
+        unreachable!()
+    };
+    let add_to_a_group = Command::AddSource {
+        name,
+        environment,
+        config: to,
+        password,
+        group: Some(group()),
+    };
+    let table = [
+        (add_to_a_group, &human),
+        (
+            Command::SetGroup {
+                sources: vec![source],
+                group: None,
+            },
+            &human,
+        ),
+        (
+            Command::RenameGroup {
+                from: group(),
+                to: group(),
+            },
+            &human,
+        ),
+        (Command::StorePassword { source }, &human),
+        (
+            Command::AnswerPassword {
+                source,
+                answer: PasswordAnswer::DoNotConnect,
+            },
+            &human,
+        ),
+        (
+            Command::ChangeSource {
+                source,
+                name: "test".into(),
+                environment: Environment::Local,
+                config: config(),
+                password: PasswordChange::Keep,
+            },
+            &human,
+        ),
+        (
+            Command::RemoveSource {
+                source,
+                leave_password: false,
+            },
+            &human,
+        ),
+        (
+            Command::RenameTab {
+                tab,
+                title: Some("orders".into()),
+            },
+            &human,
+        ),
+        (
+            Command::MoveTab {
+                tab,
+                side: Side::Right,
+                index: 0,
+            },
+            &human,
+        ),
+        (Command::DuplicateTab { tab }, &human),
+        (Command::CloseTab { tab }, &human),
+        (Command::ReopenTab { tab }, &human),
+        (Command::SetTabSource { tab, source }, &human),
+        (Command::EndSession { tab }, &human),
+        (Command::SetLayout(Layout::default()), &human),
+        (
+            Command::SourceChanged {
+                source,
+                change: SourceChange::Question(Some(question)),
+            },
+            &system,
+        ),
+        (
+            Command::SourceChanged {
+                source,
+                change: SourceChange::Removed(Ok(())),
+            },
+            &system,
+        ),
+        (Command::SessionChanged { tab, open: true }, &system),
+        (Command::CatalogChanged { source }, &system),
+        (
+            Command::StorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
+            &system,
+        ),
+    ];
+    for (command, sender) in table {
+        for actor in [&human, &an_agent, &system] {
+            let expected = if actor == sender {
+                Rejection::NotBuilt
+            } else {
+                Rejection::NotAllowed
+            };
+            let result = desk.send(actor.clone(), command.clone());
+            assert_eq!(result, Err(expected), "{actor:?} {command:?}");
+        }
+    }
+}
+
+/// Renaming and ungrouping a group, and undoing both, start from this list.
+#[test]
+fn a_group_has_its_sources_in_any_spelling_also_those_that_cannot_be_read() {
+    let name = |typed: &str| GroupName::new(typed).unwrap();
+    let in_group = |id, group: Option<&str>| Source {
+        group: group.map(name),
+        ..source(id)
+    };
+    let unreadable = |id, group| UnreadableSource {
+        id: SourceId::new(id),
+        name: "reports-archive".into(),
+        environment: None,
+        group: Some(name(group)),
+        why: Unreadable::Config,
+    };
+    let workspace = Workspace::new(StoredSources {
+        readable: vec![
+            in_group(1, Some("prod")),
+            in_group(2, None),
+            in_group(3, Some("test")),
+            in_group(5, Some("PROD")),
+        ],
+        unreadable: vec![unreadable(4, "Prod"), unreadable(6, "test")],
+    });
+    let ids = |group| workspace.in_group(&name(group));
+    assert_eq!(ids("prod"), [1, 5, 4].map(SourceId::new));
+    assert_eq!(ids("test"), [3, 6].map(SourceId::new));
+    assert_eq!(ids("gone"), []);
+}
+
+/// Until T202 works with them, tabs that were stored are at least not lost, and their ids are not given again.
+#[test]
+fn what_was_stored_is_there_at_the_start() {
+    let tab = |id| Tab {
+        id: TabId::new(id),
+        source: SourceId::new(1),
+        title: Some("orders".into()),
+        from_text: None,
+        side: Side::Left,
+        text: "SELECT 1".into(),
+        revision: Revision::new(12),
+        run: None,
+        no_run: NoRun::Restarted,
+    };
+    let unreadable = UnreadableSource {
+        id: SourceId::new(4),
+        name: "reports-archive".into(),
+        environment: Some(Environment::Production),
+        group: GroupName::new("prod").ok(),
+        why: Unreadable::Config,
+    };
+    let stored = Stored {
+        sources: StoredSources {
+            readable: vec![source(1)],
+            unreadable: vec![unreadable.clone()],
+        },
+        workspace: StoredWorkspace {
+            tabs: vec![tab(2).into()],
+            closed: vec![ClosedTab {
+                tab: tab(3).into(),
+                closed_at: Timestamp::from_micros(0),
+                index: 0,
+            }],
+            ..StoredWorkspace::default()
+        },
+        set_aside: None,
+    };
+    let mut workspace = Workspace::new(stored.clone());
+    assert_eq!(workspace.id(), WorkspaceId::FIRST);
+    assert_eq!(workspace.tabs(), stored.workspace.tabs);
+    assert_eq!(workspace.closed_tabs(), stored.workspace.closed);
+    assert_eq!(workspace.unreadable_sources(), [unreadable]);
+    assert!(workspace.source(SourceId::new(4)).is_none());
+    for taken in 1..=4 {
+        let now = Timestamp::from_micros(0);
+        let envelope = Envelope::new(CommandId::new(taken), Actor::Human, now, open_tab(""));
+        assert_eq!(
+            workspace.apply(envelope),
+            Err(Rejection::IdTaken),
+            "{taken}"
+        );
     }
 }
 

@@ -69,7 +69,8 @@ impl Told {
 
     fn by_server(error: &DatabaseError, asked: Option<&PostgresConfig>) -> Self {
         let (plain, again) = match error.cause {
-            None => (None, false),
+            // The message of the server names it, and we know nothing more.
+            None | Some(DatabaseCause::DoesNotExist) => (None, false),
             Some(DatabaseCause::StoppedByReplica) => (Some(text::stopped_by_replica()), true),
             Some(DatabaseCause::TimeLimit { after }) => (Some(text::time_limit(after)), true),
             Some(DatabaseCause::NoFreeConnection) => (Some(text::no_free_connection()), true),

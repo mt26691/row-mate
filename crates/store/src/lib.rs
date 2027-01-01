@@ -10,6 +10,7 @@ mod folder;
 mod keychain;
 mod migrations;
 mod sources;
+mod workspaces;
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ mod tests;
 use std::path::Path;
 use std::time::Duration;
 
+use tandem_core::{SourceStore, StoreError, Stored, WorkspaceId, WorkspaceStore};
 use thiserror::Error;
 
 use crate::database::Database;
@@ -47,6 +49,15 @@ impl Store {
             database,
             keychain: KeychainThread::start(keychain, patience),
             keychain_name,
+        })
+    }
+
+    /// Everything the app starts with. Call it once, before anything is saved.
+    pub fn stored(&self) -> Result<Stored, StoreError> {
+        Ok(Stored {
+            sources: self.sources()?,
+            workspace: self.workspace(WorkspaceId::FIRST)?.unwrap_or_default(),
+            set_aside: None,
         })
     }
 }

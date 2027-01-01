@@ -39,9 +39,12 @@ pub fn run_refused(rejection: Rejection) -> &'static str {
         Rejection::UnknownSource => "The source of this tab is gone. Nothing was sent.",
         Rejection::UnknownTab => "This tab is closed. Nothing was sent.",
         // None of them can come from here. If one does, the fault is ours and not in the statement.
-        Rejection::NotAllowed | Rejection::UnknownRun | Rejection::IdTaken | Rejection::TooLate => {
-            "Tandem could not start this. Nothing was sent."
-        }
+        Rejection::NotAllowed
+        | Rejection::UnknownRun
+        | Rejection::UnknownGroup
+        | Rejection::IdTaken
+        | Rejection::TooLate
+        | Rejection::NotBuilt => "Tandem could not start this. Nothing was sent.",
     }
 }
 

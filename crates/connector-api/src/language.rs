@@ -1,6 +1,6 @@
-use crate::{Answer, StatementClass, TextRange};
+use crate::{Answer, RelationRef, StatementClass, TextRange};
 
-/// Reads query text. Pure functions without network, but not free: for a long text call them off the UI thread.
+/// Reads and writes query text. Pure functions without network, but not free: for a long text call them off the UI thread.
 pub trait Language: Send + Sync {
     /// Every statement, in the order of the text. What cannot be parsed is a statement too, so that the server can
     /// explain what is wrong with it.
@@ -8,6 +8,19 @@ pub trait Language: Send + Sync {
 
     /// What the grammar alone says about one statement.
     fn quick_look(&self, statement: &str) -> QuickLook;
+
+    /// Writes the statement that somebody wishes for, with its semicolon. Names are quoted where they need it, and only
+    /// there, because the human reads and edits it.
+    ///
+    /// The same wish always gives the same text. So a tab that still has exactly this text was not changed since.
+    fn build(&self, wish: &StatementWish) -> String;
+}
+
+/// What a statement is to do, without knowing how the server wants it written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatementWish {
+    /// All columns and rows, such as `SELECT * FROM public.orders;`. The limit of the run ends it, not the text.
+    OpenTable(RelationRef),
 }
 
 /// Where a statement stands in the text it was found in.

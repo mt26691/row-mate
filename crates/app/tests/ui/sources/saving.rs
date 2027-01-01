@@ -22,7 +22,7 @@ fn the_form_says_what_became_of_it_and_can_no_longer_be_changed(cx: &mut TestApp
         "{added}"
     );
     assert_eq!(says(&opened, cx, "tab-form").unwrap(), "orders-dev");
-    assert_eq!(opened.store.sources().unwrap().len(), 1);
+    assert_eq!(opened.store.sources().unwrap().readable.len(), 1);
     fill(&opened, cx, "form-host", "other");
     assert_eq!(super::value(&opened, cx, "form-host"), "db.example.com");
     let row = ("source", sources(&opened, cx)[0].id.number());
@@ -102,7 +102,7 @@ fn a_disk_that_refuses_the_source_is_told(cx: &mut TestAppContext) {
     save(&opened, cx);
     let told = says(&opened, cx, "form-added").unwrap();
     assert!(told.contains("could not be written to the disk"), "{told}");
-    assert!(opened.store.sources().unwrap().is_empty());
+    assert!(opened.store.sources().unwrap().readable.is_empty());
 }
 
 /// Two labels could become the same while the form is open.
@@ -115,6 +115,7 @@ fn a_label_that_was_taken_in_the_meantime_is_told(cx: &mut TestAppContext) {
         environment: tandem_core::Environment::Local,
         config: tandem_core::SourceConfig::Postgres(config),
         password: None,
+        group: None,
     };
     opened.send(cx, other).unwrap();
     save(&opened, cx);

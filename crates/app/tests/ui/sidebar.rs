@@ -110,6 +110,7 @@ fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppCont
                 environment: Environment::Local,
                 config: SourceConfig::Postgres(config("localhost")),
                 password: None,
+                group: None,
             },
         )
         .unwrap();

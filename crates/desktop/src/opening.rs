@@ -43,24 +43,28 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
     let folder = folder.ok_or(Trouble::NoFolder)?;
     // Before anything else in there, because it holds the lock that keeps a second Tandem out.
     let store = Store::open(folder).map_err(trouble)?;
-    let mut parts = Parts {
-        postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
-        store: Arc::new(store),
-        // The real ones have to go on after the sources, which are only known below.
-        ids: Ids::unsaved(),
-    };
-    let sources = parts.store.sources().map_err(|_| Trouble::NotReadable)?;
-    let ids = Ids::open(folder, &sources).map_err(|error| {
+    let stored = store.stored().map_err(|_| Trouble::NotReadable)?;
+    let ids = Ids::open(folder, &stored).map_err(|error| {
         tracing::warn!(kind = ?error.kind(), "this start cannot be counted");
         Trouble::NotWritable
     })?;
-    parts.ids = ids.clone();
+    let parts = Parts {
+        postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
+        store: Arc::new(store),
+        ids: ids.clone(),
+    };
     let (runtime, answers) = Runtime::start(on, parts);
     // Nobody else sets it.
     let _ = closer.set(runtime.closer());
-    tracing::info!(sources = sources.len(), took = ?started.elapsed(), "data open");
+    tracing::info!(
+        sources = stored.sources.readable.len(),
+        unreadable = stored.sources.unreadable.len(),
+        tabs = stored.workspace.tabs.len(),
+        took = ?started.elapsed(),
+        "data open"
+    );
     Ok(Wiring {
-        sources,
+        stored,
         runtime,
         answers,
         ids,
@@ -140,7 +144,7 @@ mod tests {
         let folder = Folder::new("twice");
         let (first, closer, workers) = open(Some(&folder.0));
         let first = first.expect("a new folder can be opened");
-        assert!(first.sources.is_empty());
+        assert!(first.stored.sources.readable.is_empty());
         assert_eq!(refused(Some(&folder.0)), Trouble::InUse);
 
         drop(first);

@@ -50,9 +50,9 @@ Every command carries an actor. The brief has two; a third is needed, because fi
 | --- | --- |
 | Human | everything except the System commands |
 | Agent | `OpenTab`, `EditTab`, `SetParameters`, `RunTab`, `CancelRun` for its own runs, `SetResultView`, `Annotate`, `Reveal` |
-| System | `RunClassified`, `RunProgress`, `RunFinished`, `ResultChecked`, `ResultEvicted`, `TxChanged`, `TimerFired`, `SourceChanged`, `SessionLost`, `CatalogChanged`, `DelayMeasured`, `StorageChanged`, `ClientSeen`, `ClientRevoked` |
+| System | `RunClassified`, `RunProgress`, `RunFinished`, `ResultChecked`, `ResultEvicted`, `TxChanged`, `TimerFired`, `SourceChanged`, `SessionChanged`, `CatalogChanged`, `DelayMeasured`, `StorageChanged`, `ClientSeen`, `ClientRevoked` |
 
-Human only, on top of the brief's list: `SetAgentMode`, `SetFollow`, `SetComposing`, `SelectionChanged`, `ViewportChanged`, `HandOver`, `SetTabSource`, `SetTimeRange`, `RenameTab`, `CloseTab`, `ReopenTab`, `LoadMore`, `RunMany`, `UndoAgentEdit`, `RestoreVersion`.
+Human only, on top of the brief's list: `SetAgentMode`, `SetFollow`, `SetComposing`, `SelectionChanged`, `ViewportChanged`, `HandOver`, `SetTabSource`, `SetTimeRange`, `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `EndSession`, `SetLayout`, `LoadMore`, `RunMany`, `UndoAgentEdit`, `RestoreVersion`, and everything about sources: `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `SetPassword`, `StorePassword`, `AnswerPassword`. Copying a source is `AddSource`.
 
 ```rust
 pub enum Actor { Human, Agent { client: ClientId, label: String }, System }
@@ -114,7 +114,7 @@ After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged t
 
 A full envelope channel slows the agent, never the human. Human commands do not use it.
 
-**Starting.** The window comes first and waits for nothing. Beside it, on a blocking thread: the folder, the store with its lock, the sources, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
+**Starting.** The window comes first and waits for nothing. Beside it, on a blocking thread: the folder, the store with its lock, everything that was stored, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
 
 **Ending.** The last window, the key for quitting, SIGTERM, SIGINT and SIGHUP take the same way: the windows close, then the runtime lets servers go and finishes what is being saved, for 2 s at most, then the log is written, for 0.5 s at most. Usually that is under 0.1 s. A second signal, or 5 s, ends the process at once. SIGHUP is left alone under `nohup`. A panic on the UI thread ends the app on the same way.
 
@@ -220,6 +220,11 @@ States added to the brief, and why:
 | The connection is lost | `failed` | dropped |
 | The connector panics or breaks its contract | `failed`, as a fault of ours | dropped |
 | The app closes | `cancelled`, as if its tab was closed | dropped |
+| The human did not want to give the password | `cancelled`, and nothing was sent | there was none |
+
+**A missing password is a question, not an error.** If the keychain and the connector have none, or the server refuses the one we have, everything that needs the source waits: its runs stay `queued`, and there is one question for all of them (`PasswordQuestion`). One answer lets them all go on or ends them all. What was typed goes to the keychain only after the server has taken it.
+
+**When a source changes,** its name, environment and group count at once. A session that was opened with another config or password is `Outdated`: the next run opens a new one, and the human can close the old ones before.
 
 A session is used again only if its state is known, and only after a cancel that was still on its way has arrived: it would hit the next statement.
 
@@ -272,8 +277,9 @@ pub trait Connector {
 pub trait Session {
     async fn run(&self, statement: &Statement, limits: RunLimits, rows: &mut dyn RowSink) -> Result<RunSummary, RunError>;
     async fn cancel(&self);
+    async fn catalog(&self, scope: &CatalogScope, found: &mut dyn CatalogSink) -> Result<(), RunError>;
     async fn classify(&self, statement: &Statement) -> Result<StatementFacts, ClassifyError>;
-    // catalog, commit, roll back, outcome of a transaction: see the brief
+    // commit, roll back, outcome of a transaction: see the brief
 }
 
 /// Reads and writes query text. Pure functions, no network.
@@ -302,6 +308,9 @@ pub struct StatementFacts {                                     // lives in `cor
 ```
 
 - Facts are sets and maps, so that two checks of one statement compare equal in whatever order they found things.
+- **The catalog is read by scope:** first the list of schemas, then a schema when somebody opens it, with the columns, keys and indexes of all its tables. Tables arrive in pieces and can be used while the rest is on its way. Functions or types that cannot be read do not take the tables with them.
+- The runtime keeps the catalog as a `CatalogView` and tells `Workspace` only that it changed. A view never changes, so any thread can search it, and a new one shares every table that stayed the same. Never read, being read, failed, closed to this role and empty are different values, each with its reason.
+- `Language::build` gives the same text for the same wish. So a tab whose text is still that of "open this table" was not changed, and comes forward instead of a second one.
 - Connectors depend on `connector-api` alone. It hands on the types of `core` that they need.
 - `app` may not know which connector it has. It calls `Language` through `runtime`, and shows or hides features by `Capabilities`.
 - `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
@@ -370,6 +379,11 @@ The masking engine itself is in `policy`, as plain functions over columns, so it
 SQLite, in the user's data folder, readable only by the user: sources without secrets, masks and allowed functions, tabs with their text, values and earlier versions, closed tabs, run history, saved queries, notes, handed-over items, pivot rules, settings and layout, clients with a hash of their token, audit log. Each slice adds its own tables. Secrets go to the OS keychain. Results are never written.
 
 - **One process per data folder.** The lock of SQLite keeps a second one out, which says so and ends. From T210 on, `desktop` also listens on a local socket, and a second start asks the first to show its window.
+- **What is saved for a tab** is everything in `Tab`: text, name, source, side, revision and that something had run. What it found is not. So a tab after a restart says why it has no rows (`NoRun`).
+- `Workspace` hands out its whole `StoredWorkspace` after each change, which costs little because unchanged tabs are shared. The runtime waits and saves the newest one, and the store writes only what differs from the one before, all or nothing. If that fails, the next try catches up, and `StorageState` says so until it works again.
+- **A layout may come from a damaged file.** Each number has its range in its type and becomes the nearest possible one. A folded group that no source has means nothing. Only the interface can say whether a position is still on a screen.
+- **The group of a source** is a name on it, and there is no list of groups. Case and the way an accent is typed make no other group. Nothing reads it for safety. Ungrouping, joining two and undoing both are one command and one transaction, and they include sources that this version cannot read.
+- **Sources stand in the order of their ids,** which is the order in which they were added: every start takes numbers above all that are stored, also if its count was lost.
 - Tab text is saved 500 ms after the last change. After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 
