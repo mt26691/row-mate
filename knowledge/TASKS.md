@@ -453,7 +453,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Done when:** ten runs that need one password ask once, and one answer lets all of them go on or ends them. A wrong password asks again and says why. What was typed goes to the keychain only after the server has taken it. Removing takes the password out of the keychain first, and if that fails the source stays. Closing a tab, giving it another source and `EndSession` leave no connection on the server. `SessionChanged` is true in both directions. A changed source is tested with the password it has.
 - **Another host, port or role forgets the password** (SRC-2, decided on 2027-01-01). `core` does it: with `PasswordChange::Keep` the new record says `NotGiven`, written in one step with the new host, and the old password is taken out of the keychain afterwards. If the keychain refuses, the state stays `NotGiven`, so nobody reads the old one again, and the interface learns that it was left behind. Never answer with `InKeychain` there: the old password would go to the new host. The same holds for "Forget the password". A password typed later replaces the entry.
 
-**T204 · The catalog is read by schema** · `review`
+**T204 · The catalog is read by schema** · `done`
 `connector-postgres`, module `catalog` · SCH-1 · after T201
 - **Done when:** 5,000 tables, one with 400 partitions, arrive with the partitions under their parent. A schema without privileges gives its reason. Names such as `Order Items` are quoted correctly. All on 15 to 19.
 - **Built:** one read-only transaction per reading, which sees one moment. Tables come in pieces of 100, 200, 400 and then 500, functions and types at the end. What vanishes or is damaged while we read costs at most the expressions of its own table. A table that somebody has to himself is not waited for. Measured in `facts/postgres.md`: the first tables after 40 to 90 ms, 5,000 after 0.6 to 1.0 s.
@@ -465,6 +465,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T205 · The catalog is cached and searched** · `todo`
 `runtime`, module `catalog` · SCH-1, SCH-3 · after T204
 - **Done when:** filtering 5,000 tables takes under 100 ms. An error "does not exist" reads the schema again, once. With the catalog session cut, the cache still answers with its age.
+- **First, in `connector-api` and `connector-postgres`** (decided on 2027-01-01): `Function` and `UserType` say which extension they belong to, and `TypeKind` gets base types and multiranges. The tree keeps what belongs to an extension in one folded row per extension at the end of the schema, as it does with partitions, and searching still finds it. Without that, a schema with PostGIS shows hundreds of functions that nobody here wrote.
 
 **T206 · The tab bar shows every tab and restores them** · `todo` · **UI**
 `app`, module `tabs` · TAB-1, TAB-2 · after T202
