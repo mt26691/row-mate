@@ -158,10 +158,11 @@ pub fn several_statements() -> Words {
     )
 }
 
+/// Some of what is refused changes nothing, such as `LOCK` or `LISTEN`.
 pub fn only_reads() -> Words {
     words(
         "This version only reads.",
-        "The statement may change something, so it was not sent.",
+        "It runs what it knows to only read, and this statement is not on that list.",
     )
 }
 

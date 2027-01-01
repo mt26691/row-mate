@@ -79,13 +79,15 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
     }
 }
 
-/// How far a run came that failed. Why it did is in [`super::errors`].
+/// How far a run came that failed, and nothing for another. Why it did is in [`super::errors`].
 pub fn how_far(run: &Run, source: &str) -> String {
-    let lost = matches!(
-        run.state,
-        RunState::Finished(RunEnd::Failed(RunError::ConnectionLost))
-    );
+    let RunState::Finished(RunEnd::Failed(error)) = &run.state else {
+        return String::new();
+    };
+    let lost = *error == RunError::ConnectionLost;
     match (run.started_at, run.tally.rows) {
+        // The server may have been asked what it is.
+        _ if matches!(error, RunError::Refused(_)) => "The statement was not run.".to_owned(),
         (None, _) => format!("Nothing was sent to {source}."),
         // What is said about a lost connection names the rows.
         (Some(_), _) if lost => format!("Failed after {}.", took(run)),

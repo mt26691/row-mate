@@ -242,8 +242,11 @@ fn a_run_that_did_not_get_an_answer_says_so(cx: &mut TestAppContext) {
     let told = told(&opened, cx).unwrap();
     assert_eq!(
         told.plain.as_deref(),
-        Some("This version only reads. The statement may change something, so it was not sent.")
+        Some(
+            "This version only reads. It runs what it knows to only read, and this statement is not on that list."
+        )
     );
+    assert_eq!(told.how_far, "The statement was not run.");
     assert!(buttons(&opened, cx).is_empty());
 }
 
