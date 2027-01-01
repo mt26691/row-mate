@@ -436,7 +436,10 @@ async fn dropping_a_session_closes_its_connection() {
 
         report(&login).await;
         until_all_are_gone(&db).await;
-        assert_eq!(Handle::current().metrics().num_alive_tasks(), tasks);
+        // The server noticed the end of the connection before the task here has returned.
+        while Handle::current().metrics().num_alive_tasks() > tasks {
+            tokio::task::yield_now().await;
+        }
     })
     .await;
 }

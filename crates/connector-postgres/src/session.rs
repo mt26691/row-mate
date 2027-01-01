@@ -1,5 +1,6 @@
 //! One session: a connection that is logged in, and the task that reads from it.
 
+use std::convert::Infallible;
 use std::future::poll_fn;
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use async_trait::async_trait;
 use tandem_connector_api::{
     ConnectError, RowSink, RunError, RunLimits, RunSummary, Session, Statement, TlsReport,
 };
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_postgres::{Client, Connection};
@@ -17,15 +19,19 @@ use crate::connect::{Deadline, Line, Ready, Way};
 /// the password.
 const CANCEL_LIMIT: Duration = Duration::from_secs(10);
 
-/// How long a test waits until the server was told goodbye.
-const GOODBYE_LIMIT: Duration = Duration::from_secs(1);
+/// How long the driver has to say goodbye. Without it, the server's log gets two lines about a broken connection for
+/// every tab that is closed. This sends one message and waits for nothing, so an idle session needs next to no time.
+const GOODBYE_LIMIT: Duration = Duration::from_millis(200);
 
+/// Dropping it closes the connection.
 pub(crate) struct PostgresSession {
     pub client: Client,
     /// What was agreed on when the session started.
     pub tls: Option<TlsReport>,
     way: Way,
-    driver: Driver,
+    /// Dropping this tells the driver that nobody wants anything from the connection any more.
+    wanted: oneshot::Sender<Infallible>,
+    driver: JoinHandle<()>,
 }
 
 impl PostgresSession {
@@ -35,22 +41,26 @@ impl PostgresSession {
         way: Way,
         tls: Option<TlsReport>,
     ) -> Self {
+        let (wanted, unwanted) = oneshot::channel();
         Self {
             client,
             tls,
             way,
-            driver: Driver(tokio::spawn(drive(connection))),
+            wanted,
+            driver: tokio::spawn(drive(connection, unwanted)),
         }
     }
 
-    /// Ends the session in the way the server expects it. Dropping it is enough, and for a session that runs something
-    /// the only way that does not wait.
+    /// Ends the session like dropping it, and waits until the connection is closed.
     pub async fn leave(self) {
         let Self {
-            client, mut driver, ..
+            client,
+            wanted,
+            driver,
+            ..
         } = self;
-        drop(client);
-        let _ = timeout(GOODBYE_LIMIT, &mut driver.0).await;
+        drop((client, wanted));
+        let _ = driver.await;
     }
 
     async fn ask_to_cancel(&self) -> Result<(), ConnectError> {
@@ -73,21 +83,21 @@ impl PostgresSession {
     }
 }
 
-/// Sends and receives for the session. Dropping it closes the connection at once.
-///
-/// Dropping the client alone is not enough: then the driver would first read every row that is still on its way.
-struct Driver(JoinHandle<()>);
-
-impl Drop for Driver {
-    fn drop(&mut self) {
-        self.0.abort();
+/// Sends and receives for the session, until the connection ends or nobody wants it any more.
+async fn drive(mut connection: Connection<Line, Line>, unwanted: oneshot::Receiver<Infallible>) {
+    // The connection is a future itself, but that one writes every notice of the server into the log, and a notice can
+    // hold anything, such as a row.
+    let messages = async {
+        while let Some(Ok(_)) = poll_fn(|context| connection.poll_message(context)).await {}
+    };
+    tokio::pin!(messages);
+    tokio::select! {
+        () = &mut messages => {}
+        // Without a limit it would first read every row that is still on its way.
+        _ = unwanted => {
+            let _ = timeout(GOODBYE_LIMIT, messages).await;
+        }
     }
-}
-
-/// The connection is a future itself, but that one writes every notice of the server into the log, and a notice can
-/// hold anything, such as a row.
-async fn drive(mut connection: Connection<Line, Line>) {
-    while let Some(Ok(_)) = poll_fn(|context| connection.poll_message(context)).await {}
 }
 
 #[async_trait]

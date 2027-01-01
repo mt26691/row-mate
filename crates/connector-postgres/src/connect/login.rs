@@ -42,15 +42,7 @@ pub(super) async fn log_in(
         .keep("The server did not finish the login", logged_in)
         .await?;
 
-    // All settings went in one parameter, and of them every supported server reports this one. If it did not arrive,
-    // neither did the schema, and statements would run somewhere else than the human thinks.
-    if connection.parameter(READ_ONLY) != Some("on") {
-        return Err(other(
-            "The server did not take over the settings of the session, so it could write. A pooler between here and \
-             the server may have dropped them. Connect to the server itself, or let the pooler pass on \
-             `default_transaction_read_only` and `search_path`.",
-        ));
-    }
+    check_settings(to, |name| connection.parameter(name))?;
     Ok(PostgresSession::start(client, connection, way, tls))
 }
 
@@ -87,6 +79,37 @@ fn settings(schema: Option<&str>) -> String {
         }
     }
     settings
+}
+
+/// A pooler can drop the settings without a word, or only say that it took them. Then the session could write, or
+/// statements would run in another schema than the human thinks.
+fn check_settings<'a>(
+    to: &PostgresConfig,
+    reported: impl Fn(&str) -> Option<&'a str>,
+) -> Result<(), ConnectError> {
+    // They all travel in one parameter, and every server from 14 on reports this one. If it arrived, so did the others.
+    if reported(READ_ONLY) != Some("on") {
+        return Err(other(
+            "The server did not take over the settings of the session, so it could write. A pooler between here and \
+             the server may have dropped them. Connect to the server itself, or let the pooler pass on \
+             `default_transaction_read_only` and `search_path`.",
+        ));
+    }
+    // Servers report the search path only from 18 on. If one before says it, PgBouncer made that up: it can only set
+    // what the server itself reports, so the schema went nowhere.
+    let version = reported("server_version").and_then(|version| {
+        let digits = version.split(|c: char| !c.is_ascii_digit()).next()?;
+        digits.parse::<u32>().ok()
+    });
+    let has_schema = to.schema.as_ref().is_some_and(|schema| !schema.is_empty());
+    if has_schema && reported("search_path").is_some() && version.is_none_or(|version| version < 18)
+    {
+        return Err(other(
+            "The pooler between here and the server cannot pass on the schema to a PostgreSQL before 18. Connect to \
+             the server itself, or leave the schema of the source empty.",
+        ));
+    }
+    Ok(())
 }
 
 /// `asked` says whether the server had begun with a login when it ended it.

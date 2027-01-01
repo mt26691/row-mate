@@ -196,7 +196,7 @@ pub fn welcome(settings: &[(&str, &str)]) -> Vec<u8> {
     all
 }
 
-pub fn error(code: &str, text: &[u8]) -> Vec<u8> {
+pub fn refuse(code: &str, text: &[u8]) -> Vec<u8> {
     let severity = b"SFATAL\0VFATAL\0C";
     let body = [severity, code.as_bytes(), b"\0M", text, b"\0\0"].concat();
     message(b'E', &body)

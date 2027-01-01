@@ -1,9 +1,9 @@
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rustls::version::{TLS12, TLS13};
+use socket2::{Domain, SockAddr, Socket, Type};
 use tandem_connector_api::{
     ConnectCause, ConnectError, Connector, PostgresConfig, Secret, SourceConfig, TlsMode, TlsReport,
 };
@@ -14,7 +14,7 @@ use super::super::tls::Tls;
 use super::super::way::{Address, reach};
 use super::super::{Deadline, LIMIT, open};
 use super::certificates::{AUTHORITY, Certificates, Version, made};
-use super::server::{Client, Server, error, request, welcome};
+use super::server::{Client, Server, refuse, request, welcome};
 use crate::PostgresConnector;
 use crate::session::PostgresSession;
 use crate::sources::Places;
@@ -148,6 +148,16 @@ async fn a_server_that_lets_in_and_then_says_nothing_is_given_up() {
     server.until_finished_with(1).await;
 }
 
+/// Otherwise the log of the server fills with broken connections.
+#[tokio::test]
+async fn a_session_that_is_dropped_says_goodbye() {
+    let server = open_to_all(&made(), "good", &TLS13).await;
+    let session = open_within(&config(server.port, TlsMode::Encrypt), LIMIT).await;
+    drop(session.unwrap());
+    server.until_finished_with(1).await;
+    assert!(server.inside.bytes().ends_with(b"X\0\0\0\x04"));
+}
+
 /// Its queue is full, so the system drops what we send. A firewall does the same.
 #[tokio::test]
 async fn a_host_that_answers_nothing_is_given_up() {
@@ -262,7 +272,7 @@ async fn another_program_on_the_port_is_called_another_program() {
 async fn an_answer_in_small_pieces_is_understood() {
     let server = Server::start(async |mut client: Client| {
         client.listen_to_start().await?;
-        for byte in error("3D000", "base inexistante".as_bytes()) {
+        for byte in refuse("3D000", "base inexistante".as_bytes()) {
             client.say(&[byte]).await?;
             tokio::task::yield_now().await;
         }
@@ -288,7 +298,7 @@ async fn the_code_decides_and_never_the_text() {
             client.listen_to_start().await?;
             // `ß` and `ü` as ISO 8859-1, which is no UTF-8.
             client
-                .say(&error(code, b"too many clients: gr\xfc\xdfe"))
+                .say(&refuse(code, b"too many clients: gr\xfc\xdfe"))
                 .await?;
             client.listen().await
         })
@@ -322,10 +332,33 @@ async fn a_pooler_that_drops_or_refuses_the_settings_is_no_session() {
         );
     }
 
+    // What PgBouncer 1.22 says in front of PostgreSQL 15, if it was told to pass on the search path. It does not.
+    let pretending = Server::start(async |mut client: Client| {
+        client.listen_to_start().await?;
+        let settings = [
+            ("default_transaction_read_only", "on"),
+            ("search_path", "\"sales\""),
+            ("server_version", "15.20"),
+        ];
+        client.say(&welcome(&settings)).await?;
+        client.listen().await
+    })
+    .await;
+    let mut to = config(pretending.port, TlsMode::Off);
+    assert!(open_within(&to, LIMIT).await.is_ok());
+    to.schema = Some("sales".into());
+    let error = refusal(&to).await;
+    assert_eq!(error.cause, ConnectCause::Other);
+    assert!(
+        error.message.contains("leave the schema"),
+        "{}",
+        error.message
+    );
+
     let refusing = Server::start(async |mut client: Client| {
         client.listen_to_start().await?;
         let text = b"unsupported startup parameter in options: search_path";
-        client.say(&error("08P01", text)).await?;
+        client.say(&refuse("08P01", text)).await?;
         client.listen().await
     })
     .await;
@@ -714,13 +747,15 @@ async fn a_socket_on_this_machine_is_a_host_too() {
 
     std::fs::create_dir(&folder).unwrap();
     let without = refusal(&to).await;
-    let socket = UnixListener::bind(folder.join(".s.PGSQL.5432")).unwrap();
+    // Nobody listens yet. A server that crashed leaves such a file behind.
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+    let file = SockAddr::unix(folder.join(".s.PGSQL.5432")).unwrap();
+    socket.bind(&file).unwrap();
+    let left_over = refusal(&to).await;
+    socket.listen(1).unwrap();
     let silent = open_within(&to, SHORT).await.err().unwrap();
     to.tls = TlsMode::VerifyFull;
     let secure = refusal(&to).await;
-    drop(socket);
-    to.tls = TlsMode::Off;
-    let left_over = refusal(&to).await;
     std::fs::remove_dir_all(&folder).unwrap();
 
     assert_eq!(without.cause, ConnectCause::ClosedPort);
