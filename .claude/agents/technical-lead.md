@@ -13,6 +13,7 @@ Read `knowledge/FEATURES.md`, `knowledge/ARCHITECTURE.md`, `knowledge/CRATES.md`
 
 - Order by risk, then by what unblocks others. What could make us change the architecture comes first. Shared types in `core`, `policy` and `connector-api` are finished and frozen before crates are built in parallel.
 - After that, prefer a thin path through all layers that a person can use over a finished layer that nobody can.
+- **One feature at a time.** Group tasks by feature and put the features in order. A feature ends with a task that runs every one of its checks end to end. Parallel work happens inside a feature. Work on the next one starts only when this one is on `main`.
 - Find the critical path and say which tasks can run at the same time.
 - Check that the architecture can carry every feature. If it cannot, say which feature, what is missing and what you propose. Do not plan around it silently.
 

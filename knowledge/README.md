@@ -28,6 +28,7 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | 2027-01-01 | Roles: product manager finds and completes features, technical lead plans, senior engineers implement | user |
 | 2027-01-01 | No CI for now. Checks run locally. | user |
 | 2027-01-01 | Deadline: Tuesday 2027-01-05, 04:00 in Australia. Read as Sydney time, the earliest there: 2027-01-04 17:00 UTC. | user |
+| 2027-01-01 | Finish each feature properly before starting the next one | user |
 | 2027-01-01 | Finished work goes to `main` through a pull request and is merged without waiting. | user |
 
 The ADRs are proposals until the user accepts them.

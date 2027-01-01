@@ -23,6 +23,8 @@ Phases and gates are in `knowledge/BRIEF.md` section 11. Stop at each gate, show
 | 4 | `senior-software-engineer` | One task, one crate, with tests. Several run at once. |
 | 5 | `reviewer` | Findings only. Changes nothing. |
 
+**One feature at a time, finished for real.** Engineers work in parallel inside a feature, not on several half-done ones. The next feature starts when the current one passes every check in `FEATURES.md`, the reviewer says merge, and it is on `main`. If time runs out, fewer finished features are better than more unfinished ones.
+
 Definitions are in `.claude/agents/`. The main session owns the rest of `knowledge/`, launches the agents, merges their work, updates task status and talks to the user.
 
 Agents start without this conversation. Give each one the goal, the task or feature id, and the files to read. A worktree starts from `main`, so merge first what the agent needs.
