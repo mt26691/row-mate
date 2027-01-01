@@ -32,6 +32,7 @@ pub enum Way {
     /// Keeps the thread, instead of waiting as others do.
     BlocksWhileConnecting(Arc<Lock>),
     BlocksWhileRunning(Arc<Lock>),
+    BlocksInSplit(Arc<Lock>),
     PanicsInSplit,
     SplitsOutsideOfTheText,
     PanicsInEveryForm,
@@ -41,6 +42,8 @@ pub enum Way {
     /// The run ends at once, and the cancel is on its way until there is a permit.
     CancelsLate(Arc<Semaphore>),
     PanicsWhenDropped,
+    /// Takes its time to close a connection, and keeps the thread for that.
+    ClosesSlowly,
     SendsRowsWithoutColumns,
     SendsColumnsTwice,
     SendsTooFewColumns,
@@ -257,8 +260,10 @@ async fn hand_over(rows: &mut dyn RowSink, values: ArrayRef) {
 
 impl Drop for OddSession {
     fn drop(&mut self) {
-        if let Way::PanicsWhenDropped = self.way {
-            panic!("{MARKER}");
+        match self.way {
+            Way::PanicsWhenDropped => panic!("{MARKER}"),
+            Way::ClosesSlowly => std::thread::sleep(Duration::from_millis(5)),
+            _ => {}
         }
     }
 }
@@ -267,17 +272,19 @@ struct OddLanguage(Way);
 
 impl Language for OddLanguage {
     fn split(&self, text: &str) -> Vec<StatementSpan> {
-        match self.0 {
+        match &self.0 {
+            Way::BlocksInSplit(lock) => lock.pass(),
             Way::PanicsInSplit => panic!("{MARKER} in {text}"),
             Way::SplitsOutsideOfTheText => {
                 let range = TextRange::new(1, text.len() + 1);
-                vec![StatementSpan {
+                return vec![StatementSpan {
                     range,
                     reach: range,
-                }]
+                }];
             }
-            _ => FakeLanguage.split(text),
+            _ => {}
         }
+        FakeLanguage.split(text)
     }
 
     fn quick_look(&self, statement: &str) -> QuickLook {

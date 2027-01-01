@@ -18,14 +18,25 @@ fn change(password: PasswordChange) -> Command {
 }
 
 fn elsewhere(password: PasswordChange) -> Command {
+    change_where(|config| config.host = "db.example.com".into(), password)
+}
+
+fn change_where(edit: impl Fn(&mut PostgresConfig), password: PasswordChange) -> Command {
     let SourceConfig::Postgres(mut config) = config();
-    config.host = "db.example.com".into();
+    edit(&mut config);
     Command::ChangeSource {
         source: ID,
         name: "test".into(),
         environment: Environment::Local,
         config: SourceConfig::Postgres(config),
         password,
+    }
+}
+
+fn forget(may_be_stored: bool) -> Effect {
+    Effect::ForgetPassword {
+        source: ID,
+        may_be_stored,
     }
 }
 
@@ -106,8 +117,18 @@ fn the_password_of_a_changed_source_stays_goes_or_is_a_new_one() {
     let (mut desk, secret) = (Desk::new(), Secret::new("new"));
     let state = SourceChange::Password(PasswordState::InKeychain);
     desk.learns(state).unwrap();
-    desk.human(elsewhere(PasswordChange::Keep)).unwrap();
+    // The same role on the same server, so the password is as right as before.
+    let same_login = change_where(
+        |config| {
+            config.database = "other".into();
+            config.schema = Some("sales".into());
+            config.tls = TlsMode::VerifyFull;
+        },
+        PasswordChange::Keep,
+    );
+    let applied = desk.human(same_login).unwrap();
     assert_eq!(desk.now().password, PasswordState::InKeychain);
+    assert_eq!(applied.effects, [Effect::SaveSource(desk.now().into())]);
 
     let applied = desk.human(change(PasswordChange::New(secret.clone())));
     let applied = applied.unwrap();
@@ -122,8 +143,121 @@ fn the_password_of_a_changed_source_stays_goes_or_is_a_new_one() {
     let applied = desk.human(change(PasswordChange::Forget)).unwrap();
     assert_eq!(desk.now().password, PasswordState::NotGiven);
     let saved = Effect::SaveSource(desk.now().into());
-    let forgotten = Effect::ForgetPassword { source: ID };
-    assert_eq!(applied.effects, [saved, forgotten]);
+    assert_eq!(applied.effects, [saved, forget(true)]);
+}
+
+/// Otherwise the next run sends it to whoever answers there.
+#[test]
+fn another_host_port_or_role_forgets_the_password() {
+    type Edit = fn(&mut PostgresConfig);
+    let edits: [Edit; 3] = [
+        |config| config.host = "db.example.com".into(),
+        |config| config.port = 5433,
+        |config| config.role = "owner".into(),
+    ];
+    for edit in edits {
+        let mut desk = Desk::new();
+        for (state, may_be_stored) in [
+            (PasswordState::InKeychain, true),
+            (PasswordState::Saving, true),
+            (PasswordState::OnlyThisSession, false),
+            (PasswordState::NotGiven, false),
+        ] {
+            desk.learns(SourceChange::Password(state)).unwrap();
+            let applied = desk.human(change_where(edit, PasswordChange::Keep));
+            // In one step with the new host. In two, the app could end in between.
+            let now = desk.now();
+            assert_eq!(now.password, PasswordState::NotGiven);
+            let expected = [Effect::SaveSource(now.into()), forget(may_be_stored)];
+            assert_eq!(applied.unwrap().effects, expected, "{state:?}");
+            desk.learns(SourceChange::Forgotten).unwrap();
+            desk.human(change(PasswordChange::Keep)).unwrap();
+            desk.learns(SourceChange::Forgotten).unwrap();
+        }
+    }
+}
+
+/// The old one goes first, or it stays behind if the keychain then refuses the new one.
+#[test]
+fn a_new_password_for_another_host_comes_behind_the_end_of_the_old_one() {
+    let (mut desk, password) = (Desk::new(), Secret::new("new"));
+    let applied = desk.human(elsewhere(PasswordChange::New(password.clone())));
+    assert_eq!(desk.now().password, PasswordState::Saving);
+    let saved = Effect::SaveSource(desk.now().into());
+    let kept = Effect::SavePassword {
+        source: ID,
+        password,
+    };
+    assert_eq!(applied.unwrap().effects, [saved, forget(false), kept]);
+}
+
+/// "It is in the keychain" was said about the password for the old host. Stored with the new one, the next start would
+/// send the old password there.
+#[test]
+fn what_was_said_about_a_forgotten_password_is_not_believed_any_more() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    let late = || {
+        let question = PasswordQuestion {
+            why: PasswordNeed::NotHandedOver,
+            run: Some(run),
+            answered: false,
+        };
+        [
+            SourceChange::Password(PasswordState::Saving),
+            SourceChange::Password(PasswordState::InKeychain),
+            SourceChange::Question(Some(question)),
+            SourceChange::PasswordLeftBehind,
+        ]
+    };
+    assert_eq!(
+        desk.learns(SourceChange::Forgotten),
+        Err(Rejection::TooLate),
+        "nobody wanted that"
+    );
+    desk.human(elsewhere(PasswordChange::Keep)).unwrap();
+    desk.human(change(PasswordChange::Keep)).unwrap();
+    for _ in 0..2 {
+        for late in late() {
+            assert_eq!(desk.learns(late), Err(Rejection::TooLate));
+        }
+        assert_eq!(desk.now().password, PasswordState::NotGiven);
+        assert!(desk.learns(SourceChange::Saved(true)).is_ok());
+        let heard = desk.learns(SourceChange::Forgotten).unwrap();
+        assert_eq!((heard.events, heard.effects), (vec![], vec![]));
+    }
+    for news in late() {
+        desk.learns(news).unwrap();
+    }
+    assert_eq!(desk.now().password, PasswordState::InKeychain);
+    assert!(desk.password_question(ID).is_some());
+}
+
+#[test]
+fn a_password_that_the_keychain_did_not_let_go_of_is_named_until_it_is_replaced() {
+    let mut desk = Desk::new();
+    let in_keychain = || SourceChange::Password(PasswordState::InKeychain);
+    desk.learns(in_keychain()).unwrap();
+    desk.human(elsewhere(PasswordChange::Keep)).unwrap();
+    desk.learns(SourceChange::Forgotten).unwrap();
+    assert!(!desk.has_left_password(ID));
+    let told = desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    assert_eq!(told.events, [Event::SourceChanged(ID)]);
+    assert_eq!(told.effects, []);
+    assert!(desk.has_left_password(ID));
+    assert_eq!(desk.now().password, PasswordState::NotGiven, "never read");
+    let again = desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    assert_eq!(again.events, []);
+
+    // With the next change it is tried again, and nobody has to remember that it may be there.
+    let applied = desk.human(change(PasswordChange::Keep)).unwrap();
+    assert!(!desk.has_left_password(ID));
+    assert!(applied.effects.contains(&forget(true)));
+    desk.learns(SourceChange::Forgotten).unwrap();
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+
+    desk.learns(in_keychain()).unwrap();
+    assert!(!desk.has_left_password(ID), "there is one entry");
 }
 
 /// "2 tabs are still connected the old way."
@@ -182,6 +316,34 @@ fn a_connection_that_was_on_its_way_during_the_change_goes_to_the_old_server() {
     desk.session_is(tab, false);
     desk.session_is(tab, true);
     assert_eq!(desk.session(tab), Some(SessionState::Current));
+}
+
+/// Also if only the password has changed, which the next run could not know by itself.
+#[test]
+fn a_run_lets_go_of_an_outdated_connection_first() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let end = Effect::EndSession { tab };
+    desk.session_is(tab, true);
+    let applied = desk.run_all(tab).unwrap();
+    assert!(!applied.effects.contains(&end), "its settings are gone");
+    let run = desk.tab(tab).unwrap().run.unwrap();
+    desk.finish(run, RunEnd::Succeeded(Extent::All), tally(1))
+        .unwrap();
+
+    desk.human(change(PasswordChange::New(Secret::new("new"))))
+        .unwrap();
+    assert_eq!(desk.session(tab), Some(SessionState::Outdated));
+    let applied = desk.run_all(tab).unwrap();
+    let [
+        Effect::DropResult { .. },
+        first,
+        Effect::StartRun { .. },
+        ..,
+    ] = &applied.effects[..]
+    else {
+        panic!("{:?}", applied.effects)
+    };
+    assert_eq!(*first, end);
 }
 
 // ---------------------------------------------------------------- the question for a password
@@ -267,7 +429,11 @@ fn another_host_ends_the_question_for_the_old_one() {
     let saved = Effect::SaveSource(desk.now().into());
     assert_eq!(
         applied.effects,
-        [saved, asks_runtime(PasswordAnswer::DoNotConnect)]
+        [
+            saved,
+            asks_runtime(PasswordAnswer::DoNotConnect),
+            forget(false)
+        ]
     );
 }
 

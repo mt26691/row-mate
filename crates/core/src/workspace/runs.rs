@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::{Workspace, done, note, tab_mut};
 use crate::{
     Applied, CancelReason, Effect, Event, Extent, Progress, Rejection, Reply, Run, RunEnd, RunId,
-    RunState, RunTarget, Tally, TextRange, Timestamp,
+    RunState, RunTarget, SessionState, Tally, TextRange, Timestamp,
 };
 
 impl Workspace {
@@ -39,6 +39,10 @@ impl Workspace {
             );
         }
         self.behind.remove(&run.tab);
+        // If only the password is another one now, the runtime could not know it by itself.
+        if self.session(run.tab) == Some(SessionState::Outdated) {
+            applied.effects.push(Effect::EndSession { tab: run.tab });
+        }
         let run = Arc::new(run);
         Arc::make_mut(tab_mut(&mut self.tabs, run.tab)?).run = Some(run.id);
         self.runs.insert(run.id, run.clone());

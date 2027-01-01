@@ -25,6 +25,11 @@ pub struct Workspace {
     unsaved: BTreeSet<SourceId>,
     questions: BTreeMap<SourceId, PasswordQuestion>,
     removals: BTreeMap<SourceId, Removal>,
+    /// How many times the runtime has still to say that it has forgotten a password. What it tells until then about a
+    /// password or a question is about the old one.
+    forgetting: BTreeMap<SourceId, usize>,
+    /// The keychain still has a password of these that nobody uses any more.
+    left_passwords: BTreeSet<SourceId>,
     /// In the order of the tab bar.
     tabs: Vec<Arc<Tab>>,
     /// The one that was closed last comes first.
@@ -88,6 +93,8 @@ impl Workspace {
             unsaved: BTreeSet::new(),
             questions: BTreeMap::new(),
             removals: BTreeMap::new(),
+            forgetting: BTreeMap::new(),
+            left_passwords: BTreeSet::new(),
             tabs,
             closed,
             layout,
@@ -290,6 +297,12 @@ impl Workspace {
     /// What has to be asked before anything can connect to this source.
     pub fn password_question(&self, source: SourceId) -> Option<&PasswordQuestion> {
         self.questions.get(&source)
+    }
+
+    /// The keychain did not let go of a password that this source had before. Tandem never reads it again, but it is still
+    /// there.
+    pub fn has_left_password(&self, source: SourceId) -> bool {
+        self.left_passwords.contains(&source)
     }
 
     /// The connection of a tab. `None` if none was reported, or if it is closed.

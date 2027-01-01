@@ -35,6 +35,15 @@ pub enum SourceConfig {
     Postgres(PostgresConfig),
 }
 
+impl SourceConfig {
+    /// Whether a password of the one is also a password of the other: the same role on the same host and port. A form can
+    /// ask this before the change is sent, to say what will become of the password.
+    pub fn is_same_login(&self, other: &Self) -> bool {
+        let (Self::Postgres(one), Self::Postgres(other)) = (self, other);
+        (&one.host, one.port, &one.role) == (&other.host, other.port, &other.role)
+    }
+}
+
 /// Empty text is a field that the human still has to fill in. `Debug` leaves out everything that names a server.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostgresConfig {
@@ -111,7 +120,8 @@ pub enum KeepPassword {
 /// what to do with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasswordChange {
-    /// The one that the source has stays, wherever it is, also if the host is another one now.
+    /// The one that the source has stays, wherever it is. With another host, port or role this is the same as
+    /// [`Self::Forget`]: it was for the old one, and must not be sent to another.
     Keep,
     /// From now on there is none.
     Forget,
@@ -168,7 +178,8 @@ pub enum SessionState {
 pub enum Removal {
     /// The keychain may be asking the human.
     UnderWay,
-    /// Nothing was removed.
+    /// The source is still there, and [`SourceChange::Removed`](crate::SourceChange::Removed) says what became of its
+    /// password.
     Failed(StoreError),
 }
 

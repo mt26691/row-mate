@@ -328,6 +328,7 @@ fn effects() -> Vec<Effect> {
         },
         Effect::ForgetPassword {
             source: SourceId::new(1),
+            may_be_stored: true,
         },
         Effect::RemoveSource {
             source: SourceId::new(1),
