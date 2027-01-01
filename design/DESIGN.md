@@ -5,14 +5,14 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | File | What it is |
 | --- | --- |
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
-| `shots/` | The first state of every screen in light, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
+| `shots/` | The first state of every screen in light, the preview and the question of `bigquery`, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
 | `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. `cloud` holds the databases of a Google Cloud project, `bigquery` what its name says; both use `cloud.css`. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
 node design/shoot.cjs /tmp/shots 2 run-states,solo dark # any screen, every state, any theme, needs Playwright
-node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10,900,000 bytes
+node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 11,500,000 bytes
 ```
 
 Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0.
@@ -119,7 +119,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | BQ-5 Stop an expensive run | 1, B1 | `bigquery` Question before an expensive run · Rows, and what they cost<br>`bigquery-form` Tested<br>`bigquery-states` Above the second limit · BigQuery cannot say how much · A model is billed on its own · The tables grew since the check · No limit at all |
 | BQ-6 Run and cancel in BigQuery | 1, B1 | `bigquery-states` Not a SELECT · Other things that do not run · From Run to the rows · Cancelled · The network is lost |
 | BQ-7 More rows, also after a restart | 1, B1 | `bigquery` After a restart<br>`bigquery-states` The rows are no longer there · Tandem closed before it was sent · Quitting, said once<br>Load more: as `states` Partial |
-| BQ-8 Show BigQuery’s values truthfully | 1, B1 | `bigquery` A nested value<br>`bigquery-states` To the second · What gets lost on the way |
+| BQ-8 Show BigQuery’s values truthfully | 1, B1 | `bigquery` A nested value<br>`bigquery-states` bq has changed: to the second · bq has changed: one of two fields is lost |
 | BQ-9 Write GoogleSQL | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` Other things that do not run |
 | BQ-10 When BigQuery says no | 1, B1 | `bigquery-states` the group “When BigQuery says no” · A dataset without permission |
 | BQ-11 Keep agents out of BigQuery | 1, B1 | `bigquery-states` The mode stays Off |
@@ -371,7 +371,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Rows gone · never sent | **BigQuery no longer has this result** It keeps one for about a day. Run again reads 1.2 GiB. · **It did not reach BigQuery** Nothing was charged. | Run again · Run |
 | Quitting | **One query goes on in BigQuery** “double clicks” is paid for either way. Its rows can be loaded after the next start, for about a day. | Quit / Stay in Tandem |
 | Preview | **Preview of events_20270101, free.** Not the result of the statement above. · 500 stored rows, more available · **press_pay_daily is a view, so there is nothing to preview** Its rows exist only when it runs. That reads 86 GiB. | Load more · Run… |
-| Values | TIMESTAMP, to the second. Tooltip: BigQuery’s own program cuts off fractions of a second. Write STRING(event_at) in the query to see them. · 1 of 2 fields is missing · [] or NULL | |
+| Values | Tooltip of []: Empty or NULL: BigQuery stores both in the same way | |
+| Values, when `bq` has changed | TIMESTAMP, to the second. Tooltip: BigQuery’s own program cuts off fractions of a second. Write STRING(event_at) in the query to see them. · 1 of 2 fields is missing | |
 | Tree | 1,097 days · 1 January 2024 to 1 January 2027, newest first · Show 100 more, of 1,097 · 12 GiB. Needs a filter on created_at · The first 50,000 tables. Write the name of another one in a statement. | |
 | No permission for a dataset | **marketing cannot be read** linh@example.com has no role there. Ask for roles/bigquery.dataViewer on this dataset. | Copy role name |
 | Test | **14 datasets** can be listed in shop-events-prod. · **linh@example.com may run queries**, paid by shop-events-prod. Half of it: You can save it. Write the names of the tables yourself, the tree stays empty. · You can save it, look at tables and preview their rows. | Save source / Test again, free |
@@ -780,7 +781,7 @@ Screens `bigquery`, `bigquery-form` and `bigquery-states`, features BQ-1 to BQ-1
 
 **Amber in a run** only where you may pay for something you do not get: no answer to Cancel, and a lost network. A cancelled run is neutral.
 
-**“To the second” is the fallback.** `bq`’s raw answer has the fraction of a second, its ordinary one cuts it (`knowledge/facts/bigquery.md`, section 4). While the raw answer can be read, a `TIMESTAMP` looks as everywhere and its head says only TIMESTAMP. If it cannot, the head says so, as drawn.
+**Values.** A `TIMESTAMP` has all six digits of its fraction and looks as everywhere. Tandem reads the values from the log of `bq`. If a newer `bq` writes that log differently, rows still come, and each loss is named where it happens: the head of the column says “to the second”, and a cell says “1 of 2 fields is missing”. An empty ARRAY and NULL are both `[]`, in either case, and the tooltip says why.
 
 **The tree.**
 
