@@ -150,10 +150,23 @@ all crates · serves everything
 - **Careful:** MPL-2.0 is allowed.
 - **Notes:** the graph check is `crates/testkit/tests/dependencies.rs`. It reads the picture in `ARCHITECTURE.md` itself, so a new edge needs only a change there. Without network the advisories are skipped, the last line says `INCOMPLETE`, and the exit code is 2. Code behind a feature that is off by default, such as the driver, is not seen by clippy or the tests here. A full run takes about 4 minutes in a fresh worktree and 6 seconds when nothing changed.
 
-**T003 · An engineer gets a warm worktree with one command** · `todo`
+**T003 · An engineer gets a warm worktree with one command** · `review`
 `scripts/worktree.sh` · removes the risk of testing the wrong code · after T001
 - **Done when:** two worktrees with a different `core` each run their own code. The first build in a new one compiles only our crates and adds less than 2 GB†. Removing it frees the space.
-- **Careful:** build a seed folder, remove our own crates from it with `cargo clean -p`, copy it with `cp -al`, and delete the `.cargo*lock` files in the copy, or the two wait for each other. Tried with a small workspace, not with GPUI.
+- **Use:** `scripts/worktree.sh T105` makes `../wt/T105` on branch `s1/T105`, from the branch of the main checkout or the one you name. `scripts/worktree.sh rm T105` removes folder and branch. It refuses while something is not committed, or a commit is in no other branch. That includes commits that were cherry-picked or squashed, because git sees those as new ones.
+- **The seed** in `../wt/.seed` holds the outside crates only, 4.0 GB once. The script compiles what is missing by itself when `Cargo.lock`, a `Cargo.toml`, `.cargo/`, the toolchain or its own list of commands changed. Other runs wait for it. To do that before engineers need it: `scripts/worktree.sh seed`.
+- **Measured** on Linux, 4 cores shared with other builds:
+
+  | What | Time | Disk |
+  | --- | --- | --- |
+  | The first seed | 585 s at a load of 8 | 4.0 GB |
+  | The seed again, when no outside crate changed | 2 s | 0 |
+  | A new worktree | 2 s | + 0.4 GB |
+  | Build, test and clippy of the whole workspace in it | 3 s, no outside crate | + 0.1 GB |
+  | The same with a debug app that links GPUI, SQLite and `pg_query` | 7 s, no outside crate | + 0.3 GB |
+
+- **Careful:** do not copy a target folder with `cp -al` alone, as this task first said. Cargo and build scripts write into files that exist, so a build in one worktree changes the others. Only `.rlib` and `.rmeta` are linked, because rustc writes them under another name and renames. The rest is copied.
+- **Not warm:** release builds and the `driver` feature of T004. For a command that is used often, add a line to `compile` in the script.
 
 **T004 · An empty window is tested, driven and photographed** · `review` · **UI**
 `app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001
