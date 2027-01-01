@@ -77,7 +77,6 @@ pub const FIT: &str = "Fit the column to its values";
 /// The bar above the rows. `since` is how long the run has been in its state, `left` how long it still waits at the
 /// limit.
 pub fn bar(run: &Run, source: &str, since: Duration, left: Duration, can_rerun: bool) -> Said {
-    let rows = numbers::rows(run.tally.rows);
     let most = run.tally.rows >= RunLimits::MOST_ROWS;
     let mut said = progress::of(run, source, since);
     match &run.state {
@@ -95,13 +94,17 @@ pub fn bar(run: &Run, source: &str, since: Duration, left: Duration, can_rerun: 
         // The rest stands below the rows.
         RunState::Finished(RunEnd::Failed(_)) => {
             said = Said {
-                title: format!("Failed after {rows}"),
+                title: failed_after(run.tally.rows),
                 more: String::new(),
             };
         }
         _ => {}
     }
     said
+}
+
+pub fn failed_after(rows: u64) -> String {
+    format!("Failed after {}", numbers::rows(rows))
 }
 
 pub fn older(revision: Revision) -> String {

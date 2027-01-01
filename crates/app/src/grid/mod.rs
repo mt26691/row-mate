@@ -195,7 +195,10 @@ pub fn status(workspace: &Workspace, tab: TabId) -> Vec<SharedString> {
     let Some(run) = newest_run(workspace, tab) else {
         return Vec::new();
     };
-    let title = || progress::of(run, progress::THE_SOURCE, std::time::Duration::ZERO).title;
+    let title = || match run.tally.rows {
+        rows if rows > 0 && errors::has_failed(run) => words::failed_after(rows),
+        _ => progress::of(run, progress::THE_SOURCE, std::time::Duration::ZERO).title,
+    };
     match &run.state {
         RunState::Queued | RunState::Running | RunState::Cancelling(_) => Vec::new(),
         RunState::Streaming | RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Failed(_)) => {

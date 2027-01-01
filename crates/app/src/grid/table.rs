@@ -181,13 +181,15 @@ impl Table {
 
     fn on_event(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
         match event {
-            &TableEvent::SelectCell(row, column) => self.state.update(cx, |state, _| {
+            &TableEvent::SelectCell(row, column) => self.state.update(cx, |state, cx| {
                 let before = state.delegate_mut().active.replace((row, column));
                 if before.is_some_and(|before| before != (row, column)) {
                     // The kit would put the row into the middle, and nobody finds the place again.
                     let handle = &state.vertical_scroll_handle;
                     handle.scroll_to_item(row, ScrollStrategy::Nearest);
                 }
+                // The kit has drawn this already, and its events come after it.
+                cx.notify();
             }),
             // Without an active cell most keys of the kit do nothing.
             TableEvent::ClearSelection => self.state.update(cx, |state, cx| {
@@ -197,10 +199,11 @@ impl Table {
                     None => table.active = None,
                 }
             }),
-            TableEvent::ColumnWidthsChanged(widths) => self.state.update(cx, |state, _| {
+            TableEvent::ColumnWidthsChanged(widths) => self.state.update(cx, |state, cx| {
                 let table = state.delegate_mut();
                 table.widths = widths.iter().skip(1).copied().collect();
                 table.settled = true;
+                cx.notify();
             }),
             _ => {}
         }
@@ -479,7 +482,7 @@ impl Render for Table {
             .on_action(cx.listener(|table, _: &actions::Wider, _, cx| table.widen(STEP, cx)))
             .on_action(cx.listener(|table, _: &actions::Narrower, _, cx| table.widen(-STEP, cx)))
             .on_action(cx.listener(|table, _: &actions::Fit, window, cx| table.fit(window, cx)))
-            // The kit would open a menu here, and there is nothing in it before S6.
+            // The kit would mark the row of a menu, and there is none before S6.
             .capture_any_mouse_down(|event, _, cx| {
                 if event.button == MouseButton::Right {
                     cx.stop_propagation();

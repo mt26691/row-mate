@@ -807,4 +807,9 @@ fn the_status_bar_says_how_many_rows_and_how_long(cx: &mut TestAppContext) {
     );
     let took = says(&opened, ("status", 1usize), cx).unwrap();
     assert!(took.ends_with(" ms"), "{took}");
+
+    let wrong = database_error("22012", "division by zero");
+    let opened = run(script().rows(300).fail(wrong), cx);
+    let said = says(&opened, ("status", 0usize), cx);
+    assert_eq!(said.as_deref(), Some("Failed after 300 rows"));
 }
