@@ -41,7 +41,7 @@ async fn run_into(session: &dyn Session, rows: &mut Collector) -> Result<Extent,
     let statement = Statement {
         text: "SELECT 1".into(),
     };
-    let end = session.run(&statement, RunLimits::default(), rows).await;
+    let end = session.run(&statement, RunLimits::rows(10_000), rows).await;
     end.map(|RunSummary { extent }| extent)
 }
 
