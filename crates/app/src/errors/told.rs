@@ -121,7 +121,7 @@ impl Told {
     }
 
     /// Begins like the form of a source, where the same can happen.
-    fn not_connected(error: &ConnectError, asked: Option<(&PostgresConfig, bool)>) -> Self {
+    pub fn not_connected(error: &ConnectError, asked: Option<(&PostgresConfig, bool)>) -> Self {
         let message = foreign::shown(&error.message);
         let of = |field: fn(&PostgresConfig) -> &str| {
             asked.map_or_else(String::new, |(config, _)| foreign::name(field(config)))

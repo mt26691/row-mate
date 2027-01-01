@@ -37,7 +37,7 @@ pub fn time_limit(after: Option<Duration>) -> Words {
 }
 
 /// As somebody has set it, so usually a whole number.
-fn limit(after: Duration) -> String {
+pub(super) fn limit(after: Duration) -> String {
     match after.as_millis() {
         ms if ms < 1_000 => format!("{ms} ms"),
         ms if ms % 60_000 == 0 => format!("{} min", ms / 60_000),

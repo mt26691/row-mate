@@ -16,7 +16,7 @@ use crate::{
     desk::Desk,
     editor::{Editor, Place, PlaceChanged},
     parts,
-    strings::{errors as text, progress},
+    strings::{errors as text, form::Words, progress},
     theme::{self, tokens},
 };
 use gpui_kit::{
@@ -33,7 +33,10 @@ use gpui_kit::{
     px, relative,
 };
 use std::time::Duration;
-use tandem_core::{Event, Run, RunEnd, RunId, RunLimits, RunState, TabId, Workspace};
+use tandem_core::{
+    ConnectError, Event, PasswordState, Run, RunEnd, RunId, RunLimits, RunState, Source,
+    SourceConfig, TabId, Workspace,
+};
 use told::Told;
 
 /// How long the button says that it has copied.
@@ -83,6 +86,18 @@ pub(crate) fn has_rows_above(run: &Run) -> bool {
 
 pub(crate) fn has_failed(run: &Run) -> bool {
     matches!(run.state, RunState::Finished(RunEnd::Failed(_)))
+}
+
+/// Why there is no connection, for somebody who runs nothing: our words, and the server's own if they say more.
+pub(crate) fn not_connected(
+    error: &ConnectError,
+    source: &Source,
+) -> (Words, Option<SharedString>) {
+    let SourceConfig::Postgres(config) = &source.config;
+    let has_password = source.password != PasswordState::NotGiven;
+    let told = Told::not_connected(error, Some((config, has_password)));
+    let said = told.said.map(|(_, message)| message);
+    (told.plain.unwrap_or_default(), said)
 }
 
 impl Failure {
