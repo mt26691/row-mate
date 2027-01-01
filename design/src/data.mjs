@@ -30,7 +30,7 @@ const tree = [
   ['d2', 'right', 'table', 'payment_attempts', 0, '11.3M'], ['d2', 'right', 'table', 'refunds', 0, '212k'], ['d1', 'right', 'schema', 'billing', 0, '12'],
   ['', 'right', 'db', 'prod-primary', 1], ['', 'right', 'db', 'staging-primary', 0], ['', 'right', 'db', 'checkout_dev', 0],
 ];
-const li = ([d, ch, i, n, prod, end = ''], on, c = '') => `<li class="${d} ${n === on ? 'on' : ''} ${c}">${ch ? ic(ch) : i ? '<span style="width:14px;flex:none"></span>' : ''}${i ? ic(i) : ''}<span class="cut ${d === 'd3' ? 'mono sm' : ''}">${n}</span>${prod ? '<span class="env production" title="Production">PROD</span>' : ''}${end ? `<span class="end">${end}</span>` : ''}</li>`;
+const li = ([d, ch, i, n, prod, end = ''], on, c = '') => `<li class="${d} ${n === on ? 'on' : ''} ${c}${!d && i === 'key' ? ' t-key' : ''}">${ch ? ic(ch) : i || d === 'd4' ? '<span style="width:14px;flex:none"></span>' : ''}${i ? ic(i) : ''}<span class="cut ${d === 'd3' && !i ? 'mono sm' : ''}">${n}</span>${prod ? '<span class="env production" title="Production">PROD</span>' : ''}${end ? `<span class="end ${d === 'd3' && !i ? 't-soft' : ''}">${end}</span>` : ''}</li>`;
 // A group of sources. Its sources are not indented: the line above it and the bold name say where it begins, the next one where it ends.
 const grp = (name, n, { open, c = '', label } = {}) => `<li class="t-grp ${c}">${ic(open ? 'down' : 'right')}${label ?? `<b class="cut">${name}</b>`}${n === '' ? '' : `<span class="end">${n}</span>`}</li>`;
 const head = (t, b = '', s = '') => `<div class="sec"${s ? ` style="${s}"` : ''}>${t} ${b}</div>`;
@@ -42,6 +42,14 @@ const side = (on = 'orders', rows = tree, hist = [['attempts for 8841', '10:32']
 const closed = [['', 'right', 'db', 'prod-replica', 1]], rest = tree.slice(1, 4).concat([['d2', 'right', 'table', 'payments', 0, '8.6M']], tree.slice(9, 12));
 const treeOn = name => [...closed, ['', name === 'prod-primary' ? 'down' : 'right', 'db', 'prod-primary', 1], ...(name === 'prod-primary' ? rest : []), ['', name === 'staging-primary' ? 'down' : 'right', 'db', 'staging-primary', 0], ...(name === 'staging-primary' ? rest : []), tree.at(-1)];
 
+// Every kind of row that the sidebar has after S2.
+const every = () => `<aside class="side">${head('Sources', add)}<ul class="tree">${[['', 'right', 'db', 'checkout_dev', 0], grp('prod', 3, { open: 1 }), ['', 'down', 'db', 'prod-replica', 1], ['d1', 'down', 'schema', 'public', 0, '41'],
+  ['d2', 'right', 'table', 'customers', 0, '1.2M'], ['d2', 'down', 'table', 'orders', 0, '8.4M'], ['d3', '', '', 'id', 0, 'int8, key'], ['d3', '', '', 'created_at', 0, 'timestamptz, key'], ['d3', 'down', 'table', 'Partitions', 0, '24'],
+  ['d4', '', '', 'orders_2026_01', 0, '388k'], ['d4', '', '', 'orders_2026_02', 0, '351k'], ['d4', '', '', 'orders_2026_03', 0, '402k'], ['d3', 'right', 'hash', 'Keys and indexes', 0, '5'],
+  ['d2', 'right', 'table', 'payment_audit_2019', 0, '33M'], ['d2', 'right', 'table', 'payment_audit_2020', 0, '38M'], ['d2', 'right', 'view', 'Views', 0, '3'], ['d2', 'right', 'fn', 'Functions', 0, '12'], ['d2', 'right', 'type', 'Types', 0, '4'],
+  ['d2', 'right', 'box', 'From pg_trgm', 0, '31'], ['d2', 'right', 'box', 'From postgis', 0, '782'], ['d1', 'right', 'schema', 'billing', 0, '12'],
+  ['', 'right', 'key', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)].map(r => typeof r === 'string' ? r : li(r, 'orders_2026_02')).join('')}</ul></aside>`;
+const small = (w, h, title, o) => `<div class="t-stage"><p class="mid">${title}</p><div class="t-win" style="width:${w}px;height:${h}px">${win(o)}</div></div>`;
 const win = ({ side: s = side(), over = '', ...o }) => shell({ solo: 1, side: s, cover: over, ...o });
 const resBar = (on, right, n = '') => rtabs(on, right, ['Results', 'Plan', `Raw${n}`]);
 const param = (name, v, type, { c = '', isNull, msg = '', w = 210 } = {}) => `<div class="params" ${msg ? 'style="align-items:flex-start"' : ''}><span class="mono" ${msg ? 'style="line-height:24px"' : ''}>:${name}</span><span><span class="r">${isNull ? `<span class="field mono" style="width:${w}px">${val(null)}</span>` : `<input aria-label="${name}" class="field mono ${c}" value="${esc(v)}" style="width:${w}px"${c.includes('wrong') ? ' aria-invalid="true"' : ''}>`}<span class="dim">${type}</span>${btn(isNull ? 'Type a value' : 'Use NULL', { c: 'bare' })}</span>${msg}</span></div>`;
@@ -112,6 +120,8 @@ const solo = { id: 'solo', name: 'Phase 1 window', states: {
   'Value viewer': win({ side: side('payment_attempts'), main: valuePane, status: st('Connected', 'PostgreSQL 16.4', 'Replica, 2 s behind', '3 rows, all loaded', '212 ms', 'Selected 1') }),
   'After a crash': win({ side: side('prod-primary', treeOn(''), before), top: bar('<b>Tandem closed unexpectedly at 10:44.</b><span>All text and values are back. 2 runs were lost.</span>', btn('Show the lost runs') + close('Hide this message')), main: crashed, status: st('Not connected', 'prod-primary connects when you run something') }),
   'Sources in groups': win({ side: side('orders', [['', 'right', 'db', 'checkout_dev', 0], ['', 'right', 'db', 'reports_local', 0], grp('prod', 3, { open: 1 }), ...tree.slice(0, 12), ['', 'right', 'db', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)]), main: readyPane(), status: ready() }),
+  'Every kind of row': small(1240, 680, '1240 × 680, the smallest window, with the sidebar at its usual 256 px.', { side: every(), main: readyPane(), status: ready() }),
+  'Every kind of row, 200 px': small(1240, 680, 'The same with the sidebar at 200 px, as narrow as it gets.', { side: every().replace('class="side"', 'class="side" style="width:200px"'), main: readyPane(), status: ready() }),
   'Password needed': win({ side: side('prod-primary', treeOn('')), main: pane(strip(t1('orders by status'), t1('check order 8841', { on: 1 }), t1('attempts for 8841')), `${tools({ name: 'prod-primary' })}${ed([['-- Đơn 8841 trên máy chính, không phải bản sao', {}], 'SELECT id, status, total_vnd, updated_at', 'FROM orders', 'WHERE id = 8841;‸'])}<div class="res">${prog}${mid('Waiting for the password of prod-primary', 'Nothing was sent yet.')}</div>`, { over: veil(askPw()) }), status: st('Not connected', 'Waiting for the password') }),
   'Not being saved': win({ top: unsaved(),  main: readyPane(), status: ready() }),
   'Damaged file': win({ side: emptySide, main: startPane, status: st('No source connected') }),
@@ -546,5 +556,5 @@ Planning Time: 0.91 ms
 Execution Time: 181.20 ms`)}</div>`, 'w2')));
 
 // Used by tabs.mjs.
-export { grp, groupList, askPw, unsaved, ed, t1, strip, low, prog, caret, menu, k, seg, ask, st, fail, tree, li, side, treeOn, head, win, resBar, param, pane, human, oSql, attSql, four, T, group, sheet, acts, err, withPop, filterBox, plainRow };
+export { small, grp, groupList, askPw, unsaved, ed, t1, strip, low, prog, caret, menu, k, seg, ask, st, fail, tree, li, side, treeOn, head, win, resBar, param, pane, human, oSql, attSql, four, T, group, sheet, acts, err, withPop, filterBox, plainRow };
 export const screens = [solo, sourceForm, objectDetails, ownTx, runAll, exportView, history, settings, srcSheet, edSheet, runSheet, gridSheet];
