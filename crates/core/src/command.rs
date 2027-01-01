@@ -70,7 +70,7 @@ pub enum Command {
     /// source has no password any more, unless a new one comes with it. Closes no connection, see
     /// [`SessionState`](crate::SessionState). The name and the environment count at once. The group stays:
     /// [`Self::SetGroup`] has that, so that a form which was open for a while does not bring back a group that was
-    /// renamed meanwhile.
+    /// renamed meanwhile. What the disk refused is saved once more, also if nothing is different.
     ///
     /// Copying a source needs no command of its own. It is [`Self::AddSource`] with what the human left in the form and
     /// with the group, but without the password, because that could go to another host.

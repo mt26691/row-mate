@@ -74,6 +74,14 @@ impl Sidebar {
                     .update(cx, |tabs, cx| tabs.open(source, window, cx));
             },
         );
+        let edit = item(text::EDIT.into(), None, |side, source, window, cx| {
+            side.tabs
+                .update(cx, |tabs, cx| tabs.edit(source, window, cx));
+        });
+        let copy = item(text::COPY.into(), None, |side, source, window, cx| {
+            side.tabs
+                .update(cx, |tabs, cx| tabs.copy(source, window, cx));
+        });
         let close = item(
             text::close_sessions(idle.len()).into(),
             None,
@@ -94,6 +102,9 @@ impl Sidebar {
                     .max_w(px(360.))
                     .accessibility_label(text::menu_of(&name))
                     .item(new)
+                    .separator()
+                    .item(edit)
+                    .item(copy)
                     .item(close.disabled(idle.is_empty()))
             },
             window,

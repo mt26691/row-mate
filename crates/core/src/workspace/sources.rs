@@ -68,9 +68,13 @@ impl Workspace {
         });
         let before = old.password;
         let mut applied = done(None, None);
-        if source != old {
+        let is_different = source != old;
+        if is_different {
             self.sources.insert(id, source.clone());
             applied.events.push(Event::SourceChanged(id));
+        }
+        // What the disk refused can be tried again as it is.
+        if is_different || !self.is_saved(id) {
             applied.effects.push(Effect::SaveSource(source));
         }
         if goes_elsewhere {

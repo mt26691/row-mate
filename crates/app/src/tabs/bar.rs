@@ -127,9 +127,9 @@ impl Tabs {
         let (top, here) = (self.top_of(side, cx), side == self.side(cx));
         let item = |place| {
             let on_top = place == top;
-            let plain = |id: &'static str, name: SharedString, icon| Item {
+            let plain = |id: ElementId, name: SharedString, icon| Item {
                 place,
-                id: id.into(),
+                id,
                 says: name.clone(),
                 name,
                 source: None,
@@ -139,12 +139,18 @@ impl Tabs {
                 here,
             };
             match place {
-                Place::Start | Place::Nothing => plain("tab-start", text::START.into(), None),
-                Place::Form => {
-                    let added = self.added(cx);
-                    let name = added.and_then(|source| names::source_name(workspace, source));
+                Place::Start | Place::Nothing => {
+                    plain("tab-start".into(), text::START.into(), None)
+                }
+                Place::Form(id) => {
+                    let source = self.source_of(id, cx);
+                    let name = source.and_then(|source| names::source_name(workspace, source));
                     let name = name.unwrap_or(form::NEW.into());
-                    plain("tab-form", name, Some(IconName::Database))
+                    plain(
+                        ("tab-form", id.number()).into(),
+                        name,
+                        Some(IconName::Database),
+                    )
                 }
                 Place::Tab(tab) => {
                     let name = self.names.get(&tab);
@@ -566,7 +572,7 @@ impl Bar {
         let group: SharedString = format!("{:?}", item.id).into();
         let tab = match place {
             Place::Tab(tab) => Some(tab),
-            Place::Start | Place::Nothing | Place::Form => None,
+            Place::Start | Place::Nothing | Place::Form(_) => None,
         };
         let field = tab.and_then(|tab| {
             let (field, _) = self.rename.as_ref()?;
@@ -771,9 +777,11 @@ fn cross(
     cx: &Context<Bar>,
 ) -> impl IntoElement + use<> {
     let place = item.place;
-    let id = match &item.id {
-        ElementId::NamedInteger(_, number) => ElementId::from(("tab-close", *number)),
-        _ => ElementId::from("tab-form-close"),
+    let id = match place {
+        Place::Tab(tab) => ElementId::from(("tab-close", tab.number())),
+        Place::Form(form) => ElementId::from(("tab-form-close", form.number())),
+        // These have none.
+        Place::Start | Place::Nothing => ElementId::from("tab-start-close"),
     };
     let button = Button::new(id)
         .ghost()

@@ -2,6 +2,7 @@
 //!
 //! The kit's controls have a text size of their own, which is not ours. What is here sets it once.
 
+pub(crate) mod copy;
 pub(crate) mod edge;
 pub(crate) mod hidden;
 pub(crate) mod line;

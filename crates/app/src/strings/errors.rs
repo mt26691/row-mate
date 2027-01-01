@@ -97,15 +97,15 @@ pub fn connection_lost(source: &str, rows: u64) -> Words {
 pub fn unknown_host() -> Words {
     words(
         form::unknown_host().0,
-        "If it is known only inside your network, connect to the VPN first. If it is misspelt, add the source again: \
-         this version cannot change one.",
+        "If it is known only inside your network, connect to the VPN first. If it is misspelt, change it \
+         in the source settings.",
     )
 }
 
 pub fn closed_port(port: u16) -> Words {
     words(
         form::closed_port(port).0,
-        "Check that PostgreSQL runs there. If the port is wrong, add the source again: this version cannot change one.",
+        "Check that PostgreSQL runs there. If the port is wrong, change it in the source settings.",
     )
 }
 
@@ -122,12 +122,12 @@ pub fn not_let_in(role: &str, with_password: bool) -> Words {
     match with_password {
         true => words(
             form::wrong_password(role).0,
-            "Role or password is wrong, and the server does not say which. Add the source again with the right ones: \
-             this version cannot change one.",
+            "Role or password is wrong, and the server does not say which. You can change both in the source \
+             settings.",
         ),
         false => words(
             form::password_wanted(role).0,
-            "Tandem holds no password for this source. Add the source again with one, or look into ~/.pgpass.",
+            "Tandem has no password for this source. Type one in the source settings, or look into ~/.pgpass.",
         ),
     }
 }
@@ -135,7 +135,7 @@ pub fn not_let_in(role: &str, with_password: bool) -> Words {
 pub fn unknown_database(database: &str) -> Words {
     words(
         form::unknown_database(database).0,
-        "Upper and lower case count. If it is misspelt, add the source again: this version cannot change one.",
+        "Upper and lower case count. If it is misspelt, change it in the source settings.",
     )
 }
 

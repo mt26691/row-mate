@@ -333,11 +333,11 @@ fn the_arrows_go_through_the_bar_and_closing_stays_there(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_form_is_closed_like_a_tab(cx: &mut TestAppContext) {
     let opened = three().open(cx);
-    for close in ["secondary-w", "middle"] {
+    for (number, close) in [(1_u64, "secondary-w"), (2, "middle")] {
         click(&opened, "sidebar-add", cx);
         assert_eq!(bar(&opened, cx).1, Some(3));
         match close {
-            "middle" => press_button(&opened, "tab-form", MouseButton::Middle, cx),
+            "middle" => press_button(&opened, ("tab-form", number), MouseButton::Middle, cx),
             key => press(&opened, &[key], cx),
         }
         let names = ["refunds today", "failed captures", "daily totals"];

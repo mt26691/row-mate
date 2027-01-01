@@ -113,6 +113,18 @@ fn a_changed_source_is_saved_and_counts_at_once() {
 }
 
 #[test]
+fn a_source_that_is_not_on_the_disk_can_be_saved_again_as_it_is() {
+    let mut desk = Desk::new();
+    desk.learns(SourceChange::Saved(false)).unwrap();
+    let again = desk.human(change(PasswordChange::Keep)).unwrap();
+    assert_eq!(again.events, []);
+    assert_eq!(again.effects, [Effect::SaveSource(desk.now().into())]);
+    desk.learns(SourceChange::Saved(true)).unwrap();
+    let same = desk.human(change(PasswordChange::Keep)).unwrap();
+    assert_eq!(same.effects, []);
+}
+
+#[test]
 fn the_password_of_a_changed_source_stays_goes_or_is_a_new_one() {
     let (mut desk, secret) = (Desk::new(), Secret::new("new"));
     let state = SourceChange::Password(PasswordState::InKeychain);

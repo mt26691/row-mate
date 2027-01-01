@@ -16,6 +16,7 @@
 //! | `find` | what the filter of the list finds |
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
+//! | `forms` | the forms in which sources are added and changed |
 //! | `split` | the two sides of the window |
 //! | `cover` | the question that covers what is on top |
 //! | `unstored` | says that the keychain did not take a password |
@@ -24,6 +25,7 @@ mod bar;
 mod cover;
 mod find;
 mod fit;
+mod forms;
 mod list;
 mod marks;
 mod menu;
@@ -41,11 +43,12 @@ use crate::{
     commands::tabs as commands,
     desk::Desk,
     parts::menu::OpenMenu,
-    sources::{FormEvent, Found, SourceForm, Start, StartEvent},
+    sources::{Edit, Found, Start, StartEvent},
     strings::tabs as text,
 };
 use bar::BarEvent;
 use cover::Covers;
+use forms::{FormId, OpenForm};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Subscription, Window,
@@ -65,7 +68,6 @@ use std::{
 use tandem_core::{
     Command, Event, Layout, Reply, Run, Side, SourceId, TabId, TabText, Timestamp, Workspace,
 };
-use tandem_runtime::FoundSource;
 use unstored::Unstored;
 
 /// What can be on top.
@@ -76,8 +78,8 @@ enum Place {
     /// There are sources and no tab.
     Nothing,
     Tab(TabId),
-    /// The one form for a new source. It is no tab of the workspace and stands behind them all.
-    Form,
+    /// A form for a source. It is no tab of the workspace and stands behind them all.
+    Form(FormId),
 }
 
 /// The open tabs on the screen.
@@ -92,7 +94,8 @@ pub struct Tabs {
     news: Entity<News>,
     /// Only of tabs that were seen or have run since the start. An editor is not free, and there can be sixty tabs.
     panes: BTreeMap<TabId, Entity<Pane>>,
-    form: Option<OpenForm>,
+    forms: Vec<OpenForm>,
+    last_form: FormId,
     covers: Covers,
     unstored: Unstored,
     list: Option<OpenList>,
@@ -104,13 +107,6 @@ pub struct Tabs {
     /// The source that was worked with last.
     last: Option<SourceId>,
     _events: [Subscription; 3],
-}
-
-struct OpenForm {
-    form: Entity<SourceForm>,
-    side: Side,
-    on_top: bool,
-    _events: Subscription,
 }
 
 struct OpenList {
@@ -150,7 +146,8 @@ impl Tabs {
             divider: cx.focus_handle().tab_stop(true).tab_index(2),
             news: cx.new(|_| News::default()),
             panes: BTreeMap::new(),
-            form: None,
+            forms: Vec::new(),
+            last_form: FormId::default(),
             covers: Covers::default(),
             unstored: Unstored::default(),
             list: None,
@@ -173,9 +170,8 @@ impl Tabs {
     }
 
     fn top_of(&self, side: Side, cx: &App) -> Place {
-        let form = self.form.as_ref().filter(|open| open.on_top);
-        if form.is_some_and(|open| self.still(open.side, cx) == side) {
-            return Place::Form;
+        if let Some(form) = self.form_on_top(side, cx) {
+            return Place::Form(form);
         }
         let workspace = self.desk.read(cx).workspace();
         match workspace.layout().on_top(side) {
@@ -189,13 +185,16 @@ impl Tabs {
     pub fn on_top(&self, cx: &App) -> Option<TabId> {
         match self.top(cx) {
             Place::Tab(tab) => Some(tab),
-            Place::Start | Place::Nothing | Place::Form => None,
+            Place::Start | Place::Nothing | Place::Form(_) => None,
         }
     }
 
     /// Whether what is seen now is a source that is not saved yet.
     pub fn shows_unsaved_source(&self, cx: &App) -> bool {
-        self.top(cx) == Place::Form && self.added(cx).is_none()
+        match self.top(cx) {
+            Place::Form(form) => self.source_of(form, cx).is_none(),
+            Place::Start | Place::Nothing | Place::Tab(_) => false,
+        }
     }
 
     /// The source that what is on top belongs to.
@@ -203,13 +202,8 @@ impl Tabs {
         match self.top(cx) {
             Place::Start | Place::Nothing => None,
             Place::Tab(tab) => Some(self.desk.read(cx).workspace().tab(tab)?.source),
-            Place::Form => self.added(cx),
+            Place::Form(form) => self.source_of(form, cx),
         }
-    }
-
-    /// The source that came of the open form.
-    fn added(&self, cx: &App) -> Option<SourceId> {
-        self.form.as_ref()?.form.read(cx).saved()
     }
 
     /// What is seen now, on one side or on both.
@@ -223,12 +217,10 @@ impl Tabs {
         let workspace = self.desk.read(cx).workspace();
         let tabs = workspace.tabs().iter().filter(|tab| tab.side == side);
         let tabs = tabs.map(|tab| Place::Tab(tab.id));
-        let form = self.form.as_ref();
-        let form = form.filter(|open| self.still(open.side, cx) == side);
-        let form = form.map(|_| Place::Form);
+        let forms = self.places_of_forms(side, cx);
         let start = workspace.tabs().is_empty() && workspace.sources().next().is_none();
         let start = start.then_some(Place::Start);
-        start.into_iter().chain(tabs).chain(form).collect()
+        start.into_iter().chain(tabs).chain(forms).collect()
     }
 
     // ------------------------------------------------------------ following the workspace
@@ -239,8 +231,14 @@ impl Tabs {
             | Event::TabClosed(_)
             // The name of a source is on its tabs.
             | Event::SourceAdded(_)
-            | Event::SourceChanged(_)
-            | Event::SourceRemoved(_) => self.follow(window, cx),
+            | Event::SourceChanged(_) => self.follow(window, cx),
+            Event::SourceRemoved(source) => {
+                let had_focus = self.drop_forms_of(*source, window, cx);
+                self.follow(window, cx);
+                if had_focus {
+                    self.take_focus(window, cx);
+                }
+            }
             Event::LayoutChanged => {
                 self.follow(window, cx);
                 // Somebody has brought up a tab on the other side, and the person goes there.
@@ -440,6 +438,15 @@ impl Tabs {
                 }
             }))
             .on_action(on::<commands::OtherSide>(tabs, Self::go_to_other_side))
+            .on_action({
+                let tabs = tabs.clone();
+                move |Edit(source): &Edit, window, cx| {
+                    tabs.update(cx, |tabs, cx| {
+                        tabs.end_rename(window, cx);
+                        tabs.edit(*source, window, cx);
+                    });
+                }
+            })
     }
 
     /// The key for a menu opens the one of the tab, unless what has the focus in there has its own.
@@ -466,40 +473,6 @@ impl Tabs {
     fn meant(&self, window: &Window, cx: &App) -> Place {
         let in_bar = self.in_bar(window, cx).map(|(_, place)| place);
         in_bar.unwrap_or_else(|| self.top(cx))
-    }
-
-    /// Goes to the form for a new source, filled with one that was found if there is one.
-    pub fn add(
-        &mut self,
-        found: Option<&FoundSource>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.form.is_none() || self.added(cx).is_some() {
-            let form =
-                cx.new(|cx| SourceForm::new(self.desk.clone(), self.found.clone(), window, cx));
-            let events = cx.subscribe_in(&form, window, |tabs, _, event, window, cx| match event {
-                FormEvent::Added => cx.notify(),
-                FormEvent::OpenTab(source) => {
-                    tabs.form = None;
-                    tabs.choose(*source, window, cx);
-                }
-                FormEvent::Close => tabs.close(Place::Form, window, cx),
-            });
-            self.form = Some(OpenForm {
-                form,
-                side: self.side(cx),
-                on_top: true,
-                _events: events,
-            });
-            // Somebody may have edited the files since the last look.
-            self.found.update(cx, Found::look);
-        }
-        self.turn_to(Place::Form, window, cx);
-        if let (Some(found), Some(open)) = (found, &self.form) {
-            open.form
-                .update(cx, |form, cx| form.take(found, window, cx));
-        }
     }
 
     /// Goes to the tab of this source that was used last, and opens one if there is none.
@@ -572,18 +545,19 @@ impl Tabs {
     fn bring_up(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.list = None;
         let workspace = self.desk.read(cx).workspace();
-        let form = self.form.as_ref().map(|open| self.still(open.side, cx));
+        let form = |id| {
+            let mut sides = [Side::Left, Side::Right].into_iter();
+            sides.find(|side| self.places_of_forms(*side, cx).contains(&Place::Form(id)))
+        };
         let side = match place {
             Place::Tab(id) => workspace.tab(id).map(|tab| tab.side),
-            Place::Form => form,
+            Place::Form(id) => form(id),
             Place::Start | Place::Nothing => Some(Side::Left),
         };
         let Some(side) = side else {
             return;
         };
-        if let Some(open) = self.form.as_mut().filter(|_| form == Some(side)) {
-            open.on_top = place == Place::Form;
-        }
+        self.bring_form_up(side, place, cx);
         self.desk.update(cx, |desk, cx| {
             let bring = |layout: &mut Layout| {
                 layout.focused = side;
@@ -629,14 +603,14 @@ impl Tabs {
                     return;
                 }
             }
-            Place::Form => self.form = None,
+            Place::Form(form) => self.forms.retain(|open| open.id() != form),
             Place::Start | Place::Nothing => return,
         }
         self.follow(window, cx);
         let now = self.top(cx);
         match now {
             // Whoever closes one after the other with the keys stays where they are.
-            Place::Tab(_) | Place::Form if in_bar => {
+            Place::Tab(_) | Place::Form(_) if in_bar => {
                 let bar = self.half(self.side(cx)).bar.clone();
                 bar.update(cx, |bar, cx| bar.take_focus(now, window, cx));
             }
@@ -788,16 +762,14 @@ impl Focusable for Tabs {
         if let Some(question) = self.question_at(self.top(cx)) {
             return question.focus_handle(cx);
         }
-        match (self.top(cx), &self.form) {
-            (Place::Tab(top), _) => match self.panes.get(&top) {
-                Some(pane) => pane.focus_handle(cx),
-                // `follow` makes one for every tab that comes to the top.
-                None => self.nothing.focus_handle(cx),
-            },
-            (Place::Form, Some(open)) => open.form.focus_handle(cx),
-            (Place::Nothing, _) => self.nothing.focus_handle(cx),
-            (Place::Start | Place::Form, _) => self.start.focus_handle(cx),
-        }
+        let top = match self.top(cx) {
+            Place::Tab(top) => self.panes.get(&top).map(|pane| pane.focus_handle(cx)),
+            Place::Form(form) => self.form(form).map(|form| form.focus_handle(cx)),
+            Place::Nothing => None,
+            Place::Start => Some(self.start.focus_handle(cx)),
+        };
+        // `follow` makes a pane for every tab that comes to the top.
+        top.unwrap_or_else(|| self.nothing.focus_handle(cx))
     }
 }
 

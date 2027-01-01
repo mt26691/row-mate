@@ -2,12 +2,12 @@
 
 use super::{Address, SourceForm, Test, strictness};
 use crate::{
-    parts::{self, Said, Tone, note, quiet, said},
+    parts::{self, Said, Tone, copy::Copy, line::Line, note, quiet, said},
     sources::{
         field::{Field, Problem},
         rows::{Choices, FIELD, beside, column, row, wrong},
     },
-    strings::form as text,
+    strings::{form as text, sources},
     theme::{self, tokens},
 };
 use gpui_kit::{
@@ -51,47 +51,85 @@ impl SourceForm {
                 format!("{connected} {}", rights.concat())
             }
             (Test::Failed(_, problem), _) => of(problem),
-            (Test::None, Address::Filled { .. }) if self.saved.is_none() => text::filled(false).0,
+            (Test::None, Address::Filled { .. }) => text::filled(false).0,
             (Test::None, _) => match self.problems.values().next() {
                 Some(problem) => of(problem),
-                None => self.fate(cx).map(|(what, _)| what).unwrap_or_default(),
+                None => {
+                    let fate = self.password_fate(cx).or_else(|| self.fate(cx));
+                    fate.map(|(_, words)| text::both(&words))
+                        .unwrap_or_default()
+                }
             },
         };
         news.into()
     }
 
-    /// What became of the source after it was added.
-    fn fate(&self, cx: &App) -> Option<text::Words> {
-        let workspace = self.desk.read(cx).workspace();
-        let source = workspace.source(self.saved?)?;
-        Some(if !workspace.is_saved(source.id) {
-            text::not_on_disk()
-        } else if source.password == PasswordState::OnlyThisSession {
-            text::keychain_refused()
+    /// What became of the source after it was added or changed.
+    fn fate(&self, cx: &App) -> Option<(Tone, text::Words)> {
+        let source = self.old(cx)?;
+        let words = if self.is_not_on_disk(cx) {
+            return Some((Tone::Warning, text::not_on_disk()));
+        } else if self.is_changed(cx) {
+            return None;
+        } else if self.was_saved {
+            // With more to say, the line above the form says it all.
+            let more = self.aftermath(cx).is_some();
+            (!more).then(|| (text::SAVED.to_owned(), String::new()))?
         } else {
-            text::added(&source.name)
-        })
+            self.was_added.then(|| text::added(&source.name))?
+        };
+        Some((Tone::Plain, words))
+    }
+
+    /// What becomes of the password, if that is not what one would think.
+    fn password_fate(&self, cx: &App) -> Option<(Tone, text::Words)> {
+        // After a test the problem at the field says it.
+        if self.password(cx).is_some() || self.problem(Field::Password).is_some() {
+            return None;
+        }
+        let words = if let Some(other) = self.other_login(cx).filter(|_| self.elsewhere) {
+            text::password_was_for(&other.was, other.only_role)
+        } else if self.may_take_back(cx) {
+            text::will_be_forgotten()
+        } else if self.kept(cx) == Some(PasswordState::OnlyThisSession) {
+            return Some((Tone::Warning, text::keychain_refused()));
+        } else {
+            return None;
+        };
+        Some((Tone::Plain, words))
+    }
+
+    /// The field of the password is empty also if there is one, and says so.
+    fn show_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let says = match self.kept(cx) {
+            Some(state) if is_stored(state) => text::PASSWORD_STORED,
+            Some(_) => text::PASSWORD_HELD,
+            None => text::PASSWORD_IF_EMPTY,
+        };
+        let input = &self.inputs[&Field::Password];
+        if input.read(cx).presentation().placeholder() != says {
+            input.update(cx, |input, cx| input.set_placeholder(says, window, cx));
+        }
     }
 
     fn input(&self, field: Field, cx: &Context<Self>) -> Input {
         let palette = theme::palette(cx);
         let problem = self.problem(field);
-        // A password that did not reach the keychain can still be typed again.
-        let fixed = self.saved.is_some() && !(field == Field::Password && self.may_store(cx));
+        let name = match self.kept(cx).filter(|_| field == Field::Password) {
+            Some(state) => text::password_there(is_stored(state)),
+            None => field.name().to_owned(),
+        };
         let input = Input::new(&self.inputs[&field])
             .id(field.id())
             .aria_label(match problem {
-                Some(problem) => text::wrong(field.name(), &problem.words),
-                None => field.name().to_owned(),
+                Some(problem) => text::wrong(&name, &problem.words),
+                None => name,
             })
-            .readonly(fixed)
             .px(px(8.))
             .text_size(tokens::size::BODY)
-            .when(field != Field::Label, |input| {
+            // Not for the words in the field of a password either.
+            .when(field != Field::Label && field != Field::Password, |input| {
                 input.font_family(cx.theme().mono_font_family.clone())
-            })
-            .when(fixed, |input| {
-                input.bg(palette.canvas).border_color(palette.line)
             })
             .when(problem.is_some(), |input| input.border_color(palette.error));
         let input = match field {
@@ -113,14 +151,6 @@ impl SourceForm {
         };
         // The kit's own `h` is for text of several lines.
         Styled::h(input, px(FIELD))
-    }
-
-    /// Whether the password that is in the field can go to the keychain now.
-    fn may_store(&self, cx: &App) -> bool {
-        matches!(
-            self.password_state(cx),
-            Some(PasswordState::NotGiven | PasswordState::OnlyThisSession)
-        )
     }
 
     fn address_row(&self, cx: &mut Context<Self>) -> Div {
@@ -217,7 +247,6 @@ impl SourceForm {
 
     fn environment_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
-        let open = self.saved.is_none();
         let (chosen, because) = self.chosen_environment(cx);
         let missing = self
             .problem(Field::Environment)
@@ -232,7 +261,7 @@ impl SourceForm {
             name,
             all: text::ENVIRONMENTS,
             on: chosen,
-            open,
+            open: true,
             wrong: missing.is_some(),
         }
         .draw(
@@ -247,7 +276,7 @@ impl SourceForm {
         let id = Field::Environment.note_id();
         let about = match (missing, because) {
             (Some(problem), _) => Some(wrong(id, problem, palette, cx)),
-            (None, Some(field)) if open => Some(note(
+            (None, Some(field)) => Some(note(
                 id,
                 Tone::Plain,
                 &text::production_because(field),
@@ -292,10 +321,10 @@ impl SourceForm {
 
     fn password_row(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
-        let state = self.password_state(cx);
         let typed = self.password(cx).is_some();
-        let place = match state {
-            None if typed => Some(text::PASSWORD_GOES_TO_KEYCHAIN),
+        let kept = self.kept(cx);
+        let place = match kept {
+            _ if typed => Some(text::PASSWORD_GOES_TO_KEYCHAIN),
             None | Some(PasswordState::NotGiven) => None,
             Some(PasswordState::Saving) => Some(text::PASSWORD_SAVING),
             Some(PasswordState::InKeychain) => Some(text::PASSWORD_IN_KEYCHAIN),
@@ -303,39 +332,114 @@ impl SourceForm {
                 Some(text::PASSWORD_THIS_SESSION)
             }
         };
-        let refused = state == Some(PasswordState::OnlyThisSession);
-        let store = match refused {
-            true => text::STORE_AGAIN,
-            false => text::STORE_PASSWORD,
-        };
+        let forget = self.may_forget(cx).then(|| {
+            parts::button("form-forget", text::FORGET)
+                .track_focus(&self.buttons.forget)
+                .on_click(cx.listener(|form, _, _, cx| form.forget(true, cx)))
+        });
+        // What goes below the field if there is no room beside it.
+        let beside = h_flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .child(self.input(Field::Password, cx)),
+            )
+            .children(place.map(|place| {
+                quiet("form-password-place", place, palette)
+                    .flex_none()
+                    .text_color(palette.text_3)
+            }))
+            .children(forget);
         row(
             text::PASSWORD,
             palette,
             column()
-                .child(
-                    beside(self.input(Field::Password, cx)).children(place.map(|place| {
-                        quiet("form-password-place", place, palette)
-                            .flex_none()
-                            .text_color(palette.text_3)
-                    })),
-                )
+                .child(beside)
                 .children(self.at(Field::Password, cx))
-                .when(refused, |column| {
-                    column.child(note(
-                        "form-keychain",
-                        Tone::Warning,
-                        &text::keychain_refused(),
-                        palette,
-                    ))
+                .when(self.is_copy && !typed, |column| {
+                    let words = text::COPY_HAS_NO_PASSWORD;
+                    column.child(quiet("form-password-fate", words, palette))
                 })
-                .when(self.may_store(cx) && typed, |column| {
-                    column.child(h_flex().mt(px(3.)).child(
-                        parts::button("form-store", store).on_click(
-                            cx.listener(|form, _, window, cx| form.store_password(window, cx)),
+                .children(
+                    self.password_fate(cx)
+                        .map(|(tone, words)| note("form-password-fate", tone, &words, palette)),
+                )
+                .when(self.may_store_again(cx), |column| {
+                    column.child(
+                        h_flex().mt(px(3.)).child(
+                            parts::button("form-store", text::STORE_AGAIN)
+                                .track_focus(&self.buttons.store)
+                                .on_click(
+                                    cx.listener(|form, _, window, cx| form.store_again(window, cx)),
+                                ),
                         ),
-                    ))
+                    )
+                })
+                .when(self.may_take_back(cx), |column| {
+                    column.child(
+                        h_flex().mt(px(3.)).child(
+                            // In the place of the one that was pressed, so that the focus stays.
+                            parts::button("form-keep-password", text::DO_NOT_FORGET)
+                                .track_focus(&self.buttons.forget)
+                                .on_click(cx.listener(|form, _, _, cx| form.forget(false, cx))),
+                        ),
+                    )
                 }),
         )
+    }
+
+    /// The line above the form.
+    fn aftermath_line(&self, cx: &Context<Self>) -> Option<Line> {
+        let after = self.aftermath(cx)?;
+        let plain = |words| (words, String::new());
+        let count = after.old.len();
+        let mut says = [
+            self.was_saved.then(|| plain(text::SAVED.to_owned())),
+            after.left.as_deref().map(text::password_left),
+            match after.forgotten {
+                // That the old one is still somewhere says it too.
+                true if after.left.is_none() => {
+                    let name = self.old(cx)?.name.trim();
+                    Some(plain(text::no_password_now(name)))
+                }
+                _ => None,
+            },
+            (count > 0).then(|| plain(text::old_connections(count))),
+        ]
+        .into_iter()
+        .flatten();
+        let (what, then) = says.next()?;
+        let then = [then]
+            .into_iter()
+            .chain(says.map(|words| text::both(&words)));
+        let then: Vec<_> = then.filter(|words| !words.is_empty()).collect();
+        let mut line = Line::new("form-saved", Tone::Plain, (what, then.join(" ")));
+        if let Some(account) = after.left {
+            let focus = &self.buttons.account;
+            line = line.button(Copy::new(
+                "form-account",
+                sources::COPY_ACCOUNT,
+                account,
+                focus,
+            ));
+        }
+        if count > 0 {
+            line = line.button(
+                parts::button("form-connections", text::close_connections(count))
+                    .track_focus(&self.buttons.connections)
+                    .on_click(cx.listener(|form, _, window, cx| {
+                        form.close_connections(window, cx);
+                    })),
+            );
+        }
+        Some(line.hide(
+            "form-saved-hide",
+            &self.buttons.hide,
+            cx.listener(|form, _, window, cx| form.hide_aftermath(window, cx)),
+        ))
     }
 
     fn tls_row(&self, cx: &mut Context<Self>) -> Div {
@@ -350,7 +454,6 @@ impl SourceForm {
                 None => name,
             })
             .dropdown_caret(true)
-            .disabled(self.saved.is_some())
             .track_focus(&self.buttons.tls)
             .when(problem.is_some(), |button| {
                 button.border_color(palette.error)
@@ -380,7 +483,7 @@ impl SourceForm {
         let authority = self.authority.as_deref().filter(|_| checks);
         let trusts = authority.map(|file| quiet("form-authority", text::trusts(file), palette));
         let helps = authority.is_some() || problem.is_some_and(|problem| problem.certificate);
-        let certificate = (self.saved.is_none() && helps).then(|| {
+        let certificate = helps.then(|| {
             let label = match authority {
                 Some(_) => text::CHOOSE_OTHER_CERTIFICATE,
                 None => text::CHOOSE_CERTIFICATE,
@@ -413,31 +516,43 @@ impl SourceForm {
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
-        let main = match self.saved {
-            None => parts::big_button("form-save", text::SAVE)
-                .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),
-            Some(source) => parts::big_button("form-open", text::OPEN_TAB).on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(super::FormEvent::OpenTab(source))),
-            ),
+        let (save, can_save) = match self.source {
+            None => (text::SAVE, true),
+            Some(_) => (text::SAVE_CHANGES, self.can_save(cx)),
         };
         let test = match &self.test {
             Test::Running { .. } => text::STOP_TEST,
             Test::Failed(..) => text::TEST_AGAIN,
             Test::None | Test::Passed(_) => text::TEST,
         };
-        let close = match self.saved {
-            None => text::DISCARD,
-            Some(_) => text::CLOSE,
+        let close = match self.is_changed(cx) {
+            true => text::DISCARD,
+            false => text::CLOSE,
         };
+        let open = self.source.filter(|_| self.was_added).map(|source| {
+            parts::big_button("form-open", text::OPEN_TAB)
+                .track_focus(&self.buttons.open)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(super::FormEvent::OpenTab(source));
+                }))
+        });
         h_flex()
             .mt(px(4.))
             .gap(px(8.))
-            .child(main.primary().track_focus(&self.buttons.main))
+            .flex_wrap()
+            .child(
+                parts::big_button("form-save", save)
+                    .primary()
+                    .disabled(!can_save)
+                    .track_focus(&self.buttons.main)
+                    .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),
+            )
             .child(
                 parts::big_button("form-test", test)
                     .track_focus(&self.buttons.test)
                     .on_click(cx.listener(|form, _, window, cx| form.test(window, cx))),
             )
+            .children(open)
             .child(
                 parts::big_button("form-close", close)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(super::FormEvent::Close))),
@@ -449,8 +564,11 @@ impl SourceForm {
         let palette = theme::palette(cx);
         let list = v_flex().gap(px(6.)).text_size(tokens::size::BODY);
         let list = match &self.test {
-            Test::None if self.saved.is_none() => {
+            Test::None if self.is_changed(cx) => {
                 list.child(quiet("form-untested", text::MAY_SAVE_UNTESTED, palette))
+            }
+            Test::None if !self.was_added && !self.was_saved => {
+                list.child(quiet("form-unchanged", text::NOTHING_CHANGED, palette))
             }
             Test::None => list,
             Test::Running { seconds, .. } => {
@@ -473,23 +591,17 @@ impl SourceForm {
             }
             Test::Failed(field, problem) => {
                 let what = match field {
+                    Some(Field::Password) if self.password(cx).is_none() => {
+                        quiet("form-failed", text::LOGIN_REFUSED, palette)
+                    }
                     Some(_) => quiet("form-failed", text::TEST_FAILED, palette),
                     None => wrong("form-failed", problem, palette, cx),
                 };
                 list.child(line(IconName::Close, palette.error, what))
             }
         };
-        let workspace = self.desk.read(cx).workspace();
-        let added = self.saved.and_then(|id| workspace.source(id));
-        list.children(added.map(|source| match workspace.is_saved(source.id) {
-            true => note(
-                "form-added",
-                Tone::Plain,
-                &text::added(&source.name),
-                palette,
-            ),
-            false => note("form-added", Tone::Warning, &text::not_on_disk(), palette),
-        }))
+        let fate = self.fate(cx);
+        list.children(fate.map(|(tone, words)| note("form-added", tone, &words, palette)))
     }
 
     /// The problem below its field, if there is one.
@@ -501,6 +613,7 @@ impl SourceForm {
 
 impl Render for SourceForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_placeholder(window, cx);
         let palette = theme::palette(cx);
         let production = self.chosen_environment(cx).0 == Some(Environment::Production);
         let edge = match production {
@@ -524,10 +637,7 @@ impl Render for SourceForm {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(text::TITLE),
             )
-            // Then there is nothing left to fill, and a double click on "Save source" does not hit what comes next.
-            .when(self.saved.is_none(), |fields| {
-                fields.child(self.address_row(cx))
-            })
+            .child(self.address_row(cx))
             .child(self.plain_row(Field::Label, cx))
             .child(self.environment_row(window, cx))
             .child(self.server_row(cx))
@@ -544,7 +654,7 @@ impl Render for SourceForm {
                     .size_0()
                     .overflow_hidden(),
             );
-        div()
+        let form = div()
             .id("form")
             .role(Role::Form)
             .aria_label(text::TITLE)
@@ -559,8 +669,17 @@ impl Render for SourceForm {
                 MouseButton::Left,
                 cx.listener(|form, _, window, cx| form.released(window, cx)),
             )
-            .child(div().size_full().child(fields).overflow_y_scrollbar())
+            .child(div().size_full().child(fields).overflow_y_scrollbar());
+        v_flex()
+            .size_full()
+            .children(self.aftermath_line(cx))
+            .child(form)
     }
+}
+
+/// Whether the keychain has it, or will in a moment.
+fn is_stored(password: PasswordState) -> bool {
+    matches!(password, PasswordState::InKeychain | PasswordState::Saving)
 }
 
 /// A line of the outcome.

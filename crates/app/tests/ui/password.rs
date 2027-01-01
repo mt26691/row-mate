@@ -174,8 +174,8 @@ fn a_wrong_password_is_asked_again_and_never_stored(cx: &mut TestAppContext) {
     type_in("a typing error", &opened, cx);
     opened.press("enter", cx);
     opened.settle(cx);
-    let refused = "PostgreSQL refused this password for tester. Type it again. If the role is wrong, add the source \
-                   again: this version cannot change one.";
+    let refused = "PostgreSQL refused this password for tester. Type it again. If the role is wrong, change it in \
+                   the source settings.";
     assert_eq!(says(&opened, "password-note", cx).as_deref(), Some(refused));
     opened.look(cx, |window, _| {
         assert_eq!(window.find("password-note").role(), Some(Role::Alert));

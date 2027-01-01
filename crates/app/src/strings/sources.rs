@@ -50,6 +50,10 @@ pub fn menu_of(name: &str) -> String {
     format!("Menu of {name}")
 }
 pub const NEW_TAB: &str = "New tab here";
+pub const EDIT: &str = "Edit…";
+pub const COPY: &str = "Copy…";
+/// Where it is not clear which source is meant, such as below an error.
+pub const OPEN_SETTINGS: &str = "Open the source settings";
 
 /// How many connections nothing runs on.
 pub fn close_sessions(idle: usize) -> String {
@@ -58,4 +62,20 @@ pub fn close_sessions(idle: usize) -> String {
         1 => "Close 1 idle session".to_owned(),
         idle => format!("Close {idle} idle sessions"),
     }
+}
+
+// A password that the keychain did not let go of.
+
+pub const COPY_ACCOUNT: &str = "Copy the account";
+
+/// The name of the program in which a person sees it.
+const KEYCHAIN_APP: &str = if cfg!(target_os = "macos") {
+    "Keychain Access"
+} else {
+    "Passwords and Keys"
+};
+
+/// `account` is the part of the entry that tells it from the others, so it is there as a whole.
+pub fn delete_by_hand(account: &str) -> String {
+    format!("Delete it in {KEYCHAIN_APP}: entry “Tandem”, account {account}.")
 }

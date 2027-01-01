@@ -52,8 +52,7 @@ pub fn refused(which: Refused, role: &str) -> Words {
     match which {
         Refused::Typed => (
             format!("PostgreSQL refused this password for {role}."),
-            "Type it again. If the role is wrong, add the source again: this version cannot change one."
-                .into(),
+            "Type it again. If the role is wrong, change it in the source settings.".into(),
         ),
         Refused::Kept => (
             format!("PostgreSQL refused the password that Tandem has for {role}."),

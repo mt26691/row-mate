@@ -48,7 +48,7 @@ fn on_top(opened: &Opened, cx: &mut TestAppContext) -> (SourceId, usize) {
     })
 }
 
-fn session(tab: u64, opened: &Opened, cx: &mut TestAppContext) -> Option<SessionState> {
+pub fn session(tab: u64, opened: &Opened, cx: &mut TestAppContext) -> Option<SessionState> {
     opened
         .desk
         .read_with(cx, |desk, _| desk.workspace().session(TabId::new(tab)))
@@ -110,9 +110,9 @@ fn idle_sessions_are_counted_and_closed(cx: &mut TestAppContext) {
     let opened = given.open(cx);
     let close = |opened: &Opened, cx: &mut TestAppContext| {
         press_button(opened, SECOND, MouseButton::Right, cx);
-        let close = entries(opened, cx).swap_remove(1);
+        let mut entries = entries(opened, cx).into_iter();
         opened.press("escape", cx);
-        close
+        entries.find(|(name, _)| name.starts_with("Close")).unwrap()
     };
     assert_eq!(
         close(&opened, cx),
