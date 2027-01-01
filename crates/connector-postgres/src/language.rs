@@ -1,6 +1,7 @@
 //! Reads and looks at SQL text. Needs no server.
 
 mod look;
+mod name;
 mod parser;
 pub(crate) mod plan;
 mod scan;
@@ -9,6 +10,8 @@ mod split;
 pub(crate) mod tests;
 
 use tandem_connector_api::{Language, QuickLook, StatementSpan, StatementWish};
+
+pub(crate) use name::{is_reserved, quote_name};
 
 /// SQL as PostgreSQL 15 to 19 reads it, in UTF-8 and with `standard_conforming_strings` on. A session can lose both, so
 /// whoever sends a text sets them directly before it, see `read.rs`.
@@ -26,18 +29,15 @@ impl Language for PostgresLanguage {
         look::look(statement)
     }
 
-    /// Quotes every name, also where it is not needed. That is always right, and not yet how a human would write it.
     fn build(&self, wish: &StatementWish) -> String {
         match wish {
             StatementWish::OpenTable(table) => {
-                let schema = table.schema.as_deref().map(|name| quoted(name) + ".");
-                let name = quoted(&table.name);
-                format!("SELECT * FROM {}{name};", schema.unwrap_or_default())
+                let name = quote_name(&table.name);
+                match &table.schema {
+                    Some(schema) => format!("SELECT * FROM {}.{name};", quote_name(schema)),
+                    None => format!("SELECT * FROM {name};"),
+                }
             }
         }
     }
-}
-
-fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
 }

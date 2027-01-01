@@ -10,6 +10,11 @@ use std::{env, fs};
 /// The file below `crates`, the test, and how to run it.
 const BY_HAND: &[(&str, &str, &str)] = &[
     (
+        "connector-postgres/src/catalog/tests/many.rs",
+        "how_long_5_000_tables_take",
+        "cargo test-one tandem-connector-postgres how_long_5 -- --ignored --nocapture",
+    ),
+    (
         "core/tests/workspace/typing.rs",
         "typing_into_50_000_lines_takes_under_a_millisecond",
         "cargo test --release -p tandem-core typing",

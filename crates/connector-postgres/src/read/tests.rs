@@ -24,7 +24,7 @@ mod limits;
 mod only_reads;
 mod values;
 
-async fn session(login: &Login) -> PostgresSession {
+pub(crate) async fn session(login: &Login) -> PostgresSession {
     let SourceConfig::Postgres(config) = &login.config;
     let nowhere = Places::new(None, |_| None);
     open(config, login.password.as_ref(), &nowhere, LIMIT)
@@ -33,7 +33,7 @@ async fn session(login: &Login) -> PostgresSession {
 }
 
 /// A role whose sessions start with one setting of their own.
-async fn role_with(db: &Database, name: &str, setting: &str) -> Login {
+pub(crate) async fn role_with(db: &Database, name: &str, setting: &str) -> Login {
     let role = db.role(name).await;
     db.execute(&format!("ALTER ROLE {role} SET {setting}"))
         .await;
@@ -53,7 +53,10 @@ async fn run_into(
     (end.map(|summary| summary.extent), rows)
 }
 
-async fn run(session: &PostgresSession, text: &str) -> (Result<Extent, RunError>, Collector) {
+pub(crate) async fn run(
+    session: &PostgresSession,
+    text: &str,
+) -> (Result<Extent, RunError>, Collector) {
     run_into(session, text, 10_000, Collector::new()).await
 }
 
@@ -88,7 +91,7 @@ fn texts(rows: &Collector, column: usize) -> Vec<Option<String>> {
 }
 
 /// Every row of a statement that must work, its cells next to each other. NULL is `-`.
-async fn rows(session: &PostgresSession, text: &str) -> Vec<String> {
+pub(crate) async fn rows(session: &PostgresSession, text: &str) -> Vec<String> {
     let (end, rows) = run(session, text).await;
     assert_eq!(end, Ok(Extent::All), "{text}");
     let columns: Vec<_> = (0..rows.columns().unwrap().len())
@@ -103,7 +106,7 @@ async fn rows(session: &PostgresSession, text: &str) -> Vec<String> {
     (0..rows.rows() as usize).map(row).collect()
 }
 
-async fn error(session: &PostgresSession, text: &str) -> DatabaseError {
+pub(crate) async fn error(session: &PostgresSession, text: &str) -> DatabaseError {
     database_error(run(session, text).await.0)
 }
 
@@ -115,7 +118,7 @@ fn database_error(end: Result<Extent, RunError>) -> DatabaseError {
 }
 
 /// Neither hangs, nor sees a row of the statement before, nor has become able to write.
-async fn still_works(session: &PostgresSession, after: &str) {
+pub(crate) async fn still_works(session: &PostgresSession, after: &str) {
     assert!(
         session.heard.is_idle(),
         "a transaction is open after {after}"
@@ -144,7 +147,7 @@ async fn until_open_on_the_server(db: &Database, sessions: &str) {
     }
 }
 
-fn given(login: Login, impatient: Login, refused: Login) -> Given {
+pub(crate) fn given(login: Login, impatient: Login, refused: Login) -> Given {
     Given {
         login,
         impatient,
@@ -158,7 +161,7 @@ fn given(login: Login, impatient: Login, refused: Login) -> Given {
     }
 }
 
-fn connector() -> PostgresConnector {
+pub(crate) fn connector() -> PostgresConnector {
     PostgresConnector::new(Places::new(None, |_| None))
 }
 

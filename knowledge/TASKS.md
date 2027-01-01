@@ -433,9 +433,14 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `store` · TAB-2, APP-5 · after T201
 - **Done when:** killing the process one second after a change loses nothing. A damaged file is set aside and kept. A read-only folder is reported, and reported again when it works. A change of format keeps a copy.
 
-**T204 · The catalog is read by schema** · `todo`
+**T204 · The catalog is read by schema** · `review`
 `connector-postgres`, module `catalog` · SCH-1 · after T201
 - **Done when:** 5,000 tables, one with 400 partitions, arrive with the partitions under their parent. A schema without privileges gives its reason. Names such as `Order Items` are quoted correctly. All on 15 to 19.
+- **Built:** one read-only transaction per reading, which sees one moment. Tables come in pieces of 100, 200, 400 and then 500, functions and types at the end. What vanishes or is damaged while we read costs at most the expressions of its own table. A table that somebody has to himself is not waited for. Measured in `facts/postgres.md`: the first tables after 40 to 90 ms, 5,000 after 0.6 to 1.0 s.
+- **Changed on the way:** `quote_name` in `language/name.rs` quotes only where it is needed, and `build` uses it. `run` says `DoesNotExist` too. `check_catalog` has two new rules: a column has the type name that a result has, and a reading that was cancelled never ends as a whole one.
+- **For T205:** `DoesNotExist` comes only if the missing name stands in the statement. It does not come for a name that is missing inside a function, a setting, or an operator without a fitting type, so none of these reads a schema again. The catalog has a session of its own, so the temporary tables of a tab are never in it. `/* could not be read */` in place of a default, condition or bound means that somebody had the table to himself or that it is damaged, and no field says so. A later reading has it. A table that gets an earlier name while we read again is missing until the next reading. In a `SQL_ASCII` database, one name that is not UTF-8 makes its schema fail with the text of the server.
+- **For T207:** `⌘C` on a name has the rule of `build`, which `app` reaches only through `Language`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Nothing says that a function or type belongs to an extension, so a schema with PostGIS shows hundreds of them. Left out, because `TypeKind` has no value for them: base types such as `citext`, and multiranges. Sequences are left out too.
+- **For SCH-2 (S11) and whoever shows a definition:** a default with `CASE` has several lines. An expression in an index stands in parentheses, one in a partition key does not. An exclusion constraint is only among the indexes. An identity column is `Counter`, a `serial` is an expression with `nextval`.
 
 **T205 · The catalog is cached and searched** · `todo`
 `runtime`, module `catalog` · SCH-1, SCH-3 · after T204

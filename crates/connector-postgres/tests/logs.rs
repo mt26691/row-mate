@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use tandem_connector_api::{
-    ConnectCause, Connector, RunError, RunLimits, Session, SourceConfig, Statement,
+    CatalogPart, CatalogScope, CatalogSink, ConnectCause, Connector, RunError, RunLimits, Session,
+    SourceConfig, Statement,
 };
 use tandem_connector_postgres::PostgresConnector;
 use tandem_connector_postgres::sources::Places;
@@ -34,7 +35,18 @@ async fn the_log_names_no_password_no_source_and_nothing_the_server_says() {
     db.execute(
         "CREATE FUNCTION greet() RETURNS event_trigger LANGUAGE plpgsql AS
              $$ BEGIN RAISE NOTICE 'row-marker'; END $$;
-         CREATE EVENT TRIGGER greet ON login EXECUTE FUNCTION greet()",
+         CREATE EVENT TRIGGER greet ON login EXECUTE FUNCTION greet();
+         CREATE FUNCTION number(text) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT 1';
+         CREATE SCHEMA \"row-marker\"; CREATE TABLE \"row-marker\".\"row-marker\" (
+             a text DEFAULT 'row-marker', b text GENERATED ALWAYS AS (a || 'row-marker') STORED,
+             c int DEFAULT number('row-marker'));
+         CREATE INDEX ON \"row-marker\".\"row-marker\" ((a || 'row-marker')) WHERE a <> 'row-marker';
+         CREATE TABLE \"row-marker\".p (a text) PARTITION BY LIST (a);
+         CREATE TABLE \"row-marker\".p1 PARTITION OF \"row-marker\".p FOR VALUES IN ('row-marker');
+         COMMENT ON TABLE \"row-marker\".p IS 'row-marker'; COMMENT ON SCHEMA \"row-marker\" IS 'row-marker';
+         COMMENT ON FUNCTION number IS 'row-marker';
+         -- The pages are read again because of this, and the log says that they are.
+         DELETE FROM pg_proc WHERE proname = 'number'",
     )
     .await;
     let server = DifficultServer::take().await;
@@ -80,6 +92,17 @@ async fn the_log_names_no_password_no_source_and_nothing_the_server_says() {
     let rows = run(&*session, "SELECT 'row-marker' AS \"row-marker\"").await;
     let error = run(&*session, "SELECT 'row-marker'::int").await;
     let refused = run(&*session, "DELETE FROM \"row-marker\"").await;
+    let mut parts = Parts::default();
+    for scope in [
+        CatalogScope::Schemas,
+        CatalogScope::Schema("row-marker".into()),
+        CatalogScope::Schema("no row-marker".into()),
+    ] {
+        let end = session.catalog(&scope, &mut parts).await;
+        tracing::info!(?end, "a catalog");
+    }
+    // The list, the tables in one piece or two, and the functions and types.
+    assert!(matches!(parts.0.len(), 4..=5), "{:?}", parts.0);
     let ended = "SELECT 'row-marker', pg_terminate_backend(pg_backend_pid())";
     let ended = run(&*session, ended).await;
     assert!(notice.is_ok() && rows.is_ok() && error.is_err() && refused.is_err());
@@ -92,6 +115,8 @@ async fn the_log_names_no_password_no_source_and_nothing_the_server_says() {
     // The first is the driver's own, so what the libraries write does arrive here.
     let said = "the server ended the session";
     for written in [
+        "reads a part of the catalog again",
+        "the catalog was not read",
         "executing simple query",
         "not connected",
         "connected took",
@@ -103,12 +128,26 @@ async fn the_log_names_no_password_no_source_and_nothing_the_server_says() {
         );
     }
     // The driver writes down every statement when it is asked to write everything. The app asks only our own crates.
-    let without_statements = log
-        .lines()
-        .filter(|line| !line.contains(" tokio_postgres::"));
+    // One of them can have many lines, and only the first says from whom it is.
+    let mut is_of_the_driver = false;
+    let without_statements = log.lines().filter(|line| {
+        if line.starts_with("20") && line.contains("Z ") {
+            is_of_the_driver = line.contains(" tokio_postgres::");
+        }
+        !is_of_the_driver
+    });
     let log = without_statements.collect::<Vec<_>>().join("\n");
     for secret in secrets {
         assert!(!log.contains(&secret), "`{secret}` is in the log:\n{log}");
+    }
+}
+
+#[derive(Default)]
+struct Parts(Vec<CatalogPart>);
+
+impl CatalogSink for Parts {
+    fn take(&mut self, part: CatalogPart) {
+        self.0.push(part);
     }
 }
 

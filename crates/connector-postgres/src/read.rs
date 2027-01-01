@@ -33,9 +33,9 @@
 mod answer;
 mod batch;
 mod columns;
-mod errors;
+pub(crate) mod errors;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod values;
 
 use std::future::{Future, poll_fn};
@@ -80,7 +80,7 @@ const NAMES: usize = 20;
 
 /// All that decides how the server reads a text, see "How a text is read" in `facts/postgres.md`. It goes **directly**
 /// before every text that is not ours. Itself it is read in the same way under any setting.
-const READING: &str = "\
+pub(crate) const READING: &str = "\
 SET LOCAL client_encoding = 'UTF8';
 SET LOCAL standard_conforming_strings = on";
 
@@ -155,7 +155,7 @@ impl Run<'_> {
                 Ok(prepared) => break prepared,
                 Err(RunError::ConnectionLost) => return Err(RunError::ConnectionLost),
                 Err(error) => {
-                    self.roll_back().await?;
+                    roll_back(self.session).await?;
                     if tries == NAMES || !errors::is_name_taken(&error) {
                         return Err(error);
                     }
@@ -204,7 +204,7 @@ impl Run<'_> {
         };
         // A cancel that came late can hit the end instead of the statement.
         if !self.session.heard.is_idle() {
-            self.roll_back().await?;
+            roll_back(self.session).await?;
         }
         let extent = read?;
         if self.plan.keeps {
@@ -381,18 +381,6 @@ impl Run<'_> {
         Err(Fault::Lost)
     }
 
-    /// Makes sure that no transaction is open. Otherwise nobody may use the session again.
-    async fn roll_back(&self) -> Result<(), RunError> {
-        for _ in 0..3 {
-            let answer = self.session.client.simple_query_raw("ROLLBACK").await;
-            let _ = read_all(answer.map_err(lost)?).await;
-            if self.session.heard.is_idle() {
-                return Ok(());
-            }
-        }
-        Err(RunError::ConnectionLost)
-    }
-
     /// What the server said, for the human. `ran` tells whether the statement was at work.
     fn explain(&self, fault: Fault, ran: bool) -> Result<DatabaseError, RunError> {
         let (said, text) = match fault {
@@ -402,7 +390,8 @@ impl Run<'_> {
             Fault::Lost => return Err(RunError::ConnectionLost),
         };
         let cause = errors::cause(
-            said.code(),
+            &said,
+            text,
             self.session.was_cancelled(),
             self.server
                 .statement_limit
@@ -413,13 +402,25 @@ impl Run<'_> {
     }
 }
 
+/// Makes sure that no transaction is open. Otherwise nobody may use the session again.
+pub(crate) async fn roll_back(session: &PostgresSession) -> Result<(), RunError> {
+    for _ in 0..3 {
+        let answer = session.client.simple_query_raw("ROLLBACK").await;
+        let _ = read_all(answer.map_err(lost)?).await;
+        if session.heard.is_idle() {
+            return Ok(());
+        }
+    }
+    Err(RunError::ConnectionLost)
+}
+
 /// Sending fails only if the connection is gone.
 fn lost(_: Error) -> RunError {
     RunError::ConnectionLost
 }
 
 /// Reads a limit as the server writes it, such as `2s` or `1min`. `0` is none.
-fn limit(text: &str) -> Option<Duration> {
+pub(crate) fn limit(text: &str) -> Option<Duration> {
     let unit = text.find(|c: char| !c.is_ascii_digit())?;
     let (number, unit) = text.split_at(unit);
     let milliseconds = match unit {
