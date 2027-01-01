@@ -20,7 +20,8 @@ SELECT n.nspname,
        d.description,
        pg_catalog.has_schema_privilege(n.oid, 'USAGE'),
        current_user,
-       pg_catalog.pg_get_userbyid(n.nspowner)
+       pg_catalog.pg_get_userbyid(n.nspowner),
+       n.oid
 FROM pg_catalog.pg_namespace AS n
 LEFT JOIN (
     SELECT c.relnamespace AS schema, pg_catalog.count(*) AS tables
@@ -35,14 +36,28 @@ WHERE NOT pg_catalog.pg_is_other_temp_schema(n.oid);
 
 SELECT p.name
 FROM pg_catalog.unnest(pg_catalog.current_schemas(false)) WITH ORDINALITY AS p (name, at)
-ORDER BY p.at;
+ORDER BY p.at
+"#;
 
-ROLLBACK
+/// For each schema. The last question, because a role that may not ask it ends the transaction with it.
+const TABLES_OF_EXTENSIONS: &str = r#"
+SELECT c.relnamespace, pg_catalog.count(*)
+FROM pg_catalog.pg_extension AS e
+JOIN pg_catalog.pg_depend AS d
+  ON d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_extension'::pg_catalog.regclass
+ AND d.refobjid OPERATOR(pg_catalog.=) e.oid
+JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) d.objid
+WHERE d.deptype OPERATOR(pg_catalog.=) 'e'::pg_catalog."char"
+  AND d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
+  AND c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f}'::pg_catalog."char"[]) AND NOT c.relispartition
+GROUP BY c.relnamespace
 "#;
 
 pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
     let beginning = asker.begin().await?;
     let mut answers = asker.ask(SCHEMAS).await?;
+    let extensions = asker.ask(TABLES_OF_EXTENSIONS).await?;
+    let end = asker.ask("ROLLBACK").await?;
     beginning.read().await?;
     let mut schemas = Vec::new();
     answers
@@ -50,7 +65,7 @@ pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
             let name = row.owned(0)?;
             let has_access = row.is(4).unwrap_or(false);
             let (role, owner) = (row.text(5)?, row.text(6)?);
-            schemas.push(SchemaInfo {
+            let info = SchemaInfo {
                 is_system: (name.starts_with("pg_") && !row.is(1)?) || name == "information_schema",
                 tables: row.number(2).unwrap_or(0),
                 comment: row.text(3).map(Into::into),
@@ -65,11 +80,11 @@ pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
                     .into(),
                 }),
                 name,
-            });
+            };
+            schemas.push((row.number::<u32>(7)?, info));
             Some(())
         })
         .await?;
-    schemas.sort_unstable_by(|a, b| a.name.cmp(&b.name));
 
     let mut path = Vec::new();
     answers
@@ -79,13 +94,34 @@ pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
         })
         .await?;
     answers.finish().await?;
+    let theirs = count_tables(extensions).await?;
+    end.finish().await?;
     asker.expect_no_cancel()?;
+
+    let without_theirs = schemas.into_iter().map(|(number, mut info)| {
+        info.tables = info
+            .tables
+            .saturating_sub(theirs.get(&number).copied().unwrap_or(0));
+        info
+    });
+    let mut schemas: Vec<_> = without_theirs.collect();
+    schemas.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // It is from a moment later, when another schema may exist.
     path.retain(|name| {
         let found = schemas.binary_search_by(|schema| schema.name.cmp(name));
         found.is_ok_and(|at| schemas[at].no_access.is_none())
     });
     Ok(SchemaList { schemas, path })
+}
+
+async fn count_tables(mut answers: Answers<'_>) -> Result<HashMap<u32, u64>, RunError> {
+    let mut counts = HashMap::new();
+    let end = answers.each(|row| {
+        counts.insert(row.number(0)?, row.number(1)?);
+        Some(())
+    });
+    unless_forbidden(end.await)?;
+    Ok(counts)
 }
 
 /// What a schema shows at first sight.

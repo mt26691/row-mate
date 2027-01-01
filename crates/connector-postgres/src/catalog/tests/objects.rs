@@ -466,7 +466,11 @@ async fn an_extension_is_known_by_its_things() {
                  (SELECT oid FROM pg_extension WHERE extname = 'lo'), 0, 'e')",
         )
         .await;
-        let whole = read(&session(&db.login()).await, "public").await;
+        let session = session(&db.login()).await;
+        let list = schemas(&session).await;
+        assert_eq!(info(&list, "public").unwrap().tables, 1, "{}", db.version());
+        assert_eq!(info(&list, "other").unwrap().tables, 0);
+        let whole = read(&session, "public").await;
         let of = |name: &str| whole.relation(name).extension.as_deref();
         assert_eq!((of("t"), of("ours")), (Some("lo"), None));
         let types = whole.types.unwrap();

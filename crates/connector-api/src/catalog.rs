@@ -59,7 +59,8 @@ pub struct SchemaInfo {
     pub name: String,
     /// It belongs to the server itself, so the tree hides it at first.
     pub is_system: bool,
-    /// How many tables it has, foreign ones included and partitions not. This is known before anyone opens it.
+    /// How many tables it has, with foreign ones, and without partitions and what an extension brought. This is known
+    /// before anyone opens it.
     pub tables: u64,
     pub comment: Option<Hidden<String>>,
     /// `None` if the role may look into it.
