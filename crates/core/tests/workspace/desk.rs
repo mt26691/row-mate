@@ -24,8 +24,13 @@ impl Deref for Desk {
 
 impl Desk {
     pub fn new() -> Self {
+        Self::with(vec![source(1)])
+    }
+
+    /// Everything stored has an id below [`FIRST_ID`].
+    pub fn with(stored: impl Into<Stored>) -> Self {
         Self {
-            workspace: Workspace::new(vec![source(1)]),
+            workspace: Workspace::new(stored),
             now: Timestamp::from_micros(1_000_000),
             next: FIRST_ID,
         }
@@ -114,6 +119,24 @@ impl Desk {
         run
     }
 
+    /// What comes of a start after the newest [`Effect::SaveWorkspace`].
+    pub fn restarted(&self, saved: &Applied) -> Self {
+        let Some(Effect::SaveWorkspace(workspace)) = saved.effects.last() else {
+            panic!("nothing was saved: {saved:?}")
+        };
+        let readable = self.sources().map(|source| Source::clone(source));
+        let sources = StoredSources {
+            readable: readable.collect(),
+            unreadable: self.unreadable_sources().to_vec(),
+        };
+        let workspace = Workspace::new(Stored {
+            sources,
+            workspace: StoredWorkspace::clone(workspace),
+            set_aside: None,
+        });
+        Self { workspace, ..*self }
+    }
+
     pub fn state(&self, run: RunId) -> RunState {
         self.run(run).unwrap().state.clone()
     }
@@ -121,6 +144,13 @@ impl Desk {
     pub fn text(&self, tab: TabId) -> String {
         self.tab(tab).unwrap().text.to_string()
     }
+}
+
+/// Without saving, which comes last after every change of a tab. `any_order.rs` has an eye on that.
+pub fn work(applied: &Applied) -> Vec<Effect> {
+    let work = applied.effects.iter();
+    let work = work.filter(|effect| !matches!(effect, Effect::SaveWorkspace(_)));
+    work.cloned().collect()
 }
 
 pub fn agent() -> Actor {

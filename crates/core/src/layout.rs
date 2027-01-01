@@ -36,6 +36,13 @@ impl Layout {
         }
     }
 
+    pub(crate) const fn on_top_mut(&mut self, side: Side) -> &mut Option<TabId> {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
     pub fn is_folded(&self, group: &GroupName) -> bool {
         self.folded.iter().any(|folded| folded.is_same(group))
     }

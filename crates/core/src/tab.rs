@@ -94,6 +94,12 @@ impl Revision {
     pub const fn next(self) -> Self {
         Self(self.0.saturating_add(1))
     }
+
+    /// For the first change of a stored text. A crash can lose what was typed last, and an agent may have read it under
+    /// one of the next numbers. So none of those comes again.
+    pub(crate) const fn first_after_a_restart(self) -> Self {
+        Self(self.0.saturating_add(1_000))
+    }
 }
 
 /// A piece of text, from one byte up to another. Never backwards, whichever way it was selected.
