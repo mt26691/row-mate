@@ -1,6 +1,6 @@
 // Sources, schema, editor, tabs, running, results, library, settings. Export screens in the shape screens.mjs uses: { id, name, sheet?, states: { name: html } }.
 // Phase 1 has one person and no agent, so nothing here carries a who mark, an agent mode, a chart or a log budget.
-import { esc, ic, env, btn, off, sideTools, close, tick, bar, safe, veil, sql, editor, val, grid, source, tools, paramRow, rowTools, rtabs, tab, tabs, sidebar, shell, stat, zone, budget } from './lib.mjs';
+import { esc, ic, env, btn, off, moreBtn, sideTools, close, tick, bar, safe, veil, sql, editor, val, grid, source, tools, paramRow, rowTools, rtabs, tab, tabs, sidebar, shell, stat, zone, budget } from './lib.mjs';
 import { orders, orderCols, ordersSql, attempts, attemptCols, facts, field, modes, palette, startBody, emptySide, mini, mid, tile, vnd } from './screens.mjs';
 
 /* ---- pieces ---- */
@@ -31,10 +31,12 @@ const tree = [
   ['', 'right', 'db', 'prod-primary', 1], ['', 'right', 'db', 'staging-primary', 0], ['', 'right', 'db', 'checkout_dev', 0],
 ];
 const li = ([d, ch, i, n, prod, end = ''], on, c = '') => `<li class="${d} ${n === on ? 'on' : ''} ${c}">${ch ? ic(ch) : i ? '<span style="width:14px;flex:none"></span>' : ''}${i ? ic(i) : ''}<span class="cut ${d === 'd3' ? 'mono sm' : ''}">${n}</span>${prod ? '<span class="env production" title="Production">PROD</span>' : ''}${end ? `<span class="end">${end}</span>` : ''}</li>`;
+// A group of sources. Its sources are not indented: the line above it and the bold name say where it begins, the next one where it ends.
+const grp = (name, n, { open, c = '', label } = {}) => `<li class="t-grp ${c}">${ic(open ? 'down' : 'right')}${label ?? `<b class="cut">${name}</b>`}${n === '' ? '' : `<span class="end">${n}</span>`}</li>`;
 const head = (t, b = '', s = '') => `<div class="sec"${s ? ` style="${s}"` : ''}>${t} ${b}</div>`;
 const add = sideTools;
 const side = (on = 'orders', rows = tree, hist = [['attempts for 8841', '10:32'], ['orders by status', '10:31'], ['refunds today', '09:58'], ['failed captures', '09:41']]) => `<aside class="side">${head('Sources', add)}
-  <ul class="tree">${rows.map(r => li(r, on)).join('')}</ul>${head('History', btn('All', { c: 'bare', k: '⌘E' }), 'margin-top:4px')}<ul class="tree">${hist.map(([n, t]) => `<li>${ic('clock')}<span class="cut">${n}</span><span class="end">${t}</span></li>`).join('')}</ul>
+  <ul class="tree">${rows.map(r => typeof r === 'string' ? r : li(r, on)).join('')}</ul>${head('History', btn('All', { c: 'bare', k: '⌘E' }), 'margin-top:4px')}<ul class="tree">${hist.map(([n, t]) => `<li>${ic('clock')}<span class="cut">${n}</span><span class="end">${t}</span></li>`).join('')}</ul>
   ${head('Saved', '', 'margin-top:4px')}<ul class="tree"><li>${ic('right')}${ic('schema')}<span class="cut">Starter queries</span><span class="end">6</span></li>${['Stuck captures', 'Đối soát hoàn tiền', 'Slow statements'].map(n => `<li>${ic('save')}<span class="cut">${n}</span></li>`).join('')}</ul></aside>`;
 // On the primary and on staging the tree shows that source opened instead of the replica.
 const closed = [['', 'right', 'db', 'prod-replica', 1]], rest = tree.slice(1, 4).concat([['d2', 'right', 'table', 'payments', 0, '8.6M']], tree.slice(9, 12));
@@ -109,6 +111,7 @@ const solo = { id: 'solo', name: 'Phase 1 window', states: {
   'Replica behind': win({ side: side('refunds'), main: late, status: st('Connected', 'PostgreSQL 16.4', '<span class="warn">Replica, 94 s behind</span>', '0 rows', '12 ms') }),
   'Value viewer': win({ side: side('payment_attempts'), main: valuePane, status: st('Connected', 'PostgreSQL 16.4', 'Replica, 2 s behind', '3 rows, all loaded', '212 ms', 'Selected 1') }),
   'After a crash': win({ side: side('prod-primary', treeOn(''), before), top: bar('<b>Tandem closed unexpectedly at 10:44.</b><span>All text and values are back. 2 runs were lost.</span>', btn('Show the lost runs') + close('Hide this message')), main: crashed, status: st('Not connected', 'prod-primary connects when you run something') }),
+  'Sources in groups': win({ side: side('orders', [['', 'right', 'db', 'checkout_dev', 0], ['', 'right', 'db', 'reports_local', 0], grp('prod', 3, { open: 1 }), ...tree.slice(0, 12), ['', 'right', 'db', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)]), main: readyPane(), status: ready() }),
   'Password needed': win({ side: side('prod-primary', treeOn('')), main: pane(strip(t1('orders by status'), t1('check order 8841', { on: 1 }), t1('attempts for 8841')), `${tools({ name: 'prod-primary' })}${ed([['-- Đơn 8841 trên máy chính, không phải bản sao', {}], 'SELECT id, status, total_vnd, updated_at', 'FROM orders', 'WHERE id = 8841;‸'])}<div class="res">${prog}${mid('Waiting for the password of prod-primary', 'Nothing was sent yet.')}</div>`, { over: veil(askPw()) }), status: st('Not connected', 'Waiting for the password') }),
   'Not being saved': win({ top: unsaved(),  main: readyPane(), status: ready() }),
   'Damaged file': win({ side: emptySide, main: startPane, status: st('No source connected') }),
@@ -129,6 +132,7 @@ const theirs = `<h2 style="margin-top:6px">What agents can do here</h2><ul class
     <li><b>Agents see only what I send them</b><p>Hides your tabs and results of this source until you press Send to agent.</p>${sw(0, 'Agents see only what I send them')}</li></ul>`;
 const form = ({ name = 'New source', pw = '', tests, save = 'Save source', test = 'Test connection', pwNote = 'Kept in the keychain', wrong, pick = '', agents, bar: row = strip(t1('orders by status'), t1(name, { on: 1, icon: 'db' })) }) => pane(row, `<div class="form"><section>${agents ? `<div class="r"><h2 class="grow">PostgreSQL connection</h2>${seg('PostgreSQL', 'PostgreSQL', 'Google Cloud logs')}</div>` : '<h2>PostgreSQL connection</h2>'}
   <div class="rowf"><label for="d-url">Paste a URL</label><span class="r d-rel"><input id="d-url" class="field mono" placeholder="postgres://user@host:5432/database"><button class="btn" aria-expanded="${!!pick}">Found on this Mac ${ic('down')}</button>${pick}</span></div>${field('Label', 'billing-replica', 'd-l', '')}
+  <div class="rowf"><label for="d-grp">Group</label><span class="d-combo"><input id="d-grp" class="field" role="combobox" aria-expanded="false" placeholder="None">${ic('down')}</span></div>
   <div class="rowf"><span>Environment</span><span>${seg('Production', 'Local', 'Development', 'Staging', 'Production')}</span></div>
   <div class="rowf"><span>Host and port</span><span class="r"><input aria-label="Host" class="field mono" value="replica-2.db.example.com"><input aria-label="Port" class="field mono" value="5432" style="width:72px;flex:none"></span></div>
   ${field('Database', 'billing', 'd-d')}<label class="rowf" for="d-sch"><span>Schema</span><input id="d-sch" class="field mono" placeholder="search_path of the role"></label>${field('Your role', 'linh_ro', 'd-u')}
@@ -212,12 +216,12 @@ const allOrders = ids.map((id, i) => {
   return [String(id), `2027-01-01 ${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}+07`, ['paid', 'paid', 'refunded', 'paid', 'payment_failed'][i % 5], cust, String(money[i % 6]), i % 3 ? 'card_gateway' : 'qr_gateway'];
 });
 const allCols = [['id', 'int8', { num: 1 }], ['created_at', 'timestamptz'], ['status', 'order_status'], ['customer_id', 'int8', { num: 1, fk: 1 }], ['total_vnd', 'numeric', { num: 1 }], ['provider', 'text']];
-const partly = rowTools.replace('<span class="dim">Filter and sort apply to loaded rows</span>', `<span class="dim">Filter and sort apply to loaded rows</span><span class="r" style="margin:0 6px 0 14px">10,000 rows, more available ${btn('Load more')}</span>`);
+const partly = rowTools.replace('<span class="dim">Filter and sort apply to loaded rows</span>', `<span class="dim">Filter and sort apply to loaded rows</span><span class="r" style="margin:0 6px 0 14px">500 rows, more available ${btn('Load more')}</span>`);
 const expPane = (strip2 = '', over = '') => pane(strip(t1('orders', { on: 1 }), t1('orders by status'), t1('attempts for 8841')), `${tools()}${ed(['SELECT * FROM public.orders;‸'])}<div class="res">${resBar('Results', partly)}${strip2}<div class="scroll">${grid(allCols, allOrders)}</div></div>`, { over });
 const radio = (rows, on) => `<ul class="modes">${rows.map(([n, d], i) => `<li class="${i === on ? 'on' : ''}"><span class="radio"></span><b>${n}</b><span class="mid">${d}</span></li>`).join('')}</ul>`;
-const expStatus = (...a) => st('Connected', 'PostgreSQL 16.4', 'Replica, 4 s behind', '10,000 rows, more available', '96 ms', ...a);
+const expStatus = (...a) => st('Connected', 'PostgreSQL 16.4', 'Replica, 4 s behind', '500 rows, more available', '96 ms', ...a);
 const exportView = { id: 'export', name: 'Export', states: {
-  'Choose': win({ status: expStatus(), main: expPane('', veil(ask('Export orders', '', `${radio([['Selection', 'Nothing is selected'], ['10,000 loaded rows', 'As sorted and filtered here, without hidden columns'], ['All rows', 'Runs the query again, without the row limit, straight to the file']], 2).replace('<li class="">', '<li class="off">')}
+  'Choose': win({ status: expStatus(), main: expPane('', veil(ask('Export orders', '', `${radio([['Selection', 'Nothing is selected'], ['500 loaded rows', 'As sorted and filtered here, without hidden columns'], ['All rows', 'Runs the query again, without the row limit, straight to the file']], 2).replace('<li class="">', '<li class="off">')}
     <div class="rowf"><span>Format</span><span>${seg('CSV', 'CSV', 'JSON', 'Markdown')}</span></div>
     <div class="rowf"><span>For Excel</span><span class="r">${sw(1, 'For Excel')}<span class="mid">Without this, Excel garbles Vietnamese letters</span></span></div>
     <div class="rowf"><span>File</span><span class="r"><input class="field mono" aria-label="File name" value="orders-2027-01-01.csv">${btn('Downloads', { i: 'schema' })}</span></div>
@@ -230,7 +234,7 @@ const exportView = { id: 'export', name: 'Export', states: {
 const hist = [
   ['day', 'Today'],
   ['10:47', "UPDATE orders SET status = 'payment_failed', updated_at = now() WHERE …", 'prod-primary', '96 ms', '37', 'outcome unknown', 'w'],
-  ['10:44', 'SELECT * FROM public.orders', 'prod-replica', '96 ms', '10,000', 'more available'],
+  ['10:44', 'SELECT * FROM public.orders', 'prod-replica', '96 ms', '500', 'more available'],
   ['10:41', "UPDATE orders SET status = 'payment_failed' WHERE status = 'capturing' …", 'staging-primary', '88 ms', '37', 'committed'],
   ['10:39', "DELETE FROM refunds WHERE note = 'QA'", 'staging-primary', '12 ms', '4', 'rolled back'],
   ['10:36', 'SELECT o.id, o.total FROM orders o', 'prod-replica', '6 ms', '', 'failed, 42703', 'e'],
@@ -244,7 +248,7 @@ const hist = [
   ['17:55', '-- Đối soát hoàn tiền trong ngày', 'prod-replica', '388 ms', '22', ''],
   ['17:31', 'CREATE INDEX CONCURRENTLY idx_orders_status_created ON orders …', 'staging-primary', '41 s', '', 'done, no rollback'],
   ['16:02', 'SELECT * FROM payouts LIMIT 100', 'prod-replica', '3 ms', '', 'failed, 42501', 'e'],
-  ['15:40', 'SELECT * FROM public.customers', 'prod-replica', '71 ms', '10,000', 'lost, app closed', 'w'],
+  ['15:40', 'SELECT * FROM public.customers', 'prod-replica', '71 ms', '500', 'lost, app closed', 'w'],
 ];
 const hit = s => s.replace(/(Đối soát)/g, '<mark>$1</mark>');
 const histTable = (rows, on, f = String) => `<div class="scroll"><table class="d-table"><colgroup><col style="width:54px"><col><col style="width:114px"><col style="width:74px"><col style="width:66px"><col style="width:132px"></colgroup><thead><tr><th>Time</th><th>Statement</th><th>Source</th><th class="num">Duration</th><th class="num">Rows</th><th>Outcome</th></tr></thead><tbody>${rows.map((r, i) => r[0] === 'day' ? `<tr class="day"><td colspan="6">${r[1]}</td></tr>` : `<tr class="${i === on ? 'on' : ''}"><td class="dim">${r[0]}</td><td class="mono">${f(r[1].startsWith('--') ? `<span class="c">${r[1]}</span>` : sql(r[1]))}</td><td class="mid">${r[2]}</td><td class="num">${r[3]}</td><td class="num">${r[4]}</td><td class="${r[6] === 'e' ? 'bad' : r[6] === 'w' ? 'warn' : 'mid'}">${r[5]}</td></tr>`).join('')}</tbody></table></div>`;
@@ -275,7 +279,7 @@ const keys = [
 const shortcuts = `<div><h2>Shortcuts</h2><p class="mid" style="margin-top:4px">Both keymaps are fixed. Every command is also in the search box, by the name shown here.</p></div><div class="r">${seg('Tandem', 'Tandem', 'DataGrip-compatible')}<span class="field d-search grow">${ic('search')}Find a command, or press its keys</span></div>
   <div class="d-frame"><table class="d-table"><colgroup><col><col style="width:170px"><col style="width:190px"></colgroup><thead><tr><th>Command</th><th>Tandem</th><th>DataGrip-compatible</th></tr></thead><tbody>${keys.map(r => r.length === 1 ? `<tr class="day"><td colspan="3">${r[0]}</td></tr>` : `<tr><td>${r[0]}</td><td>${k(r[1])}</td><td>${r[1] === r[2] ? `<kbd class="dim">${r[2]}</kbd>` : k(r[2])}</td></tr>`).join('')}</tbody></table></div>`;
 const diag = `Tandem 0.1.0 (build 214), macOS 26.2, Apple silicon
-Settings: theme system, density regular, keymap Tandem, row limit 10,000,
+Settings: theme system, density regular, keymap Tandem, rows at a time 500,
           memory 512 MB, time zone local (UTC+7)
 Sources:  4 PostgreSQL (16.4, 16.4, 16.4, 17.2), 1 read-only for me
 Sessions: 3 open, limit 10
@@ -297,7 +301,7 @@ const sets = `<div><h2>General</h2><p class="mid" style="margin-top:4px">Changes
   ['Times', 'For <span class="mono">timestamptz</span> values, history and every other time in the app. The <span class="mono">TimeZone</span> of your sessions stays as it is.', seg('This Mac, UTC+7', 'This Mac, UTC+7', 'UTC')],
 ])}<div><h2 style="margin-bottom:8px">Preview</h2><div class="d-frame">${ed(["SELECT id, full_name, created_at, last_error FROM stuck_orders;"])}<div style="border-top:1px solid var(--line-strong)">${grid([['id', 'int8', { num: 1 }], ['full_name', 'text'], ['created_at', 'timestamptz'], ['last_error', 'text']], [orders[10], orders[11], orders[13]].map(r => [r[0], r[3], r[1], r[7]]))}</div></div></div>`;
 const running = `<h2>Results and history</h2>${set([
-  ['Row limit', 'A run stops here and offers Load more. A tab can have its own, up to 1,000,000.', num('10,000', 'Row limit')],
+  ['Rows at a time', 'A run stops here, and Load more brings as many again. A tab can have its own number, up to 1,000,000.', num('500', 'Rows at a time')],
   ['Memory for results', 'The result you looked at longest ago goes first. Pinned results stay.', `<span class="r" style="grid-column:2;grid-row:1/3">${num('512', 'Memory for results in MB')}<span class="dim">MB</span></span>`],
   ['Keep history for', 'Every run with its text, never its rows.', `<span class="r" style="grid-column:2;grid-row:1/3">${num('90', 'Days of history')}<span class="dim">days</span></span>`]])}
   <h2>Files</h2>${set([['Tabs and history', '<span class="mono">~/Library/Application Support/Tandem</span>', btn('Show in Finder')], ['Password file', '<span class="mono">~/.pgpass</span>, 2 entries', btn('Choose another file')], ['Service file', '<span class="mono">~/.pg_service.conf</span>, 1 entry', btn('Choose another file')]])}`;
@@ -326,6 +330,12 @@ const host = (h, p, bad) => `<span class="r">${inp(h, 'Host', bad === 'h' ? 'd-w
 const fm = h => `<div class="d-form">${h}</div>`;
 const plainRow = (l, h) => `<div class="rowf"><span>${l}</span><span>${h}</span></div>`;
 const tlsBtn = (bad = '') => `<button class="btn ${bad}" ${bad ? 'style="border-color:var(--error)"' : ''}>Verify certificate and host ${ic('down')}</button>`;
+// The field for a group, and the names that exist. Typing one that does not exist makes it.
+const combo = (v, focus) => `<span class="d-combo"><input class="field ${focus ? 'focus' : ''}" aria-label="Group" role="combobox" aria-expanded="${!!focus}" placeholder="None" value="${v}">${ic('down')}</span>`;
+const groupList = (typed, on, style, was = '') => `<div class="pop" role="listbox" style="${style}"><ul>${(typed ? [[`New group “${typed}”`, '']] : [['No group', ''], ['prod', '3 sources'], ['test', '2 sources']]).map(([n, c], i) => `<li role="option" class="${i === on ? 'on' : ''}"><span class="t-n" style="width:14px">${n === was ? ic('ok') : typed ? ic('plus') : ''}</span><span class="cut">${n}</span>${c ? `<span class="end">${c}</span>` : ''}</li>`).join('')}</ul></div>`;
+// Every place that lists sources has them in the same order: those without a group, then the groups by name.
+const grouped = [['checkout_dev', 'local'], ['reports_local', 'local'], 'prod', ['prod-replica', 'production'], ['prod-primary', 'production'], ['billing-replica', 'production'], 'test', ['staging-primary', 'staging'], ['refund-rehearsal', 'production']];
+const srcMenu = (rows, on, style) => `<div class="pop" role="menu" style="${style}"><ul>${rows.map(r => typeof r === 'string' ? `<li class="d-head t-ghead" role="presentation"><b>${r}</b></li>` : `<li role="menuitemradio" class="${r[0] === on ? 'on' : ''}"><span class="t-n" style="width:14px">${r[0] === 'prod-replica' ? ic('ok') : ''}</span>${ic('db')}<span class="cut">${r[0]}</span><span class="end">${env(r[1])}</span></li>`).join('')}</ul><div class="d-foot">Runs nothing. The rows of prod-replica go.</div></div>`;
 const srcSheet = sheet('source-states', 'Sources', 'Sources', 'Each tile is the real component at its real size. Ids are those in FEATURES.md.',
   group('When a test fails, the message sits at the field that caused it', 214,
     T('SRC-1', 'Unknown host', fm(fr('Host and port', host('replca-2.db.example.com', '5432', 'h'), 'No server has this name.', 'Check the spelling. If it is known only inside your network, connect to the VPN first.') + plainRow('Database', inp('billing', 'Database')))),
@@ -335,12 +345,17 @@ const srcSheet = sheet('source-states', 'Sources', 'Sources', 'Each tile is the 
     T('SRC-1', 'No free slot', fm(fr('Host and port', host('replica-2.db.example.com', '5432', 'h'), 'The server has no free connection.', 'Host and port are right. Test again in a moment, or close connections you no longer need.', '<span class="mono dim sm" style="display:block;margin-top:6px">53300: sorry, too many clients already</span>'))),
     T('SRC-1', 'URL pasted with a password', fm(plainRow('Paste a URL', `<span class="field mono"><span class="cut">postgres://linh_ro:••••@replica-2.db.example.com…</span></span>`) + `<div class="rowf d-top"><span></span><span class="d-msg q" style="margin:0"><b>The form below is filled.</b> The password goes to the keychain when you save, and is not kept in the URL.</span></div>` + plainRow('Host and port', host('replica-2.db.example.com', '5432'))))),
   group('Changing and removing a source', 306,
-    T('SRC-2', 'Menu of a source', miniTree([['', 'right', 'db', 'prod-replica', 1], ['', 'right', 'db', 'prod-primary', 1], ['', 'down', 'db', 'staging-primary', 0], ['d1', 'right', 'schema', 'public', 0, '41']], 'staging-primary') + menu([['New tab here', k('⌘T')], ['Read the schema again', '12 min ago'], '-', ['Edit…'], ['Copy…'], [`${tick(0)}Read-only for me`], ['Close 2 idle sessions'], '-', ['Remove…', k('⌫')]], 'left:128px;top:72px;width:256px')),
+    T('SRC-2', 'Menu of a source', miniTree([['', 'right', 'db', 'prod-replica', 1], ['', 'right', 'db', 'prod-primary', 1], ['', 'down', 'db', 'staging-primary', 0], ['d1', 'right', 'schema', 'public', 0, '41']], 'staging-primary') + menu([['New tab here', k('⌘T')], ['Read the schema again', '12 min ago'], '-', ['Edit…'], ['Copy…'], ['Group…', k('⌘G')], [`${tick(0)}Read-only for me`], ['Close 2 idle sessions'], '-', ['Remove…', k('⌫')]], 'left:108px;top:72px;width:256px')),
     T('SRC-2', 'Question before removing', ask('Remove staging-primary?', 'staging', `<div class="note"><b>Open transaction</b><span>“release stuck orders” changed 37 rows that are not committed. They are rolled back.</span></div>${facts([['2 open tabs', 'Keep their text and ask for another source'], ['3 saved queries', 'Stay, and ask when you open them'], ['Its password', 'Is deleted from the keychain']])}`, btn('Roll back and remove', { c: 'big' }) + safe('Keep the source'))),
     T('SRC-2', 'Tab whose source is gone', `<div class="tools"><button class="btn focus">${ic('db')}Choose a source ${ic('down')}</button><span class="sep"></span>${off(btn('Run', { c: 'main', k: '⌘↩' }))}</div>${ed(["SELECT * FROM feature_flags", "WHERE name LIKE 'capture%';"])}<div class="res">${mid('Source removed. Choose another.', 'The text is unchanged. Nothing runs until you choose.')}</div>`),
     T('SRC-2', 'Removing, nothing is open there', ask('Remove staging-primary?', 'staging', `${facts([['2 open tabs', 'Keep their text and ask for another source'], ['1 running statement', '“feature flags” is cancelled'], ['Its password', 'Is deleted from the keychain']])}`, btn('Remove the source', { c: 'big' }) + safe('Keep the source'))),
     T('SRC-2', 'Changed while tabs are connected', `${bar('<b>Saved.</b><span>New connections use it. 2 tabs are still connected the old way.</span>', btn('Close both connections') + close('Hide this message'))}${fm(plainRow('Label', inp('staging-primary', 'Label')) + plainRow('Host and port', host('staging-2.db.example.com', '5432')) + plainRow('Database', inp('checkout', 'Database')) + plainRow('Your role', inp('linh_rw', 'Your role')))}`),
     T('SRC-2', 'A copy', fm(plainRow('Label', inp('staging-primary copy', 'Label', 'focus')) + plainRow('Host and port', host('staging-1.db.example.com', '5432')) + plainRow('Database', inp('checkout', 'Database')) + plainRow('Your role', inp('linh_rw', 'Your role')) + `<div class="rowf d-top"><span>Password</span><span><input class="field mono" aria-label="Password" placeholder="~/.pgpass is used if empty"><span class="d-msg">A copy starts without a password, so that none goes to another host by mistake.</span></span></div>` + `<div class="r">${btn('Save source', { c: 'main big' })}${btn('Test connection', { c: 'big' })}</div>`))),
+  group('Sources in groups with names you choose', 350,
+    T('SRC-8', 'Choosing a group in the form', fm(plainRow('Label', inp('refund-rehearsal', 'Label')) + `<div class="rowf"><span>Group</span><span class="d-rel">${combo('', 1)}${groupList('', 2, 'left:0;right:0;top:30px')}</span></div>`)),
+    T('SRC-8', 'Typing a new name', fm(plainRow('Label', inp('refund-rehearsal', 'Label')) + `<div class="rowf"><span>Group</span><span class="d-rel">${combo('kho hàng', 1)}${groupList('kho hàng', 0, 'left:0;right:0;top:30px')}</span></div>`) + '<div style="flex:1"></div><div class="d-foot2">The group is made when you save the source.</div>'),
+    T('SRC-8', 'In the form, chosen', fm(plainRow('Label', inp('refund-rehearsal', 'Label')) + `<div class="rowf"><span>Group</span><span class="d-rel">${combo('test')}</span></div><div class="rowf"><span>Environment</span><span>${seg('Production', 'Local', 'Development', 'Staging', 'Production')}</span></div>`) + '<div style="flex:1"></div><div class="d-foot2">A group only sorts the list. The environment decides what Tandem asks before it runs.</div>'),
+    T('SRC-8', 'The list of sources above a tab', `<div class="tools"><button class="btn focus" aria-expanded="true">${ic('db')}prod-replica ${env('production')} ${ic('down')}</button><span class="sep"></span>${btn('Run', { c: 'main', k: '⌘↩' })}</div>${ed(['SELECT status, count(*) FROM orders', 'GROUP BY status;'])}<div class="res"></div>${srcMenu(grouped, 'staging-primary', 'left:10px;top:33px;width:300px')}`)),
   group('A password Tandem does not have is asked for when the source is used', 300,
     T('SRC-2', 'Asked, when you press Run', askPw()),
     T('SRC-2', 'Asked, when you open its schema', askPw({ go: 'Connect and read the schema' })),
@@ -394,15 +409,16 @@ const edSheet = sheet('editor-states', 'Editor, library', 'Editor and library', 
 // What is said about a result stands above its rows, as in the app.
 const miniBar = (t, b = '', p = '') => `${p}${bar(t, b)}${mini}`;
 const cte = "WITH late AS (UPDATE payments SET status = 'voided' RETURNING id)\nSELECT count(*) FROM late;";
+const moreMenu = (typed = '', wrong = '') => `<div class="pop" role="menu" aria-label="Rows at a time, for this tab" style="right:10px;top:36px;width:252px"><ul>${['500', '1,000', '10,000', '100,000'].map((n, i) => `<li role="menuitemradio" class="${!typed && i === 2 ? 'on' : ''}"><span class="t-n" style="width:14px">${i ? '' : ic('ok')}</span>Load ${n} more</li>`).join('')}</ul><div style="padding:6px 10px 10px;border-top:1px solid var(--line)"><label class="r"><span>Load</span><input class="field mono num ${typed ? 'focus' : ''} ${wrong ? 'd-wrong' : ''}" ${wrong ? 'aria-invalid="true"' : ''} placeholder="20,000" value="${typed}" style="width:112px"><span>more</span>${wrong ? '' : `<kbd>↩</kbd>`}</label>${wrong ? `<span class="d-msg" role="alert">${wrong}</span>` : ''}</div><div class="d-foot" style="white-space:normal">Only for this tab. Its next runs also stop after as many rows.</div></div>`;
 const runSheet = sheet('run-states', 'Runs and commits', 'Runs, commits and lost connections', 'What a person sees from pressing Run to knowing the outcome. Waiting, streaming, empty and failed are on the States sheet.',
   group('Starting and stopping', 246,
     T('RUN-1', 'Queued', `${prog}${mid('Waiting for a connection', 'prod-replica is opening a session for this tab.', btn('Cancel', { k: '⌘.' }))}`),
     T('RUN-1', 'Checking', `${prog}${mid('Checking what this statement does', 'It calls settle_order(), which Tandem has not seen before. Nothing has run yet.', btn('Cancel', { k: '⌘.' }))}`),
     T('RUN-1', 'Cancelling', `${prog}${mid('Cancelling…', 'prod-replica was asked to stop 1 s ago. After 5 s Tandem closes the connection.')}`),
     T('RUN-1', 'Cancel gets no answer, transaction open', ask('prod-primary does not react', 'production', `<p>Closing the connection stops the run. It also rolls back your open transaction with 37 changed rows.</p>`, btn('Close it and roll back', { c: 'big' }) + safe('Keep waiting'))),
-    T('RUN-1', 'Cancelled', miniBar('<b>Cancelled after 4.2 s.</b> 3,500 rows had arrived.', btn('Run again'))),
-    T('RUN-1', 'Cancel gets no answer', miniBar('<b>Cancel got no answer.</b> prod-replica did not react for 5 s, so Tandem closed the connection. The statement may still run there. 3,500 rows had arrived.', btn('Run again'))),
-    T('RUN-1', 'Connection lost during a read', miniBar('<b>Connection lost after 3,500 rows.</b> More rows exist.', btn('Connect and run again', { c: 'main' }))),
+    T('RUN-1', 'Cancelled', miniBar('<b>Cancelled after 4.2 s.</b> 320 rows had arrived.', btn('Run again'))),
+    T('RUN-1', 'Cancel gets no answer', miniBar('<b>Cancel got no answer.</b> prod-replica did not react for 5 s, so Tandem closed the connection. The statement may still run there. 320 rows had arrived.', btn('Run again'))),
+    T('RUN-1', 'Connection lost during a read', miniBar('<b>Connection lost after 320 rows.</b> More rows exist.', btn('Connect and run again', { c: 'main' }))),
     T('RUN-3', 'Statement 2 of 5 running', `${prog}<div class="d-split">${series([[names5[0], '1 row, committed', '9 ms'], [names5[1], 'Running', '1.2 s'], [names5[2], 'Waiting', '', 'no'], [names5[3], 'Waiting', '', 'no'], [names5[4], 'Waiting', '', 'no']], 1)}<div class="d-main">${mid('Running for 1.2 s', '1 is committed already.', btn('Cancel', { k: '⌘.' }))}</div></div>`, 'w2'),
     T('RUN-4', 'Commit mode of a tab', `<div class="tools">${source('staging-primary', 'staging')}<span class="grow"></span><button class="btn bare" aria-expanded="true">Automatic commit${ic('down')}</button></div>${menu([[`<span style="width:14px">${ic('ok')}</span>Automatic commit`, 'after each statement'], ['<span style="width:14px"></span>Manual commit', 'when you press Commit']], 'right:10px;top:38px;width:320px', { foot: 'For this tab. On production a tab starts with manual commit. A transaction begins with the first change, not with a read.' })}`)),
   group('The status bar says something at every moment', 322,
@@ -412,7 +428,7 @@ const runSheet = sheet('run-states', 'Runs and commits', 'Runs, commits and lost
       ['Run is pressed', 'Connecting to prod-replica'],
       ['Tandem needs the password', 'Not connected', 'Waiting for the password'],
       ['The server works, no row yet', 'Connected', 'PostgreSQL 16.4', 'Running, no rows yet'],
-      ['Rows arrive', 'Connected', 'PostgreSQL 16.4', '3,500 rows so far'],
+      ['Rows arrive', 'Connected', 'PostgreSQL 16.4', '320 rows so far'],
       ['You pressed Cancel', 'Connected', 'PostgreSQL 16.4', 'Cancelling'],
       ['It is over', 'Connected', 'PostgreSQL 16.4', '34 rows, all loaded', '184 ms'],
       ['It failed', 'Connected', 'PostgreSQL 16.4', 'The run failed', '6 ms'],
@@ -437,9 +453,14 @@ const runSheet = sheet('run-states', 'Runs and commits', 'Runs, commits and lost
     T('RUN-7', 'The server cannot say, keys not known', mid('It is not known whether this was committed', 'prod-primary has switched to another server since. 4,210 rows may or may not have changed. Look at the table before you run anything again.', btn('Open payments', { c: 'main' }))),
     T('RUN-6', 'Lost read', mid('This run was lost when Tandem closed', 'It was a read, so nothing changed.', btn('Run again', { k: '⌘↩' }))),
     T('RUN-6', 'Lost write with automatic commit', mid('Tandem closed before the answer came', 'This UPDATE commits by itself, so its rows may or may not have changed. Look at the table before you run it again.', btn('Open orders', { c: 'main' })))),
+  // Built with S6. Until then there is "Load more" alone, so no screen of an earlier slice shows the arrow.
+  group('How many rows at a time, for one tab. Built with S6, until then “Load more” stands alone', 296,
+    T('RUN-2', 'Choosing a number', miniBar('500 rows, more available', moreBtn('Load more', 1)) + moreMenu()),
+    T('RUN-2', 'Typing a number that is too large', miniBar('500 rows, more available', moreBtn('Load more', 1)) + moreMenu('5,000,000', '<b>At most 1,000,000 at a time.</b>For more, export all rows.')),
+    T('RUN-2', 'After choosing 10,000', miniBar('10,500 rows, more available', moreBtn('Load 10,000 more')))),
   group('Row limit and memory', 212,
-    T('RUN-2', 'More rows, still connected', miniBar('10,000 rows, more available', btn('Load more'))),
-    T('RUN-2', 'After 60 seconds', miniBar('10,000 rows, more available. Rows may differ after a rerun.', btn('Rerun to load more'))),
+    T('RUN-2', 'More rows, still connected', miniBar('500 rows, more available', btn('Load more'))),
+    T('RUN-2', 'After 60 seconds', miniBar('500 rows, more available. Rows may differ after a rerun.', btn('Rerun to load more'))),
     T('RUN-2', 'Stopped at the memory cap', miniBar('<b>Stopped at 512 MB,</b> 812,000 rows. More available.', btn('Export all rows'))),
     T('GRID-7', 'Pinned results fill the memory', mid('Stopped after 61,000 rows', 'Pinned results use 498 of 512 MB: <b>orders by status</b> 310 MB, <b>customers</b> 188 MB. Unpin one, then run again.', btn('Unpin orders by status') + btn('Unpin customers'))),
     T('GRID-7', 'Result no longer in memory', mid('No longer in memory. Run again to load.', 'It had 34 rows at 10:31. Newer results needed the space.', btn('Run again', { c: 'main', k: '⌘↩' }))),
@@ -463,8 +484,8 @@ const planText = `Sort  (cost=1842.11..1842.19 rows=34 width=141)
 const pinTab = (t, on) => `<span class="t ${on ? 'on' : ''}"><span class="r" style="gap:5px;display:inline-flex;vertical-align:top;height:31px">${ic('pin')}${t}</span></span>`;
 const gridSheet = sheet('grid-tools', 'Grid, export, plan', 'Grid, export and plan', 'Everything here works on rows already loaded, and says so when more exist.',
   group('Filter and find', 268,
-    T('GRID-2', 'Filter on a partial result', `${resBar('Results', btn('Filter', { c: 'bare' }))}${bar('<b>2,912 of 10,000 loaded rows.</b> More rows exist.', btn('Clear the filter'))}${few(() => '', 5, orders.filter(o => o[7]?.startsWith('lock')))}<div class="pop" style="right:10px;top:106px;width:292px;padding:10px;display:grid;gap:8px;overflow:visible"><div class="r"><b class="grow">last_error</b><button class="btn">contains ${ic('down')}</button></div><span class="field mono focus">lock timeout${caret}</span><div class="r">${btn('Is NULL', { c: 'bare' })}${btn('Only this value', { c: 'bare' })}</div><div class="r">${btn('Apply in the query')}</div></div>`),
-    T('GRID-2', 'No loaded row matches', `${resBar('Results', `<span class="mid">id equals 2207</span>${btn('Filter', { c: 'bare' })}`)}${mid('No loaded row matches', '10,000 rows are loaded and more exist. Clear the filter or apply it in the query.', btn('Apply in the query', { c: 'main' }) + btn('Clear the filter'))}`),
+    T('GRID-2', 'Filter on a partial result', `${resBar('Results', btn('Filter', { c: 'bare' }))}${bar('<b>146 of 500 loaded rows.</b> More rows exist.', btn('Clear the filter'))}${few(() => '', 5, orders.filter(o => o[7]?.startsWith('lock')))}<div class="pop" style="right:10px;top:106px;width:292px;padding:10px;display:grid;gap:8px;overflow:visible"><div class="r"><b class="grow">last_error</b><button class="btn">contains ${ic('down')}</button></div><span class="field mono focus">lock timeout${caret}</span><div class="r">${btn('Is NULL', { c: 'bare' })}${btn('Only this value', { c: 'bare' })}</div><div class="r">${btn('Apply in the query')}</div></div>`),
+    T('GRID-2', 'No loaded row matches', `${resBar('Results', `<span class="mid">id equals 2207</span>${btn('Filter', { c: 'bare' })}`)}${mid('No loaded row matches', '500 rows are loaded and more exist. Clear the filter or apply it in the query.', btn('Apply in the query', { c: 'main' }) + btn('Clear the filter'))}`),
     T('GRID-2', 'Applied in the query', `${ed(['SELECT * FROM public.orders', 'WHERE id = 2207;‸'])}<div class="res">${resBar('Results', '<span class="mid cut">The text has changed since this result</span>')}${few(() => '', 3)}${low('<b>Your filter is now line 2.</b> Nothing has run.', btn('Run', { c: 'main', k: '⌘↩' }))}</div>`),
     T('GRID-2', 'Find in the grid', `<div class="strip"><span class="field" style="width:168px"><span class="mono">timeout${caret}</span><span class="grow"></span><span class="dim">1 of 12</span></span>${btn(ic('up'), { c: 'bare icon' })}${btn(ic('down'), { c: 'bare icon' })}<span class="grow"></span><span class="dim" style="white-space:nowrap">in 34 loaded rows</span>${close('Close, Esc')}</div>${(() => { let n = 0; return few((y, c) => y === 2 && c === 3 ? 'sel a1' : '', 6).replace(/timeout/g, m => `<mark${++n === 1 ? ' class="now"' : ''}>${m}</mark>`); })()}`),
     T('GRID-3', 'Column list', `${resBar('Results', `<b>3 columns hidden</b>${btn('Columns', { c: 'bare', k: '⌘F12' })}`)}${few(() => '')}<div class="pop" style="right:10px;top:34px;width:300px"><div style="padding:8px 10px;border-bottom:1px solid var(--line)"><span class="field d-search">${ic('search')}<b>at${caret}</b></span></div>${menu([colRow(1, 'created_at', 'timestamptz', 1, 1), colRow(1, 'status', 'order_status'), colRow(0, 'updated_at', 'timestamptz'), colRow(0, 'cancelled_at', 'timestamptz'), colRow(0, 'capture_attempts', 'int4')], 'position:static;border:0;box-shadow:none;border-radius:0', { foot: '↩ goes to the column, Space shows or hides it' })}</div>`),
@@ -502,5 +523,5 @@ Planning Time: 0.91 ms
 Execution Time: 181.20 ms`)}</div>`, 'w2')));
 
 // Used by tabs.mjs.
-export { askPw, unsaved, ed, t1, strip, low, prog, caret, menu, k, seg, ask, st, fail, tree, li, side, treeOn, head, win, resBar, param, pane, human, oSql, attSql, four, T, group, sheet, acts, err, withPop, filterBox, plainRow };
+export { grp, groupList, askPw, unsaved, ed, t1, strip, low, prog, caret, menu, k, seg, ask, st, fail, tree, li, side, treeOn, head, win, resBar, param, pane, human, oSql, attSql, four, T, group, sheet, acts, err, withPop, filterBox, plainRow };
 export const screens = [solo, sourceForm, objectDetails, ownTx, runAll, exportView, history, settings, srcSheet, edSheet, runSheet, gridSheet];

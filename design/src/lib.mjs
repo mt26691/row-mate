@@ -22,6 +22,8 @@ export const sep = '<span class="sep"></span>';
 export const close = (label = 'Close') => `<button class="btn bare icon" title="${label}" aria-label="${label}">${ic('close')}</button>`;
 export const tick = on => `<span class="tick ${on ? 'on' : ''}">${on ? ic('ok') : ''}</span>`;
 // A line of text with actions, across a tab or the window. c: '', 'w' for a warning, 'e' for an error.
+// "Load more" with the numbers behind its arrow.
+export const moreBtn = (label, open) => `<span class="t-split">${btn(label)}<button class="btn icon" aria-label="Rows at a time, for this tab" aria-expanded="${!!open}">${ic('down')}</button></span>`;
 export const bar = (text, acts = '', c = '') => `<div class="strip ${c}" role="status"><span class="grow">${text}</span>${acts}</div>`;
 // One parameter under the editor. Its name, field and type, and the button that is not empty text.
 export const paramRow = (id, name, v, type, more = btn('Use NULL', { c: 'bare' })) => `<div class="params"><label class="mono" for="${id}">:${name}</label><input id="${id}" class="field mono" value="${v}"><span class="dim">${type}</span>${more}</div>`;
