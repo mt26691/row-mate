@@ -3,17 +3,20 @@
 //! The kit's controls have a text size of their own, which is not ours. What is here sets it once.
 
 use crate::{
+    commands::Command,
     strings::sources as text,
     theme::tokens::{self, Palette},
 };
 use gpui_kit::{
-    Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TestSupportExt,
+    Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Keystroke,
+    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
+    TestSupportExt,
     base::ObservedElement,
     component::{
         Icon, Sizable, Size,
         button::{Button, ButtonVariants},
         h_flex,
+        kbd::Kbd,
     },
     div, px,
 };
@@ -27,6 +30,19 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         .px(px(10.))
         .accessibility_label(label.clone())
         .child(div().text_size(tokens::size::BODY).child(label))
+}
+
+/// The keys of a command as they are written on this system, for behind its name. Muted in the colour of the text, so it
+/// works on a filled button too.
+pub fn keys(command: &Command) -> Option<impl IntoElement + use<>> {
+    let keys = command.keys.here().first()?;
+    let strokes: Vec<_> = keys
+        .split_whitespace()
+        .filter_map(|stroke| Keystroke::parse(stroke).ok())
+        .map(|stroke| Kbd::format(&stroke))
+        .collect();
+    let hint = div().text_size(tokens::size::META).opacity(0.75);
+    Some(hint.child(strokes.join(" ")))
 }
 
 /// 28 px high, for the buttons that end a form.

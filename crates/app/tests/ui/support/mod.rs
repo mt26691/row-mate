@@ -14,8 +14,8 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, TestAppContext, VisualTestContext, Window,
-    test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
+    Window, test::TestWindowExt,
 };
 use std::{cell::Cell, future::ready, sync::Arc, time::Duration};
 use tandem_app::{
@@ -89,9 +89,34 @@ impl Given {
     pub fn open(self, cx: &mut TestAppContext) -> Opened {
         let (wiring, tokio) = self.wiring();
         let (window, shell) = open_window(ready(Ok(wiring)), cx);
+        let desk = shell.read_with(cx, |shell, _| shell.desk().unwrap().clone());
+        self.opened(window, desk, tokio, cx)
+    }
+
+    /// Opens a window with something else in it, such as a single view.
+    #[allow(dead_code, reason = "only the tests inside of the crate need it")]
+    pub fn open_with<V: 'static + Render>(
+        self,
+        cx: &mut TestAppContext,
+        view: impl FnOnce(Entity<Desk>, &mut Window, &mut App) -> Entity<V> + 'static,
+    ) -> Opened {
+        let (wiring, tokio) = self.wiring();
+        cx.update(tandem_app::init).unwrap();
+        let desk = cx.update(|cx| Desk::new(wiring, cx));
+        let shown = desk.clone();
+        let (window, _) = place(cx, |window, cx| view(shown, window, cx));
+        self.opened(window, desk, tokio, cx)
+    }
+
+    fn opened(
+        self,
+        window: AnyWindowHandle,
+        desk: Entity<Desk>,
+        tokio: tokio::runtime::Runtime,
+        cx: &mut TestAppContext,
+    ) -> Opened {
         cx.update_window(window, |_, window, _| window.activate_window())
             .unwrap();
-        let desk = shell.read_with(cx, |shell, _| shell.desk().unwrap().clone());
         Opened {
             window,
             desk,
@@ -109,11 +134,14 @@ pub fn open_window(
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(tandem_app::init).unwrap();
-    let window = cx.update(|cx| {
-        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-            Shell::open(wiring, window, cx)
-        })
-    });
+    place(cx, |window, cx| Shell::open(wiring, window, cx))
+}
+
+fn place<V: 'static + Render>(
+    cx: &mut TestAppContext,
+    view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> (AnyWindowHandle, Entity<V>) {
+    let window = cx.update(|cx| gpui_kit::open_window(window_options(cx), cx, view));
     cx.run_until_parked();
     cx.foreground_executor().block_test(window).unwrap()
 }

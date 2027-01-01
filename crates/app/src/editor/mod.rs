@@ -1,55 +1,348 @@
-//! The upper half of a SQL tab: a row with its source and what can be done, and the text below.
+//! The upper half of a SQL tab: a row with its source, Run and Cancel, and the text below.
 //!
-//! **Not built yet.** T110 puts the editor here, and its buttons into the row.
+//! | File | |
+//! | --- | --- |
+//! | `text` | keeps the workspace's text equal to the one on the screen |
+//! | `statements` | what Run would send now |
+//! | `bracket` | shows it beside the line numbers |
+//! | `progress` | how far the newest run has come. Stands in the lower half. |
+
+mod bracket;
+mod progress;
+mod statements;
+#[cfg(test)]
+mod tests;
+mod text;
+
+pub(crate) use progress::Progress;
 
 use crate::{
+    commands::{self, editor as actions},
     desk::Desk,
     parts,
-    strings::{editor as text, sources},
+    strings::{editor as words, sources},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
-    Window,
+    App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontFeatures,
+    InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     assets::IconName,
-    component::{h_flex, v_flex},
-    div, px,
+    component::{
+        Disableable,
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::{self, EditorState, GutterStyle, RopeExt},
+        v_flex,
+    },
+    div, px, relative,
 };
-use tandem_core::{Event, TabId};
+use statements::{Found, Statements};
+use std::{sync::Arc, time::Duration};
+use tandem_core::{
+    Command, Event, Rejection, Revision, Run, RunLimits, RunState, RunTarget, TabId, TabText,
+    TextRange, Workspace,
+};
+use tandem_runtime::StatementSpan;
+use text::{Agreed, Change};
+
+/// How long the bracket may stand on lines that nobody has confirmed since the last key. An answer usually takes a few
+/// milliseconds, so this is over only when something is stuck.
+const PATIENCE: Duration = Duration::from_millis(500);
 
 pub struct Editor {
     desk: Entity<Desk>,
     tab: TabId,
-    focus: FocusHandle,
-    _events: Subscription,
+    /// The kit's editor. It owns the text on the screen, the cursor, the scroll position and the undo history.
+    state: Entity<EditorState>,
+    agreed: Agreed,
+    statements: Statements,
+    asking: Asking,
+    /// Why the last Run or Cancel did nothing.
+    refused: Option<SharedString>,
+    able: Able,
+    /// Around the kit's editor, which has a focus of its own.
+    around: FocusHandle,
+    _watching: [Subscription; 2],
+}
+
+/// Questions to the runtime. Dropping one gives it up.
+#[derive(Default)]
+struct Asking {
+    text: Option<Task<()>>,
+    selection: Option<Task<()>>,
+    patience: Option<Task<()>>,
+}
+
+/// What can be pressed now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Able {
+    run: bool,
+    cancel: bool,
 }
 
 impl Editor {
-    pub fn new(desk: Entity<Desk>, tab: TabId, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&desk, move |_, desk, event, cx| {
-            let workspace = desk.read(cx).workspace();
-            let source = workspace.tab(tab).map(|tab| tab.source);
-            if let Event::SourceChanged(changed) = event
-                && source == Some(*changed)
-            {
-                cx.notify();
-            }
+    pub fn new(
+        desk: Entity<Desk>,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let workspace = desk.read(cx).workspace();
+        let able = Able::now(workspace, tab);
+        let opened = workspace.tab(tab);
+        let revision = opened.map_or(Revision::FIRST, |tab| tab.revision);
+        let content = opened.map_or_else(String::new, |tab| tab.text.to_string());
+        let state = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("sql")
+                .folding(false)
+                // One line of the text is one row, as in the mockups, so the numbers and the columns of a query stand.
+                .soft_wrap(false)
+                // T1107 brings our own find bar.
+                .searchable(false)
+                .placeholder(words::WRITE_HERE)
+                .default_value(content)
         });
-        Self {
+        let watching = [
+            // Every key, every step of the cursor and every letter of a composition ends up here, before anything else
+            // happens in the app.
+            cx.observe_in(&state, window, |editor, _, window, cx| {
+                editor.look(window, cx)
+            }),
+            cx.subscribe_in(&desk, window, Self::on_event),
+        ];
+        let mut editor = Self {
+            agreed: Agreed::new(desk.clone(), tab, revision, state.read(cx).text()),
+            statements: Statements::new(target(state.read(cx))),
             desk,
             tab,
-            focus: cx.focus_handle(),
-            _events: events,
+            state,
+            asking: Asking::default(),
+            refused: None,
+            able,
+            around: cx.focus_handle(),
+            _watching: watching,
+        };
+        editor.ask_text(cx);
+        editor
+    }
+
+    /// Run and Cancel work wherever the focus is in the tab, so `tab` is the element around its editor and its results.
+    pub(crate) fn handle_commands(editor: &Entity<Self>, tab: Div) -> Div {
+        let (run, cancel) = (editor.clone(), editor.clone());
+        tab.key_context(actions::CONTEXT)
+            .on_action(move |_: &actions::Run, window, cx| {
+                run.update(cx, |editor, cx| editor.run(window, cx));
+            })
+            .on_action(move |_: &actions::Cancel, _, cx| {
+                cancel.update(cx, |editor, cx| editor.cancel(cx));
+            })
+    }
+
+    fn on_event(
+        &mut self,
+        _: &Entity<Desk>,
+        event: &Event,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            Event::TabEdited { tab, .. } if *tab == self.tab => self.follow(window, cx),
+            Event::RunChanged { tab, .. } if *tab == self.tab => {
+                let able = Able::now(self.desk.read(cx).workspace(), self.tab);
+                // Rows arrive many times a second, and nothing in this half changes with them.
+                if able != self.able {
+                    self.able = able;
+                    self.refused = None;
+                    cx.notify();
+                }
+            }
+            Event::SourceChanged(_) => cx.notify(),
+            _ => {}
         }
     }
 
-    fn row(&self, cx: &App) -> impl IntoElement + use<> {
+    /// Looks at what is on the screen now and takes over what has changed since the last time.
+    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let (shown, target) = (state.text().clone(), target(state));
+        // Always, because this view is drawn only when it says so, and the kit's editor also tells of its caret.
+        cx.notify();
+        let change = self.agreed.typed(&shown, cx);
+        if change.is_none() && target == self.statements.target() {
+            // An edit of somebody else may have waited for the end of a composition.
+            self.follow(window, cx);
+            return;
+        }
+        self.ask_about(change, target, cx);
+        self.refused = None;
+    }
+
+    /// Takes over what somebody else did to the text of this tab. Our own edits are reported too, and change nothing.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The kit would end the composition, and what the person types next goes over the edit, see `Agreed::typed`.
+        // S4 tells the workspace when somebody composes, so that an agent's edit waits there.
+        if self.state.read(cx).is_composing() {
+            return;
+        }
+        let edit = self.agreed.behind(cx);
+        if let Some(edit) = &edit {
+            let replaced = [(edit.range.into(), edit.text.as_str())];
+            let change = Change::of(edit);
+            self.state.update(cx, |state, cx| {
+                let selected = state.selected_range();
+                let backwards = state.cursor() == selected.start;
+                state.replace_ranges(replaced, window, cx);
+                // The kit puts the cursor behind what it has replaced, and the next Run would send that.
+                let selected = change.moves(selected.start)..change.moves(selected.end);
+                state.set_selected_range_with_direction(selected, backwards, cx);
+            });
+        }
+        let state = self.state.read(cx);
+        let (shown, target) = (state.text().clone(), target(state));
+        self.agreed.followed(&shown, cx);
+        if let Some(edit) = &edit {
+            self.ask_about(Some(Change::of(edit)), target, cx);
+        }
+    }
+
+    /// Asks what Run would send after the text or the cursor has changed.
+    fn ask_about(&mut self, change: Option<Change>, target: RunTarget, cx: &mut Context<Self>) {
+        if let Some(change) = change {
+            self.statements.edited(change);
+            self.ask_text(cx);
+        }
+        self.statements.aim(target);
+        self.ask_selection(cx);
+    }
+
+    fn ask_text(&mut self, cx: &mut Context<Self>) {
+        // First, so that the runtime does not finish the old question before it turns to the new one.
+        self.asking.text = None;
+        self.asking.text = self.ask(self.agreed.text().clone(), cx, |editor, spans| {
+            editor.statements.found_in_text(spans);
+        });
+    }
+
+    fn ask_selection(&mut self, cx: &mut Context<Self>) {
+        self.asking.selection = None;
+        let RunTarget::Selection(range) = self.statements.target() else {
+            return;
+        };
+        let mut piece = self.agreed.text().clone();
+        piece.remove(range.end()..);
+        piece.remove(..range.start());
+        self.asking.selection = self.ask(piece, cx, move |editor, spans| {
+            let moved = |at: TextRange| {
+                TextRange::new(range.start() + at.start(), range.start() + at.end())
+            };
+            let spans = spans.into_iter().map(|span| StatementSpan {
+                range: moved(span.range),
+                reach: moved(span.reach),
+            });
+            editor.statements.found_in_selection(spans.collect());
+        });
+    }
+
+    fn ask(
+        &mut self,
+        text: impl Into<TabText>,
+        cx: &mut Context<Self>,
+        found: impl FnOnce(&mut Self, Vec<StatementSpan>) + 'static,
+    ) -> Option<Task<()>> {
+        let desk = self.desk.read(cx);
+        let workspace = desk.workspace();
+        let source = workspace.source(workspace.tab(self.tab)?.source)?;
+        let answer = desk.runtime().statements(&source.config, &text.into());
+        self.asking.patience.get_or_insert_with(|| {
+            cx.spawn(async move |editor, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                // The only error is that the tab is gone.
+                let _ = editor.update(cx, |editor, cx| {
+                    editor.statements.forget();
+                    cx.notify();
+                });
+            })
+        });
+        Some(cx.spawn(async move |editor, cx| {
+            let spans = answer.await;
+            let _ = editor.update(cx, |editor, cx| {
+                found(editor, spans);
+                if editor.statements.found().is_some() {
+                    editor.asking.patience = None;
+                }
+                cx.notify();
+            });
+        }))
+    }
+
+    /// Runs what the person sees. That includes letters that are still being composed, and the composition goes on:
+    /// ending it here would leave the input method with letters of its own, which it would send once more.
+    fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look(window, cx);
+        let shown = self.state.read(cx).text().clone();
+        self.agreed.make_sure(&shown, cx);
+        // If nobody knows yet, the runtime finds the statement itself. Being fast is no reason to be refused.
+        let sent = match self.statements.found() {
+            Some(Found::Nothing) => Err(words::nothing_to_run(
+                self.agreed.text().len() == 0,
+                self.statements.target(),
+            )),
+            Some(Found::Several) => Err(words::SEVERAL_SELECTED),
+            Some(Found::One(_)) | None => self.send_run(cx).map_err(words::run_refused),
+        };
+        self.refused = sent.err().map(Into::into);
+        cx.notify();
+    }
+
+    fn send_run(&mut self, cx: &mut Context<Self>) -> Result<(), Rejection> {
+        let command = Command::RunTab {
+            tab: self.tab,
+            revision: self.agreed.seen(),
+            target: self.statements.target(),
+            limits: RunLimits::default(),
+            reason: None,
+        };
+        self.desk.update(cx, |desk, cx| desk.send(command, cx))?;
+        Ok(())
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        let refused = cancel(&self.desk, self.tab, cx).err();
+        self.refused = refused.map(|_| words::TOO_LATE_TO_CANCEL.into());
+        cx.notify();
+    }
+
+    fn row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = theme::palette(cx);
         let workspace = self.desk.read(cx).workspace();
         let source = workspace
             .tab(self.tab)
             .and_then(|tab| workspace.source(tab.source));
+        let source = source.map(|source| {
+            let name = SharedString::from((*source.name).clone());
+            h_flex()
+                .flex_none()
+                .gap(px(6.))
+                .child(parts::small(IconName::Database).text_color(palette.text_2))
+                .child(
+                    div()
+                        .id("editor-source")
+                        .role(Role::Label)
+                        .aria_label(name.clone())
+                        .test_support()
+                        .max_w(px(280.))
+                        .truncate()
+                        .child(name),
+                )
+                .child(parts::environment(
+                    "editor-environment".into(),
+                    source.environment,
+                    sources::environment_label(source.environment),
+                    palette,
+                ))
+        });
         h_flex()
             .flex_none()
             .h(px(36.))
@@ -58,51 +351,139 @@ impl Editor {
             .border_b_1()
             .border_color(palette.line)
             .text_size(tokens::size::BODY)
-            .children(source.map(|source| {
-                let name = SharedString::from((*source.name).clone());
-                h_flex()
-                    .gap(px(6.))
+            .children(source)
+            .child(div().flex_none().w(px(1.)).h(px(16.)).bg(palette.line))
+            .child(
+                press("editor-run", &actions::RUN)
+                    .primary()
+                    .disabled(!self.able.run)
+                    .on_click(cx.listener(|editor, _, window, cx| editor.run(window, cx))),
+            )
+            .child(
+                press("editor-cancel", &actions::CANCEL)
+                    .ghost()
+                    .disabled(!self.able.cancel)
+                    .on_click(cx.listener(|editor, _, _, cx| editor.cancel(cx))),
+            )
+            .children(self.refused.clone().map(|refused| {
+                div()
+                    .id("editor-refused")
+                    .role(Role::Status)
+                    .aria_label(refused.clone())
+                    .test_support()
+                    .flex_1()
                     .min_w_0()
-                    .child(parts::small(IconName::Database).text_color(palette.text_2))
-                    .child(
-                        div()
-                            .id("editor-source")
-                            .role(Role::Label)
-                            .aria_label(name.clone())
-                            .test_support()
-                            .truncate()
-                            .child(name),
-                    )
-                    .child(parts::environment(
-                        "editor-environment".into(),
-                        source.environment,
-                        sources::environment_label(source.environment),
-                        palette,
-                    ))
+                    .truncate()
+                    .child(refused)
             }))
+    }
+
+    fn bracket(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let marked = self.statements.marked()?;
+        let text = self.agreed.text();
+        let line = |at: usize| text.offset_to_point(at).row;
+        let lines = line(marked.start())..=line(marked.end());
+        let says = words::will_run(lines.start() + 1, lines.end() + 1);
+        Some(bracket::bracket(
+            self.state.clone(),
+            lines,
+            says.into(),
+            theme::palette(cx).human.into(),
+        ))
+    }
+}
+
+/// What the cursor or the selection means. Of several cursors, it is the one that the kit calls the active one.
+fn target(state: &EditorState) -> RunTarget {
+    let selected = state.selected_range();
+    match selected.is_empty() {
+        true => RunTarget::AtCursor(state.cursor()),
+        false => RunTarget::Selection(TextRange::new(selected.start, selected.end)),
+    }
+}
+
+/// A button for a command, with its keys behind the name.
+fn press(id: &'static str, command: &commands::Command) -> Button {
+    parts::button(id, command.title).children(parts::keys(command))
+}
+
+/// Cancels the newest run of this tab, if there is something to cancel.
+fn cancel(desk: &Entity<Desk>, tab: TabId, cx: &mut App) -> Result<(), Rejection> {
+    let workspace = desk.read(cx).workspace();
+    let Some(run) = newest_run(workspace, tab).filter(|run| can_cancel(&run.state)) else {
+        return Ok(());
+    };
+    let command = Command::CancelRun { run: run.id };
+    desk.update(cx, |desk, cx| desk.send(command, cx))?;
+    Ok(())
+}
+
+fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&Arc<Run>> {
+    workspace.run(workspace.tab(tab)?.run?)
+}
+
+/// Also at the limit: the server keeps the statement open there.
+fn can_cancel(state: &RunState) -> bool {
+    match state {
+        RunState::Queued | RunState::Running | RunState::Streaming | RunState::Paused { .. } => {
+            true
+        }
+        RunState::Cancelling(_) | RunState::Finished(_) => false,
+    }
+}
+
+impl Able {
+    fn now(workspace: &Workspace, tab: TabId) -> Self {
+        let state = newest_run(workspace, tab).map(|run| &run.state);
+        Self {
+            // At the limit too. The new run then ends the one that waits there.
+            run: matches!(
+                state,
+                None | Some(RunState::Finished(_) | RunState::Paused { .. })
+            ),
+            cancel: state.is_some_and(can_cancel),
+        }
     }
 }
 
 impl Focusable for Editor {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.focus_handle(cx)
     }
 }
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.agreed.is_shown();
         let palette = theme::palette(cx);
+        let gutter = GutterStyle::default()
+            .with_gap(bracket::ROOM)
+            .with_line_number_color(palette.text_3.into())
+            .with_active_line_number_color(palette.text_3.into());
         v_flex().size_full().child(self.row(cx)).child(
             div()
                 .id("editor")
-                .role(Role::Label)
-                .aria_label(text::NOT_BUILT)
                 .test_support()
-                .track_focus(&self.focus)
+                .track_focus(&self.around)
+                .relative()
                 .flex_1()
-                .p(px(14.))
-                .text_color(palette.text_2)
-                .child(text::NOT_BUILT),
+                .min_h_0()
+                .child(
+                    input::Editor::new(&self.state)
+                        .aria_label(words::SQL)
+                        .appearance(false)
+                        .gutter_style(gutter)
+                        .h(relative(1.))
+                        .line_height(relative(tokens::line::EDITOR))
+                        .font_features(plain()),
+                )
+                .children(self.bracket(cx)),
         )
     }
+}
+
+/// `>=` has to look like what was typed. GPUI's own list leaves out `liga`, where some fonts keep theirs.
+fn plain() -> FontFeatures {
+    let off = ["calt", "liga", "clig", "dlig"].map(|feature| (feature.to_owned(), 0));
+    FontFeatures(Arc::new(off.into()))
 }

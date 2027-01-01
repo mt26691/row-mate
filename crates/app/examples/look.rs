@@ -16,6 +16,16 @@
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
 //! The form understands the address `postgres://linh_ro:secret@replica-2.db.example.com:5432/billing`.
+//!
+//! What a run does depends on the word in its statement:
+//!
+//! | In the statement | |
+//! | --- | --- |
+//! | `pg_sleep` | nothing comes until Cancel |
+//! | `generate_series` | 500 rows, twice a second |
+//! | `lost` | the connection is lost after 3,500 rows |
+//! | `wrong` | the server answers with an error |
+//! | anything else | two rows |
 
 #[path = "../tests/ui/support/store.rs"]
 mod store;
@@ -31,7 +41,7 @@ use tandem_runtime::{
     FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime, SourceDraft,
     SourceReport, TlsReport, Workers,
 };
-use tandem_testkit::{FakeConnector, Script, script};
+use tandem_testkit::{FakeConnector, Script, database_error, script};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let asked: Vec<_> = env::args().skip(1).collect();
@@ -46,9 +56,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         false => Vec::new(),
     };
     let connector = FakeConnector::new();
-    connector.on_any(|_| {
+    connector.on_any(|statement| {
+        let pause = Duration::from_millis(500);
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
-        Some(script().text(["id", "full_name"], &rows))
+        let has = |word| statement.contains(word);
+        Some(match () {
+            () if has("pg_sleep") => script().hang(),
+            () if has("generate_series") => {
+                (0..100).fold(script(), |script, _| script.rows(500).wait(pause))
+            }
+            () if has("lost") => script().rows(3_500).wait(pause).lose_connection(),
+            () if has("wrong") => {
+                script().fail(database_error("42703", "column \"wrong\" does not exist"))
+            }
+            () => script().text(["id", "full_name"], &rows),
+        })
     });
     let replica = postgres("replica-2.db.example.com", "billing", "linh_ro");
     connector.on_address(
