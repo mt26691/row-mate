@@ -91,7 +91,11 @@ class Cat(Catalog):
         cols = {}
         for o, a, n, t in g("select attrelid, attnum, attname, atttypid from pg_attribute where attnum > 0 and not attisdropped"): cols.setdefault(o, {})[a] = (n, t)
         hot = lambda n: bool(set(n.lower().split('_')) & MASK)
-        holds = {t for t, rel, by in g("select oid, typrelid, typname from pg_type where typrelid <> 0 and typtype='c'") if any(hot(n) or (by, n) in BY_HAND for n, _ in cols.get(rel, {}).values())}
+        kin = g("select inhrelid, inhparent from pg_inherits"); kin += [(b, a) for a, b in kin]
+        tables = dict(g("select oid, relname from pg_class"))
+        by_hand = {(o, n) for o, n in g("select attrelid, attname from pg_attribute where attnum > 0") if (tables.get(o), n) in BY_HAND}
+        while more := {(b, n) for o, n in by_hand for a, b in kin if a == o} - by_hand: by_hand |= more                    # for the whole tree of tables
+        holds = {t for t, rel in g("select oid, typrelid from pg_type where typrelid <> 0 and typtype='c'") if any(hot(n) or (rel, n) in by_hand for n, _ in cols.get(rel, {}).values())}
         holds, s.jsons = grow(holds), grow(JSON)                        # also inside domains, arrays and other composite types
         names, mats = {}, []
         for o, n, ns, k in g("select c.oid, relname, nspname, relkind::text from pg_class c join pg_namespace n on n.oid=relnamespace where relkind in ('r','p','v','m','f','S')"):
@@ -100,7 +104,6 @@ class Cat(Catalog):
                 known = ns in ('pg_catalog', 'information_schema') and n in SYSTEM and (ns == 'pg_catalog') == n.startswith('pg_')
                 s.rels[o] = (n, known, {at[x]: f'{n}.{x}' for x in SYSTEM.get(n, ()) if x in at}, None); continue
             s.rels[o] = (n, k != 'f' and o not in foreign, {a: f'{n}.{x}' for a, (x, t) in cols.get(o, {}).items() if hot(x) or (n, x) in BY_HAND or t in holds}, set(cols.get(o, {}))); mats += [o] * (k == 'm')
-        kin = g("select inhrelid, inhparent from pg_inherits")
         s.json = {o: {a: (n, 'json') for a, (n, t) in v.items() if t in s.jsons} for o, v in cols.items() if o >= 16384}; s.generated = {}
         for o, to, fr in g("""select d.adrelid, d.adnum::int, p.refobjsubid from pg_attrdef d join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum and a.attgenerated<>'' join pg_depend p on p.classid='pg_attrdef'::regclass and p.objid=d.oid
             and p.refclassid='pg_class'::regclass and p.refobjid=d.adrelid and p.refobjsubid<>d.adnum and p.refobjsubid>0"""): s.generated.setdefault(o, []).append((to, fr))
@@ -110,7 +113,7 @@ class Cat(Catalog):
             from pg_attrdef join pg_attribute on attrelid=adrelid and attnum=adnum where attgenerated <> '' group by adrelid""")]
         while True:                                                     # a mask holds for the whole tree of tables and for what is generated from it
             before = sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values()))
-            for a, b in kin + [(b, a) for a, b in kin]:
+            for a, b in kin:
                 if a in s.rels and b in s.rels:
                     at = {v[0]: x for x, v in cols[b].items()}
                     for x, m in list(s.rels[a][2].items()):
@@ -163,7 +166,7 @@ def run(port):
                     try: f = analyse(tree(copy[2] if copy else sql), cat)
                     except LookupError as e: return None, str(e)
                     assert not cat.changed(c)
-                    if copy: f.write = True; f.fills = {(copy[1], i + 1, x, x.split()[0]) for i, x in enumerate(f.outputs or []) if x.split()[0] in ('plain', 'made', 'part')}
+                    if copy: f.write = True; f.fills = {(copy[1], i + 1, x, x.split()[0]) for i, x in enumerate(f.outputs or []) if x.split()[0] in ('plain', 'made', 'part', 'odd')}
                 return f, 'refuse' if f.unknown or f.write else 'ask' if f.uses else 'masked' if any(o.startswith('plain') for o in f.outputs) else 'run'
             with c.transaction(force_rollback=True): cat = Cat(c, tree)
             for want, sql in HOSTILE + [("run", q) for q in DAILY] + [x for v, more in NEWER.items() if port - 5500 >= v for x in more]:
@@ -179,7 +182,7 @@ def run(port):
             for sql, want in NAMES.items():
                 if strange_name(sql) != want: bad.append((want, not want, sql, 'name'))
             for sql, want in PARAMS.items():
-                f, _ = facts(cat, sql); got = {i for i, used in f.params.items() if 'other' not in used and all(a not in cat.rels[r][2] for r, a in used)}
+                f, _ = facts(cat, sql); got = {i for i, used in f.params.items() if 'other' not in used and all(a and a not in cat.rels[r][2] for r, a in used)}         # 0 is the whole row
                 if got != want: bad.append((want, got, sql, f.params))
             with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
                 for sql, want in CHANGES.items():

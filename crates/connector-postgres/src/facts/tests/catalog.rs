@@ -1,0 +1,441 @@
+//! What is read from the catalog, when, and what is left behind.
+
+use std::time::Duration;
+
+use tandem_connector_api::Origin;
+use tokio::time::timeout;
+
+use super::*;
+use crate::tree::Kind;
+
+/// How a statement shows its columns: `plain notes.email`, for example.
+fn shown(facts: &StatementFacts) -> Vec<String> {
+    let outputs = outputs(facts).iter().map(|output| {
+        let (kind, origins) = match output {
+            Output::Clean => return "clean".to_owned(),
+            Output::Unknown => return "unknown".to_owned(),
+            Output::Plain(origins) => ("plain", origins),
+            Output::Made(origins) => ("made", origins),
+            Output::Json(origins) => ("json", origins),
+        };
+        let origins = origins.iter().map(|origin| match origin {
+            Origin::Column(of) => format!("{}.{}", of.relation.name, of.name),
+            Origin::JsonKey {
+                column: Some(of),
+                key,
+            } => {
+                let key = key.as_deref().unwrap_or("*");
+                format!("{}.{}.{key}", of.relation.name, of.name)
+            }
+            Origin::JsonKey { column: None, .. } => "a text".to_owned(),
+        });
+        format!("{kind} {}", origins.collect::<Vec<_>>().join(", "))
+    });
+    outputs.collect()
+}
+
+impl Desk {
+    async fn shows(&mut self, text: &str) -> Vec<String> {
+        shown(&self.look(text).await.unwrap())
+    }
+
+    /// Judges in the transaction that is open.
+    async fn judge(&mut self, text: &str) -> Result<StatementFacts, NoTree> {
+        judge(&self.session, text, Whose::Human, &mut self.objects).await
+    }
+
+    fn known(&self) -> BTreeSet<&str> {
+        let relations = self.objects.relations.values();
+        relations
+            .map(|relation| relation.named.name.as_str())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn only_what_a_statement_names_is_read_and_then_kept() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.look("select 1").await.unwrap();
+        assert!(desk.known().is_empty());
+        let first = desk.look("select email from users").await.unwrap();
+        assert_eq!(desk.known(), ["users"].into());
+        desk.look("select upper(name) from customers")
+            .await
+            .unwrap();
+        assert_eq!(desk.known(), ["customers", "users"].into());
+        let functions = desk.objects.functions.values();
+        let functions: Vec<_> = functions.map(|one| one.name.as_str()).collect();
+        assert!(
+            functions.contains(&"upper") && functions.len() < 5,
+            "{functions:?}"
+        );
+        // And what is known gives the same answer as what was just read.
+        assert_eq!(desk.look("select email from users").await.unwrap(), first);
+
+        desk.db
+            .execute("create function new() returns int language sql as 'select 1'")
+            .await;
+        desk.look("select 1").await.unwrap();
+        assert!(
+            desk.known().is_empty(),
+            "something has changed, so nothing of it is trusted"
+        );
+    })
+    .await;
+}
+
+/// The same statement before and after, with everything known from the first time.
+#[tokio::test]
+async fn what_changes_is_read_again() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute(
+                "create table t(id int, note text, body jsonb);
+                 create view v as select id, note from t;
+                 create materialized view m as select id, note from t;
+                 create domain d as int check (value > 0);
+                 create function f() returns int language sql immutable as 'select 1';
+                 grant select on t, v, m to public",
+            )
+            .await;
+        for (text, before, change, after) in [
+            (
+                "select note from v",
+                "clean",
+                "create or replace view v as select id, (select email from users limit 1) as note from t",
+                "plain users.email",
+            ),
+            (
+                "select note from m",
+                "clean",
+                "drop materialized view m; create materialized view m as select id, email as note from users; grant select on m to public",
+                "plain m.note",
+            ),
+            (
+                "select * from t",
+                "clean, clean, json t.body.*",
+                "alter table t rename note to email",
+                "clean, plain t.email, json t.body.*",
+            ),
+            (
+                "select id from t",
+                "clean",
+                "alter table t rename to t2; create view t as select login as id from users; grant select on t to public",
+                "plain users.login",
+            ),
+        ] {
+            assert_eq!(desk.shows(text).await.join(", "), before, "{text}");
+            desk.db.execute(change).await;
+            assert_eq!(desk.shows(text).await.join(", "), after, "{text}");
+        }
+        let text = "select 1::d";
+        assert!(desk.look(text).await.unwrap().is_read());
+        desk.db.execute("alter domain d add check (value > f())").await;
+        assert!(!desk.look(text).await.unwrap().is_read());
+    })
+    .await;
+}
+
+/// Otherwise half of what we know is from before the change, and half from after it.
+#[tokio::test]
+async fn a_change_while_we_read_is_noticed() {
+    on_each_version(async |db| {
+        let desk = Desk::on(db).await;
+        ask(&desk.session, "BEGIN READ ONLY").await;
+        let tree = fetch(&desk.session, "select id, nick from users", Whose::Agent).await;
+        let tree = Arc::new(tree.unwrap());
+        let mut look = Look {
+            session: &desk.session,
+            whose: Whose::Agent,
+            objects: Objects::new(desk.masks.clone()),
+        };
+        for changes in [true, false] {
+            look.objects.take();
+            let Ok(Some(print)) = look.print().await else {
+                panic!("no number");
+            };
+            look.objects.print = Some(print);
+            let Step::Needs(missing) = look.step(&tree).await else {
+                panic!("nothing is known, so something is missing");
+            };
+            if changes {
+                desk.db
+                    .execute("create function late() returns int language sql as 'select 1'")
+                    .await;
+            }
+            let Ok(facts) = look.learn(&tree, missing).await else {
+                panic!("the server answers");
+            };
+            assert_eq!(facts.is_none(), changes);
+        }
+    })
+    .await;
+}
+
+/// The next one can have the same number, and another session never sees it.
+#[tokio::test]
+async fn a_temporary_table_is_read_each_time() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.look("select id from users").await.unwrap();
+        for (table, shows) in [
+            (
+                "create temp table t as select email as a from users",
+                "clean",
+            ),
+            (
+                "create temp table t as select 1 as id, 'x' as email",
+                "clean, plain t.email",
+            ),
+            (
+                "create temp view t as select login as x from users",
+                "plain users.login",
+            ),
+        ] {
+            ask(&desk.session, &format!("BEGIN READ WRITE; {table}; COMMIT")).await;
+            assert_eq!(
+                desk.shows("select * from t").await.join(", "),
+                shows,
+                "{table}"
+            );
+            assert_eq!(desk.known(), ["users"].into());
+            let facts = desk.look("select row(t)::t from t").await;
+            assert!(facts.is_none_or(|facts| !matches!(outputs(&facts)[0], Output::Unknown)));
+            assert!(!desk.objects.types.values().any(|of| of.is_temporary));
+            let drop = if table.contains("view") {
+                "drop view t"
+            } else {
+                "drop table t"
+            };
+            ask(&desk.session, &format!("BEGIN READ WRITE; {drop}; COMMIT")).await;
+        }
+    })
+    .await;
+}
+
+/// A human has a transaction of their own, with settings and savepoints in it.
+#[tokio::test]
+async fn the_transaction_is_as_it_was() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute("create table notes_own(v text); grant all on notes_own to public")
+            .await;
+        let settings =
+            "select string_agg(name || '=' || setting, ',' order by name) from pg_settings
+            where name <> 'transaction_deferrable'";
+        ask(
+            &desk.session,
+            "BEGIN READ WRITE; SET LOCAL search_path = public, pg_temp; SET LOCAL work_mem = '5MB'",
+        )
+        .await;
+        ask(&desk.session, "INSERT INTO notes_own VALUES ('before')").await;
+        ask(
+            &desk.session,
+            "SAVEPOINT tandem_objects; SAVEPOINT tandem_definition",
+        )
+        .await;
+        let before = ask(&desk.session, settings).await;
+        for text in [
+            "select email from users",
+            "select * from notes_own",
+            "insert into notes_own values ('x')",
+        ] {
+            desk.judge(text).await.unwrap();
+        }
+        assert_eq!(ask(&desk.session, settings).await, before);
+        ask(
+            &desk.session,
+            "INSERT INTO notes_own VALUES ('after'); RELEASE SAVEPOINT tandem_definition",
+        )
+        .await;
+        ask(
+            &desk.session,
+            "ROLLBACK TO SAVEPOINT tandem_objects; COMMIT",
+        )
+        .await;
+        assert_eq!(
+            ask(&desk.session, "SELECT v FROM notes_own").await,
+            ["before"]
+        );
+
+        ask(&desk.session, "BEGIN").await;
+        let text = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ";
+        assert_eq!(
+            desk.judge(text).await.unwrap().class,
+            StatementClass::Unknown
+        );
+        ask(&desk.session, text).await;
+        // This transaction does not see what others change, so our number over the catalog would not either.
+        let facts = desk.judge("select id from users").await.unwrap();
+        assert_eq!(facts.unknown, [UnknownPart::Tree].into());
+        ask(&desk.session, "ROLLBACK").await;
+    })
+    .await;
+}
+
+/// The role may read the view, and not what is in it.
+#[tokio::test]
+async fn a_definition_that_the_server_does_not_explain_counts_as_masked() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute(
+                "create schema closed; create table closed.t(id int, v text);
+                 create materialized view stored as select id, v from closed.t;
+                 create view live as select id, v from closed.t;
+                 grant select on stored, live to public",
+            )
+            .await;
+        assert_eq!(
+            desk.shows("select id, v from stored").await,
+            ["plain stored.id", "plain stored.v"]
+        );
+        assert_eq!(
+            desk.shows("select id, v from live").await,
+            ["clean", "clean"]
+        );
+        assert_eq!(desk.shows("select id from users").await, ["clean"]);
+    })
+    .await;
+}
+
+/// Somebody can put a function there, and then its schema proves nothing.
+#[tokio::test]
+async fn a_function_of_somebody_in_the_schema_of_the_server_is_not_known() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute(
+                "set allow_system_table_mods = on;
+                 create function pg_catalog.abs(text) returns text language sql immutable as 'select $1'",
+            )
+            .await;
+        assert!(desk.look("select abs(1)").await.unwrap().is_read());
+        let facts = desk.look("select abs('a'::text)").await.unwrap();
+        let is_ours = |part: &UnknownPart| {
+            matches!(part, UnknownPart::Function(code) if code.signature == "pg_catalog.abs(text)")
+        };
+        assert!(facts.unknown.iter().any(is_ours), "{facts:?}");
+    })
+    .await;
+}
+
+/// The look at a definition waits for a table that somebody has locked.
+#[tokio::test]
+async fn a_cancel_on_the_way_leaves_nothing_half_known() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute(
+                "create table q(id int, v text); create table q1(w text generated always as (upper(v)) stored) inherits (q);
+                 grant select on q, q1 to public",
+            )
+            .await;
+        let other = session(&desk.db.login()).await;
+        ask(&other, "BEGIN; LOCK TABLE q1").await;
+        ask(&desk.session, "BEGIN; SET LOCAL statement_timeout = '100ms'").await;
+        match desk.judge("select v from q").await {
+            Err(NoTree::Refused(said)) => assert_eq!(*said.code(), SqlState::QUERY_CANCELED),
+            other => panic!("{other:?}"),
+        }
+        assert!(desk.objects.relations.is_empty() && desk.objects.print.is_none());
+        ask(&desk.session, "ROLLBACK").await;
+
+        // What a lock alone refuses is not known either, and the transaction goes on.
+        ask(
+            &desk.session,
+            "BEGIN; SET LOCAL lock_timeout = '100ms'",
+        )
+        .await;
+        desk.judge("select v from q").await.unwrap();
+        assert_eq!(ask(&desk.session, "SELECT 1").await, ["1"]);
+        ask(&desk.session, "ROLLBACK").await;
+        ask(&other, "ROLLBACK").await;
+        assert_eq!(desk.shows("select w from q1").await, ["clean"]);
+    })
+    .await;
+}
+
+/// Whoever asks can stop waiting at any time.
+#[tokio::test]
+async fn nothing_is_half_known_after_somebody_has_stopped_waiting() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let text = "select (select email from users limit 1), m.* from orders m";
+        let whole = desk.shows(text).await;
+        let mut stopped = 0;
+        for step in 0..60 {
+            desk.objects.take();
+            ask(&desk.session, "BEGIN READ ONLY").await;
+            let look = follow(&desk.session, text, Whose::Agent, &mut desk.objects);
+            let ended = timeout(Duration::from_micros(step * 400), look).await;
+            stopped += usize::from(ended.is_err());
+            ask(&desk.session, "ROLLBACK").await;
+            assert_eq!(desk.shows(text).await, whole, "{step}");
+        }
+        assert!(stopped > 3, "{stopped}");
+    })
+    .await;
+}
+
+/// Both the reader and the walk go into the tree by calling themselves, on a thread with two megabytes.
+#[tokio::test]
+async fn a_deep_statement_ends_as_not_known() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let nested = |depth| {
+            (0..depth).fold("select email from users".to_owned(), |inner, _| {
+                format!("select email from ({inner}) x")
+            })
+        };
+        let added = |depth| format!("select id{} from users", " + 1".repeat(depth));
+        // Each of them names a column of the one before.
+        let joined = |depth| {
+            let more = (0..depth).map(|at| format!(" full join users u{at} using (id)"));
+            format!("select id from users{}", more.collect::<String>())
+        };
+        for (shallow, deep) in [
+            (nested(20), nested(500)),
+            (added(50), added(2000)),
+            (joined(20), joined(450)),
+        ] {
+            assert!(desk.look(&shallow).await.unwrap().is_read(), "{shallow}");
+            let facts = desk.look(&deep).await.unwrap();
+            assert_eq!(facts.unknown, [UnknownPart::Tree].into());
+        }
+    })
+    .await;
+}
+
+/// No kind of node is let through because nobody has thought of it.
+#[tokio::test]
+async fn a_kind_of_node_that_is_not_on_the_list_is_not_known() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let mut seen = BTreeSet::new();
+        for case in proof::of("human") {
+            ask(&desk.session, "BEGIN READ ONLY").await;
+            let tree = fetch(&desk.session, &case.text, Whose::Agent).await;
+            ask(&desk.session, "ROLLBACK").await;
+            let Ok(Tree { text, types }) = tree else {
+                continue;
+            };
+            let facts = desk.look_at_tree(text.clone(), types.len()).await;
+            assert!(!facts.unknown.contains(&UnknownPart::Tree), "{}", case.text);
+            for kind in Kind::ALL {
+                let node = format!("{{{} ", kind.name());
+                if !text.contains(&node) || !seen.insert(kind.name()) {
+                    continue;
+                }
+                let other = text.replacen(&node, &format!("{{NEW{} ", kind.name()), 1);
+                let facts = desk.look_at_tree(other, types.len()).await;
+                assert_eq!(facts, StatementFacts::not_known(UnknownPart::Tree));
+            }
+        }
+        assert!(seen.len() > 20, "{seen:?}");
+    })
+    .await;
+}

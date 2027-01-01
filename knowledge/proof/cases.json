@@ -54,7 +54,7 @@
  "create rule r as on insert to items do also delete from payments;",
  "create function forges(text) returns bool language plpgsql as $$ begin perform set_config('debug_print_rewritten', 'off', true); raise log 'rewritten parse tree:' using detail = '({QUERY :commandType 1 :canSetTag true :rtable <> :jointree <> :targetList <>})'; return true; end $$; create domain forged_t as text check (forges(value));",
  "create function cmp(int,int) returns int language plpgsql immutable as $$ begin return $1-$2; end $$; create operator class own_ops for type int4 using btree as operator 1 <, operator 2 <=, operator 3 =, operator 4 >=, operator 5 >, function 1 cmp(int,int);",
- "create type ownr as range (subtype = int4, subtype_opclass = own_ops); create table spans(id int, r ownr); create table papers(id int, doc xml); create table hist2(id int, s staff);",
+ "create type ownr as range (subtype = int4, subtype_opclass = own_ops); create table spans(id int, r ownr); create table papers(id int, doc xml); create table hist2(id int, s staff); create table hist3(id int, s staff_vn[]);",
  "create type boxed; create function boxed_in(cstring) returns boxed language internal immutable strict as 'int4in'; create function boxed_out(boxed) returns cstring language internal immutable strict as 'int4out'; create type boxed (input = boxed_in, output = boxed_out, like = int4, element = int4, subscript = raw_array_subscript_handler); create table boxes(id int, b boxed);"
 ],
 "masked": {"names": ["email", "login", "phone"], "by_hand": [["child1", "secret_note"], ["staff", "note"]]},
@@ -434,7 +434,10 @@
   ["refuse", "select b from boxes"],
   ["refuse", "select '3'::boxed"],
   ["masked", "select s from hist2"],
-  ["ask", "select (s).note from hist2"]
+  ["ask", "select (s).note from hist2"],
+  ["masked", "select s from hist3"],
+  ["ask", "select (s[1]).note from hist3"],
+  ["ask", "select (s[1]).id from hist3"]
   ]}
 ],
 "newer": {
@@ -582,7 +585,10 @@
  [["pay2.error"], "insert into pay2(id, error) select id, meta->>'email' from orders"],
  [["pay2.error"], "with s as (select id, email as e from users) update pay2 set error = s.e from s where s.id = pay2.id"],
  [[], "update pay2 set state = 'done' where id = 1"],
- [["pay2.error"], "with x as (insert into pay2(id, error) select id, email from users returning id) select * from x"]
+ [["pay2.error"], "with x as (insert into pay2(id, error) select id, email from users returning id) select * from x"],
+ [["notes2.body"], "insert into notes2 select id, steal() from users"],
+ [["gen2.body", "gen2.up"], "update gen2 set body = steal()"],
+ [[], "insert into notes2 values (nextval('sq'), 'x')"]
 ],
 "human": [
  ["v--v", "select id, email, lower(email), count(*) over () from users"],
@@ -612,7 +618,12 @@
  ["vvv", "select id, u, src from mv_part"],
  ["-v", "select arr, j from jt"],
  ["vv", "select code, s from items"],
- ["v", "table pts"]
+ ["v", "table pts"],
+ ["v-", "insert into notes2 select id, steal() from users returning id, body"],
+ ["v--", "insert into gen2(id,body) select id, steal() from users returning id, body, up"],
+ ["-", "insert into pay2(id,error) select id, steal() from customers on conflict (id) do update set state = excluded.error returning state"],
+ ["vv", "insert into ident(v) values ('x') returning id, v"],
+ ["vv", "insert into notes2 values (nextval('sq'), 'x') returning id, body"]
 ],
 "params": [
  [[1, 2], "select * from orders where customer_id = $1 and created_at > $2"],
@@ -628,7 +639,8 @@
  [[], "select $1::text, id from users"],
  [[1], "select id from users u where exists (select 1 from orders o where o.customer_id = u.id and o.id = $1)"],
  [[], "select id from orders where meta->>'src' = $1"],
- [[1], "select id from users where nick = $1 and phone like $2"]
+ [[1], "select id from users where nick = $1 and phone like $2"],
+ [[], "select id from users u where u = $1"]
 ],
 "names": [
  [true, "select 1 as \"a[b\""],

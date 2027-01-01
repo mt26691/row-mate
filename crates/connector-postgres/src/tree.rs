@@ -24,12 +24,6 @@
 //! The tree holds every literal and every name of the statement. So nothing here prints it, and no error has a part of
 //! it.
 
-// The judging comes next, and nothing else may use a tree.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, unused_imports, reason = "T313 is the first to use it")
-)]
-
 mod nodes;
 mod notices;
 mod reader;
@@ -122,6 +116,8 @@ pub(crate) enum Doubt {
     UnknownLabel,
     /// Something is missing, or is where nothing belongs.
     Shape,
+    /// Following every value would take too long.
+    TooMuch,
 }
 
 pub(crate) enum NoTree {

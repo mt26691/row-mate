@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tandem_testkit::{Database, Login};
@@ -17,31 +18,78 @@ fn cases() -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
-/// Every statement there is, also those for a newer server and those that no server accepts. In the order of the file,
-/// because some come twice and mean something else the second time.
-pub(crate) fn statements() -> Vec<String> {
+/// How long the comparisons with random trees go on, in seconds. Without it they stop after the first few.
+pub(crate) fn patience() -> Duration {
+    let seconds = std::env::var("TANDEM_TREE_SECONDS");
+    Duration::from_secs(seconds.map_or(0, |seconds| seconds.parse().unwrap()))
+}
+
+/// A statement, and what the proof expects of it.
+pub(crate) struct Case {
+    pub want: Value,
+    pub text: String,
+}
+
+fn read_cases(value: &Value) -> impl Iterator<Item = Case> {
+    list(value).iter().map(|case| Case {
+        want: case[0].clone(),
+        text: text(&case[1]),
+    })
+}
+
+/// The cases under one key, such as `fills`.
+pub(crate) fn of(key: &str) -> Vec<Case> {
+    read_cases(&cases()[key]).collect()
+}
+
+/// The names that are masked in every table, and the single columns as table and column.
+pub(crate) fn masked() -> (Vec<String>, Vec<(String, String)>) {
+    let masked = &cases()["masked"];
+    let by_hand = list(&masked["by_hand"]).iter();
+    (
+        list(&masked["names"]).iter().map(text).collect(),
+        by_hand.map(|one| (text(&one[0]), text(&one[1]))).collect(),
+    )
+}
+
+/// What an agent could send, with `run`, `masked`, `ask` or `refuse`, or `not run` for anything but the first. In the
+/// order of the file, because some come twice and mean something else the second time.
+pub(crate) fn from_agents(version: u16) -> Vec<Case> {
     let cases = cases();
     let mut all = Vec::new();
     for group in list(&cases["hostile"]) {
         if group.get("cases").is_some() {
-            all.extend(second(&group["cases"]));
+            all.extend(read_cases(&group["cases"]));
         }
         if group.get("names").is_some() {
             for name in list(&group["names"]) {
                 let name = format!("\"{}\"", text(name).replace('"', "\"\""));
-                let shapes = second(&group["shapes"]).into_iter();
-                all.extend(shapes.map(|shape| shape.replace("{n}", &name)));
+                all.extend(read_cases(&group["shapes"]).map(|shape| Case {
+                    text: shape.text.replace("{n}", &name),
+                    ..shape
+                }));
             }
         }
     }
-    for version in cases["newer"].as_object().unwrap().values() {
-        all.extend(second(version));
+    for (first, newer) in cases["newer"].as_object().unwrap() {
+        if version >= first.parse().unwrap() {
+            all.extend(read_cases(newer));
+        }
     }
-    all.extend(list(&cases["daily"]).iter().map(text));
-    for key in ["fills", "human", "params", "names"] {
-        all.extend(second(&cases[key]));
-    }
+    all.extend(list(&cases["daily"]).iter().map(|daily| Case {
+        want: "run".into(),
+        text: text(daily),
+    }));
     all
+}
+
+/// Every statement there is, also those for a newer server and those that no server accepts.
+pub(crate) fn statements() -> Vec<String> {
+    let mut all = from_agents(u16::MAX);
+    for key in ["fills", "human", "params", "names"] {
+        all.extend(of(key));
+    }
+    all.into_iter().map(|case| case.text).collect()
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -50,11 +98,6 @@ fn list(value: &Value) -> &[Value] {
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap().to_owned()
-}
-
-/// The statements out of `[[expected, statement], …]`.
-fn second(value: &Value) -> Vec<String> {
-    list(value).iter().map(|case| text(&case[1])).collect()
 }
 
 /// The small schema, and the login of an ordinary role that may read its tables.

@@ -193,7 +193,7 @@ class Columns(dict):
 
 class Facts:
     def __init__(self):
-        self.unknown, self.uses, self.outputs, self.relations, self.write, self.fills, self.params = set(), set(), None, set(), False, set(), {}
+        self.unknown, self.uses, self.outputs, self.marks, self.relations, self.write, self.fills, self.params = set(), set(), None, None, set(), False, set(), {}
 
 class Catalog:
     """What the walker asks. Filled by statement_tree_cases.py from the same transaction that holds the locks of the Parse."""
@@ -271,9 +271,13 @@ class Walk:
         if n[''] in ('RELABELTYPE', 'NULLTEST', 'FIELDSELECT'): out = out - {OWN}
         if n[''] in ('COERCEVIAIO', 'OPEXPR', 'SCALARARRAYOPEXPR'): out = out - {CAST}
         typ = self.type_of(n); out = out | ({OWN} if typ in self.cat.own else set()) | ({CAST} if typ in self.cat.cast else set())
-        if not ok: out = out | {ODD}
+        if not ok and not self.counts(n): out = out | {ODD}
         self.last[id(n)] = out
         return out
+
+    def counts(self, n):
+        """The next number of a sequence is not for a read, but the number itself says nothing about anybody."""
+        return n[''] == 'NEXTVALUEEXPR' or n[''] == 'FUNCEXPR' and num(n['funcid']) < 16384 and self.cat.funcs.get(num(n['funcid']), ('',))[0] == 'nextval'
 
     def value(self, n, scopes):
         t = n['']
@@ -359,7 +363,9 @@ class Walk:
 
     def query(self, n, outer):
         """Returns {resno: taint} and records every use that is not a plain output."""
-        self.code(n); scope = {'rt': [], 'rel': [], 'cte': {}, 'window': {}, 'multi': {}}; scopes = outer + [scope]
+        self.code(n)
+        if n['commandType'] not in ('1', '2', '3', '4', '5'): self.unknown('a statement that is no query'); return {}
+        scope = {'rt': [], 'rel': [], 'cte': {}, 'window': {}, 'multi': {}}; scopes = outer + [scope]
         names = [blank(c['ctename']) for c in lst(n.get('cteList'))]
         if len(set(names)) < len(names): self.unknown('names of CTEs that look the same')
         for c, name in zip(lst(n.get('cteList')), names):
@@ -397,6 +403,7 @@ class Walk:
             if te['resjunk'] != 'true': result[num(te['resno'])] = taint
             else: self.use(taint)
         write = n.get('commandType') != '1'; at, other = num(n.get('resultRelation')) - 1, num(conflict.get('exclRelIndex')) - 1
+        if write and at < 0: raise NotUnderstood('a write without a table')
         if write: self.fill(n.get('targetList'), scopes, at, other)        # `excluded` holds what the INSERT brought
         for key in ('havingQual', 'limitOffset', 'limitCount', 'mergeJoinCondition', 'mergeActionList', 'onConflict', 'withCheckOptions'): self.use(self.expr(n.get(key), scopes))
         if not write: return result
@@ -407,7 +414,7 @@ class Walk:
         """A write: what ends up in which column, and in the columns generated from it. `RETURNING` then shows it under that name."""
         rel = scopes[-1]['rel'][at]
         for te in lst(entries):
-            taint = {(c, 'plain' if k == 'made' else k) for c, k in self.leaves(self.expr(te['expr'], scopes), self.type_of(te)) if k in ('plain', 'made', 'json', 'part')}
+            taint = {(c, 'plain' if k == 'made' else k) for c, k in self.leaves(self.expr(te['expr'], scopes), self.type_of(te)) if k in ('plain', 'made', 'json', 'part', 'odd')}
             if te['resjunk'] == 'true' or not taint: continue
             for a in [num(te['resno'])] + [g for g, source in self.cat.generated.get(rel, ()) if source == num(te['resno'])]:
                 self.f.fills |= {(rel, a, c, k) for c, k in taint if k != 'json'}                    # a JSON column has its own masked keys
@@ -431,6 +438,7 @@ class Walk:
 
     def union(self, n, scopes):                                            # parts may be compared for equality
         self.code(n)
+        if n[''] == 'RANGETBLREF' and not num(n['rtindex']): raise NotUnderstood('a UNION of nothing')
         if n[''] == 'RANGETBLREF': return dict(scopes[-1]['rt'][num(n['rtindex']) - 1])
         l, r = self.union(n['larg'], scopes), self.union(n['rarg'], scopes)
         for c in self.nodes(n.get('groupClauses')): self.code(c)
@@ -445,13 +453,12 @@ class Walk:
         self.code(r); kind, rel = r['rtekind'], num(r.get('relid'))
         if kind == '0':
             if r.get('relkind') == 'v' and r.get('inFromCl') != 'true': return Columns(rest={ODD})      # up to 15: "old" and "new" of an expanded view
-            if r.get('relkind') not in READ_KINDS and not (excluded and r.get('relkind') == 'c'): self.unknown(f"relation kind {r.get('relkind')}"); return Columns(rest={ODD})
+            if r.get('relkind') not in READ_KINDS and not (excluded and r.get('relkind') == 'c'): self.f.relations.add(rel); self.unknown(f"relation kind {r.get('relkind')}"); return Columns(rest={ODD})
             if isinstance(r.get('tablesample'), dict): self.use(self.expr(r['tablesample'], scopes))
             return self.relation(rel)
         if kind == '1':
-            view = rel
+            view, inner = rel, lst(r['subquery'].get('rtable'))
             if not view:                                                   # up to 15 the view hides in the entry "old"
-                inner = lst(r['subquery'].get('rtable'))
                 # Only the server makes such an entry: a plain view that is not in FROM. An alias "old" in the statement is in FROM.
                 if inner and inner[0]['rtekind'] == '0' and inner[0].get('inFromCl') != 'true' and inner[0].get('relkind') == 'v': view = num(inner[0]['relid'])
             if not view: return Columns(self.query(r['subquery'], scopes))
@@ -492,8 +499,10 @@ def analyse(trees, cat):
                 kind = lambda t: next((k for k in ('odd', 'made', 'plain', 'json', 'part') if any(x == k for _, x in t)), 'clean')
                 types = {num(te['resno']): w.type_of(te) for te in lst(q['targetList' if q['commandType'] == '1' else 'returningList'])}
                 out = {i: w.leaves(t, types.get(i, 0)) for i, t in out.items()}
+                if sorted(out) != list(range(1, len(out) + 1)): raise NotUnderstood('columns without a place')
+                w.f.marks = [t for _, t in sorted(out.items())]
                 w.f.outputs = [(kind(t) + ' ' + ','.join(sorted({c for c, _ in t}))).strip() for _, t in sorted(out.items())]
                 if any(ODD in t for t in out.values()): w.unknown('a column we could not follow')
     except Exception as e:                                                 # whatever goes wrong means: not known
-        w.f.unknown.add(f'tree: {type(e).__name__} {e}'); w.f.outputs = None
+        w.f.unknown.add(f'tree: {type(e).__name__} {e}'); w.f.outputs = w.f.marks = None
     return w.f

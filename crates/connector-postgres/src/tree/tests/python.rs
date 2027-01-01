@@ -1,15 +1,12 @@
 //! The Python version in `knowledge/proof/` fetches and reads the same statements, in a session of its own.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value as Json, json};
 
 use super::*;
-use crate::proof::{Python, schema, statements};
-
-/// For how many seconds random names are compared on each server. Without it only for a moment.
-const SECONDS: &str = "TANDEM_TREE_SECONDS";
+use crate::proof::{Python, patience, schema, statements};
 
 /// As the script writes it.
 fn flat(value: &Value, out: &mut Vec<String>) {
@@ -141,7 +138,6 @@ async fn every_statement_of_the_proof_gives_the_same_tree() {
 /// With names that are made to look like a part of a tree, and then with trees that somebody has broken.
 #[tokio::test]
 async fn random_names_and_broken_trees_give_the_same() {
-    let seconds = std::env::var(SECONDS).map_or(0, |seconds| seconds.parse().unwrap());
     on_each_version(async |db| {
         let Both {
             mut python,
@@ -152,7 +148,7 @@ async fn random_names_and_broken_trees_give_the_same() {
         let start = Instant::now();
         // Each server gets others, and the same in every run.
         for number in 0_u64.. {
-            if number >= 100 && start.elapsed() > Duration::from_secs(seconds) {
+            if number >= 100 && start.elapsed() > patience() {
                 break;
             }
             let number = number * 10 + u64::from(db.version() % 10);
