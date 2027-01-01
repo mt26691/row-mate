@@ -1,0 +1,49 @@
+# What outside crates must fulfil, checked by scripts/check.sh. The whole tree counts: indirect crates, crates for
+# other systems, and crates behind a feature.
+[graph]
+all-features = true
+
+[licenses]
+# Off by default, and then a crate that only our tests use may have any licence.
+include-dev = true
+# Tandem may be sold later. Each of these licences allows that without publishing our own code. A crate that offers a
+# choice, such as "Apache-2.0 OR GPL-2.0-only", passes when one side of it is listed here.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0", # Copyleft per file: only changes to the crate's own files must be published, and we make none.
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Our own crates have no licence yet. `publish = false` marks them.
+[licenses.private]
+ignore = true
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny" # As far as cargo's local copy of the index knows. cargo-deny does not refresh it.
+# The list below shrinks by itself: an entry that no longer applies, or that has a fixed version, is an error.
+unused-ignored-advisory = "deny"
+patched = "deny"
+# Only crates that are unmaintained and that one of our pinned crates forces on us. Never a vulnerable, unsound or
+# withdrawn one. Accepted on 2027-01-01, when none of them had a safe upgrade.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste, from gpui-component 1.2.0. Gone when GPUI Kit replaces it, for example with pastey." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser, from gpui 0.3.0 and its renderer. Gone when GPUI moves to another font parser, for example skrifa." },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant, from zbus 5 under keyring 4.2.0 and GPUI on Linux. Became part of zbus 6. Gone when both use zbus 6." },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names, from zbus 5 under keyring 4.2.0 and GPUI on Linux. Became part of zbus 6. Gone when both use zbus 6." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, from zbus 5 under keyring 4.2.0 and GPUI on Linux. Became part of zbus 6. Gone when both use zbus 6." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono, from arrow 60.3.0. Gone when arrow replaces it." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

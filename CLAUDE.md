@@ -51,4 +51,8 @@ node design/shoot.cjs
 
 The first rebuilds the mockups and checks contrast. The second retakes the screenshots and needs Playwright.
 
-There is no CI yet, by the user's decision. Once code exists, run format, clippy with warnings as errors, tests, the licence check and the dependency check locally before every merge, and list those commands here.
+```bash
+scripts/check.sh
+```
+
+There is no CI yet, by the user's decision, so run this before every merge. It checks format, the design build, licences and known problems of outside crates, the picture of our crates, clippy with warnings as errors, and all tests. It stops at the first fault, and its last line says what is wrong. `scripts/dev-env.sh check` installs what it needs.

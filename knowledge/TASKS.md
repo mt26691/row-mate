@@ -144,10 +144,11 @@ all crates · serves everything
   No code uses the libraries yet. A debug binary that links all of them has 210 MB, so each interface test binary adds about that much.
 - **One crate alone:** `cargo build-one tandem-core`, also `test-one` and `clippy-one`, from `.cargo/config.toml`. Plain `cargo build -p` compiles dozens of outside crates again (70 for `app`, 77 s), because cargo then chooses other features. Doing that for every crate adds 2.7 GB.
 
-**T002 · One command checks everything** · `doing`
+**T002 · One command checks everything** · `review`
 `scripts/check.sh`, `testkit` · removes the risk of having no CI · after T001
 - **Done when:** it runs format, clippy with warnings as errors, tests, licences and the dependency graph, prints the time of each, and stops with a clear line for each planted fault: bad format, a warning, a failing test, a GPL crate, an edge from `app` to `mcp`, and the driver among the default features.
-- **Careful:** `cargo-deny` is not installed yet; add it to `dev-env.sh`. MPL-2.0 is allowed.
+- **Careful:** MPL-2.0 is allowed.
+- **Notes:** the graph check is `crates/testkit/tests/dependencies.rs`. It reads the picture in `ARCHITECTURE.md` itself, so a new edge needs only a change there. Without network the advisories are skipped, and the last line says `INCOMPLETE`. Code behind a feature that is off by default, such as the driver, is not seen by clippy or the tests here. A full run takes about 4 minutes in a fresh worktree and 6 seconds when nothing changed.
 
 **T003 · An engineer gets a warm worktree with one command** · `todo`
 `scripts/worktree.sh` · removes the risk of testing the wrong code · after T001

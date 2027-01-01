@@ -2,6 +2,8 @@
 
 What is easy to get wrong in each crate. Folders are `crates/core` and so on; packages are called `tandem-core` and so on, because a package named `core` breaks every crate that uses `serde` or `thiserror`. Read your section before you start. The dependency graph is in `ARCHITECTURE.md` section 2.
 
+Outside crates must pass `deny.toml`, which lists the allowed licences. Six unmaintained indirect crates are accepted there, each with its reason (checked on 2027-01-01). A new exception is the main session's decision.
+
 ## core, policy, connector-api, testkit
 
 Read: architecture 2, 3, 5, 6, 7 and `SECURITY.md`.
