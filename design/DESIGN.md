@@ -5,14 +5,14 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | File | What it is |
 | --- | --- |
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
-| `shots/` | The first state of every screen in light, and the main screens in dark as well. `shoot.cjs` makes every other state and theme. |
+| `shots/` | The first state of every screen in light, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
 | `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
 node design/shoot.cjs /tmp/shots 2 run-states,solo dark # any screen, every state, any theme, needs Playwright
-node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10 MB
+node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10,000,000 bytes
 ```
 
 Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0.
@@ -24,7 +24,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
 | SRC-1 Add and test a PostgreSQL source | 1 | `source-form` Tested · Found on this Mac · Test failed · Keychain refused<br>`first-use` No source<br>`source-states` Unknown host · Closed port · Untrusted certificate · Unknown database · No free slot · URL pasted with a password |
-| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
+| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Its password while it is changed: `source-form` Changing a source · Changed to another host; `source-states` Nothing is changed · Another host or port · Another role · Tested without typing one · Saved without typing one · Saved, its old password stayed<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
 | SRC-3 Keep sessions usable | 1 | `source-form` Tested<br>`source-states` New session, settings lost · Lost during a transaction · Session limit reached |
 | SRC-4 Mark environments | 1 | `source-form` Tested<br>`source-states` Write refused by “Read-only for me” · Label chosen from the name |
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
@@ -268,6 +268,12 @@ The results panel is drawn on `states`. The other panels use these words.
 | Cannot be read by this version | 2 sources cannot be used · This version cannot use reports-archive | Remove… / Close · Choose a source |
 | Removing | Remove staging-primary? | Roll back and remove, without a transaction Remove the source / Keep the source |
 | Edited while connected | **Saved.** 2 tabs still have a connection from before. Their next run opens a new one by itself. | Close both connections |
+| Password field, nothing changed | Stored. Type to replace it, beside it: Kept in the keychain | Save changes is off, with "Nothing is changed yet." |
+| Another host, port or role, before Save | ~/.pgpass is used if empty, below it: **The stored password was for linh_ro on replica-2.db.example.com:5432.** Tandem does not send it to another server. Saving forgets it. · With only another role: Tandem does not send it for another role. | Save changes / Test connection |
+| Tested like that | **PostgreSQL did not let linh_ro in.** Type the password for this server. The stored one was not sent: it was for linh_ro on replica-2.db.example.com:5432. · In the list: Login refused. You can save the source anyway, then Tandem asks when you use it. | Test again |
+| Saved like that | **Saved.** Tandem has no password for billing-replica now. It asks when you use the source. | |
+| Saved, old password stayed | **Saved.** The old password is still in the keychain. Tandem does not use it. Delete it in Keychain Access: entry “Tandem”, account 3f…c9/source_6. | Copy the account |
+| A copy | A copy starts without a password, so that none goes to another server by mistake. | |
 | Being removed | removing, in its row · macOS may ask you now whether Tandem may use its password. Nothing runs on this source meanwhile. | |
 | Keychain keeps the password | **staging-primary was not removed** macOS did not let Tandem delete the password. Nothing was removed, and the source works as before. | Try again / Remove all but the password / Keep it |
 | Removed without it | **staging-primary is removed.** Its password is still in the keychain. Delete it in Keychain Access: entry “Tandem”, account 3f…c9/source_7. | Copy the account |
@@ -602,7 +608,12 @@ Screen `source-states`, and `solo` Password needed.
 - There is one question per source. Other tabs wait for it and say so. "Do not connect" answers for all of them.
 - A wrong password is not stored. After a refusal the question stays, with the field selected.
 - The password is never read aloud, and never stands in an error or a log.
-- **A copy** of a source has no password. Otherwise changing the host would send it to another server.
+- **A stored password** belongs to one source, one host, one port and one role. The field never holds it. It is empty and says "Stored. Type to replace it", so nothing shows how long it is. "Kept in the keychain" goes below the field where there is no room beside it. A screen reader says "Password, stored in the keychain, type to replace it". If it is only held for this session, the field says "Type to replace it", and beside it stands "Until you quit". Emptying the field brings the stored one back.
+- **Another host, port or role** in the form: the stored password is not used any more, neither by Test nor by Save. The sentence below the field appears when you leave the changed field, or when you press Test or Save, and not while you type. It names whom the password was for. Changing it back before Save brings "Stored" back. Spaces at the ends do not count, nor does upper or lower case in the host. Another name for the same server counts as another server, because Tandem does not guess. Another label, group, environment, database, schema or certificate keeps the password.
+- A password that you type is the new one for what stands in the form, and stays if you change the host again. One in a pasted URL counts as typed.
+- **Saving without typing one** is allowed and asks nothing. Tandem looks in `~/.pgpass`, then it asks when the source is used. If tabs are still connected, the line about the password comes first and "2 tabs still have a connection from before…" behind it.
+- **If the keychain does not let go of the old password,** the source is saved all the same. That is safe: Tandem asks the keychain only if the source says that its password is there, and the new host and "no password" are written in one step. What stays is an unused entry, and the line says where to delete it. It takes the place of "Tandem has no password for billing-replica now". It also comes after "Forget the password", where the host stays. It goes when you hide it, or when a password that you give later is stored, because that replaces the old one.
+- **A copy** of a source has no password, also before anything in it is changed, because it is a source of its own. The original keeps its password.
 - **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
 - **Removing** takes the password out of the keychain first, then the source. Meanwhile its row says "removing", and nothing covers the window, because the keychain has its own question. If the keychain refuses, nothing is removed. The question then says what would stay behind and where to delete it. "Remove all but the password" appears only after such a refusal. If the disk refuses, the same question says so, with Try again and Keep it alone.
 - The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
