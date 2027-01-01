@@ -163,6 +163,8 @@ States added to the brief, and why:
 - **`commit_unknown`.** If the connection drops after `COMMIT` was sent, the app reconnects and asks the server with `pg_xact_status`. It never guesses and never commits again.
 - **`lost`.** The app ended while the run was open. Reads are gone, and open transactions were rolled back by PostgreSQL. A statement with automatic commit may still have finished on the server, so its outcome is unknown and shown that way.
 
+**The human's own runs** take the same path, with two differences. The check needs only the grammar, never the catalog or the network, so `⌘↩` does not wait for either. And `awaiting_approval` is then the question from RUN-5, asked and answered by the same person. What the grammar cannot tell to be a read, such as `SELECT my_function()`, counts as a possible write.
+
 An approval stores a hash of text, parameter values and source, and `apply` compares it again when the run starts.
 
 `FinishTransaction` and the 120 second timer race for the same state, and the UI thread settles it: whichever arrives first moves the run out of `awaiting_commit`, and the other is refused. The server also gets `idle_in_transaction_session_timeout` of 130 seconds in case the app hangs. After a laptop sleeps longer than that, the run is shown as rolled back.

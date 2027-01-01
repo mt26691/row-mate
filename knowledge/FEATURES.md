@@ -286,7 +286,7 @@ A named set of tabs, notes and layout, so last week's incident reopens as it was
 
 ### RUN-2 Row limit and "Load more" (Phase 1)
 
-- **Rules:** 10,000 rows, per tab up to 1,000,000†. The bar says "10,000 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab closes the cursor.
+- **Rules:** 10,000 rows, per tab up to 1,000,000†. The bar says "10,000 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read.
 - **Fails:** A result that reaches the memory cap stops there and says so.
 - **Check:** 25,000 rows load in three steps and end as "all loaded". After 61 idle seconds the tab holds no transaction on the server.
 
@@ -322,7 +322,7 @@ Automatic commit by default, manual on production, changeable per tab.
 
 The connection drops after `COMMIT` was sent, by either of you.
 
-- **Rules:** "The connection was lost while committing. 37 rows may or may not have changed." After reconnecting, the app asks the server for the status of that transaction, if it is still the same server and timeline†. Without an answer it stays `commit_unknown` and offers a prepared `SELECT` for the affected rows. It never commits again. To verify first: `pg_xact_status` on 15 to 19.
+- **Rules:** "The connection was lost while committing. 37 rows may or may not have changed." After reconnecting, the app asks the server for the status of that transaction, if it is still the same server and timeline†. Without an answer it stays `commit_unknown` and offers a prepared `SELECT` for the affected rows. It never commits again.
 - **Agent:** `commit_unknown`, with the hint not to repeat the write.
 - **Check:** Cut the connection between `COMMIT` and the reply: never "committed" without the server's answer.
 
