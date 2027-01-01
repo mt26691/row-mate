@@ -166,7 +166,7 @@ all crates · serves everything
   | The same with a debug app that links GPUI, SQLite and `pg_query` | 7 s, no outside crate | + 0.3 GB |
 
 - **Careful:** do not copy a target folder with `cp -al` alone, as this task first said. Cargo and build scripts write into files that exist, so a build in one worktree changes the others. Only `.rlib` and `.rmeta` are linked, because rustc writes them under another name and renames. The rest is copied.
-- **Not warm:** release builds and the `driver` feature of T004. For a command that is used often, add a line to `compile` in the script.
+- **Not warm:** release builds. For a command that is used often, add a line to `compile` in the script.
 
 **T004 · An empty window is tested, driven and photographed** · `review` · **UI**
 `app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001

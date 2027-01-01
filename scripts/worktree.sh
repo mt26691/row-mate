@@ -24,7 +24,9 @@ cd "$MAIN"
 compile() {
   cargo build --locked "$@" --workspace &&
     cargo test --locked "$@" --workspace --no-run &&
-    cargo clippy --locked "$@" --workspace --all-targets
+    cargo clippy --locked "$@" --workspace --all-targets &&
+    cargo test --locked "$@" -p tandem-desktop --features driver --test proof --no-run &&
+    cargo clippy --locked "$@" -p tandem-desktop --all-targets --features driver
 }
 
 # Brings the seed up to date with a commit. Cargo decides what has to be compiled again.

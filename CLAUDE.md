@@ -56,3 +56,15 @@ scripts/check.sh
 ```
 
 There is no CI yet, by the user's decision, so run this before every merge. It checks format, the design build, licences and known problems of outside crates, the picture of our crates, clippy with warnings as errors, and all tests. It stops at the first fault, and its last line says what is wrong. `scripts/dev-env.sh check` installs what it needs.
+
+```bash
+scripts/prove.sh S0
+```
+
+Runs the real app on a display of its own, uses it as a person would and takes pictures. One proof per slice; the release build is checked too.
+
+```bash
+scripts/worktree.sh T105
+```
+
+Creates `../wt/T105` on `s1/T105` from the main checkout's branch, with outside crates already built. `scripts/worktree.sh rm T105` removes it, unless work would be lost. Run `scripts/worktree.sh seed` after merging a change to dependencies.
