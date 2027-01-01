@@ -365,7 +365,12 @@ async fn a_connector_that_hangs_when_the_memory_is_full_is_given_up() {
     let tab = app.tab("SELECT 2");
     for connections in 1..3 {
         let run = run_without_limit(&mut app, tab);
-        assert_eq!(app.until_over(run).await, FULL);
+        let end = app.until_over(run).await;
+        assert_eq!(
+            end,
+            RunEnd::Abandoned(None),
+            "nobody knows whether it has stopped"
+        );
         assert_eq!(fake.connections(), connections);
     }
     assert_eq!(start.elapsed(), CANCEL_PATIENCE * 2);

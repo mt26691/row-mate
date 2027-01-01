@@ -11,8 +11,8 @@ A slice is finished and on `main` before the next one starts. The dates only div
 | Slice | What a person can do afterwards | Features | On `main` by (UTC) | Status |
 | --- | --- | --- | --- | --- |
 | [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
-| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `doing` |
-| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `todo` |
+| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `done` |
+| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `doing` |
 | [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
 | [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-02 20:30 | `todo` |
@@ -195,7 +195,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 `T101 → T102 | T104 | T108 | T114 → T103 | T107 | T109 | T110 → T105 | T106 | T116 | T117 → T111 | T112 | T115 → T113`
 
-**T101 · Types for sources, tabs, runs and facts** · `review`
+**T101 · Types for sources, tabs, runs and facts** · `done`
 `core`, `connector-api` · all of S1 · after T001
 - **`core`:** the ids; `Envelope`, `Actor`, `Applied`, `Rejection`, `Event`, `Effect`; `Source` with `Environment`; `Tab`, `Revision`, `TextRange`; `Run`, `RunState`, `CancelReason`, `RunTarget`, `RunLimits`; `StatementFacts` with all its parts; the commands `AddSource`, `OpenTab`, `EditTab`, `RunTab`, `CancelRun`, `LoadMore`, `RunProgress`, `RunFinished`, `ResultEvicted`.
 - **`connector-api`:** `Connector` with connect, run and cancel; `Language`, `Statement`, `StatementSpan`, `QuickLook`; `Capabilities`, `SourceConfig`, `Secret`, `SourceReport`; `ConnectError` with its six causes, `DatabaseError` with a cause for the plain sentence; `ColumnMeta`, `RowBatch`, `RowSink`.
@@ -206,7 +206,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T107:** ids come from the sender, and must not repeat after a restart. `app` may not use `connector-api`, so hand on what it needs.
 - **For T108:** `fake_connector.rs` and `headless.rs` in `testkit` are stubs.
 
-**T102 · `Workspace` carries sources, tabs and reads** · `review`
+**T102 · `Workspace` carries sources, tabs and reads** · `done`
 `core` · RUN-1, RUN-2, EDIT-3 · after T101
 - **Done when:** property tests over random orders of commands show that a rejected command changes nothing and that no run leaves a final state. An agent that sends a human command is rejected. An old revision does not run. Typing into 50,000 lines takes under 1 ms per `apply`.
 - **Measured:** worst of 10,000 edits 6 µs, in a debug build 53 µs. Repeat with `cargo test --release -p tandem-core typing`; `scripts/check.sh` skips it. Single edits of several ms do occur on this machine. They are context switches and page faults, and a loop without our code has them too. Replacing all 2.5 MB at once takes 2 ms, in a debug build 50 ms.
@@ -216,7 +216,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T401:** overlapping edits are refused with `OutsideText`. They deserve a rejection of their own.
 - **For S4 and S5:** who may send what is the table in `senders.rs`. Agents may only open tabs so far, and nobody counts them yet. Cancelling an agent's read when the human runs (RUN-1) belongs in `run_tab`, which now answers `AlreadyRunning`.
 
-**T103 · A connection is tested, and every failure is told apart** · `review`
+**T103 · A connection is tested, and every failure is told apart** · `done`
 `connector-postgres`, module `connect` · SRC-1 · after T101, T108
 - **Done when:** unknown host, closed port, wrong password, untrusted certificate, unknown database and no free slot give six different errors. The report names time, version, TLS and what the role can read and write.
 - **Limits:** 15 s† from the name to the end of the login, and 15 s† more for the test to look around. So a resolver that tries twice for 5 s still ends as an unknown host; one that takes longer, a silent host and a silent server become `Other`, each with its own sentence. A cancel has 10 s†. A network that dropped is noticed after 60 s† if nothing was sent since. Otherwise it takes minutes, so what sends needs a limit of its own.
@@ -230,7 +230,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T705:** PgBouncer refuses our settings in its default configuration, in session and in transaction mode, so Tandem does not connect through it and says why. It works with `track_extra_parameters = default_transaction_read_only, search_path`, before PostgreSQL 18 without a schema. Setting them with `SET` instead would reach other clients of the pooler, so a source "Behind a transaction pooler" needs its own answer.
 - **Not tested:** macOS, where the authorities come from the keychain; Kerberos; an LDAP server that answers; a pooler other than PgBouncer 1.22.
 
-**T104 · The statement under the cursor is found and looked at** · `review`
+**T104 · The statement under the cursor is found and looked at** · `done`
 `connector-postgres`, module `language` · EDIT-3, later RUN-4 and RUN-5 · after T101
 - **Done when:** `split` keeps semicolons in strings, comments and `$$` bodies together. After the semicolon and on the empty line below, it is the statement above. Text that does not parse still has a statement. `quick_look` calls `SELECT my_function()`, `SET`, a CTE with `DELETE`, and broken text "not clearly a read", and recognises `BEGIN`, `COMMIT`, DDL and a missing `WHERE`. At 50,000 lines typing is not delayed.
 - **Careful:** positions are bytes, characters or UTF-16 depending on who asks. Test with Vietnamese comments.
@@ -239,7 +239,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T110:** `statement_at` returns `None` in comments that stand alone and after the second empty line. Then there is no bracket and nothing to run. `split` takes 14 ms for 50,000 lines in a release build: not on the UI thread.
 - **For T703 and T709:** `quick_look` needs `$1` instead of `:name`. Every function call is `Unknown`, also `count(*)`. More than 1 MB, or about 47 operators in a chain, is `Unknown` with `CannotTell`. `SELECT u.wipe FROM users u` is a `Read` here although it can call a function: only the server's tree shows that (ADR 3).
 
-**T105 · Rows pause at the limit and stop on cancel** · `review`
+**T105 · Rows pause at the limit and stop on cancel** · `done`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
 - **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
@@ -254,7 +254,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **On macOS** a network that goes away with a statement on its way is noticed only when the system gives up. Linux gives up after 60 s.
 - **Measured,** release build, version 18 on the same machine: 1,000,000 rows of five columns take 0.42 to 0.57 s through the runtime, and 0.66 to 0.71 s with `psql -qAt` to `/dev/null`. The server alone needs 0.31 to 0.44 s to make the text. We use 0.4 to 0.6 s of processor time beside it, half of it in the driver. Paused in a result of 1 TB, the process stayed at 9.4 MB for 60 s.
 
-**T106 · Sources are stored, passwords go to the keychain** · `review`
+**T106 · Sources are stored, passwords go to the keychain** · `done`
 `store` · SRC-1 · after T101
 - **Done when:** after a save, a search of the SQLite file and the log for the password finds nothing. A refusing keychain returns its own error, and the password lasts for the session. The data folder is readable only by the user.
 - **The data** is `tandem.db` and, while the app runs or after a crash, `tandem.db-wal`. All threads share one connection behind one lock: a call holds it for one short transaction, never while it waits for the keychain. The first process keeps the file locked until it ends, so nothing else can read it meanwhile, not even `sqlite3`.
@@ -266,7 +266,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T209:** delete the keychain entry first, then the source.
 - **Not tested:** the macOS keychain. On Linux it was tried by hand with gnome-keyring 46.1, unlocked and locked.
 
-**T107 · Effects run beside the interface** · `review`
+**T107 · Effects run beside the interface** · `done`
 `runtime` · RUN-1 · after T101, T108
 - **Done when:** each tab gets its own session on first run. A connector that panics fails only its run. A slow one never delays `apply`. Progress arrives at most 30 times a second. The first rows are published at once.
 - **How to use it** is at the top of `runtime/src/lib.rs`. Which end a run gets, and when its session is kept, is in `ARCHITECTURE.md`, section 6.
@@ -281,7 +281,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Not limited:** connecting has no time limit here, only the human's cancel. A connector that blocks its thread takes one of 2 to 4 workers until it returns.
 - **Measured:** `cargo test --release -p tandem-runtime --test runtime speed -- --ignored --nocapture`.
 
-**T108 · Tests have a fake connector and difficult servers** · `review`
+**T108 · Tests have a fake connector and difficult servers** · `done`
 `testkit`, `scripts/` · SRC-1, and every later proof · after T101
 - **Done when:** one call creates and drops a database. One server demands a password and TLS with its own authority and has five connection slots. The fake connector can be slow, fail, panic and send a million rows.
 - **Fake connector,** for a run or a screen. Waiting costs no time with `#[tokio::test(start_paused = true)]`. Without tokio, hold things back with a `Gate`.
@@ -300,7 +300,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Difficult server,** on port 5520: `let server = DifficultServer::take().await`, then `server.login()`, `.wrong_password()`, `.unknown_host()` and so on. `let full = server.no_free_slot().await` uses up the connections until `full` is dropped. One test at a time has it.
 - **Notes:** `cargo test` now needs the servers, and fails with the name of the script if they are not running. `testkit` switches on `test-util` of tokio, so a build without `testkit` compiles tokio and 11 outside crates a second time, once for each target folder (about 20 s).
 
-**T109 · A source is added, tested and chosen** · `review` · **UI**
+**T109 · A source is added, tested and chosen** · `done` · **UI**
 `app`, module `sources` · SRC-1 · after T101, T114
 - **Done when:** each of the six failures marks its field. Saving works without a test. A pasted URL fills the form and the password is not visible.
 - **Careful:** show nothing about agents yet.
@@ -311,7 +311,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T113:** ids are `start-enter`, `sidebar-add`, `form-address`, `form-label`, `form-environment-0` to `-3`, `form-host` and so on, `form-test`, `form-connected`, `form-save`, `form-open`. Press `enter` after typing an address.
 - **Not there:** a source cannot be changed or removed after it was saved. There is one form at a time.
 
-**T110 · A tab runs the bracketed statement** · `review` · **UI**
+**T110 · A tab runs the bracketed statement** · `done` · **UI**
 `app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
 - **Done when:** the bracket follows the cursor. `⌘↩` runs that statement and `⌘.` cancels, also right after a composition. A run with an old revision says "The text just changed. Press again."
 - **How it works** is in the header of each file in `app/src/editor/` and in `ARCHITECTURE.md`, section 5.
@@ -323,7 +323,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T1107:** `EditorState` is built in `Editor::new`, with `searchable(false)`.
 - **Measured** in a release build with 50,000 lines: a key takes 0.7 ms, 95 of 100 under 1.1 ms; 0.4 ms of that is the kit's editor alone. Our part grows with the text only by the comparison, 0.25 ms. The frame after it is built in 2 ms. While all 4 cores were busy with other work, 5 of 100 keys took more than 7 ms, most likely because they waited for a core.
 
-**T111 · The grid shows rows truthfully** · `review` · **UI**
+**T111 · The grid shows rows truthfully** · `done` · **UI**
 `app`, module `grid` · GRID-1, RUN-2 · after T116
 - **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **How it works** is in the header of `grid/mod.rs`. How a value looks is in `grid/value.rs` and, for the person, in `DESIGN.md`.
@@ -338,7 +338,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Running again** is decided in one place for rows and errors, `Editor::again`: the same text, or a whole statement of the text as it is now that reads the same.
 - **Measured** with `cargo run --release -p tandem-app --example measure`, 4 busy cores, drawing without a GPU, median / 95th percentile: a frame while scrolling near the last row 4 to 7 / 5 to 13 ms with 50 columns and 100,000 rows, 4 to 5 / 5 to 10 ms with 20 columns and 1,000,000 rows. While a million rows arrive in 2 s, a key waits 2 to 15 / 28 to 32 ms and then takes 3 to 10 / 18 to 20 ms with its frame. From the first batch to its drawn rows 7 to 12 / 16 to 32 ms.
 
-**T112 · The app starts as one program** · `review`
+**T112 · The app starts as one program** · `done`
 `desktop` · all of S1 · after T105, T106, T107, T109
 - **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it, at the most talkative log level too.
 - **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
@@ -348,7 +348,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
 - **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
 
-**T113 · Proof of S1** · `review` · **UI** · **part needs the user**
+**T113 · Proof of S1** · `done` · **UI** · **part needs the user**
 `desktop`, `scripts/prove.sh` · all of S1 · after every other task of S1
 - **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
 - **Where:** `proof/s1.rs` has one test or more per check. The table at its top names the ordinary tests that prove what a display shows no better. `life.rs` also quits while a statement runs and while a result waits at its limit, on 15 to 19, and looks for a marker as cell, notice, error text, detail and hint in the log.
@@ -359,7 +359,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Not tested here:** macOS with its keychain and input methods (T007, T1210), a real tool that takes letters back (only its keys are imitated), a replica, a screen reader that speaks, Wayland. The release as shipped still loses Vietnamese letters on X11.
 - **Also:** connect to one real source of the user, when they are there.
 
-**T114 · A source comes from a URL, `.pgpass` or the service file** · `review`
+**T114 · A source comes from a URL, `.pgpass` or the service file** · `done`
 `connector-postgres`, module `sources` · SRC-1 · after T101
 - **Done when:** all three give the same source as the form, also with escaped characters, a wildcard line and a file that others can read. The password of a URL is in no error.
 - **Careful:** the driver reads neither file. A `.pgpass` password is read at connect time and not copied.
@@ -369,7 +369,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Refused and ignored parameters** stand with their reasons in `sources/settings.rs`.
 - **Not there:** a service that we cannot follow is missing in the found list, because `FoundSources` has no place for the reason. Typed as `service=…` it says why. The system-wide file counts only through `PGSYSCONFDIR`, since its default place is fixed when libpq is built. Windows has other file names.
 
-**T115 · Every value keeps its exact text** · `review`
+**T115 · Every value keeps its exact text** · `done`
 `connector-postgres`, module `values` · GRID-1 · after T105
 - **Done when:** a table with every type, `infinity`, `1.50`, years before Christ and an unknown type equals `psql`'s text on 15 to 19. Reading 1,000,000 integers takes less memory than their text.
 - **Native are** `boolean`, `smallint`, `integer`, `bigint`, `oid`, `date` and `timestamp`, and domains over them. The table at the top of `read/values.rs` says which text leads back to which value. Everything else is text, also years from 10000 on. The text alone decides and no setting, so a `DateStyle` that changes in the middle of a result is safe.
@@ -377,7 +377,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T111 and S6:** nothing outside our tests builds the text again yet. `Cell::Boolean` is `t` or `f`, `Cell::Date` `2026-02-01`, `Cell::Timestamp` `2026-02-01 10:12:07.12` without zeros at the end of the fraction. To show a `timestamptz` in the zone of the app, read its text, and only in the form `2026-02-01 10:12:07.12+07:06:30`. Any other form is shown as it came. To copy what `psql` prints, copy the text.
 - **Measured,** release build, version 18, 1,000,000 values in the result store: `integer` 4.0 MB, `bigint` 8.0 MB, their text 9.9 MB. Only a `bigint` of less than four digits takes more than its text: 8.0 MB against 5.1 MB for one digit. `date` 4.0 against 14.1 MB, `timestamp` 8.0 against 29.9 MB. 1,000,000 rows of five columns take as long as before (0.32 to 0.45 s on a quiet machine) and 2 to 10 % more processor time, also if two columns have an `infinity` in every batch.
 
-**T116 · Results stay under the memory cap** · `review`
+**T116 · Results stay under the memory cap** · `done`
 `runtime`, module `results` · RUN-2, GRID-1 · after T107
 - **Done when:** a result that reaches the cap stops and says so. The least recently viewed one is evicted first. A cell of row 999,999 is read without touching the rows before it.
 - **Who has to go** is in `ARCHITECTURE.md`, section 10.
@@ -387,7 +387,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T902:** a pin is one more flag in `Kept` and one more condition in `Store::make_room`, both in `results/store.rs`.
 - **Measured** in `runtime/tests/resident.rs`, on Linux: the count is 0 to 2.4 % below the resident memory. After 15 results have come and gone, the process had held 592 to 594 MB at most for the cap of 512 MB, and up to 159 MB for a cap of 100 MB, because the allocator keeps pages that are partly used. Without `malloc_trim`, which needs `unsafe` in `results/memory.rs`, it was two to three times the cap. Nobody has measured macOS.
 
-**T117 · Errors appear where they happened** · `review` · **UI**
+**T117 · Errors appear where they happened** · `done` · **UI**
 `app`, module `errors` · EDIT-5 · after T110
 - **Done when:** the right word behind a Vietnamese comment is underlined, and the mark goes when its line changes. F2 jumps to it. The five common causes of EDIT-5 have their sentence, and the server's text stays visible.
 - **How it works** is in the header of `app/src/editor/place.rs`, `errors/mod.rs`, `errors/told.rs` and `errors/foreign.rs`, and in `ARCHITECTURE.md`, section 5.

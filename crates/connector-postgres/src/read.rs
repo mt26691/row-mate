@@ -22,6 +22,11 @@
 //! That is a good default and no sandbox. What reaches out of the transaction stays: a function that connects to
 //! another server, writes a file, or takes an advisory lock.
 //!
+//! One gap is known from reading and was never hit in a test: if a cancel or the server's time limit ends the first query
+//! before its `BEGIN`, the text that is on its way already is prepared outside of our transaction. Only the setting
+//! `default_transaction_read_only` holds then, and on 15 a function that runs while preparing can lift it. To close the
+//! gap costs a third round trip, which the reads of an agent have to take.
+//!
 //! **Few ways over the network.** The first two steps go out together, and then the statement with what ends it. So a
 //! run takes two round trips, and the transaction is over on the server as soon as its last row is on its way.
 

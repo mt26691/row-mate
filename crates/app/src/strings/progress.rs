@@ -71,13 +71,15 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
             format!("The statement was not sent to {source}."),
         ),
         RunEnd::Cancelled(_) => said(format!("Cancelled after {}", took(run)), arrived(run)),
-        RunEnd::Abandoned(_) => said(
-            "Cancel got no answer",
-            format!(
-                "{source} did not react for 5 s, so Tandem closed the connection. The statement may still run there. {}",
-                arrived(run)
-            ),
-        ),
+        RunEnd::Abandoned(reason) => {
+            let closed = format!(
+                "{source} did not react for 5 s, so Tandem closed the connection. The statement may still run there."
+            );
+            match reason {
+                Some(_) => said("Cancel got no answer", format!("{closed} {}", arrived(run))),
+                None => said(format!("Stopped after {rows}"), closed),
+            }
+        }
         RunEnd::Failed(_) => said("The run failed", how_far(run, source)),
     }
 }

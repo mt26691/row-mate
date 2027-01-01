@@ -426,11 +426,7 @@ impl Live {
     fn given_up(&mut self) -> RunEnd {
         tracing::warn!(run = %self.id, "a session did not stop its run and is given up");
         self.clock.stop();
-        match (self.stopped.take(), self.reason) {
-            (Some(stopped), None) => stopped,
-            (_, Some(reason)) => RunEnd::Abandoned(reason),
-            (None, None) => RunEnd::Succeeded(Extent::Limit),
-        }
+        RunEnd::Abandoned(self.reason)
     }
 
     fn tally(&self) -> Tally {

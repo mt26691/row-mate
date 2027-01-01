@@ -150,8 +150,9 @@ pub enum RunEnd {
     Failed(RunError),
     /// The server has stopped it, or never got it.
     Cancelled(CancelReason),
-    /// The server did not answer the cancel, and the connection was closed. The statement may still run there.
-    Abandoned(CancelReason),
+    /// The server did not answer when it was asked to stop, and the connection was closed. The statement may still run
+    /// there. Without a reason nobody cancelled it: the limit was reached, or the memory for results was full.
+    Abandoned(Option<CancelReason>),
 }
 
 /// How much of a result was loaded.

@@ -90,7 +90,7 @@ async fn a_server_that_never_answers_loses_its_session() {
     let start = Instant::now();
     app.cancel(run);
     let end = app.until_over(run).await;
-    let abandoned = RunEnd::Abandoned(CancelReason::ByHuman);
+    let abandoned = RunEnd::Abandoned(Some(CancelReason::ByHuman));
     assert_eq!(end, abandoned, "nobody knows whether it has stopped");
     assert_eq!(start.elapsed().as_secs(), CANCEL_PATIENCE.as_secs());
     assert!(fake.cancels() > 1, "one that comes too early does nothing");

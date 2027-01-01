@@ -28,6 +28,7 @@ Each layer assumes that the one above it may be missing.
 
 - `standard_conforming_strings = on` and `client_encoding = UTF8` are set when the session opens, and verified before each run. Both decide where a string ends.
 - **What was judged is what runs.** Looking at a text can run functions, and they can change both settings **[v]**. So the server reads the text once, or both are set again directly before every further reading, with nothing in between that runs foreign code.
+- **Nothing of an agent's text goes out before the server has confirmed the transaction.** Otherwise a cancel that hits `BEGIN` leaves the text to be looked at outside of it. The human's reads accept this gap, see the top of `connector-postgres/src/read.rs`.
 - `search_path` stays as the role has it. We never add `pg_catalog`, because new objects would then be created there **[v]**.
 - The agent's text is sent only through the extended protocol, where the server itself refuses a second statement **[v]**. Simple queries carry only text that we wrote, such as `FETCH`.
 - Reads run as `DECLARE … CURSOR` in a read-only transaction. The server refuses data-modifying CTEs there **[v]**.

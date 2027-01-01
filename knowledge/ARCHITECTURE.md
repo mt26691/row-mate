@@ -215,7 +215,7 @@ States added to the brief, and why:
 | --- | --- | --- |
 | Cancelled, and the server confirms it with `57014` and no other cause, or the read stops at its limit | `cancelled` | kept |
 | Cancelled, but all rows or another error came first | `succeeded` or `failed`, because that is what happened | kept |
-| Cancelled, and no end after 5 seconds | `abandoned`: it may still run on the server, and both the human and the agent are told | dropped |
+| Cancelled, or stopped at the limit or for memory, and no end after 5 seconds | `abandoned`: it may still run on the server, and both the human and the agent are told | dropped |
 | The server reports an error | `failed` | kept |
 | The connection is lost | `failed` | dropped |
 | The connector panics or breaks its contract | `failed`, as a fault of ours | dropped |

@@ -17,6 +17,7 @@ use gpui_kit::{
     quad, relative, size,
 };
 use std::{ops::Range, panic::Location, sync::Arc};
+use unicode_bidi::{Direction, get_base_direction};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 /// On both sides of the text.
@@ -368,7 +369,8 @@ fn joins(character: char) -> bool {
     };
     match character {
         ' '..='~' => false,
-        '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}' => true,
+        // Flags, colours of skin, and the two sound marks of half-width Japanese.
+        '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{ff9e}' | '\u{ff9f}' => true,
         _ => match character.general_category() {
             NonspacingMark | SpacingMark | EnclosingMark => true,
             // From Arabic to the scripts of India, South-East Asia and the single parts of Korean syllables.
@@ -387,19 +389,10 @@ fn joins(character: char) -> bool {
     }
 }
 
-/// Whether the line is written from right to left. Its first letter decides that.
+/// Whether the line is written from right to left. The text system asks the same library, and a sign such as `﷼`
+/// decides it as well as a letter.
 fn goes_left(text: &str) -> bool {
-    let first = text.chars().find(|character| character.is_alphabetic());
-    first.is_some_and(|first| {
-        matches!(
-            first,
-            '\u{590}'..='\u{8ff}'
-                | '\u{fb1d}'..='\u{fdff}'
-                | '\u{fe70}'..='\u{feff}'
-                | '\u{10800}'..='\u{10fff}'
-                | '\u{1e800}'..='\u{1efff}'
-        )
-    })
+    get_base_direction(text) == Direction::Rtl
 }
 
 /// From where to where the marks of a text stand in its line. GPUI can paint a background too, but not where the text goes
@@ -736,6 +729,10 @@ mod tests {
                 ("200 100", " א"),
                 ("-5", " שלום"),
                 ("+84 912 345 678", " א"),
+                // No letter stands in these, and still they go from right to left.
+                ("100", " ﷼"),
+                ("12", "؟"),
+                ("7", " ״"),
             ] {
                 let text = format!("{number}{rest}");
                 let line = line(&text, cx).expect(&text);
@@ -813,6 +810,8 @@ mod tests {
                 "ที่นี่ น้ำ",
                 "ខ្មែរ မြန်မာ தமிழ்",
                 "한국어 가",
+                "ｶﾌﾞｼｷｶﾞｲｼｬ ﾔﾏﾀﾞ ﾊﾟ",
+                "2027؛ ok",
                 "👍🏽 🇻🇳 🇯🇵",
                 "q\u{303} Nguyễn Thị Hằng",
                 "fi ffl != -> >=",
