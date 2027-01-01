@@ -13,6 +13,7 @@ pub(super) static COMMANDS: &[Command] = &[Command {
     id: "window.quit",
     title: text::QUIT,
     context: CONTEXT,
+    while_typing: true,
     keys: Keys {
         mac: &["cmd-q"],
         linux: &["ctrl-q"],

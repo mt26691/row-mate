@@ -6,6 +6,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # Overrides what the caller has set: with one target folder for two worktrees, cargo runs the other one's code.
 export CARGO_TARGET_DIR="$PWD/target" CARGO_TERM_COLOR=never
+# They can switch lints off, or take another compiler.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTDOCFLAGS RUSTUP_TOOLCHAIN CLIPPY_CONF_DIR
 LOGS=target/check; mkdir -p "$LOGS"; rm -f "$LOGS"/*.log
 SKIPPED=
 
@@ -50,6 +52,8 @@ step licences '^error' cargo deny --locked check licenses sources
 advisories
 # The same features as in the steps below, see .cargo/config.toml. Otherwise outside crates compile twice.
 step graph '^`.*`' cargo test-one tandem-testkit --locked --test dependencies
+# Tests that never run and files that are never compiled. Nothing below would notice them.
+step sources '^`.*`' cargo test-one tandem-testkit --locked --test sources
 # This variable also covers the warnings of cargo itself, which `-D warnings` does not.
 step clippy '^(warning|error)' env CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked
 # The proofs are behind a feature that the steps above leave out.
