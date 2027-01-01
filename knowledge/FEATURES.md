@@ -539,7 +539,7 @@ A selection, row, error, run, log entry, note, history entry or saved query.
 
 What the human looks at, tabs, schema and samples of results, as specified in `MCP.md`.
 
-- **Rules:** Visible rows, results, errors, parameter values and notes pass the same masking. A value compared with a masked column is masked like the column†. **Tab text is sent as typed,** including literals such as `'a@example.com'`, because the agent has to edit it. The setup screen says so (C19).
+- **Rules:** Visible rows, results, errors, parameter values and notes pass the same masking. One setting per source, "Agents see only what I send them", hides everything else of the human's. A value compared with a masked column is masked like the column†. **Tab text is sent as typed,** including literals such as `'a@example.com'`, because the agent has to edit it. The setup screen says so (C19).
 - **Check:** With a masked value on screen, selected, in an error and in a parameter, no tool returns it.
 
 ### AGT-13 Activity (Phase 2)
@@ -818,6 +818,8 @@ Under "Not in v1" in the brief. Only the interfaces stay open.
 - ER diagrams, schema comparison, custom export formats: diagram, migration and plugin territory.
 
 ## Conflicts and gaps
+
+The defaults below were accepted on 2027-01-01, and the other documents follow them now.
 
 | # | What the documents contradict or leave open | Used here until decided |
 | --- | --- | --- |

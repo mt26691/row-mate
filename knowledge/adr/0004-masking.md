@@ -1,17 +1,18 @@
-# 4. Mask by where a column comes from, and mask when unsure
+# 4. A masked column may only be a plain output column
 
-Proposed, 2027-01-01.
+Proposed, 2027-01-01. Replaces the first version, which listed the risky uses and missed several.
 
-**Situation.** PostgreSQL reports the origin of a result column through aliases, subqueries and CTEs. For a view it reports the view. For `UNION`, aggregates and expressions it reports nothing.
+**Situation.** PostgreSQL reports the origin of a result column through aliases, subqueries and CTEs. For a view it reports the view, and for expressions, `UNION` and aggregates it reports nothing. Values also leak without being shown: through a row count, a join, a sort order or removed duplicates.
 
-**Decision.** Use the reported origin where there is one. Follow views through their definition. For set operations check every branch. For expressions look at every column the statement uses: show the value if none is masked, ask the human if one is. What cannot be resolved is masked.
+**Decision.** One rule instead of a list: a masked column may pass through to the output unchanged, and is then replaced. Every other use asks the human. We resolve names and views ourselves and compare the result with what the server reports. Where the two differ, or nothing is known, the value is masked.
 
 **Rejected.**
 - *Match output names.* `SELECT email AS x` defeats it.
+- *List the dangerous uses.* The review found four we had missed, within an hour.
 - *Look only at values.* Catches emails and tokens, not names or salaries.
-- *Mask every column without an origin.* Hides `count(*)` and makes the agent useless.
-- *Parse only, without the server's answer.* We would have to rebuild name resolution and get it wrong somewhere.
+- *Trust the server's origin alone.* `users AS u(id, foo, status)` shows a clean name, and expressions show nothing.
+- *Ask for every statement on a table with masked columns.* `SELECT status, count(*) FROM users GROUP BY 1` is harmless and common.
 
-**Cost.** View definitions must be parsed and kept current. Two sources of truth must agree, and when they do not, we mask.
+**Cost.** We need our own name resolution for `SELECT`, including `*`, aliases and views. It is the most delicate code in the project, so the two witnesses and the hostile cases guard it.
 
-**Changes our mind.** If users must approve masked reads all day, the rule for equality (question 3 in `../README.md`) changes first.
+**Changes our mind.** If people approve masked reads all day, one comparison with one literal can be allowed (question 3 in `../README.md`).

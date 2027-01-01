@@ -41,6 +41,10 @@ The ADRs are proposals until the user accepts them.
 | 2 | On production with no agent role, may the agent read with the human's role, or only draft? | The brief: read-only with a warning. Recommended: Draft. It is one policy setting, so either answer fits. |
 | 3 | May the agent compare a masked column with a literal, `WHERE email = '…'`, without asking? | The brief: ask. Recommended: allow equality. Also one policy setting. |
 | 4 | Is the product name Tandem final? The repository is called row-mate. | Tandem |
+| 5 | Which DataGrip keymap do you use? | The macOS default |
+| 6 | Are your logs in the project itself or in a central log bucket? | In the project; bucket fields are optional |
+| 7 | Is there a PgBouncer in transaction mode in front of production? | No; the source has a setting for it |
+| 8 | On Linux with X11, Vietnamese input loses letters because of one line in the library `zed-xim-ctext` (MIT). May we keep a corrected copy in this repository, and report the bug to its author? | No copy here and no report. macOS is not affected. The fix is used for our own tests only. |
 
 ## Adding a fact
 

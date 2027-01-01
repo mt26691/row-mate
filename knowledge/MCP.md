@@ -1,12 +1,12 @@
 # MCP server
 
-Status: proposal for the Phase 0 gate. Requirements are in `BRIEF.md` section 6. This file adds the decisions needed to build it.
+Status: proposal, reviewed independently on 2027-01-01. Requirements are in `BRIEF.md` section 6. This file adds the decisions needed to build it.
 
 ## Shape
 
-- `mcp` holds the server and the tools. It knows `runtime::Handle` (send a command, read a snapshot, wait for a change) and `AgentResults`, and nothing else.
+- `mcp` holds the server and the tools. It knows `AgentView` from `runtime` and nothing else. `AgentView` checks, masks, limits and records every call, see `SECURITY.md`.
 - Built on `rmcp` 3.17.1, without sessions for every protocol version.
-- The HTTP layer checks the token first and puts the `ClientId` in the request. Tools take the client from there, never from arguments.
+- Our own HTTP layer runs before `rmcp`: first `Host` and `Origin`, then the token. It puts the `ClientId` in the request. Tools take the client from there, never from arguments.
 
 ## `tandem mcp`
 
@@ -22,11 +22,18 @@ A small separate program that copies messages between standard input and the app
 **A dropped connection.** In 2026-07-28 a closed stream cancels the request, and the client may send it again. So:
 
 - Cancelling a request stops the waiting, not the query. The run stays in its tab, and the human can cancel it.
-- `tab_open`, `query_run` and `note_add` take an optional `request_key`. The same key from the same client within 10 minutes returns the first result instead of starting again. Without a key, an identical `query_run` on the same tab and revision within 5 seconds returns the run that exists.
+- `tab_open`, `query_run` and `note_add` take an optional `request_key`. The same key from the same client within 10 minutes returns the first result instead of starting again. The key is reserved inside `apply`, so two calls that arrive together cannot both start. The same key with other arguments is an error.
+- Without a key, an identical `query_run` on the same tab and revision while the first is active, or within 5 seconds after it, returns the run that exists.
+
+**A run names the revision it means.** `query_run` requires `revision`. If the tab has moved on, the answer is `conflict` with the current text. Otherwise the agent could run what the human is half-way through typing.
 
 **Edits by text, not by position.** Models count characters badly. `tab_edit` takes pairs of `old_text` and `new_text`. Each `old_text` must occur exactly once in the base revision. `core` turns them into ranges, because only it still has that revision.
 
-**Waiting.** A tool waits for the next change of its run in the snapshot, up to the limit, and does not poll.
+**Parameters.** `tab_open`, `tab_edit` and `query_run` take `values`, an object from name to text or null. `tab_read` returns them, masked where a value is compared with a masked column.
+
+**What became of a proposal.** `tab_edit` returns `proposed` with an id. `tab_read` lists the agent's proposals in that tab with `waiting`, `accepted`, `rejected` or `outdated`.
+
+**Waiting.** A tool waits for the next change of its run, up to the limit, and does not poll.
 
 **Partial visibility.** A source in mode Off is missing from every answer. Asking for it by id returns the same error as an id that does not exist.
 
@@ -34,21 +41,21 @@ A small separate program that copies messages between standard input and the app
 
 All tools return structured content plus the same JSON as text for older clients. They are listed in this order, always.
 
-| Tool | Command or read | Changes something |
+| Tool | Notes beyond the brief | Changes something |
 | --- | --- | --- |
-| `workspace_context` | snapshot | no |
-| `sources_list` | snapshot | no |
-| `schema_search`, `schema_describe` | catalog cache, loading if missing | no |
-| `tab_open` | `OpenTab`, then `RunTab` if asked | yes |
-| `tab_read` | snapshot | no |
-| `tab_edit` | `EditTab` | yes |
-| `query_run` | `RunTab` | yes |
-| `query_status` | snapshot, waiting | no |
-| `query_cancel` | `CancelRun`, own runs only | yes |
-| `result_read`, `result_profile` | `AgentResults` | no |
-| `result_view` | `SetResultView` | yes |
-| `note_add` | `Annotate` | yes |
-| `reveal` | `Reveal` | yes |
+| `workspace_context` | Selected cells, visible rows and the last error are masked like any result | no |
+| `sources_list` | Also how far a replica is behind | no |
+| `schema_search`, `schema_describe` | Describe also lists pivot rules that start at the object | no |
+| `tab_open` | At 20 open tabs of this agent: `not_allowed`, reuse one | yes |
+| `tab_read` | Text, revision, values, notes, proposals, latest run | no |
+| `tab_edit` | `values` can be changed alone | yes |
+| `query_run` | `revision` is required. If the human is running this tab: `conflict`, use another | yes |
+| `query_status` | All states of `ARCHITECTURE.md` section 6, with the reason for `cancelled` | no |
+| `query_cancel` | Own runs only | yes |
+| `result_read`, `result_profile` | Masked columns return only their name and type | no |
+| `result_view` | Says whether the view is showing or only offered | yes |
+| `note_add` | The human sees it at once | yes |
+| `reveal` | Says whether the human is following | yes |
 
 `workspace_context` reports the last committed text of a tab. While the human is composing a syllable, that text is a moment behind the screen.
 
@@ -62,18 +69,18 @@ Build the answer in order of value and stop at 16 KB: status, columns, sample ro
 
 | Code | When | retry |
 | --- | --- | --- |
-| `conflict` | The edit overlaps later changes, or `old_text` is not found once. Includes current text and revision. | `after_change` |
-| `not_allowed` | Mode or statement class forbids it. Says which mode applies. | `no` |
+| `conflict` | The edit overlaps later changes, `old_text` is not found once, the revision is old, or the human is running this tab. Includes current text and revision. | `after_change` |
+| `not_allowed` | Mode or statement forbids it, or too many tabs. Says which, and for a statement which part we could not vouch for. | `no` |
 | `paused_by_human` | Agents are paused | `no` |
 | `rejected_by_human` | With the human's note | `no` |
 | `rate_limited` | Request budget used up, with seconds to wait | `now`, after the wait |
 | `source_unavailable` | No connection, login expired, app closed | `after_change` |
 | `syntax_error` | With position and the database's hint | `after_change` |
 | `timeout` | The run passed its deadline | `after_change` |
-| `stale_result` | Evicted or from a closed tab | `after_change` |
+| `stale_result` | Evicted, from a closed tab, or from a closed workspace | `after_change` |
 
 Waiting for approval is a status, not an error.
 
 ## Tests
 
-The real server runs against a headless workspace. Each scenario runs on 2026-07-28 and 2025-11-25: open, edit, conflict, run, approval, rejection with a note, pause during a run, reconnect with the same `request_key`, wrong token, foreign `Origin`.
+The real server runs against a headless workspace. Each scenario runs on 2026-07-28 and 2025-11-25: open, edit, conflict, run, old revision, approval, rejection with a note, pause during a run, reconnect with the same `request_key`, two calls with the same key at once, wrong token, foreign `Origin`, and a valid call while wrong tokens arrive.

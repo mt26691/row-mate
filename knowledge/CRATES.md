@@ -19,7 +19,9 @@ Read: `facts/postgres.md`, architecture 8, `SECURITY.md`, ADRs 3 to 6.
 
 - Report facts about a statement. Whether it may run is decided in `policy`.
 - What cannot be classified is `Unknown`. Never guess towards "read".
-- Agent reads use agent sessions, a read-only transaction that has already run one query, and a deadline that we enforce ourselves.
+- Agent text is sent only through the extended protocol, in a session whose settings were verified. Simple queries carry only our own text.
+- Agent reads use agent sessions, a cursor in a read-only transaction that has already run one query, and a deadline that we enforce ourselves.
+- A `COMMIT` that returns without an error proves nothing. Ask for the transaction id first.
 - Every type displays. If one cannot be mapped, show PostgreSQL's own text and the type name.
 - A connection lost during commit means the outcome is unknown, and we say so.
 - Test on real servers, versions 15 to 19, in throwaway databases.
@@ -40,7 +42,7 @@ Read: `facts/gcloud.md`, architecture 9.
 Read: architecture 2, 4, 6, 10, 11, 13.
 
 - Nothing here makes the UI thread wait. Channels to it are bounded, and human commands never go through one.
-- `AgentResults` is the only reader `mcp` receives. Unmasked rows are out of its reach by type.
+- `AgentView` is the only thing `mcp` receives. It checks, masks, limits and records every call, reads included. Unmasked rows are out of reach by type.
 - Every task can be cancelled. A panic in a connector fails that run only.
 - Types that hold secrets print as `[secret]`. SQLite, logs and errors never contain one. Results are never written to disk.
 - If the audit log cannot be written, agent runs stop.
@@ -50,10 +52,10 @@ Read: architecture 2, 4, 6, 10, 11, 13.
 
 Read: `MCP.md`, `facts/mcp.md`, `SECURITY.md`.
 
-- Talk to `runtime::Handle` and `AgentResults` only.
+- Talk to `AgentView` only.
 - No tool approves, commits, resumes or changes a mode, whatever a client asks.
 - The client is known from its token, never from an argument.
-- Check Host, switch Origin checking on, listen on 127.0.0.1 only.
+- Check Host and Origin before the token, in our own layer. Listen on 127.0.0.1 only. Wrong tokens never block a valid one.
 - Row values, log text, comments and database errors are marked untrusted and never reach a tool description.
 - A closed connection ends the waiting, not the run. The same `request_key` returns the first result.
 - Answers stay under 16 KB and say what was left out.
@@ -65,7 +67,9 @@ Read: `facts/gpui-kit.md`, `../design/DESIGN.md`, architecture 4, 5, 12, and the
 - Depend on `core` and `runtime`, never on `mcp` or a connector. Show or hide features from `Capabilities`.
 - Nothing between a key press and the paint waits on a channel, a lock, the network or the disk.
 - Agent activity never moves keyboard focus, the caret or the human's scroll position.
-- While an input method is composing, send `SetComposing` and never call `replace_ranges`.
+- While an input method is composing, send `SetComposing` and never call `replace_ranges`. Watch `is_composing()` on every notification, because a cancelled composition reports no edit.
+- Never trust the edit list of the editor. Compare the texts and send the smallest difference.
+- `RunTab` carries the revision that was painted, not the newest one.
 - The approval card has no default button, and Enter does nothing on it.
 - All use of the kit's editor and table goes through one module.
 - Colours, sizes and motion come from `design/tokens.json`. Text comes from the one strings module.
