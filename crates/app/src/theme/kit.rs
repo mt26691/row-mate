@@ -211,9 +211,9 @@ fn highlight(p: &Palette) -> Value {
         "editor.invisible": p.line_strong.to_string(),
         "syntax": {
             "boolean": color(p.syn_keyword),
-            "comment": color(p.text_3),
+            "comment": { "color": p.text_3.to_string(), "font_style": "italic" },
             "constant": color(p.syn_keyword),
-            "keyword": color(p.syn_keyword),
+            "keyword": { "color": p.syn_keyword.to_string(), "font_weight": 600 },
             "number": color(p.syn_number),
             "string": color(p.syn_string),
         },

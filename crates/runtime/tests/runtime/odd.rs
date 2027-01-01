@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tandem_connector_api::{
     AddressError, Capabilities, ColumnKind, ConnectError, Connector, Extent, Flow, FoundSources,
-    Language, QuickLook, RowSink, RunError, RunLimits, RunSummary, Secret, Session, SourceConfig,
-    SourceDraft, SourceReport, Statement, StatementSpan, TextRange,
+    Language, LineState, QuickLook, RowSink, RunError, RunLimits, RunSummary, Secret, Session,
+    SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan, Syntax, TextRange,
 };
 use tandem_testkit::arrow::array::{ArrayRef, Float64Array, Int64Array};
 use tandem_testkit::{FakeConnector, FakeLanguage, column, records};
@@ -273,5 +273,14 @@ impl Language for OddLanguage {
 
     fn quick_look(&self, statement: &str) -> QuickLook {
         FakeLanguage.quick_look(statement)
+    }
+
+    fn color(
+        &self,
+        line: &str,
+        above: &LineState,
+        found: &mut Vec<(TextRange, Syntax)>,
+    ) -> LineState {
+        FakeLanguage.color(line, above, found)
     }
 }

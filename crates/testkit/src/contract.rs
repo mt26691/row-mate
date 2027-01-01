@@ -14,7 +14,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use tandem_connector_api::{
-    Connector, DatabaseError, Extent, Language, RunError, RunLimits, RunSummary, Session, Statement,
+    Connector, DatabaseError, Extent, Language, LineState, RunError, RunLimits, RunSummary,
+    Session, Statement,
 };
 use tandem_core::Rope;
 use tokio::time::{Instant, sleep, timeout};
@@ -288,6 +289,7 @@ fn check_language(language: &dyn Language, given: &Given) {
         ";;".into(),
     ];
     for text in &texts {
+        check_colors(language, text);
         let rope = Rope::from(text.as_str());
         let mut before = 0;
         for span in language.split(text) {
@@ -311,6 +313,29 @@ fn check_language(language: &dyn Language, given: &Given) {
         !language.split(broken).is_empty(),
         "text that does not parse is a statement too"
     );
+}
+
+/// Nothing but a wrong connector can make an editor draw a color beside its word.
+fn check_colors(language: &dyn Language, text: &str) {
+    let (mut state, mut found) = (LineState::default(), Vec::new());
+    for line in text.split_inclusive('\n') {
+        let (above, rope) = (state, Rope::from(line));
+        state = language.color(line, &above, &mut found);
+        let mut before = 0;
+        for (range, _) in &found {
+            assert!(
+                before <= range.start() && !range.is_empty() && range.fits(&rope),
+                "{text:?}: a color out of its order, empty or outside of the line"
+            );
+            before = range.end();
+        }
+        let first = std::mem::take(&mut found);
+        let again = language.color(line, &above, &mut found);
+        assert!(
+            again == state && std::mem::take(&mut found) == first,
+            "{text:?}: another answer for the same line"
+        );
+    }
 }
 
 async fn run(
