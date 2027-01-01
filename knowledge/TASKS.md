@@ -216,9 +216,19 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T401:** overlapping edits are refused with `OutsideText`. They deserve a rejection of their own.
 - **For S4 and S5:** who may send what is the table in `senders.rs`. Agents may only open tabs so far, and nobody counts them yet. Cancelling an agent's read when the human runs (RUN-1) belongs in `run_tab`, which now answers `AlreadyRunning`.
 
-**T103 · A connection is tested, and every failure is told apart** · `todo`
+**T103 · A connection is tested, and every failure is told apart** · `review`
 `connector-postgres`, module `connect` · SRC-1 · after T101, T108
 - **Done when:** unknown host, closed port, wrong password, untrusted certificate, unknown database and no free slot give six different errors. The report names time, version, TLS and what the role can read and write.
+- **Limits:** 15 s† from the name to the end of the login, and 15 s† more for the test to look around. So a resolver that tries twice for 5 s still ends as an unknown host; one that takes longer, a silent host and a silent server become `Other`, each with its own sentence. A cancel has 10 s†. A dead connection is noticed after 60 s†.
+- **Causes** come from codes and from how far the login got. `Other` with a sentence of ours: another program on the port, a server that hangs up, no TLS although the source demands it, a rule in `pg_hba.conf`, a pooler that refuses the settings. `UntrustedCertificate`: also expired, not valid yet, for another host, or a certificate file that cannot be used.
+- **Clear text:** a server that wants the password in clear text gets it only if the certificate passed `VerifyFull`, or `VerifyAuthority` with the source's own file. Otherwise the human reads that it was not sent and what to change. An MD5 or SCRAM answer goes everywhere, as with `psql`. In `Encrypt`, SCRAM finds out somebody in the middle, if the server supports channel binding.
+- **Stricter than `psql`:** a certificate must name the host in its alternative names, and one of X.509 version 1 or for an authority does not pass as a server's. Two ways out, and the message names them: the certificate itself in the source's file, or only the authority checked.
+- **What counts as a table:** tables, partitioned tables once, views, materialized views and foreign tables outside the system schemas, if the role may use the schema. One right on one column is enough. On a replica nothing is writable. With 50,000 tables it takes 0.2 to 0.4 s.
+- **For T105:** `session.rs` has the `Client`, the `Way` for a second connection and the task that reads; `run` answers `Broken` until you write it. `cancel` works and waits until the server closed, so the next statement is safe. Drop a session that runs something only after a cancel: the server computes on without a client. At debug level the driver logs the text of every statement, so keep `tokio_postgres` at info. Notices are dropped in `drive`, never logged.
+- **For T107:** call `test` and `connect` inside a tokio runtime. Dropping their future ends everything except a name that the system still looks up, on a thread of its own. So end the runtime with `shutdown_background` or a limit, or closing the app can wait for a name server.
+- **For T109:** the message of an error is made for the human and can name host and file: show it, never log it. A schema that does not exist is no error, and the report has no place to say it.
+- **For T705:** PgBouncer refuses our settings in its default configuration, in every mode, so Tandem does not connect through it and says why. It works with `track_extra_parameters = default_transaction_read_only, search_path`, before PostgreSQL 18 without a schema. Setting them with `SET` instead would reach other clients of the pooler, so a source "Behind a transaction pooler" needs its own answer.
+- **Not tested:** macOS, where the authorities come from the keychain; Kerberos and a real LDAP server; a pooler other than PgBouncer 1.22.
 
 **T104 · The statement under the cursor is found and looked at** · `review`
 `connector-postgres`, module `language` · EDIT-3, later RUN-4 and RUN-5 · after T101

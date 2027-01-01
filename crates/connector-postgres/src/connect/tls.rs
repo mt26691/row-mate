@@ -393,7 +393,8 @@ impl Tls {
             CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
                 match names_of(&shown) {
                     names if names.is_empty() => format!(
-                        "The certificate of the server is not for {host}: it names no host in its alternative names."
+                        "The certificate of the server is not for {host}: it names no host in its alternative names. Give \
+                         the server one that does, or check only the authority."
                     ),
                     names => format!(
                         "The certificate of the server is for {}, and not for {host}.",

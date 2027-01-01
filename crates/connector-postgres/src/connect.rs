@@ -2,8 +2,8 @@
 //!
 //! Testing a source and connecting to it both come through [`open`], so they cannot disagree. What it promises:
 //!
-//! - **TLS is never weaker than the source says.** Nothing falls back to plain text. Everything that could tell who
-//!   connects where, and the password above all, is sent only after TLS stands and the certificate passed.
+//! - **TLS is never weaker than the source says.** Nothing falls back to plain text. Role, database and password leave
+//!   the machine only after TLS stands and the certificate passed.
 //! - **A password goes in clear text only through TLS that was checked.** Passwords that the server lets us prove, as
 //!   with SCRAM, go everywhere.
 //! - **The settings of a session hold from its first statement on.** They travel with the start of the connection. The

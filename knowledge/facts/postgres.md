@@ -108,6 +108,27 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 - `COPY … TO PROGRAM` is not undone by a rollback. A delete that cascades reports only its own rows. (tested)
 - `RETURNING old.*, new.*` exists from PostgreSQL 18 only. (tested, all)
 
+## Connecting
+
+Checked with the raw protocol, with `connect/tests/`, and on servers of our own with `log_error_verbosity = verbose`.
+
+- One code, several causes. `28000` **before** any request for a login is a rule in `pg_hba.conf`. **After** the login was accepted, the role does not exist or may not log in. (tested, all) In the middle of SCRAM it means that the certificate differs, so somebody is in between (tested, 18), and after a password in clear text that LDAP, PAM or RADIUS said no (source, `auth.c`).
+- A wrong password and an unknown role are both `28P01`, and the server even asks an unknown role for SCRAM. (tested, all)
+- Settings in `options` of the start message win over `ALTER ROLE … SET` and are what `RESET` returns to. A backslash protects a space there. (tested, all) Servers report `default_transaction_read_only` at once; `search_path` only from 18 on. (tested, all)
+- PgBouncer 1.22 refuses a start with `08P01` if `options` holds a setting that it does not know. With `ignore_startup_parameters = options` it drops all of them **without a word**, and the session could write. With `track_extra_parameters` it passes them on, but in front of a server before 18 it reports our `search_path` although the session has another one. (tested with 15 and 18 behind it)
+- After the client has gone, a statement that computes runs on until it has something to send. (tested, all)
+- A connection that is just closed leaves two lines in the server's log with TLS, and none without. (tested, 18)
+- `has_any_column_privilege` looks at every column. For 50,000 tables with 10 columns it takes 1.7 s for an ordinary role and 0.2 s for a superuser. Asked only where `pg_attribute.attacl` is set, 0.4 s. (tested on 15, 18)
+
+`tokio-postgres` 0.7.19 and `rustls` 0.23.49:
+
+- The driver sends the password in clear text to every server that asks, whatever `SslMode` says, and tries the next address of a host after **any** error, so a wrong password counts twice. (source, `connect_raw.rs`, `connect.rs`)
+- `Connection` used as a future logs the text of every notice at info level. Driven with `poll_message` it does not. (tested)
+- At debug level the driver logs the text of every statement. (source, and tested)
+- `rustls` refuses what `psql` with `verify-full` accepts: a name that stands in the common name only, X.509 version 1, and a server's certificate with `CA:TRUE`, which `openssl req -x509` makes. (tested against `psql` 18)
+- `getaddrinfo` gives Rust a text and no code, so a name that does not exist and a name server that does not answer look the same. Without an answer glibc gives up after 10 s. (tested on Linux)
+- While a test starts another program, that one holds all open sockets for a moment. So a listener that was just dropped can still accept. (tested)
+
 ## Addresses, `.pgpass` and the service file
 
 What libpq does. Checked with `psql` against a server of our own that asks for the password in clear text (`sources/psql.rs`), and with 900,000 random addresses, 45,000 service files and 24,000 password files on 15, 18 and 19.

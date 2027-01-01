@@ -476,7 +476,8 @@ async fn a_certificate_that_does_not_pass_gets_nothing() {
             "nameless",
             TlsMode::VerifyFull,
             authority,
-            "The certificate of the server is not for localhost: it names no host in its alternative names.",
+            "The certificate of the server is not for localhost: it names no host in its alternative names. Give the \
+             server one that does, or check only the authority.",
         ),
         (
             "for-authorities",
