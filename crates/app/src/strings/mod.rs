@@ -7,6 +7,7 @@ pub mod errors;
 pub mod form;
 pub mod grid;
 pub mod numbers;
+pub mod password;
 pub mod progress;
 pub mod sources;
 pub mod start;
@@ -23,6 +24,9 @@ pub const ENTER: &str = if cfg!(target_os = "macos") {
     "Enter"
 };
 pub const ESC: &str = "Esc";
+
+/// The cross at the end of a line across a tab.
+pub const HIDE: &str = "Hide this message";
 
 /// The computer the app runs on, as its people call it.
 pub const HERE: &str = if cfg!(target_os = "macos") {

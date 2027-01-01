@@ -28,7 +28,9 @@ use tandem_core::{Command, Layout, Reply, Side, SourceId, TabId, TabText, Within
 pub(super) struct Half {
     pub(super) bar: Entity<Bar>,
     around: FocusHandle,
-    _events: [Subscription; 2],
+    /// Around what is on top, without the question that can cover it.
+    pub(super) below: FocusHandle,
+    _events: [Subscription; 3],
 }
 
 /// The line between the two.
@@ -44,6 +46,7 @@ impl Half {
         let tabs = cx.entity();
         let bar = cx.new(|cx| Bar::new(&tabs, side, cx));
         let around = cx.focus_handle();
+        let below = cx.focus_handle();
         let events = [
             cx.subscribe_in(&bar, window, move |tabs, _, event, window, cx| {
                 tabs.on_bar(side, event, window, cx);
@@ -55,10 +58,14 @@ impl Half {
                     tabs.take_focus(window, cx);
                 }
             }),
+            cx.on_focus_in(&below, window, move |tabs, window, cx| {
+                tabs.entered(side, window, cx);
+            }),
         ];
         Self {
             bar,
             around,
+            below,
             _events: events,
         }
     }
@@ -117,6 +124,11 @@ impl Tabs {
         let mut beside = beside.filter(|pane| pane.read(cx).has_focus(window, cx));
         let on_the_right = right.around.contains_focused(window, cx) && beside.next().is_none();
         !split && (self.divider.is_focused(window) || on_the_right)
+    }
+
+    pub(super) fn focus_is_on_the_other_side(&self, window: &Window, cx: &App) -> bool {
+        let other = self.half(self.side(cx).other());
+        other.around.contains_focused(window, cx)
     }
 
     /// Makes this the side that the person works on. The focus is not moved.
@@ -326,26 +338,26 @@ impl Tabs {
             (Place::Nothing, _) => self.nothing.clone().into_any_element(),
             (Place::Start | Place::Form, _) => self.start.clone().into_any_element(),
         };
-        let below = v_flex().flex_1().min_h_0().child(below);
-        // Much in there takes no focus, and a person who presses it works there all the same.
-        let below = below.capture_any_mouse_down(cx.listener(
-            move |tabs, event: &MouseDownEvent, window, cx| {
-                if event.button == MouseButton::Left && tabs.side(cx) != side {
-                    tabs.look_at(side, cx);
-                    tabs.take_focus(window, cx);
-                }
-            },
-        ));
-        if !matches!(top, Place::Tab(_)) {
-            return below;
+        let mut below = v_flex().flex_1().min_h_0().child(below);
+        if matches!(top, Place::Tab(_)) {
+            // The text has a menu too, and it gets the key first. All of it has keys of its own.
+            below = Self::handle_menu_key(below, cx).capture_action(cx.listener(
+                |tabs, _: &ShowContextMenu, window, cx| {
+                    if window.focused_input(cx).is_some() && tabs.menu_by_key(window, cx) {
+                        cx.stop_propagation();
+                    }
+                },
+            ));
         }
-        // The text has a menu too, and it gets the key first. All of it has keys of its own.
-        Self::handle_menu_key(below, cx).capture_action(cx.listener(
-            |tabs, _: &ShowContextMenu, window, cx| {
-                if window.focused_input(cx).is_some() && tabs.menu_by_key(window, cx) {
-                    cx.stop_propagation();
-                }
-            },
-        ))
+        // Much in there takes no focus, and a person who presses it works there all the same.
+        self.covered(side, top, below, cx)
+            .capture_any_mouse_down(
+                cx.listener(move |tabs, event: &MouseDownEvent, window, cx| {
+                    if event.button == MouseButton::Left && tabs.side(cx) != side {
+                        tabs.look_at(side, cx);
+                        tabs.take_focus(window, cx);
+                    }
+                }),
+            )
     }
 }

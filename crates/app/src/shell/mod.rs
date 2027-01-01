@@ -267,7 +267,7 @@ impl Shell {
         ];
         Parts {
             storage: cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx)),
-            sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), cx)),
+            sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), window, cx)),
             status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
             tabs,
             desk,

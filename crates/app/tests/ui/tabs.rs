@@ -83,7 +83,7 @@ pub fn click(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext)
     opened.look(cx, |window, cx| window.click(id, cx));
 }
 
-fn press_button(
+pub fn press_button(
     opened: &Opened,
     id: impl Into<ElementId>,
     button: MouseButton,
@@ -96,7 +96,7 @@ fn press_button(
 
 /// Presses the entry of an open menu that is called so.
 #[track_caller]
-fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
+pub fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
     opened.look(cx, |window, cx| {
         let entry = window
             .find_all_by_role(Role::MenuItem)
@@ -122,7 +122,29 @@ fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
 pub fn assert_focus(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
     let id = id.into();
     opened.look(cx, |window, _| {
-        assert!(has_focus(window, id.clone()), "{id:?} has the focus");
+        if has_focus(window, id.clone()) {
+            return;
+        }
+        let known = [
+            "editor",
+            "password",
+            "password-connect",
+            "run",
+            "run-password",
+            "results",
+            "grid",
+        ];
+        let mut known = known.into_iter();
+        let focused = known.find(|known| {
+            // With two sides there are two of each.
+            let mut sides = ["side-left", "side-right"].into_iter();
+            sides.any(|side| {
+                let element = window.try_find(side);
+                let element = element.and_then(|_| window.within(side).try_find(*known));
+                element.is_some_and(|element| element.focused() == Some(true))
+            })
+        });
+        panic!("{focused:?} has the focus, and not {id:?}");
     });
 }
 

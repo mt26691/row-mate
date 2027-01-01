@@ -17,8 +17,11 @@
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
 //! | `split` | the two sides of the window |
+//! | `cover` | the question that covers what is on top |
+//! | `unstored` | says that the keychain did not take a password |
 
 mod bar;
+mod cover;
 mod find;
 mod fit;
 mod list;
@@ -30,6 +33,9 @@ mod nothing;
 mod pane;
 mod rename;
 mod split;
+#[cfg(test)]
+mod tests;
+mod unstored;
 
 use crate::{
     commands::tabs as commands,
@@ -39,6 +45,7 @@ use crate::{
     strings::tabs as text,
 };
 use bar::BarEvent;
+use cover::Covers;
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Subscription, Window,
@@ -59,6 +66,7 @@ use tandem_core::{
     Command, Event, Layout, Reply, Run, Side, SourceId, TabId, TabText, Timestamp, Workspace,
 };
 use tandem_runtime::FoundSource;
+use unstored::Unstored;
 
 /// What can be on top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -85,6 +93,8 @@ pub struct Tabs {
     /// Only of tabs that were seen or have run since the start. An editor is not free, and there can be sixty tabs.
     panes: BTreeMap<TabId, Entity<Pane>>,
     form: Option<OpenForm>,
+    covers: Covers,
+    unstored: Unstored,
     list: Option<OpenList>,
     menu: Option<OpenMenu>,
     names: HashMap<TabId, Name>,
@@ -141,6 +151,8 @@ impl Tabs {
             news: cx.new(|_| News::default()),
             panes: BTreeMap::new(),
             form: None,
+            covers: Covers::default(),
+            unstored: Unstored::default(),
             list: None,
             menu: None,
             names: HashMap::new(),
@@ -225,11 +237,17 @@ impl Tabs {
         match event {
             Event::TabOpened(_)
             | Event::TabClosed(_)
-            | Event::LayoutChanged
             // The name of a source is on its tabs.
             | Event::SourceAdded(_)
             | Event::SourceChanged(_)
             | Event::SourceRemoved(_) => self.follow(window, cx),
+            Event::LayoutChanged => {
+                self.follow(window, cx);
+                // Somebody has brought up a tab on the other side, and the person goes there.
+                if self.focus_is_on_the_other_side(window, cx) {
+                    self.take_focus(window, cx);
+                }
+            }
             Event::TabChanged(tab) => {
                 let workspace = self.desk.read(cx).workspace();
                 if workspace.tab(*tab).is_some_and(|tab| tab.run.is_none()) {
@@ -262,6 +280,8 @@ impl Tabs {
             workspace.tab(*tab).is_some()
         });
         self.look_at_top(window, cx);
+        self.follow_questions(window, cx);
+        self.follow_unstored(window, cx);
         if out_of_sight {
             self.take_focus(window, cx);
         }
@@ -765,6 +785,9 @@ impl Tabs {
 
 impl Focusable for Tabs {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if let Some(question) = self.question_at(self.top(cx)) {
+            return question.focus_handle(cx);
+        }
         match (self.top(cx), &self.form) {
             (Place::Tab(top), _) => match self.panes.get(&top) {
                 Some(pane) => pane.focus_handle(cx),
@@ -797,6 +820,11 @@ fn how(mark: Mark, run: &Run) -> String {
         Mark::Done => text::done(run.tally.rows),
         Mark::Running | Mark::NoAnswer | Mark::Failed => mark.word().to_owned(),
     }
+}
+
+/// What a tab is called in the words of another one.
+pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
+    Some(names::of(workspace.tab(tab)?, workspace))
 }
 
 fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&std::sync::Arc<Run>> {
