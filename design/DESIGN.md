@@ -524,7 +524,8 @@ Screen `split`, each window at its real size.
 | 1240 to 1399 px | Sidebar and pane | The sidebar hides, 620 px each at 1240 |
 | Narrower, only if a window manager forces it | Sidebar and pane | As above, 512 px each at 1024 |
 
-- The rule behind it: each side needs 570 px. The agent panel goes first, then the sidebar. They come back when there is room again, unless you changed them yourself.
+- The rule behind it: each side needs 570 px. The agent panel goes first, then the sidebar. They come back when there is room again, unless you changed them yourself. A sidebar made wider by hand therefore also goes above 1400 px, as soon as a side would get less than that.
+- The edge of the sidebar moves with the mouse, from 200 to 400 px, and with `←` and `→` when it has the focus. Pulled below 100 px the sidebar hides, and the left edge of the window brings it back.
 - `⌘1` puts the focus into the sidebar, and hides it if the focus is there already. A sidebar that the split has hidden comes back over the left side, and goes with Esc or after opening something.
 - `⌘\` moves the tab on top to the other side. The only tab stays where it is, and the other side gets an empty tab on the same source. The split ends when a side has no tab left.
 - Each side has its own tab bar. Only the side with the focus has the blue tab line, and the status bar speaks about that side.
