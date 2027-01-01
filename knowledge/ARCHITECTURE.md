@@ -320,11 +320,11 @@ pub struct StatementFacts {                                     // lives in `cor
 | | Human | Agent |
 | --- | --- | --- |
 | Rows | Direct, as text, paused at the row limit | `DECLARE … CURSOR`, `FETCH 500`, as text |
-| Transaction | None for a read. Inside an open one, a savepoint first: released at the end, back to it after a cancel or an error | `READ ONLY`, local timeouts, then `SELECT 1` and the check |
+| Transaction | `BEGIN READ ONLY` of its own, with `ROLLBACK` sent right behind the statement. `SET`, `RESET` and `DISCARD` end with `COMMIT`. Inside an open one (S7), a savepoint first: released at the end, back to it after a cancel or an error | `READ ONLY`, local timeouts, then `SELECT 1` and the check |
 | Load more | Goes on reading for 60 seconds | Next `FETCH` for 60 seconds |
 | Afterwards | Cancelled, result marked partial | Cursor closed, result marked partial |
 
-Integers, booleans, finite dates and timestamps become Arrow values, because their exact text can be rebuilt. Everything else keeps the server's text, such as `1.50` or `infinity`, with its type name. Sorting and sums parse it. A batch ends at 500 rows or 4 MB, whichever comes first. A result that reaches the memory cap stops there and says so.
+Integers, booleans, finite dates and timestamps without a time zone become Arrow values, because their exact text can be rebuilt. Everything else keeps the server's text, such as `1.50`, `infinity` or any `timestamptz`, with its type name. Sorting and sums parse it. A batch of a human's read ends at 8,192 rows or 1 MB, whichever comes first. A result that reaches the memory cap stops there and says so.
 
 **Parameters.** `:order_id` and `$1` are found with the SQL grammar, not with a search, so `'12:30'::time` has none. The connector rewrites names to `$1`, `$2` and keeps a map for error positions. Values are bound, or written as `E'…'` with quote and backslash doubled where a simple query needs them (ADR 5). Classification and the approval hash use the rewritten text and the values.
 
