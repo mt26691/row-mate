@@ -1,0 +1,40 @@
+/* Databases of a Google Cloud project, and BigQuery: only what the other files do not have. gc- is Google Cloud, bq- is BigQuery. */
+/* one list, whose columns stay at the same place while rows grow below */
+.gc-top{background:var(--chrome)}
+.gc-list{flex:1;overflow:auto;min-height:0;font-size:12px;padding-bottom:8px}
+.gc-row{display:grid;grid-template-columns:14px minmax(0,1fr) 116px 206px 216px;gap:0 10px;align-items:center;padding:0 16px;min-height:28px}
+.gc-row:hover{background:var(--hover)}.gc-row.gc-note:hover{background:none}
+.gc-in{padding-left:40px}.gc-in>.gc-sub{padding-left:24px}
+.gc-more{margin-left:10px}
+.gc-off>*{color:var(--text-3)}
+.gc-kind{display:flex;gap:10px;align-items:center;height:30px;padding:0 16px;background:var(--chrome);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.gc-kind:first-child{border-top:0}
+.gc-row+.gc-kind{margin-top:6px}.gc-kind+.gc-row{margin-top:3px}
+.gc-fold{display:flex}.gc-rest{margin-top:6px;border-top:1px solid var(--line)}.gc-fold svg{color:var(--text-3)}
+.gc-mix{position:relative}.gc-mix::after{content:"";position:absolute;left:2px;right:2px;top:5px;height:2px;background:var(--on-human)}
+.gc-sub{grid-column:1/-1;display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;min-height:28px;padding-left:24px}
+.gc-sub .btn{height:22px}.gc-sub .field{height:22px}
+.gc-sub.gc-tall{align-items:flex-start;flex-wrap:nowrap;gap:8px;padding-top:4px;padding-bottom:8px}
+.gc-sub.gc-tall>svg,.gc-sub.gc-tall>.r{margin-top:2px;flex:none}
+.gc-says{display:grid;gap:6px}.gc-acts{flex-wrap:wrap}
+.gc-or{color:var(--text-2);margin-left:8px}
+.gc-db{display:inline-flex;align-items:center;gap:6px}
+.gc-way{max-width:100%;min-width:0;flex:0 1 auto}
+.gc-foot{border-top:1px solid var(--line-strong);background:var(--chrome);padding:8px 16px 12px;display:grid;gap:8px;font-size:12px;flex:none}
+.gc-foot p b{font-weight:600}
+/* choosing the project */
+.gc-start{padding-top:40px}
+.gc-find{gap:8px}.gc-find svg{color:var(--text-3)}
+.pick.gc-pick li{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 110px;padding:0 10px;height:28px;font-size:12px}
+.pick.gc-pick li>:nth-child(3){text-align:right}
+.pick.gc-pick li.on{background:var(--human-tint)}
+.pick.gc-pick li.gc-load{grid-template-columns:16px 1fr;height:auto;min-height:34px;padding:6px 10px}
+.pick.gc-pick li.gc-use{grid-template-columns:1fr auto}
+.gc-plain{color:var(--text)!important;white-space:normal!important}
+/* what has changed */
+.gc-row.gc-ch{grid-template-columns:14px 92px 224px 220px minmax(0,1fr);min-height:34px;padding-top:4px;padding-bottom:4px}
+.gc-ch>.r{gap:6px}
+/* a part of the list, in a sheet */
+.gc-box{display:flex;flex-direction:column;flex:1;min-height:0}.gc-push{justify-content:flex-end}
+.gc-slim .gc-row{grid-template-columns:14px minmax(0,1fr)}.gc-slim .gc-row>:nth-child(n+3):not(.gc-sub){display:none}
+.gc-narrow .gc-foot>.r{flex-wrap:wrap}
