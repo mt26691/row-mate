@@ -225,8 +225,8 @@ const states = { id: 'states', name: 'States', sheet: 1, states: { Default: `<di
   ${tile('First use', mid('Run a statement to see rows here', 'Put the cursor in a statement. The bracket beside the line numbers shows what will run.', btn('Run', { c: 'main', k: '⌘↩' })), 'EDIT-3')}
   ${tile('Empty', mid('No rows match', 'The statement ran in 31 ms and returned 0 rows.'), 'GRID-1')}
   ${tile('Loading', `<div class="prog"></div>${mid('Running for 4.2 s', 'Waiting for the first row from prod-replica.', btn('Cancel', { k: '⌘.' }))}`, 'RUN-1')}
-  ${tile('Streaming', `<div class="prog"></div>${bar('3,500 rows so far', btn('Cancel', { k: '⌘.' }))}${mini}`, 'RUN-1')}
-  ${tile('Partial', `${bar('10,000 rows, more available', btn('Load more'))}${mini}`, 'RUN-2')}
+  ${tile('Streaming', `<div class="prog"></div>${bar('320 rows so far', btn('Cancel', { k: '⌘.' }))}${mini}`, 'RUN-1')}
+  ${tile('Partial', `${bar('500 rows, more available', btn('Load more'))}${mini}`, 'RUN-2')}
   ${tile('Error', `<div style="padding:12px;display:grid;gap:10px;font-size:12px"><div class="note e"><b>42703</b><span>column o.total does not exist</span></div><pre>${sql('SELECT o.id, ⟪o.total⟫ FROM orders o').replace('⟪', '')}</pre><p>Hint from PostgreSQL: perhaps you meant <span class="mono">o.total_vnd</span>.</p><div class="r">${btn('Go to the error', { c: 'main' })}${btn('Send to agent', { k: '⌘⇧A' })}</div></div>`, 'EDIT-5')}
   ${tile('Disconnected', `${bar('<b>Connection lost.</b> Rows are from 10:31. Run connects again.', btn('Connect again'))}${mini}`, 'RUN-1')}
   ${tile('Waiting for approval', mid('Claude Code is waiting for you', 'It wants to update about 37 rows on staging-primary. Nothing has run.', btn('Review the statement', { c: 'main' })), 'APR-1')}

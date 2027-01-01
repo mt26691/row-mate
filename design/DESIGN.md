@@ -30,6 +30,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
 | SRC-6 Give the agent its own role | 2 | `source-form` With agents and logs<br>`write-endings` Privilege missing · Masked read, privilege taken away<br>`agent-setup` Script for Read · Script for Write with approval · Test passed · Test finds masked columns it can read |
 | SRC-7 SSH tunnel | 4 | `connect-extras` Entered by hand · Alias from the SSH config · First time, unknown host key · Host key has changed · SSH failed · SSH works, PostgreSQL failed |
+| SRC-8 Sources in groups | 1 | `solo` Sources in groups<br>`schema-states` All folded · One open, down to a table · A folded group needs something · Filter · Sources this version cannot use · From the menu of a source, ⌘G · Dragged onto a group · Dragged out, all others have a group · Menu of a group · Renamed to one that exists · Ungrouped · Put together<br>`source-form` Tested<br>`source-states` Choosing a group in the form · Typing a new name · In the form, chosen · The list of sources above a tab<br>Words, keys: [Sources in groups](#sources-in-groups) |
 | SCH-1 Browse the schema | 1 | `solo` Ready<br>`schema-states` all<br>Words, keys: [Schema tree](#schema-tree) |
 | SCH-2 Object details and definition | 1 | `object` Details · Definition<br>`schema-states` Short card, F1 on a name |
 | SCH-3 Open a table's rows | 1 | `schema-states` Menu of a table<br>`object` Details<br>`export` Choose |
@@ -45,7 +46,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | TAB-4 Keep agent tabs manageable | 2 | `working-together` Close finished agent tabs · Refused, seen in Activity |
 | TAB-5 One workspace per incident | 3 | `incident` Workspace menu · Question when switching<br>`pivot-states` New workspace · Delete a workspace · The agent asks for a closed workspace |
 | RUN-1 Run and cancel | 1 | `solo` Ready<br>`states` Loading · Streaming · Disconnected<br>`run-states` Before, during and after a run · Queued · Checking · Cancelling · Cancel gets no answer, transaction open · Cancelled · Connection lost during a read |
-| RUN-2 Row limit and "Load more" | 1 | `export` Choose<br>`states` Partial<br>`run-states` More rows, still connected · After 60 seconds · Stopped at the memory cap |
+| RUN-2 Row limit and "Load more" | 1 | `export` Choose<br>`states` Partial<br>`run-states` More rows, still connected · After 60 seconds · Stopped at the memory cap<br>With S6: `run-states` Choosing a number · Typing a number that is too large · After choosing 10,000 |
 | RUN-3 Run several statements | 1 | `run-all` Three results · One failed · One failed, manual commit<br>`run-states` Statement 2 of 5 running |
 | RUN-4 Your own writes | 1 | `own-transaction` Open · Open for long · Aborted after an error · Quitting<br>`run-states` Commit mode of a tab · Committing · Committed · Rolled back · Commit refused · A write with automatic commit |
 | RUN-5 Warn before a dangerous statement | 1 | `own-transaction` Dangerous statement<br>`run-changed` Text changed · Value changed<br>`run-states` No WHERE, hidden in a CTE · Emptying a table · Dropping a table · Cannot be rolled back |
@@ -168,7 +169,7 @@ Two people ride this window. At any moment you can tell who did what without rea
 | "Connect again", "Connect and run again" | Reconnect |
 | "Try again" | Retry |
 | "Go to the tab", "Open the source settings" | Show, View, Manage |
-| "10,000 rows, more available" | 10,000+ |
+| "500 rows, more available" | 500+ |
 | "It is not known whether this was committed" | Probably committed, Commit failed |
 | "agents" for settings and rules, the name for what one did | The AI |
 
@@ -269,6 +270,10 @@ The results panel is drawn on `states`. The other panels use these words.
 | Edited while connected | Saved. New connections use it. 2 tabs are still connected the old way. | Close both connections |
 | Schema not read | The schema could not be read · billing could not be read · The functions could not be read, then the server’s text | Try again |
 | Filter finds nothing | **Nothing is called “paymet”** Tandem looked at the tables, views, functions and types of public, read 2 h ago. billing is not read yet. | Clear the filter / Read billing too |
+| Group | No group · New group “kho hàng” · A group only sorts the list. The environment decides what Tandem asks before it runs. | |
+| Group renamed to an existing one | prod exists already. ↩ puts both together, Esc keeps test. · “test” is part of “prod” now | Undo |
+| Ungroup, in the menu with "keeps 2 sources" | **“test” is no longer a group** Its 2 sources stand above the groups now. | Undo |
+| Folded group | 1 lost · 1 not read · password · reading · 2 need you | |
 | Source gone | Source removed. Choose another. | Choose a source |
 | Settings of a session lost | This is a new session. The old one was lost while the Mac slept, and with it: | Put both statements in this tab |
 | Lost in a transaction | Your transaction was lost with the connection | Connect again |
@@ -313,8 +318,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | --- | --- | --- |
 | Before the run | Waiting for a connection · Checking what this statement does | Cancel |
 | Cancelling | Cancelling… · prod-primary does not react | Close it and roll back / Keep waiting |
-| Cancelled | Cancelled after 4.2 s. 3,500 rows had arrived. | Run again |
-| Lost during a read | Connection lost after 3,500 rows. More rows exist. | Connect and run again |
+| Cancelled | Cancelled after 4.2 s. 320 rows had arrived. | Run again |
+| Lost during a read | Connection lost after 320 rows. More rows exist. | Connect and run again |
 | Transaction | Transaction open for 2:10, 37 rows changed. | Commit 37 rows / Roll back |
 | Aborted | An error ended this transaction. | Roll back 37 rows |
 | Dangerous | Delete every row in orders? · Empty payment_attempts? · Drop refunds_backup? · Create this index on production? | Delete all 8.4M rows · Empty the table · Drop the table · Run without rollback / Do not run |
@@ -330,11 +335,12 @@ The results panel is drawn on `states`. The other panels use these words.
 
 | When | Text | Buttons |
 | --- | --- | --- |
-| Row limit | 10,000 rows, more available | Load more, after 60 s Rerun to load more |
+| Row limit | 500 rows, more available | Load more, after 60 s Rerun to load more, after another number was chosen Load 10,000 more |
+| Another number (S6) | Only for this tab. Its next runs also stop after as many rows. · At most 1,000,000 at a time. For more, export all rows. | Load 500 more · Load 1,000 more · Load 10,000 more · Load 100,000 more · Load [20,000] more |
 | Memory | Stopped at 512 MB, 812,000 rows. · Stopped after 61,000 rows | Export all rows · Unpin orders by status |
 | No longer kept | No longer in memory. Run again to load. | Run again, for a write Open the run in History |
 | No room | No room for a single row. Run again to load. · The statement returned rows, but other results fill the memory, or the first row alone is too large for it. | Run again |
-| Filter | 2,912 of 10,000 loaded rows. More rows exist. · No loaded row matches | Apply in the query / Clear the filter |
+| Filter | 146 of 500 loaded rows. More rows exist. · No loaded row matches | Apply in the query / Clear the filter |
 | Old result | Result of revision 4. The text has changed since. | Show that text |
 | Export | Runs the query again, without the row limit, straight to the file | Run again and export all rows / Do not export |
 | Export stopped | The export stopped because the disk is full. The unfinished file was removed. | Choose another folder / Export again |
@@ -512,7 +518,7 @@ Screen `schema-states`, at the real width of the sidebar.
 - **Numbers.** Rows are the server's estimate. A table it never counted shows none, not 0. Partitions are one row with their number.
 - **Reading.** A ring takes the place of the icon. Rows can be used as they arrive, and so can every other schema.
 - **Failing.** The message stands where the missing part would be, with the server's own text and "Try again". What was read stays.
-- **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. The right end of a source row stays free for the agent mode of Phase 2.
+- **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. A lost connection also puts the red `!` in the place of the source's icon. The right end of a source row stays free for the agent mode of Phase 2.
 - **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. It reads nothing by itself.
 - **5,000 tables.** The rows of the source and the schema stay at the top while you scroll.
 - **After a restart** every source is folded, because nothing connects by itself.
@@ -531,6 +537,46 @@ Screen `schema-states`, at the real width of the sidebar.
 Enter on a table whose unchanged tab is open brings that tab forward. If the tab lost its result in a restart, it runs again. Enter on a function or type does nothing until SCH-2.
 
 **Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row.
+
+## Sources in groups
+
+Screens `schema-states` and `source-states`, feature SRC-8. A group is a name on a source, and a source has one or none. It only sorts the list. What Tandem asks before it runs something depends on the environment alone, so PROD stands on a source in the group "test" as well.
+
+- **Order.** Sources without a group come first, in the order they were added, as today. Then the groups by name, upper and lower case alike, "test 2" before "test 10". Inside a group the sources stand in the order they were added. Nobody can change the order: whoever wants a group first puts a number before its name.
+- **What gives way in 256 px: the indent.** A group is a heading with a line above it, and its sources stand as far left as without one. That is why sources without a group come first. Below the groups they would seem to belong to the last one.
+- **Without groups** there is no heading and no line.
+- **The row of a group** has an arrow, the name, and the number of its sources. A long name ends with `…` and its tooltip has all of it. While a table list scrolls, only source and schema stay at the top, not the group.
+- **Folding.** A group stays as you left it, also after a restart. Unfolding one connects nothing. A source that you add or move unfolds its group.
+- **Names.** "Prod" and "prod" are one group, and the spelling that exists stays. Renaming changes the spelling. Spaces at the ends go. An empty name keeps the old one.
+- **Putting a source in, and taking it out.** In the form, field Group. In the tree with `⌘G` or the menu: a field with the names that exist, and "No group" at the top. A name that does not exist makes a group. With the mouse: drag the source to any row of a group, folded or not. Dropped among the sources without a group it has none. If there are none, a row "No group" stands at the top while you drag. Nothing is connected, closed or asked.
+- **A group without sources does not exist.** When its last source leaves or is removed, its heading goes without a word.
+- **Ungroup** and putting two groups together ask nothing, because no source is lost. The foot of the sidebar says what happened and offers Undo until the next change, or until Esc.
+- **"Fold all others"** folds the other groups and is missing if there is only one.
+- **A copy** of a source is in the same group. Sources move one at a time.
+- **Log sources** (Phase 3) have the same field after Label and stand in the same groups.
+- **The list of sources above a tab** has the same order, with the names of the groups as headings. Nothing is folded there, and the arrow keys skip the headings. Every other list of sources to choose from is the same.
+- **Filter.** Groups without a match go, the others are open and show no number. Clearing the filter folds them as they were. It looks at names of tables, views, functions and types, not at names of groups.
+- **Sources this version cannot read** are one line below all groups, with a line above it. Their group is not shown. Renaming or ungrouping counts for them too, so that no old name comes back with a newer Tandem.
+
+**A folded group speaks for its sources.** What one of them needs stands in place of the number. If several need something: the strongest mark and "2 need you". The tooltip has a line for each: "prod-replica: connection lost". Unfolded, the group shows its number again and the source has the mark.
+
+| Mark, strongest first | Word | When |
+| --- | --- | --- |
+| `!` in a circle, red | 1 lost | The connection is lost |
+| `!` in a circle, red | 1 not read | Its schema could not be read |
+| Key, neutral | password | Tandem waits for its password |
+| Ring, neutral | reading | It connects or reads the schema |
+
+| Key or click on a group | Does |
+| --- | --- |
+| Enter, click | Folds or unfolds |
+| `→` `←` | Unfolds, folds. `←` on a folded source goes to its group |
+| `⇧F6`† | Renames in its place, as in the menu. Not a double click, because a click folds. Enter keeps the name, Esc the old one |
+| `⇧F10`†, right click | Menu |
+| `⌘G`†, on a source | Chooses its group. Linux `Ctrl+G` |
+| `⌘Z`, in the sidebar | Undoes the last Ungroup or joining, while the foot offers it |
+
+**Screen reader.** "prod, group, 3 sources, folded, level 1", then what needs something: "prod-replica, connection lost". A source in a group is one level deeper for the ear, though not for the eye. Polite: "staging-primary is in prod now", "staging-primary has no group now", "test is no longer a group, its 2 sources stay". Trouble in a folded group is announced like any other. While renaming: "prod exists already, Enter puts both together".
 
 ## Sources that need something
 
@@ -563,9 +609,10 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - Some values look the same and are not, and nothing says so: letters and digits of two alphabets, other signs that look alike, an accent that stands twice on its letter, numbers in another order beside Hebrew or Arabic, and characters for which the computer has no font.
 - A value that the computer cannot draw whole is a dashed `cannot be drawn` label on the grey patch. No part of it stands there as if it were all.
 - A value that does not fit ends with `…` on that patch, never in the middle of a letter. `⌥→`, `⌥←` and `⌥↓` widen, narrow and fit the column of the active cell, and so does its edge with the mouse.
-- No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts and sums are, such as 10,000 rows.
+- No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts and sums are, such as 8,412,077 rows.
 - Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".
-- There is one results bar, above the rows, with at most one button. "Load more" stands there, because a line below the rows would be 10,000 rows away.
+- There is one results bar, above the rows, with at most one button. "Load more" stands there, because a line below the rows would be 500 rows away or more.
+- A run stops after 500 rows, and "Load more" brings 500 more. **With S6** the button gets an arrow for more at a time, drawn in `run-states` Choosing a number. Choosing one loads that many at once and keeps the number for this tab, also after a restart. The button then names it: "Load 10,000 more". A typed number may have commas, dots or spaces between its digits. `↓` on the button opens the choices. A screen reader hears "Rows at a time, for this tab, 500, menu". The number for new tabs is in Settings, "Rows at a time". Before S6 the arrow is nowhere.
 - While a statement runs, a whole line of 2 px stands above its place. It never shows a share, because nobody knows how much is left.
 - Masked columns say "masked for agents" in the header, and "sent to agent" where you allowed it. You always see full values.
 - Notes put a small corner on the cell in the colour of whoever wrote them.
