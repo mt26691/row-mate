@@ -9,7 +9,6 @@
 //! | `widths` | how wide a column is at first |
 //! | `scroll` | slow scrolling far down in a long result |
 //! | `bar` | the bar above the rows, and what its button does |
-//! | `again` | runs the statement of a result once more |
 //!
 //! **Rows never stand beside the words of another run.** [`Grid::follow`] is the only one that listens to the desk. It
 //! takes the run and its rows in one go and gives both to the bar and the table, before anything is drawn.
@@ -17,7 +16,6 @@
 //! An error stands below the rows that had arrived. It takes as much room as it needs, but leaves them a third of the
 //! pane. `Progress` draws it.
 
-mod again;
 mod bar;
 mod draw;
 mod scroll;
@@ -28,7 +26,7 @@ mod widths;
 
 use crate::{
     desk::Desk,
-    editor::{Editor, Progress},
+    editor::{Editor, PlaceChanged, Progress},
     errors, parts,
     strings::{
         grid as words,
@@ -64,7 +62,7 @@ pub struct Grid {
     table: Entity<Table>,
     /// Around all of them. Has the focus while nothing else here can have it.
     around: FocusHandle,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 /// What fills the lower half.
@@ -97,19 +95,22 @@ impl Grid {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let events = cx.subscribe_in(&desk, window, |grid, _, event, window, cx| match event {
-            Event::RunChanged { tab, .. } if *tab == grid.tab => grid.follow(window, cx),
-            // Whether the rows are still those of the text, and whether their statement can run again.
-            Event::TabEdited { tab, .. } if *tab == grid.tab => {
-                let place = grid.shown.place();
-                grid.bar.update(cx, |bar, cx| bar.follow(place, window, cx));
-            }
-            _ => {}
-        });
+        let events = [
+            cx.subscribe_in(&desk, window, |grid, _, event, window, cx| match event {
+                Event::RunChanged { tab, .. } if *tab == grid.tab => grid.follow(window, cx),
+                // Whether the rows are still those of the text.
+                Event::TabEdited { tab, .. } if *tab == grid.tab => grid.follow_text(window, cx),
+                _ => {}
+            }),
+            // Whether their statement can run again.
+            cx.subscribe_in(&editor, window, |grid, _, _: &PlaceChanged, window, cx| {
+                grid.follow_text(window, cx);
+            }),
+        ];
         let mut grid = Self {
             shown: Shown::Progress,
-            progress: cx.new(|cx| Progress::new(desk.clone(), editor, tab, window, cx)),
-            bar: cx.new(|cx| Bar::new(desk.clone(), tab, cx)),
+            progress: cx.new(|cx| Progress::new(desk.clone(), editor.clone(), tab, window, cx)),
+            bar: cx.new(|cx| Bar::new(desk.clone(), editor, tab, cx)),
             table: cx.new(|cx| Table::new(window, cx)),
             around: cx.focus_handle(),
             desk,
@@ -151,6 +152,15 @@ impl Grid {
         }
     }
 
+    /// The run is the same, and the text beside it another.
+    fn follow_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.shown.place();
+        let lost = self.bar.update(cx, |bar, cx| bar.follow(place, window, cx));
+        if lost {
+            self.take_focus(window, cx);
+        }
+    }
+
     /// Where the keys go in this half.
     pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
         let to = match self.shown {
@@ -184,10 +194,18 @@ fn look(run: &Run, rows: Option<ResultRows>) -> (Shown, Option<(ResultRows, usiz
     let succeeded = matches!(run.state, RunState::Finished(RunEnd::Succeeded(_)));
     match (rows.columns().is_empty(), count) {
         (_, 0) if !succeeded => (Shown::Progress, None),
+        // There were some, and that is the opposite of a statement that found nothing.
+        (_, 0) if no_room(run) => (Shown::Nothing(words::no_room()), None),
         (true, 0) => (Shown::Nothing(words::no_result(run)), None),
         (true, _) => (Shown::Words(words::no_columns()), None),
         (false, _) => (Shown::Rows(run.id), Some((rows, count))),
     }
+}
+
+/// Whether the run stopped before its first row because the memory was full.
+fn no_room(run: &Run) -> bool {
+    let full = RunState::Finished(RunEnd::Succeeded(Extent::Memory));
+    run.tally.rows == 0 && run.state == full
 }
 
 /// What the status bar says about the newest run of this tab: its rows, and the time it took.
@@ -213,7 +231,7 @@ pub fn status(desk: &Desk, tab: TabId) -> Vec<SharedString> {
         }
         RunState::Finished(RunEnd::Succeeded(_)) => {
             let title = match run.tally.rows {
-                0 if has_no_columns() => words::no_result(run).title,
+                0 if !no_room(run) && has_no_columns() => words::no_result(run).title,
                 _ => title(),
             };
             vec![title.into(), progress::took(run).into()]

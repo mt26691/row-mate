@@ -2,13 +2,13 @@
 //!
 //! The counting time draws only this view. The rows beside it are drawn with `cached`.
 
-use super::{again, newest_run};
+use super::newest_run;
 use crate::{
     desk::Desk,
+    editor::{self, Editor},
     errors::{self, foreign},
     parts,
     strings::{
-        editor::run_refused,
         errors::RUN_AGAIN,
         grid as words,
         progress::{self, Said},
@@ -36,7 +36,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use tandem_core::{
-    Command, Extent, Revision, Run, RunEnd, RunId, RunLimits, RunState, RunTarget, TabId, Timestamp,
+    Command, Extent, Revision, Run, RunEnd, RunId, RunLimits, RunState, TabId, Timestamp,
 };
 
 /// Where this view stands.
@@ -54,6 +54,8 @@ const TOLD_FOR: Duration = Duration::from_secs(3);
 
 pub struct Bar {
     desk: Entity<Desk>,
+    /// Knows whether the statement can run again, and runs it.
+    editor: Entity<Editor>,
     tab: TabId,
     alone: Option<Said>,
     clock: Option<Clock>,
@@ -97,19 +99,25 @@ enum Counts {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Offer {
+enum Offer {
     /// Reads on where the run has stopped.
     LoadMore(RunId),
     /// From the start, and further.
-    Rerun(RunTarget, RunLimits),
+    Rerun(RunLimits),
     /// As before.
-    RunAgain(RunTarget, RunLimits),
+    RunAgain(RunLimits),
 }
 
 impl Bar {
-    pub fn new(desk: Entity<Desk>, tab: TabId, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        desk: Entity<Desk>,
+        editor: Entity<Editor>,
+        tab: TabId,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             desk,
+            editor,
             tab,
             alone: None,
             clock: None,
@@ -131,8 +139,9 @@ impl Bar {
         let newest = newest_run(workspace, self.tab).cloned();
         let run = newest.clone().filter(|_| !hidden);
         let run = run.as_deref();
-        let offer = run.and_then(|run| offer(run, again::target(workspace, self.tab, run)));
-        let changed = |run: &&Run| again::has_changed(workspace, self.tab, run);
+        let can_run_again = self.editor.read(cx).can_run_again();
+        let offer = run.and_then(|run| offer(run, can_run_again));
+        let changed = |run: &&Run| editor::has_changed(workspace, self.tab, run);
         self.older = run.filter(changed).map(|run| run.revision);
         self.alone = match place {
             Place::Alone(said) => Some(said),
@@ -172,8 +181,10 @@ impl Bar {
         let source = self.desk.read(cx).workspace().source(run.source);
         let source = source.map(|source| foreign::name(&source.name));
         let source = source.as_deref().unwrap_or(progress::THE_SOURCE);
-        let offers = matches!(self.offer, Some(Offer::Rerun(..)));
-        words::bar(run, source, since, left, offers)
+        // What the words promise is what the button does.
+        let loads = matches!(self.offer, Some(Offer::LoadMore(_))).then_some(left);
+        let reruns = matches!(self.offer, Some(Offer::Rerun(_)));
+        words::bar(run, source, since, loads, reruns)
     }
 
     fn tell(&mut self, cx: &mut Context<Self>) {
@@ -221,7 +232,7 @@ impl Bar {
         })
     }
 
-    fn press(&mut self, cx: &mut Context<Self>) {
+    fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sent = match self.offer {
             None => return,
             Some(Offer::LoadMore(run)) => self
@@ -229,9 +240,9 @@ impl Bar {
                 .update(cx, |desk, cx| desk.send(Command::LoadMore { run }, cx))
                 .map(|_| ())
                 .map_err(|_| words::TOO_LATE_TO_LOAD),
-            Some(Offer::Rerun(target, limits) | Offer::RunAgain(target, limits)) => {
-                again::run(&self.desk, self.tab, target, limits, cx).map_err(run_refused)
-            }
+            Some(Offer::Rerun(limits) | Offer::RunAgain(limits)) => self
+                .editor
+                .update(cx, |editor, cx| editor.run_again(limits, window, cx)),
         };
         self.refused = sent.err().map(Into::into);
         self.news.clone_from(&self.refused);
@@ -250,15 +261,12 @@ fn tick(cx: &mut Context<Bar>) -> Task<()> {
     })
 }
 
-/// What a person can do about the rows that are not there. `target` runs the same statement again, if it still stands
-/// in the text.
-pub fn offer(run: &Run, target: Option<RunTarget>) -> Option<Offer> {
+/// What a person can do about the rows that are not there.
+fn offer(run: &Run, can_run_again: bool) -> Option<Offer> {
     let (loaded, limit) = (run.tally.rows, run.limits.max_rows());
     let more = RunLimits::rows(loaded.saturating_add(limit));
-    let rerun = target
-        .filter(|_| loaded < RunLimits::MOST_ROWS)
-        .map(|target| Offer::Rerun(target, more));
-    let again = target.map(|target| Offer::RunAgain(target, run.limits));
+    let rerun = (can_run_again && loaded < RunLimits::MOST_ROWS).then_some(Offer::Rerun(more));
+    let again = can_run_again.then_some(Offer::RunAgain(run.limits));
     match &run.state {
         // The error below offers what can help.
         RunState::Finished(RunEnd::Failed(_)) => None,
@@ -267,6 +275,8 @@ pub fn offer(run: &Run, target: Option<RunTarget>) -> Option<Offer> {
             Some(Offer::LoadMore(run.id))
         }
         RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) => rerun,
+        // Now that somebody looks at this tab, the other results make room.
+        RunState::Finished(RunEnd::Succeeded(Extent::Memory)) if loaded == 0 => again,
         // The same statement would stop at the same place.
         RunState::Finished(RunEnd::Succeeded(_)) => None,
         RunState::Finished(RunEnd::Cancelled(_)) => again,
@@ -291,7 +301,7 @@ impl Bar {
         let button = parts::button(id, label)
             .when(self.alone.is_some(), |button| button.primary())
             .track_focus(&self.button)
-            .on_click(cx.listener(|bar, _, _, cx| bar.press(cx)));
+            .on_click(cx.listener(|bar, _, window, cx| bar.press(window, cx)));
         Some(button)
     }
 

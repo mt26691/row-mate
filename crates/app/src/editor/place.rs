@@ -8,7 +8,7 @@
 use super::text::{Change, difference};
 use gpui_kit::component::input::RopeExt;
 use std::ops::Range;
-use tandem_core::{Rope, Run, RunEnd, RunError, RunId, RunState, RunTarget, TextRange};
+use tandem_core::{Rope, Run, RunEnd, RunError, RunId, RunState, TextRange};
 
 /// What "Go to the error" can do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,8 +35,6 @@ pub(super) struct Trail {
     is_over: bool,
     place: Place,
     line: Option<Line>,
-    /// What was run, for as long as nobody has changed it.
-    ran: Option<TextRange>,
 }
 
 impl Trail {
@@ -65,7 +63,6 @@ impl Trail {
         let Some(statement) = run.statement else {
             return;
         };
-        self.ran = changes.iter().try_fold(statement, untouched);
         let RunEnd::Failed(RunError::Database(error)) = end else {
             return;
         };
@@ -83,7 +80,6 @@ impl Trail {
         if self.run.is_some() && !self.is_over {
             self.changes.push(change);
         }
-        self.ran = self.ran.and_then(|ran| untouched(ran, &change));
         if let Some(line) = self.line.take() {
             self.line = line.led(&[change], shown);
             self.look();
@@ -94,11 +90,6 @@ impl Trail {
         self.place
     }
 
-    /// What "Run again" has to send. `None` if it is not what it was: then only Run knows where it ends now.
-    pub fn again(&self) -> Option<RunTarget> {
-        self.ran.map(RunTarget::Selection)
-    }
-
     fn look(&mut self) {
         self.place = match &self.line {
             None => Place::Changed,
@@ -107,19 +98,6 @@ impl Trail {
                 at: line.start + line.at,
             },
         };
-    }
-}
-
-/// Where a piece of the text is after a change, if that did not touch it. What is written right at one of its ends may
-/// belong to it.
-fn untouched(piece: TextRange, change: &Change) -> Option<TextRange> {
-    let (start, end) = (piece.start(), piece.end());
-    match () {
-        () if change.before.end() < start => {
-            Some(TextRange::new(change.moves(start), change.moves(end)))
-        }
-        () if change.before.start() > end => Some(piece),
-        () => None,
     }
 }
 
@@ -294,8 +272,8 @@ fn is_operator(c: char) -> bool {
 mod tests {
     use super::*;
     use tandem_core::{
-        Actor, DatabaseError, Extent, Revision, RunLimits, SourceId, TabId, TabText, Tally,
-        TextEdit, Timestamp,
+        Actor, DatabaseError, Extent, Revision, RunLimits, RunTarget, SourceId, TabId, TabText,
+        Tally, TextEdit, Timestamp,
     };
     use tandem_testkit::database_error;
 
@@ -582,42 +560,9 @@ mod tests {
             ..run(&drawn.text, drawn.statement, RunState::Queued)
         };
         trail.follow(Some(&next), &drawn.text);
-        assert_eq!((trail.place(), trail.again()), (Place::Unknown, None));
+        assert_eq!(trail.place(), Place::Unknown);
         trail.follow(Some(&over), &drawn.text);
         trail.follow(None, &drawn.text);
         assert_eq!(trail.place(), Place::Unknown);
-    }
-
-    #[test]
-    fn run_again_sends_what_was_run_or_nothing() {
-        let text = Rope::from("SELECT 1;\nSELECT 2;\nSELECT 3");
-        let statement = TextRange::new(10, 18);
-        let (going, over) = (
-            run(&text, statement, RunState::Running),
-            failed(&text, statement, None),
-        );
-        let same = Some("SELECT 2");
-        for (old, new, sends) in [
-            ("SELECT 1;", "SELECT 1, 1;", same),
-            ("SELECT 1;\n", "", None),
-            ("SELECT 3", "SELECT 33", same),
-            ("SELECT 2;", "SELECT 2 ;", None),
-            ("SELECT 2", "SELECT 22", None),
-            // The smallest difference leaves `SELECT ` standing, which now belongs to its neighbour.
-            ("SELECT 2;\n", "", None),
-            ("SELECT 2;\nSELECT 3", "", None),
-        ] {
-            for during in [true, false] {
-                let (mut shown, mut trail) = (text.clone(), Trail::default());
-                trail.follow(Some(if during { &going } else { &over }), &shown);
-                replace(&mut trail, &mut shown, old, new);
-                trail.follow(Some(&over), &shown);
-                let sent = trail.again().map(|again| match again {
-                    RunTarget::Selection(range) => shown.slice(range).to_string(),
-                    other => format!("{other:?}"),
-                });
-                assert_eq!(sent.as_deref(), sends, "{old:?} to {new:?}, {during}");
-            }
-        }
     }
 }

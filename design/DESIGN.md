@@ -319,6 +319,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Row limit | 10,000 rows, more available | Load more, after 60 s Rerun to load more |
 | Memory | Stopped at 512 MB, 812,000 rows. · Stopped after 61,000 rows | Export all rows · Unpin orders by status |
 | No longer kept | No longer in memory. Run again to load. | Run again, for a write Open the run in History |
+| No room | No room for a single row. Run again to load. · The statement returned rows, but other results fill the memory, or the first row alone is too large for it. | Run again |
 | Filter | 2,912 of 10,000 loaded rows. More rows exist. · No loaded row matches | Apply in the query / Clear the filter |
 | Old result | Result of revision 4. The text has changed since. | Show that text |
 | Export | Runs the query again, without the row limit, straight to the file | Run again and export all rows / Do not export |
@@ -431,6 +432,9 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - When the text is newer than the result, the results bar says so.
 - NULL is grey italic, an empty string is a dashed `empty` label, whitespace is shown as dots on a grey patch. The word NULL as data is plain text.
 - Whatever else nobody would see stands on the same grey patch: a tab as `→`, a line break as `↵`, a no-break space as `␣`, an accent that is a character of its own as `◌̂`, and all others as their number, such as `U+200B`. Single spaces between words stay as they are. The same holds for the names of columns.
+- So does a sign that passes for one of `- , . : '`, such as U+2212 in front of a number. Dashes and curly quotes of ordinary writing stay as they are.
+- Some values look the same and are not, and nothing says so: letters and digits of two alphabets, other signs that look alike, an accent that stands twice on its letter, numbers in another order beside Hebrew or Arabic, and characters for which the computer has no font.
+- A value that the computer cannot draw whole is a dashed `cannot be drawn` label on the grey patch. No part of it stands there as if it were all.
 - A value that does not fit ends with `…` on that patch, never in the middle of a letter. `⌥→`, `⌥←` and `⌥↓` widen, narrow and fit the column of the active cell, and so does its edge with the mouse.
 - No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts are, such as 10,000 rows. The mockups still draw `1,290,000`.
 - Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".

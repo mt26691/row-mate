@@ -61,6 +61,20 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - **A `TableEvent` comes after the kit has asked for the new frame.** Whoever keeps the active cell or the widths for drawing and changes them in the handler has to call `notify` itself, or the border stays on the cell before. (source, seen in a picture)
 - **Tests do not see a missing `notify`.** `render_frame` calls `refresh`, which draws views in `cached` too. Only the app on a display shows that something stands still. (source)
 
+## Text that is not drawn
+
+**On Linux a line can lose its first number, and nothing says so.** `100 درهم`, `2027-01-01 א` and `7א` are drawn as `درهم` and `א`, and the line is as narrow as if nothing were missing. It happens when the first letter of the line is Hebrew or Arabic and a number stands in front of it: digits of any kind, with what belongs to them such as `#`, `€`, `,` and `-` between digits. Only what stands before the first change of direction is lost, so `200 100 א` loses 200. `-5 א`, `+84 912 א` and every line whose first letter is Latin are whole. (tested, seen)
+
+- **Cause:** `cosmic-text` 0.19.0, `src/shape.rs`, `layout_spans`. Without a place to start from it takes word 0 of span 0. For a span that runs against the direction of its line, the words up to the start are the ones to draw, so that is none of them. GPUI asks for `Wrap::None` in `cosmic_text_system.rs`, which takes this path; with `Wrap::Word` all is there. (source, tested with the library alone)
+- **It is in the whole app,** because GPUI lays out every text with the same function. Seen in the editor, where `100, -- א` at the start of a line stands there as `, -- א`, in the message of an error, and in the name of a source in the sidebar, in its tab and beside Run. The fields of a form and the words on buttons go through it too. (source) **Only the grid is repaired.** macOS uses Core Text and not this library. (source, not run)
+- **Repair in the library:** let `start` in `layout_spans` begin behind the last word of span 0 if that span runs against the line. Three lines, and all the texts above are whole, with the right width. (tested with the library alone, without its own tests) 0.19.0 is the newest release, so that needs a copy of the library in `[patch.crates-io]` and an ADR.
+- **What the grid does:** an invisible U+200F in front. The line goes from right to left already, so nothing else moves. Then `grid/draw.rs` compares the glyphs of each line with its characters, whatever the cause of a hole may be, and draws "cannot be drawn" in place of the value if one is missing. It takes 0.16 µs for a line of 18 characters, below 0.1 ms in a frame that takes about 5 ms; between whole runs of `examples/measure.rs` no difference can be seen. (tested)
+- A glyph whose font cannot be found is left out as well, with a warning in the log. (source) A character without a font is a box and not a hole. (source)
+- **`ShapedLine::paint` ends at the first glyph that it cannot paint** and leaves out all behind it. The error says nothing of that. (source, tested)
+- **Three more things in GPUI are wrong where text goes from right to left:** `index_for_x` and `x_for_index` answer for another letter, and `paint_background` paints nothing. `grid/draw.rs` reads the places of the glyphs itself. (tested, seen)
+- Several characters can be one glyph, which has the index of the first: accents, `لا`, syllables of Hindi, flags. So fewer glyphs than characters is no fault by itself. (tested)
+- **The text system of GPUI's tests has a glyph for every character**, so no test of a screen sees any of this. `TestAppContext::build_with_text_system` takes the real one, `gpui_renderer_wgpu::CosmicTextSystem`. (tested)
+
 ## Theme and window
 
 - A colour that is not set, or that the kit cannot read, is replaced by one of its own **without a word**. The tests in `app/src/theme/kit.rs` go through every name it knows. The `base.*` colours can only be set from JSON. (tested)

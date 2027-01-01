@@ -70,6 +70,11 @@ impl Statements {
         self.of_selection = Some(spans);
     }
 
+    /// Every statement of the text. `None` while nobody knows.
+    pub fn of_text(&self) -> Option<&[StatementSpan]> {
+        self.of_text.as_deref()
+    }
+
     /// The answer takes too long.
     pub fn forget(&mut self) {
         self.before = None;

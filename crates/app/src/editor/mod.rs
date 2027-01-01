@@ -71,6 +71,8 @@ pub struct Editor {
     /// The next frame scrolls to the error. Where it is on the screen is known only then.
     reveal: bool,
     asking: Asking,
+    /// See [`Self::look_again`].
+    can_run_again: bool,
     /// Why the last Run or Cancel did nothing.
     refused: Option<SharedString>,
     able: Able,
@@ -139,6 +141,7 @@ impl Editor {
             tab,
             state,
             asking: Asking::default(),
+            can_run_again: false,
             refused: None,
             able,
             around: cx.focus_handle(),
@@ -174,11 +177,11 @@ impl Editor {
         match event {
             Event::TabEdited { tab, .. } if *tab == self.tab => self.follow(window, cx),
             Event::RunChanged { tab, .. } if *tab == self.tab => {
-                self.follow_run(cx);
                 let able = Able::now(self.desk.read(cx).workspace(), self.tab);
+                let before = mem::replace(&mut self.able, able);
+                self.follow_run(cx);
                 // Rows arrive many times a second, and nothing in this half changes with them.
-                if able != self.able {
-                    self.able = able;
+                if able != before {
                     self.refused = None;
                     cx.notify();
                 }
@@ -246,18 +249,19 @@ impl Editor {
     fn follow_run(&mut self, cx: &mut Context<Self>) {
         let run = newest_run(self.desk.read(cx).workspace(), self.tab).cloned();
         self.lead(cx, |trail, text| trail.follow(run.as_deref(), text));
+        self.look_again(cx);
     }
 
     fn lead(&mut self, cx: &mut Context<Self>, step: impl FnOnce(&mut Trail, &Rope)) {
-        let before = (self.trail.place(), self.trail.again().is_some());
+        let before = self.trail.place();
         step(&mut self.trail, self.agreed.text());
-        let after = (self.trail.place(), self.trail.again().is_some());
+        let after = self.trail.place();
         if before == after {
             return;
         }
         cx.notify();
         // With every line above it the place moves, and nobody but the mark has to know that.
-        if mem::discriminant(&before.0) != mem::discriminant(&after.0) || before.1 != after.1 {
+        if mem::discriminant(&before) != mem::discriminant(&after) {
             cx.emit(PlaceChanged);
         }
     }
@@ -265,8 +269,9 @@ impl Editor {
     fn ask_text(&mut self, cx: &mut Context<Self>) {
         // First, so that the runtime does not finish the old question before it turns to the new one.
         self.asking.text = None;
-        self.asking.text = self.ask(self.agreed.text().clone(), cx, |editor, spans| {
+        self.asking.text = self.ask(self.agreed.text().clone(), cx, |editor, spans, cx| {
             editor.statements.found_in_text(spans);
+            editor.look_again(cx);
         });
     }
 
@@ -278,7 +283,7 @@ impl Editor {
         let mut piece = self.agreed.text().clone();
         piece.remove(range.end()..);
         piece.remove(..range.start());
-        self.asking.selection = self.ask(piece, cx, move |editor, spans| {
+        self.asking.selection = self.ask(piece, cx, move |editor, spans, _| {
             let moved = |at: TextRange| {
                 TextRange::new(range.start() + at.start(), range.start() + at.end())
             };
@@ -294,7 +299,7 @@ impl Editor {
         &mut self,
         text: impl Into<TabText>,
         cx: &mut Context<Self>,
-        found: impl FnOnce(&mut Self, Vec<StatementSpan>) + 'static,
+        found: impl FnOnce(&mut Self, Vec<StatementSpan>, &mut Context<Self>) + 'static,
     ) -> Option<Task<()>> {
         let desk = self.desk.read(cx);
         let workspace = desk.workspace();
@@ -306,6 +311,7 @@ impl Editor {
                 // The only error is that the tab is gone.
                 let _ = editor.update(cx, |editor, cx| {
                     editor.statements.forget();
+                    editor.look_again(cx);
                     cx.notify();
                 });
             })
@@ -313,7 +319,7 @@ impl Editor {
         Some(cx.spawn(async move |editor, cx| {
             let spans = answer.await;
             let _ = editor.update(cx, |editor, cx| {
-                found(editor, spans);
+                found(editor, spans, cx);
                 if editor.statements.found().is_some() {
                     editor.asking.patience = None;
                 }
@@ -335,39 +341,77 @@ impl Editor {
                 self.statements.target(),
             )),
             Some(Found::Several) => Err(words::SEVERAL_SELECTED),
-            Some(Found::One(_)) | None => self
-                .send_run(self.statements.target(), cx)
-                .map_err(words::run_refused),
+            Some(Found::One(_)) | None => {
+                self.send_run(self.statements.target(), RunLimits::default(), cx)
+            }
         };
-        self.refused = sent.err().map(Into::into);
-        cx.notify();
+        self.say(sent, cx);
     }
 
-    fn send_run(&mut self, target: RunTarget, cx: &mut Context<Self>) -> Result<(), Rejection> {
+    fn send_run(
+        &mut self,
+        target: RunTarget,
+        limits: RunLimits,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
         let command = Command::RunTab {
             tab: self.tab,
             revision: self.agreed.seen(),
             target,
-            limits: RunLimits::default(),
+            limits,
             reason: None,
         };
-        self.desk.update(cx, |desk, cx| desk.send(command, cx))?;
-        Ok(())
+        let sent = self.desk.update(cx, |desk, cx| desk.send(command, cx));
+        sent.map(|_| ()).map_err(words::run_refused)
     }
 
-    /// What was run stays what it was, wherever the cursor is now.
-    pub(crate) fn run_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.look(window, cx);
-        let sent = match self.trail.again() {
-            Some(target) => self.send_run(target, cx).map_err(words::run_refused),
-            None => Err(errors::STATEMENT_CHANGED),
-        };
+    /// Says beside Run why a button did nothing.
+    pub(crate) fn say(&mut self, sent: Result<(), &'static str>, cx: &mut Context<Self>) {
         self.refused = sent.err().map(Into::into);
         cx.notify();
     }
 
+    /// Sends the statement of the newest run once more, wherever the cursor is now. Answers why it did not.
+    pub(crate) fn run_again(
+        &mut self,
+        limits: RunLimits,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        self.look(window, cx);
+        self.send_run(self.again(cx)?, limits, cx)
+    }
+
     pub(crate) fn can_run_again(&self) -> bool {
-        self.trail.again().is_some()
+        self.can_run_again
+    }
+
+    /// What gets the result of the newest run once more, or why nothing does. In a text that has changed since, only a
+    /// whole statement that reads the same: its letters may also stand in a comment or in a longer statement, and who
+    /// presses the button must not get anything that Run would not send.
+    fn again(&self, cx: &App) -> Result<RunTarget, &'static str> {
+        let workspace = self.desk.read(cx).workspace();
+        let run = newest_run(workspace, self.tab).ok_or(errors::STATEMENT_CHANGED)?;
+        if !has_changed(workspace, self.tab, run) {
+            return Ok(run.target);
+        }
+        let statements = self.statements.of_text().ok_or(words::TEXT_JUST_CHANGED)?;
+        let text = self.agreed.text();
+        let ran = run.statement.filter(|ran| ran.fits(&run.text));
+        let ran = ran
+            .map(|ran| run.text.slice(ran))
+            .ok_or(errors::STATEMENT_CHANGED)?;
+        let same = statements.iter().find(|one| text.slice(one.range) == ran);
+        let same = same.map(|one| RunTarget::Selection(one.range));
+        same.ok_or(errors::STATEMENT_CHANGED)
+    }
+
+    /// Not called before the runtime has read a changed text, or the button would come and go with every letter.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        let can = self.able.run && self.again(cx).is_ok();
+        if mem::replace(&mut self.can_run_again, can) != can {
+            cx.emit(PlaceChanged);
+        }
     }
 
     pub(crate) fn place(&self) -> Place {
@@ -525,6 +569,14 @@ fn cancel(desk: &Entity<Desk>, tab: TabId, cx: &mut App) -> Result<(), Rejection
     let command = Command::CancelRun { run: run.id };
     desk.update(cx, |desk, cx| desk.send(command, cx))?;
     Ok(())
+}
+
+/// Whether the person sees another text now than the one that ran.
+pub(crate) fn has_changed(workspace: &Workspace, tab: TabId, run: &Run) -> bool {
+    // Comparing takes longer the longer the text is, and most of the time nothing has changed.
+    workspace
+        .tab(tab)
+        .is_some_and(|tab| tab.revision != run.revision && tab.text != run.text)
 }
 
 fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&Arc<Run>> {

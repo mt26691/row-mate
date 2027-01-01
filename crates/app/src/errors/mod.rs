@@ -33,7 +33,7 @@ use gpui_kit::{
     px, relative,
 };
 use std::time::Duration;
-use tandem_core::{Event, Run, RunEnd, RunId, RunState, TabId, Workspace};
+use tandem_core::{Event, Run, RunEnd, RunId, RunLimits, RunState, TabId, Workspace};
 use told::Told;
 
 /// How long the button says that it has copied.
@@ -343,9 +343,10 @@ impl Failure {
                 .track_focus(&self.again)
                 .disabled(!editor.can_run_again())
                 .on_click(cx.listener(|failure, _, window, cx| {
-                    failure
-                        .editor
-                        .update(cx, |editor, cx| editor.run_again(window, cx));
+                    failure.editor.update(cx, |editor, cx| {
+                        let sent = editor.run_again(RunLimits::default(), window, cx);
+                        editor.say(sent, cx);
+                    });
                 }))
         });
         let place = editor.place();

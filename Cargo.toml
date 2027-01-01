@@ -26,6 +26,8 @@ async-trait = "=0.1.96"
 # Only the trait behind the rows of tokio-postgres.
 futures-core = "=0.3.34"
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+# Only for tests: the text system that GPUI has on Linux. The one of its test windows never leaves anything out.
+gpui_renderer_wgpu = { version = "=0.3.0", default-features = false }
 keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
 pg_query = "=18.1.0"
 proptest = "=1.12.0"

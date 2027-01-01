@@ -33,3 +33,6 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 arrow.workspace = true
 tandem-testkit.workspace = true
 tokio = { workspace = true, features = ["rt", "test-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_renderer_wgpu.workspace = true

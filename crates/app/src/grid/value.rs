@@ -1,15 +1,20 @@
 //! What a value looks like in the grid, and what a screen reader says for it.
 //!
-//! **Two different values never look the same.** Whatever cannot be seen in a text is replaced by a mark, which is
-//! drawn on a patch of its own. So nothing that a stranger has written can turn the direction of the text around it or
-//! break its line either.
+//! **Whatever cannot be seen in a text is replaced by a mark,** which is drawn on a patch of its own, and so is a sign
+//! that passes for one of `- , . : '`. So nothing that a stranger has written can turn the direction of the text around
+//! it or break its line either.
 //!
-//! What cannot be kept apart: letters of two alphabets that look alike, such as the Latin and the Cyrillic `a`, and two
-//! letters for which this machine has no font.
+//! Two different values can still look the same. There is no mark for
+//!
+//! - letters and digits of two alphabets that look alike, such as the Latin and the Cyrillic `a`, and signs that look
+//!   like another one than those five,
+//! - an accent that stands on its letter once or twice,
+//! - the order of numbers beside Hebrew or Arabic: `INV א 12 34` and `INV 34 12 א`,
+//! - two characters for which this machine has no font.
 
 use super::time;
 use crate::{
-    parts::hidden::{is_hidden, number},
+    parts::hidden::{is_hidden, number, passes_for_ascii},
     strings::{errors, grid as words, numbers},
 };
 use std::{borrow::Cow, fmt::Write, ops::Range};
@@ -61,7 +66,7 @@ pub fn look(cell: Cell<'_>, kind: ColumnKind, room: usize) -> Look {
     }
 }
 
-/// For a cell of a screen reader. Here too, what is different is said differently.
+/// For a cell of a screen reader, which hears the marks in words.
 pub fn spoken(cell: Cell<'_>, kind: ColumnKind) -> String {
     match shown(cell, kind).as_deref() {
         None => words::NO_VALUE.to_owned(),
@@ -229,7 +234,8 @@ impl<'a> Pieces<'a> {
             return Piece::Apart(first);
         }
         let joins = self.letter.take().and_then(|before| compose(before, first));
-        if joins.is_some() || is_hidden(first) || !is_nfc(first.encode_utf8(&mut [0; 4])) {
+        let marked = is_hidden(first) || passes_for_ascii(first);
+        if joins.is_some() || marked || !is_nfc(first.encode_utf8(&mut [0; 4])) {
             self.take(first.len_utf8(), 1);
             self.letter = joins;
             return Piece::Hidden(first);
@@ -429,6 +435,35 @@ mod tests {
         ];
         for (text, expected) in marks {
             assert_eq!(marked(text), expected);
+        }
+    }
+
+    #[test]
+    fn a_sign_that_passes_for_another_gets_a_mark() {
+        for (text, expected) in [
+            ("-500", "-500"),
+            ("\u{2010}500", "<U+2010>500"),
+            ("\u{2011}500", "<U+2011>500"),
+            ("\u{2212}500", "<U+2212>500"),
+            ("1\u{201a}000", "1<U+201A>000"),
+            ("1\u{2024}000", "1<U+2024>000"),
+            ("10\u{2236}30", "10<U+2236>30"),
+            ("O\u{2032}Brien", "O<U+2032>Brien"),
+        ] {
+            assert_eq!(marked(text), expected);
+        }
+        assert_eq!(said("\u{2212}500"), "[U+2212]500");
+        // What people write in ordinary texts, and what belongs to an alphabet.
+        for prose in [
+            "2 – 3 — “khách” ‘hàng’…",
+            "L’été, «déjà»",
+            "15 °C ± 2, ½ × 3",
+            "ˈsiː, oʻzbek",
+            "价格：100，好。",
+            "السعر: 1٫5",
+        ] {
+            assert_eq!(marked(prose), prose);
+            assert_eq!(said(prose), prose);
         }
     }
 

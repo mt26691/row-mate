@@ -12,7 +12,7 @@ use gpui_kit::{
     ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px, test::TestWindowExt,
 };
 use std::{sync::Arc, time::Duration};
-use tandem_core::RunLimits;
+use tandem_core::{Command, RunLimits, RunTarget, TextEdit, TextRange};
 use tandem_runtime::{ColumnKind, ColumnMeta};
 use tandem_testkit::{Gate, Script, column, database_error, records, script};
 
@@ -579,11 +579,163 @@ fn a_rerun_sends_the_same_statement_or_nothing(cx: &mut TestAppContext) {
     arrive(&opened, cx);
     assert_eq!(opened.connector.statements(), ["SELECT 1", "SELECT 1"]);
 
+    // Without its neighbour it is still one.
+    press(&opened, &["secondary-home", "shift-down"], cx);
+    press(&opened, &["backspace"], cx);
+    opened.pass(cx, SECOND * 61);
+    assert!(there(&opened, "run-older", cx));
+    opened.look(cx, |window, cx| window.click("rerun", cx));
+    arrive(&opened, cx);
+    assert_eq!(opened.connector.statements(), ["SELECT 1"; 3]);
+
     opened.pass(cx, SECOND * 61);
     press(&opened, &["secondary-a", "x"], cx);
     let more = says(&opened, "run-more", cx).unwrap();
     assert!(more.ends_with(" ms"), "{more}");
     assert!(!there(&opened, "rerun", cx));
+}
+
+/// Its letters may still stand there. What counts is what Run would make of them.
+#[gpui_kit::test]
+fn what_is_no_statement_any_more_cannot_run_again(cx: &mut TestAppContext) {
+    let one = "SELECT * FROM orders WHERE id = 1";
+    for button in ["rerun", "run-again"] {
+        let opened = a_tab_with(one, cx);
+        let script = match button {
+            "rerun" => script().rows(25_000),
+            _ => script().rows(3).wait(SECOND * 60),
+        };
+        opened.connector.on(one, script);
+        press(&opened, &["secondary-enter"], cx);
+        match button {
+            "rerun" => opened.pass(cx, SECOND * 61),
+            _ => {
+                press(&opened, &["secondary-."], cx);
+                opened.pass(cx, SECOND * 6);
+            }
+        }
+        for (key, typed) in [
+            ("end", "2"),
+            ("end", " OR true"),
+            ("home", "INSERT INTO archive "),
+            ("home", "-- "),
+            ("secondary-a", "SELECT 'SELECT * FROM orders WHERE id = 1'"),
+        ] {
+            let what = format!("{typed:?}, {button}");
+            assert!(there(&opened, button, cx), "{what}");
+            press(&opened, &[key], cx);
+            paste(&opened, typed, cx);
+            // Nobody has read the new text yet, and somebody is fast.
+            opened.look(cx, |window, cx| {
+                if window.try_find(button).is_some() {
+                    window.click(button, cx);
+                }
+            });
+            arrive(&opened, cx);
+            assert_eq!(opened.connector.statements(), [one], "{what}");
+            assert!(!there(&opened, button, cx), "{what}");
+            assert!(there(&opened, "run-older", cx), "{what}");
+            assert!(there(&opened, cell(0, 1), cx), "{what}");
+
+            press(&opened, &["secondary-z"], cx);
+            assert!(!there(&opened, "run-older", cx), "{what}");
+        }
+        opened.look(cx, |window, cx| window.click(button, cx));
+        arrive(&opened, cx);
+        assert_eq!(opened.connector.statements(), [one, one], "{button}");
+    }
+}
+
+/// The keys of the tab must go somewhere when the button under them is gone.
+#[gpui_kit::test]
+fn an_edit_that_takes_the_button_away_gives_the_keys_to_the_rows(cx: &mut TestAppContext) {
+    let opened = a_tab_with("SELECT 1", cx);
+    let stopped = script().rows(3).wait(SECOND * 60);
+    opened.connector.on("SELECT 1", stopped);
+    press(&opened, &["secondary-enter", "secondary-."], cx);
+    opened.pass(cx, SECOND * 6);
+    press(&opened, &["f6"], cx);
+    opened.look(cx, |window, cx| {
+        window.focus_prev(cx);
+        window.render_frame(cx);
+        assert!(has_focus(window, "run-again"));
+    });
+    // Somebody else, such as an agent.
+    let tab = opened
+        .desk
+        .read_with(cx, |desk, _| desk.workspace().tabs()[0].clone());
+    let edit = TextEdit {
+        range: TextRange::new(8, 8),
+        text: "2".into(),
+    };
+    let sent = opened.send(
+        cx,
+        Command::EditTab {
+            tab: tab.id,
+            base_revision: tab.revision,
+            edits: vec![edit],
+        },
+    );
+    assert!(sent.is_ok());
+    arrive(&opened, cx);
+    assert!(!there(&opened, "run-again", cx));
+    opened.look(cx, |window, _| assert!(has_focus(window, "table")));
+}
+
+#[gpui_kit::test]
+fn a_piece_of_a_statement_runs_again_only_while_nobody_changes_the_text(cx: &mut TestAppContext) {
+    let opened = a_tab_with("SELECT 1 + 1", cx);
+    opened.connector.on("SELECT 1", script().rows(25_000));
+    press(&opened, &["end", "left", "left", "left", "left"], cx);
+    press(&opened, &["shift-home", "secondary-enter"], cx);
+    opened.pass(cx, SECOND * 61);
+    opened.look(cx, |window, cx| window.click("rerun", cx));
+    arrive(&opened, cx);
+    assert_eq!(opened.connector.statements(), ["SELECT 1", "SELECT 1"]);
+    opened.pass(cx, SECOND * 61);
+    assert!(there(&opened, "rerun", cx));
+    press(&opened, &["end"], cx);
+    paste(&opened, ";\nSELECT 2", cx);
+    assert!(!there(&opened, "rerun", cx));
+    assert!(there(&opened, "run-older", cx));
+}
+
+/// Nobody can load so many that one tab would hold more than it may, and the bar must not say otherwise.
+#[gpui_kit::test]
+fn the_bar_promises_only_what_its_button_does(cx: &mut TestAppContext) {
+    let opened = a_tab_with("SELECT 1", cx);
+    opened.connector.on("SELECT 1", script().rows(1_000_001));
+    let workspace = |desk: &tandem_app::desk::Desk| desk.workspace().tabs()[0].clone();
+    let tab = opened.desk.read_with(cx, |desk, _| workspace(desk));
+    let sent = opened.send(
+        cx,
+        Command::RunTab {
+            tab: tab.id,
+            revision: tab.revision,
+            target: RunTarget::All,
+            limits: RunLimits::rows(600_000),
+            reason: None,
+        },
+    );
+    assert!(sent.is_ok());
+    for _ in 0..500 {
+        opened.settle(cx);
+        opened.pass(cx, Duration::from_millis(20));
+        if there(&opened, "rerun", cx) {
+            break;
+        }
+    }
+    bar_says(
+        &opened,
+        "600,000 rows, more available",
+        "Rows may differ after a rerun.",
+        cx,
+    );
+    press(&opened, &["secondary-a", "x"], cx);
+    assert!(!there(&opened, "rerun", cx));
+    let more = says(&opened, "run-more", cx).unwrap();
+    assert!(more.ends_with("ms") || more.ends_with(" s"), "{more}");
+    assert!(!more.contains("loaded for"), "{more}");
 }
 
 #[gpui_kit::test]
@@ -701,6 +853,58 @@ fn a_result_that_reaches_the_cap_stops_and_says_so(cx: &mut TestAppContext) {
     let more = says(&opened, "run-more", cx).unwrap();
     assert!(more.contains("memory"), "{more}");
     assert!(there(&opened, cell(0, 1), cx));
+}
+
+/// There were rows, and not one of them had room. "No rows match" would be wrong.
+#[gpui_kit::test]
+fn rows_without_room_are_not_called_no_rows(cx: &mut TestAppContext) {
+    let wide = |rows| texts_of(rows, "x".repeat(1_000));
+    let (title, more) = (
+        "No room for a single row. Run again to load.",
+        "The statement returned rows, but other results fill the memory, or the first row alone is too large for it.",
+    );
+
+    // The result on the screen keeps its rows, whatever arrives behind it.
+    let opened = a_tab_with("SELECT 1", cx);
+    opened
+        .desk
+        .update(cx, |desk, _| desk.runtime().keep_results_within(1 << 20));
+    let gate = Gate::new();
+    opened.connector.on("SELECT 1", wide(8_000));
+    let second = script().hold(&gate).made(vec![texts("note")], 700, |rows| {
+        let rows = rows.map(|_| "y".repeat(1_000));
+        records(vec![Arc::new(StringArray::from_iter_values(rows))])
+    });
+    opened.connector.on("SELECT 2", second);
+    press(&opened, &["secondary-enter"], cx);
+    opened.pass(cx, SECOND * 3);
+    press(&opened, &["secondary-t"], cx);
+    paste(&opened, "SELECT 2", cx);
+    press(&opened, &["secondary-enter", "ctrl-shift-tab"], cx);
+    gate.open();
+    opened.pass(cx, SECOND * 3);
+    press(&opened, &["ctrl-tab"], cx);
+    bar_says(&opened, title, more, cx);
+    assert!(!there(&opened, "rows-empty", cx));
+    opened.connector.on("SELECT 2", wide(700));
+    opened.look(cx, |window, cx| window.click("run-again", cx));
+    opened.pass(cx, SECOND * 3);
+    assert_eq!(
+        says(&opened, "run-state", cx).as_deref(),
+        Some("700 rows, all loaded")
+    );
+
+    // One cell alone.
+    let opened = a_tab_with("SELECT 1", cx);
+    opened
+        .desk
+        .update(cx, |desk, _| desk.runtime().keep_results_within(1 << 20));
+    let large = texts_of(1, "x".repeat(3 << 20));
+    opened.connector.on("SELECT 1", large);
+    press(&opened, &["secondary-enter"], cx);
+    opened.pass(cx, SECOND * 3);
+    bar_says(&opened, title, more, cx);
+    assert!(!there(&opened, "rows-empty", cx));
 }
 
 #[gpui_kit::test]

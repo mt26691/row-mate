@@ -31,15 +31,19 @@
 //! | `broken` | Tandem itself has a fault |
 //! | `orders` | 34 rows of several types |
 //! | `difficult` | values that a careless grid shows alike |
+//! | `directions` | numbers and marks in text that goes from right to left |
+//! | `signs` | signs that look like a hyphen, a comma, a point, a colon or an apostrophe |
 //! | `events` | 25,000 rows, so the run stops at the limit |
 //! | `steadily` | the same, and after the first 10,000 they come twice a second |
 //! | `division` | an error after 300 rows |
 //! | `nobody` | no rows |
 //! | `wide` | 100,000 rows of 50 columns |
+//! | `late` | the same, after three seconds |
 //! | `SET` | no result |
 //! | anything else | two rows |
 //!
-//! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go.
+//! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go. Go back
+//! to its tab before `late` has its rows, and not one of them has room.
 
 #[path = "../tests/ui/support/store.rs"]
 mod store;
@@ -88,6 +92,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             () if has("broken") => script().panic(),
             () if has("orders") => orders(),
             () if has("difficult") => difficult(),
+            () if has("directions") => directions(),
+            () if has("signs") => signs(),
             () if has("events") => script().rows(25_000),
             () if has("steadily") => {
                 let more = |script: Script, _| script.rows(500).wait(pause);
@@ -97,7 +103,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .rows(300)
                 .fail(database_error("22012", "division by zero")),
             () if has("nobody") => script().text(["id", "full_name"], &[] as &[[Option<&str>; 2]]),
-            () if has("wide") => wide(),
+            () if has("wide") => wide(script()),
+            () if has("late") => wide(script().wait(pause * 6)),
             () if statement.starts_with("SET") => script(),
             () => script().text(["id", "full_name"], &rows),
         })
@@ -266,9 +273,70 @@ fn difficult() -> Script {
     script().text(["what", "value\u{202e}"], &rows)
 }
 
-fn wide() -> Script {
+/// Beside each value its characters in the order in which they are stored.
+fn directions() -> Script {
+    stored(&[
+        "100 درهم",
+        "1,500.00 درهم",
+        "2027-01-01 א",
+        "#4711 א",
+        "7א",
+        "200 100 א",
+        "-5 שלום",
+        "+84 912 345 678 א",
+        "INV 200 100 א",
+        "12 א 34 ב 56",
+        "  12 א",
+        "12\tא\u{200b}ב",
+        "א\tב",
+        "א→ב",
+        "a א\tב c",
+        "a א→ב c",
+        "لا إله، لله",
+        "👍🏽 🇻🇳 हिन्दी ที่นี่",
+        "100",
+    ])
+}
+
+fn signs() -> Script {
+    stored(&[
+        "-500",
+        "\u{2010}500",
+        "\u{2011}500",
+        "\u{2212}500",
+        "–500",
+        "1,000",
+        "1\u{201a}000",
+        "1.000",
+        "1\u{2024}000",
+        "10:30",
+        "10\u{2236}30",
+        "'5",
+        "’5",
+        "\u{2032}5",
+        "2 – 3 — “khách” ‘hàng’…",
+    ])
+}
+
+fn stored(values: &[&str]) -> Script {
+    let codes = |text: &str| {
+        let ascii = |c: char| match c {
+            '!'..='~' => c.to_string(),
+            c => format!("<{:x}>", u32::from(c)),
+        };
+        text.chars().map(ascii).collect::<String>()
+    };
+    let codes: Vec<_> = values.iter().map(|text| codes(text)).collect();
+    let rows = values.iter().zip(&codes);
+    let rows: Vec<_> = rows
+        .map(|(text, codes)| [Some(*text), Some(&**codes)])
+        .collect();
+    script().text(["value", "stored"], &rows)
+}
+
+fn wide(script: Script) -> Script {
     let columns = (1..=50).map(|at| column(&format!("column_{at}"), "text", ColumnKind::Text));
-    script().made(columns.collect(), 100_000, |rows| {
+    script.made(columns.collect(), 100_000, |rows| {
         let of = |at| StringArray::from_iter_values(rows.clone().map(|row| format!("{row} {at}")));
         records((1..=50).map(|at| Arc::new(of(at)) as _).collect())
     })

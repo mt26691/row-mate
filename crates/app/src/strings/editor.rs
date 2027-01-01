@@ -30,11 +30,11 @@ pub fn nothing_to_run(empty: bool, target: RunTarget) -> &'static str {
 pub const SEVERAL_SELECTED: &str =
     "Several statements are selected. This version runs one at a time.";
 
+pub const TEXT_JUST_CHANGED: &str = "The text just changed. Press again.";
+
 pub fn run_refused(rejection: Rejection) -> &'static str {
     match rejection {
-        Rejection::OldRevision { .. } | Rejection::OutsideText => {
-            "The text just changed. Press again."
-        }
+        Rejection::OldRevision { .. } | Rejection::OutsideText => TEXT_JUST_CHANGED,
         Rejection::AlreadyRunning(_) => "The last statement is not over yet. Cancel it first.",
         Rejection::UnknownSource => "The source of this tab is gone. Nothing was sent.",
         Rejection::UnknownTab => "This tab is closed. Nothing was sent.",

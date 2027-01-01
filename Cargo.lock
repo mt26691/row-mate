@@ -7861,6 +7861,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "gpui-kit",
+ "gpui_renderer_wgpu",
  "serde_json",
  "tandem-core",
  "tandem-runtime",

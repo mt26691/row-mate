@@ -12,6 +12,8 @@ pub const ROW_NUMBER: &str = "Row number";
 
 pub const NULL: &str = "NULL";
 pub const EMPTY: &str = "empty";
+/// In the place of a value, if the text system of this computer leaves a part of it out.
+pub const NOT_DRAWN: &str = "cannot be drawn";
 /// In the place of its name, for a column that has none.
 pub const NO_NAME: &str = "no name";
 
@@ -74,31 +76,36 @@ pub const WIDER: &str = "Widen the column";
 pub const NARROWER: &str = "Narrow the column";
 pub const FIT: &str = "Fit the column to its values";
 
-/// The bar above the rows. `since` is how long the run has been in its state, `left` how long it still waits at the
-/// limit.
-pub fn bar(run: &Run, source: &str, since: Duration, left: Duration, can_rerun: bool) -> Said {
+/// The bar above the rows. `since` is how long the run has been in its state. `loads` and `reruns` are what the button
+/// beside it does: reads on, for as long as this, or starts again.
+pub fn bar(
+    run: &Run,
+    source: &str,
+    since: Duration,
+    loads: Option<Duration>,
+    reruns: bool,
+) -> Said {
     let most = run.tally.rows >= RunLimits::MOST_ROWS;
     let mut said = progress::of(run, source, since);
-    match &run.state {
-        RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) if most => {
+    match (&run.state, loads) {
+        (RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)), _)
+            if most =>
+        {
             said.more = "One tab holds no more than this.".to_owned();
         }
-        RunState::Paused { .. } => {
-            let left = left.as_millis().div_ceil(1_000);
-            said.more = format!("More can be loaded for {left} s.");
-        }
-        RunState::Finished(RunEnd::Succeeded(Extent::Limit)) if can_rerun => {
-            said.more = "Rows may differ after a rerun.".to_owned();
-        }
-        RunState::Finished(RunEnd::Succeeded(_)) => {}
         // The rest stands below the rows.
-        RunState::Finished(RunEnd::Failed(_)) => {
+        (RunState::Finished(RunEnd::Failed(_)), _) => {
             said = Said {
                 title: failed_after(run.tally.rows),
                 more: String::new(),
             };
         }
-        _ => {}
+        (_, Some(left)) => {
+            let left = left.as_millis().div_ceil(1_000);
+            said.more = format!("More can be loaded for {left} s.");
+        }
+        (_, None) if reruns => said.more = "Rows may differ after a rerun.".to_owned(),
+        (_, None) => {}
     }
     said
 }
@@ -121,6 +128,15 @@ pub fn no_rows(run: &Run) -> Said {
             "The statement ran in {} and returned 0 rows.",
             progress::took(run)
         ),
+    }
+}
+
+/// For a statement that had rows, when the memory was full before the first one.
+pub fn no_room() -> Said {
+    Said {
+        title: "No room for a single row".to_owned(),
+        more: "The statement returned rows, but other results fill the memory, or the first row alone is too large for it."
+            .to_owned(),
     }
 }
 
