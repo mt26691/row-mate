@@ -29,3 +29,4 @@ tracing-subscriber.workspace = true
 # Keeps the features of outside crates the same as for the tests of the whole workspace, see .cargo/config.toml.
 gpui-kit = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
+tandem-testkit.workspace = true

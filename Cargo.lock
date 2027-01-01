@@ -7911,6 +7911,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "async-trait",
+ "futures-core",
  "pg_query",
  "proptest",
  "rustls",
@@ -7952,6 +7953,7 @@ dependencies = [
  "tandem-policy",
  "tandem-runtime",
  "tandem-store",
+ "tandem-testkit",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -7,6 +7,7 @@
 mod desk;
 mod editor;
 mod grid;
+mod opening;
 mod sidebar;
 mod sources;
 mod start;

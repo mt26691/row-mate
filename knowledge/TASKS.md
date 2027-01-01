@@ -239,11 +239,20 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T110:** `statement_at` returns `None` in comments that stand alone and after the second empty line. Then there is no bracket and nothing to run. `split` takes 14 ms for 50,000 lines in a release build: not on the UI thread.
 - **For T703 and T709:** `quick_look` needs `$1` instead of `:name`. Every function call is `Unknown`, also `count(*)`. More than 1 MB, or about 47 operators in a chain, is `Unknown` with `CannotTell`. `SELECT u.wipe FROM users u` is a `Read` here although it can call a function: only the server's tree shows that (ADR 3).
 
-**T105 · Rows pause at the limit and stop on cancel** · `todo`
+**T105 · Rows pause at the limit and stop on cancel** · `review`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
 - **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
 - **Cancelling:** wait until the server has closed the connection that carried the cancel, or it hits the next statement (`facts/postgres.md`, tested). The driver's `cancel_query` does not wait. A paused read whose rows are all sent gets no error, so end it with `Extent::Limit` yourself. `contract::check` tests both.
+- **How a run is kept from writing** is at the top of `read.rs`. The server does it, with a read-only transaction around each run that is rolled back. Our look at the text (`language/plan.rs`) only gives a clear answer early. A function that reaches out of the transaction is the human's own: another server, a file, an advisory lock, `COPY … TO PROGRAM` inside a function.
+- **Undone although it says it worked:** `SELECT set_config(…, false)`, `lo_create` on 15, `pg_notify`. `SET`, `RESET`, `DISCARD PLANS` and `PREPARE` stay. `SET standard_conforming_strings = off` and `client_encoding` have no effect, because we and the server must read the same text.
+- **Refused, though it only reads:** `DECLARE`, `LISTEN`, `LOCK`, `ANALYZE`, `DISCARD ALL` (by the server), a procedure that commits (by the server), and `COPY (…) TO STDOUT` with more than about 47 operators in a chain, which our parser cannot read.
+- **The pause** ends 0.5 s before `statement_timeout` or `transaction_timeout` would. `idle_in_transaction_session_timeout` does not shorten it: the end of the transaction is sent with the statement, so the server never waits for us inside one.
+- **For T111:** a statement without a result has an empty list of columns. `COPY … TO STDOUT` has one column, `COPY`, with one line in each row.
+- **For T115:** the place is `read/batch.rs`, where a row of texts becomes arrays. The real type of each column is `of` in `read/columns.rs`; the driver is told `text` for all of them (`connect/listener.rs`).
+- **For T703:** `ROLLBACK` and the list in `plan.rs` are what has to change. `ConnectionLost` has no room for the reason, so "an administrator ended the session" (`57P01`) is only in the log, as its code.
+- **On macOS** a network that goes away with a statement on its way is noticed only when the system gives up. Linux gives up after 60 s.
+- **Measured,** release build, version 18 on the same machine: 1,000,000 rows of five columns take 0.42 to 0.57 s through the runtime, and 0.66 to 0.71 s with `psql -qAt` to `/dev/null`. The server alone needs 0.31 to 0.44 s to make the text. We use 0.4 to 0.6 s of processor time beside it, half of it in the driver. Paused in a result of 1 TB, the process stayed at 9.4 MB for 60 s.
 
 **T106 · Sources are stored, passwords go to the keychain** · `review`
 `store` · SRC-1 · after T101
@@ -318,10 +327,16 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **Careful:** beyond row 645,000 slow scrolling can be swallowed, see `facts/gpui-kit.md`. Formatting our cells must fit in the 10 ms the kit leaves.
 
-**T112 · The app starts as one program** · `todo`
+**T112 · The app starts as one program** · `review`
 `desktop` · all of S1 · after T105, T106, T107, T109
 - **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it, at the most talkative log level too.
 - **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
+- **Order and ends** are in `ARCHITECTURE.md`, section 4. Measured in a release on Xvfb, 15 starts each: first picture after 177 ms, and 175 ms before this task.
+- **For T113:** `App::start_in(&home, …)` starts with a home of its own, and a second call with the same home finds what the first left. `add_source(name, address)` adds one through the form, which is the known source: nothing of ours writes into the database past the store. `life.rs` runs with every slice and covers starting, ends, refusals and the log. It takes about 25 s.
+- **Open until T105 is merged:** quitting while a statement runs on a real server, `pg_stat_activity` after it, and a marker as cell, notice and error text of a run. Add them to `life.rs`.
+- **For T210:** the second copy says "Tandem is already open" in a window of its own and ends with 1 when it is closed.
+- **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
+- **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
 
 **T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
 - **Also:** connect to one real source of the user, when they are there.
@@ -395,7 +410,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206
-- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201

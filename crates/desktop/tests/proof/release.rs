@@ -1,6 +1,6 @@
 //! What has to hold for the build that people get, whatever the slice.
 
-use crate::app::{App, from_script};
+use crate::app::{App, from_script, new_home};
 use std::{fs, path::Path, time::Instant};
 
 /// The driver reads this variable, so its name is in every program that has the driver, also where it refuses to start.
@@ -22,10 +22,10 @@ fn nobody_can_drive_the_release() {
         !has_driver(&release),
         "THE RELEASE BINARY CONTAINS THE DRIVER. Any program of the same user could press its approval buttons."
     );
-    let mut app = App::spawn(&release, |_| {});
+    let mut app = App::spawn(&new_home(), &release, |_| {});
     app.look();
     assert!(
-        !app.home.join("driver").exists(),
+        !app.driver().exists(),
         "the release opened the driver's socket"
     );
     assert!(!app.stderr().contains("driver"), "{}", app.stderr());
@@ -36,12 +36,13 @@ fn nobody_can_drive_the_release() {
 fn the_release_starts() {
     let release = from_script("TANDEM_PROOF_RELEASE");
     let started = Instant::now();
-    let mut app = App::spawn(&release, |_| {});
+    let mut app = App::spawn(&new_home(), &release, |_| {});
     let window = app.window();
     let opened = started.elapsed();
     app.wait("the first picture", || {
         let picture = crate::picture::Picture::of_window(&window);
-        (picture.at(0, 20) != picture.at(0, 41)).then_some(())
+        // The title bar, and the line below it.
+        (picture.at(0, 20) != picture.at(0, 39)).then_some(())
     });
     println!(
         "Release: window after {} ms, first picture after {} ms.",

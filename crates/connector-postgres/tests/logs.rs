@@ -5,10 +5,12 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use tandem_connector_api::{ConnectCause, Connector, SourceConfig};
+use tandem_connector_api::{
+    ConnectCause, Connector, RunError, RunLimits, Session, SourceConfig, Statement,
+};
 use tandem_connector_postgres::PostgresConnector;
 use tandem_connector_postgres::sources::Places;
-use tandem_testkit::{Database, DifficultServer, Login};
+use tandem_testkit::{Collector, Database, DifficultServer, Login};
 use tracing::level_filters::LevelFilter;
 
 #[derive(Clone, Default)]
@@ -72,18 +74,51 @@ async fn the_log_names_no_password_no_source_and_nothing_the_server_says() {
         tracing::info!(?tested, connected = ?connected.err(), ?login.config, "an answer");
     }
 
+    let login = db.login();
+    let session = connector.connect(&login.config, None).await.unwrap();
+    let notice = run(&*session, "DO $$ BEGIN RAISE WARNING 'row-marker'; END $$").await;
+    let rows = run(&*session, "SELECT 'row-marker' AS \"row-marker\"").await;
+    let error = run(&*session, "SELECT 'row-marker'::int").await;
+    let refused = run(&*session, "DELETE FROM \"row-marker\"").await;
+    let ended = "SELECT 'row-marker', pg_terminate_backend(pg_backend_pid())";
+    let ended = run(&*session, ended).await;
+    assert!(notice.is_ok() && rows.is_ok() && error.is_err() && refused.is_err());
+    assert_eq!(ended, Err(RunError::ConnectionLost));
+
     assert_eq!(causes[..2], [None, None]);
     assert_eq!(causes[2], Some(ConnectCause::WrongPassword));
     assert!(causes[3..].iter().all(Option::is_some));
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     // The first is the driver's own, so what the libraries write does arrive here.
-    for written in ["executing simple query", "not connected", "connected took"] {
+    let said = "the server ended the session";
+    for written in [
+        "executing simple query",
+        "not connected",
+        "connected took",
+        said,
+    ] {
         assert!(
             log.contains(written),
             "`{written}` is not in the log:\n{log}"
         );
     }
+    // The driver writes down every statement when it is asked to write everything. The app asks only our own crates.
+    let without_statements = log
+        .lines()
+        .filter(|line| !line.contains(" tokio_postgres::"));
+    let log = without_statements.collect::<Vec<_>>().join("\n");
     for secret in secrets {
         assert!(!log.contains(&secret), "`{secret}` is in the log:\n{log}");
     }
+}
+
+/// What the runtime may log of it too.
+async fn run(session: &dyn Session, text: &str) -> Result<(), RunError> {
+    let statement = Statement { text: text.into() };
+    let mut rows = Collector::new();
+    let end = session
+        .run(&statement, RunLimits::default(), &mut rows)
+        .await;
+    tracing::info!(?statement, ?end, columns = ?rows.columns(), "a run");
+    end.map(|_| ())
 }

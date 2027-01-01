@@ -3,8 +3,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use tandem_connector_api::{
-    ConnectCause, Connector, Hidden, PostgresConfig, Secret, Session, SourceConfig, SourceReport,
-    TlsMode, TlsReport,
+    ConnectCause, Connector, Hidden, PostgresConfig, Secret, SourceConfig, SourceReport, TlsMode,
+    TlsReport,
 };
 use tandem_testkit::{Database, DifficultServer, Login, on_each_version};
 use tokio::runtime::Handle;
@@ -437,25 +437,4 @@ async fn dropping_a_session_closes_its_connection() {
         }
     })
     .await;
-}
-
-/// It has to open a second connection, which the difficult server only accepts with TLS.
-#[tokio::test]
-async fn a_cancel_ends_what_runs_and_nothing_later() {
-    let server = DifficultServer::take().await;
-    let session = session(&server.login()).await;
-    for _ in 0..10 {
-        let run = session.client.simple_query("SELECT pg_sleep(60)");
-        let cancel = async {
-            // Long enough that it has begun. If not, the test fails after a minute.
-            sleep(Duration::from_millis(100)).await;
-            session.cancel().await;
-        };
-        let (ended, ()) = tokio::join!(run, cancel);
-        assert_eq!(ended.unwrap_err().code(), Some(&SqlState::QUERY_CANCELED));
-        assert_eq!(value(&session, "SELECT 1").await.unwrap(), "1");
-    }
-    // Nothing runs, so nothing happens.
-    session.cancel().await;
-    assert_eq!(value(&session, "SELECT 1").await.unwrap(), "1");
 }

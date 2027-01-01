@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 use rustls::version::{TLS12, TLS13};
 use socket2::{Domain, SockAddr, Socket, Type};
 use tandem_connector_api::{
-    ConnectCause, ConnectError, Connector, PostgresConfig, Secret, SourceConfig, TlsMode, TlsReport,
+    ConnectCause, ConnectError, Connector, PostgresConfig, RunError, RunLimits, Secret, Session,
+    SourceConfig, Statement, TlsMode, TlsReport,
 };
-use tandem_testkit::DifficultServer;
+use tandem_testkit::{Collector, DifficultServer};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::runtime::Handle;
+use tokio::time::timeout;
 
 use super::super::tls::Tls;
 use super::super::way::{Address, Way, reach};
@@ -144,6 +146,27 @@ async fn a_server_that_lets_in_and_then_says_nothing_is_given_up() {
 }
 
 /// Otherwise the log of the server fills with broken connections.
+/// It could still arrive, and end a statement that nobody wanted to end.
+#[tokio::test]
+async fn after_a_cancel_without_an_answer_the_session_is_not_used_again() {
+    // It talks to one client after the other, so it never looks at the cancel.
+    let server = Server::start(async |mut client: Client| client.let_in().await).await;
+    let mut session = open_within(&config(server.port, TlsMode::Off), LIMIT)
+        .await
+        .unwrap();
+    assert!(session.is_ready());
+    session.cancel_limit = Duration::from_millis(100);
+    session.ask_to_cancel().await;
+
+    let statement = Statement {
+        text: "SELECT 1".into(),
+    };
+    let mut rows = Collector::new();
+    let run = session.run(&statement, RunLimits::default(), &mut rows);
+    let end = timeout(SHORT, run).await.expect("it was used again");
+    assert_eq!(end, Err(RunError::ConnectionLost));
+}
+
 #[tokio::test]
 async fn a_session_that_is_dropped_says_goodbye() {
     let server = open_to_all(&made(), "good", &TLS13).await;

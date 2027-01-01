@@ -380,7 +380,8 @@ pub fn keychain_refused() -> Words {
     };
     words(
         who,
-        "The source is saved without its password. This one works until you quit, then you are asked again.",
+        "The source is saved without its password. This one works until you quit. After that, psql’s ~/.pgpass can hold \
+         it, or you add the source again.",
     )
 }
 

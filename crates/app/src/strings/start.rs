@@ -2,10 +2,6 @@
 
 use super::HERE;
 
-pub const NO_SOURCE: &str = "No source connected";
-/// For a window without a desk, which `desktop` opens until T112.
-pub const CANNOT_ADD_YET: &str = "This version cannot add one yet.";
-
 pub const ADD_TO_START: &str = "Add a source to start";
 pub const ADD: &str = "Add";
 pub const ENTER_DETAILS: &str = "Enter PostgreSQL details";

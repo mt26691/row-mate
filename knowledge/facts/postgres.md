@@ -13,6 +13,15 @@ Tested on 2027-01-01. Facts marked **tested** ran on PostgreSQL 16.16; facts mar
 - `statement_timeout` applies to each `FETCH` separately, so it does not limit a whole run. (tested)
 - With `standard_conforming_strings = off`, server and `pg_query` read different statements in the same text. (tested)
 
+Checked with `read/tests/`, and by hand with programs of our own:
+
+- A paused result of 25 MB fitted into the buffers of a connection to the same machine, so the server had finished although nobody read. One of 200 MB did not. (tested, 18; the system lets the receiving side grow to 32 MB here)
+- A server that waits for us to read (`ClientWrite`) ends the statement at `pg_cancel_backend` sometimes at once, and sometimes only when somebody reads again. Seen both ways on 15, so read on while cancelling. (tested, all)
+- Statements sent together with the `ROLLBACK` behind them leave no time in which the server waits inside a transaction. `idle_in_transaction_session_timeout` of 300 ms did not end a pause of 1 s. (tested, all)
+- On a replica, a paused read holds up the replay for `max_standby_streaming_delay` and is then cancelled with `40001`, like one that is at work. Nobody hears of it before reading on. (tested, 18, with a primary and a replica of our own)
+- `generate_series` behind `FROM` writes all its rows to disk before the first one is sent, and in the list of `SELECT` it does not. (tested, 18)
+- The server describes a domain as the type behind it. Its name is in `pg_attribute`, through the origin of the column, and for an expression nowhere. (tested, all)
+
 ## Read-only transactions are not a sandbox
 
 Inside `READ ONLY`, after one query has run. The superuser column is **tested, all**.
@@ -25,9 +34,15 @@ Inside `READ ONLY`, after one query has run. The superuser column is **tested, a
 | `pg_read_file(…)` | not tested | denied |
 | `set_config('statement_timeout','0',…)` | **allowed** | **allowed** |
 | `pg_notify`, advisory locks | **allowed** | not tested |
+| `lo_create` | **allowed** on 15, blocked from 16 on | not tested |
+| `RESET transaction_read_only` inside a function or `DO`, then `INSERT` | **allowed** on 15, blocked from 16 on (0A000) | not tested |
+| `ANALYZE`, `REINDEX`, `DISCARD PLANS` | **allowed** (tested on 15, 19) | not tested |
+| `COMMIT` inside a procedure or `DO`, `ALTER SYSTEM`, `DISCARD ALL` | blocked, because a transaction is open (2D000, 25001) | not tested |
 | `pg_terminate_backend(…)` | not tested | call allowed; only some sessions can be ended |
 
 The last column was run as an ordinary role outside a read-only transaction, on 16.16.
+
+`BEGIN READ ONLY` wins over `default_transaction_read_only = off`. What came through is gone after `ROLLBACK`, except what left the transaction. (tested, all, `read/tests/only_reads.rs`)
 
 ## The server's statement tree
 
@@ -119,6 +134,7 @@ Checked with the raw protocol, with `connect/tests/`, and on servers of our own 
 - After the client has gone, a statement that computes runs on until it has something to send. (tested, all)
 - A connection that is just closed leaves two lines in the server's log with TLS, and none without. (tested, 18)
 - TCP keepalive of 30 s, 10 s and 3 tries notices a dead network after 60 s, but only if nothing was sent since. With a statement on its way the system repeats that one instead, and had not given up after 150 s. (tested on Linux, in a network of its own that was switched off)
+- `TCP_USER_TIMEOUT` of 60 s ends that on Linux after 60.6 s. It counts only what nobody has acknowledged, so a statement of 100 s was not touched. It also replaces the number of tries of keepalive, which then ended after 59.7 s. On macOS `TCP_RXT_CONNDROPTIME` should do the same (from memory, unverified); `socket2` 0.6.7 and `libc` do not know it. (tested on Linux in the same way)
 - `has_any_column_privilege` looks at every column. For 50,000 tables with 10 columns it takes about 2 s for an ordinary role and 0.2 s for a superuser. Asked only where `pg_attribute.attacl` is set, less than 0.5 s. (tested on 15, 18)
 
 `tokio-postgres` 0.7.19 and `rustls` 0.23.49:
@@ -126,6 +142,9 @@ Checked with the raw protocol, with `connect/tests/`, and on servers of our own 
 - The driver sends the password in clear text to every server that asks, whatever `SslMode` says, and tries the next address of a host after **any** error, so a wrong password counts twice. (source, `connect_raw.rs`, `connect.rs`)
 - `Connection` used as a future logs the text of every notice at info level. Driven with `poll_message` it does not. (tested)
 - At debug level the driver logs the text of every statement. (source, and tested)
+- `prepare` asks the server for every type that it does not know, one after the other, with statements of its own that a `DEALLOCATE ALL` of the human removes for good. It asks for none if `RowDescription` says `text`. (source, `prepare.rs`; tested, all)
+- It names what it prepares `s0`, `s1` and so on, counted for the whole process. After a human's `PREPARE s1`, its own fails once with `42P05`. (tested, 18, `tests/names.rs`)
+- The answers of each request wait in a channel for one message, and when one is full, nothing is read any more. So read the answers to several requests in the order in which they were sent. (source, `connection.rs`)
 - `rustls` refuses what `psql` with `verify-full` accepts: a name that stands in the common name only, X.509 version 1, and a server's certificate with `CA:TRUE`, which `openssl req -x509` makes. (tested against `psql` 18)
 - `getaddrinfo` gives Rust a text and no code, so a name that does not exist and a name server that does not answer look the same. Without an answer glibc gives up after 10 s. (tested on Linux)
 - While a test starts another program, that one holds all open sockets for a moment. So a listener that was just dropped can still accept. (tested)

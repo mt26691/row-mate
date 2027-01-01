@@ -42,12 +42,12 @@ pub mod strings;
 pub mod tabs;
 pub mod theme;
 
-use desk::{Desk, Wiring};
+use desk::{NoWiring, Trouble, Wiring};
 use gpui_kit::{App, QuitMode};
 use shell::Shell;
 use std::{cell::RefCell, rc::Rc};
 
-/// Why there is no window.
+/// Why the app could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error("Tandem needs a display. Neither DISPLAY nor WAYLAND_DISPLAY names one.")]
@@ -58,6 +58,9 @@ pub enum StartError {
     Theme(#[from] serde_json::Error),
     #[error("The window could not be opened: {0}")]
     Window(String),
+    /// There was a window, which has said the same.
+    #[error("{}. {}", strings::trouble::words(*.0).0, strings::trouble::words(*.0).1)]
+    NoWiring(Trouble),
 }
 
 /// Makes the kit, our theme and our commands ready. Everything that opens a window calls it first, tests included.
@@ -68,20 +71,19 @@ pub fn init(cx: &mut App) -> Result<(), StartError> {
     Ok(())
 }
 
-/// A window that has no sources and cannot add one. **For as long as `desktop` has nothing else to hand over:** T112
-/// calls [`run_with`] and removes this.
-pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
-    start(None, before_exit)
-}
-
-/// Opens the window and returns when the app quits. `before_exit` runs in any case: on macOS the process ends inside
-/// this call and nothing after it is reached.
-pub fn run_with(wiring: Wiring, before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
-    start(Some(wiring), before_exit)
-}
-
-fn start(wiring: Option<Wiring>, before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
-    let failure = Rc::new(RefCell::new(None));
+/// Opens the window and returns when the app quits.
+///
+/// - `wiring` may take as long as the disk does, because the window does not wait for it. Without one, the window says
+///   why, and this returns [`StartError::NoWiring`] when the human has closed it.
+/// - `quit` ends the app as the human would, for a signal of the system.
+/// - `before_exit` runs in any case, and may block: no window is left by then. On macOS the process ends inside this
+///   call and nothing after it is reached.
+pub fn run_with(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    quit: impl Future<Output = ()> + 'static,
+    before_exit: impl FnOnce() + 'static,
+) -> Result<(), StartError> {
+    let failure = Failure::default();
     gpui_kit::application()
         .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -90,10 +92,18 @@ fn start(wiring: Option<Wiring>, before_exit: impl FnOnce() + 'static) -> Result
             move |cx| {
                 let mut before_exit = Some(before_exit);
                 cx.on_app_quit(move |_| {
-                    if let Some(before_exit) = before_exit.take() {
-                        before_exit();
+                    let before_exit = before_exit.take();
+                    // GPUI closes the windows first and then runs this to its end, however long it takes.
+                    async move {
+                        if let Some(before_exit) = before_exit {
+                            before_exit();
+                        }
                     }
-                    async {}
+                })
+                .detach();
+                cx.spawn(async move |cx| {
+                    quit.await;
+                    cx.update(|cx| cx.quit());
                 })
                 .detach();
                 if let Err(error) = open(wiring, failure.clone(), cx) {
@@ -106,15 +116,28 @@ fn start(wiring: Option<Wiring>, before_exit: impl FnOnce() + 'static) -> Result
 
 type Failure = Rc<RefCell<Option<StartError>>>;
 
-fn open(wiring: Option<Wiring>, failure: Failure, cx: &mut App) -> Result<(), StartError> {
+fn open(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    failure: Failure,
+    cx: &mut App,
+) -> Result<(), StartError> {
     // GPUI then runs without showing anything, and the app would never end.
     if cfg!(target_os = "linux") && cx.displays().is_empty() {
         return Err(StartError::NoDisplay);
     }
     init(cx)?;
-    let desk = wiring.map(|wiring| Desk::new(wiring, cx));
+    let wiring = {
+        let failure = failure.clone();
+        async move {
+            let wiring = wiring.await;
+            if let Err(why) = &wiring {
+                failure.replace(Some(StartError::NoWiring(why.trouble)));
+            }
+            wiring
+        }
+    };
     let window = gpui_kit::open_window(shell::window_options(cx), cx, |window, cx| {
-        Shell::open(desk, window, cx)
+        Shell::open(wiring, window, cx)
     });
     cx.spawn(async move |cx| match window.await {
         Ok(_) => {

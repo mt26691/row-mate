@@ -2,14 +2,11 @@
 
 use crate::support::Given;
 use gpui_kit::{
-    AppContext, TestAppContext,
+    TestAppContext,
     component::{ActiveTheme, Theme, ThemeMode},
-    test::TestWindowExt,
 };
 use tandem_app::{
-    commands,
-    shell::{self, Shell},
-    strings,
+    commands, shell,
     theme::{
         self,
         tokens::{DARK, LIGHT},
@@ -55,25 +52,4 @@ fn the_window_has_its_name_and_smallest_size(cx: &mut TestAppContext) {
         assert_eq!(options.window_min_size, Some(shell::SMALLEST));
         assert_eq!(options.titlebar.unwrap().title.unwrap(), "Tandem");
     });
-}
-
-#[gpui_kit::test]
-fn a_window_without_a_desk_says_that_it_cannot_add_a_source(cx: &mut TestAppContext) {
-    cx.update(tandem_app::init).unwrap();
-    let window = cx.update(|cx| {
-        gpui_kit::open_window(shell::window_options(cx), cx, |window, cx| {
-            Shell::open(None, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    let (window, _) = cx.foreground_executor().block_test(window).unwrap();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("start-note").label(),
-            Some(strings::start::CANNOT_ADD_YET)
-        );
-        assert!(window.try_find("sidebar").is_none());
-    })
-    .unwrap();
 }

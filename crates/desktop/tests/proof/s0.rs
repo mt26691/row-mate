@@ -1,6 +1,6 @@
-//! S0: one empty window.
+//! S0: one window, which has nothing in it yet.
 
-use crate::app::App;
+use crate::app::{App, new_home};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -34,12 +34,14 @@ fn the_window_has_the_colors_of_the_tokens_in_both_themes_and_sizes() {
                 color("line"),
                 "below the title bar, {theme}"
             );
-            assert_eq!(picture.at(width / 2, 40), color("canvas"), "{theme}");
-            assert_eq!(
-                picture.at(width - 1, height - 1),
-                color("canvas"),
-                "{theme}"
-            );
+            let areas = [
+                ("sidebar", 128, height / 2, "chrome"),
+                ("below the tabs", width - 1, height / 2, "canvas"),
+                ("status bar", width / 2, height - 1, "chrome"),
+            ];
+            for (area, x, y, name) in areas {
+                assert_eq!(picture.at(x, y), color(name), "{area}, {theme}");
+            }
             let title = app.find("id:start-title");
             assert!(
                 picture.has(&color("text"), &title["bounds"]),
@@ -81,7 +83,7 @@ fn the_key_for_quit_ends_it_and_the_log_tells_what_happened() {
 #[ignore = "run scripts/prove.sh S0"]
 fn without_a_display_it_says_so_and_ends() {
     let binary = Path::new(env!("CARGO_BIN_EXE_tandem-desktop"));
-    let mut app = App::spawn(binary, |command| {
+    let mut app = App::spawn(&new_home(), binary, |command| {
         command.env_remove("DISPLAY");
     });
     assert_eq!(app.end().code(), Some(1));
