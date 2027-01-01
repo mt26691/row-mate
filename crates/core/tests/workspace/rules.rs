@@ -159,6 +159,27 @@ fn what_the_keychain_said_is_shown_and_stored() {
 }
 
 #[test]
+fn a_source_that_the_disk_refused_says_so_until_it_is_saved() {
+    let mut desk = Desk::new();
+    let source = SourceId::new(1);
+    assert!(desk.is_saved(source));
+    for (saved, news) in [(true, false), (false, true), (false, false), (true, true)] {
+        let change = SourceChange::Saved(saved);
+        let applied = desk
+            .system(Command::SourceChanged { source, change })
+            .unwrap();
+        assert_eq!(desk.is_saved(source), saved);
+        assert_eq!(
+            applied.events.contains(&Event::SourceChanged(source)),
+            news,
+            "{saved}"
+        );
+        // Saving again at once would fail again, for ever.
+        assert_eq!(applied.effects, []);
+    }
+}
+
+#[test]
 fn a_password_that_did_not_reach_the_keychain_ends_with_the_session() {
     let stored = [
         (PasswordState::NotGiven, PasswordState::NotGiven),

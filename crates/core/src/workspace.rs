@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::edits::edited;
@@ -13,6 +13,8 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
     sources: BTreeMap<SourceId, Arc<Source>>,
+    /// Those that the disk refused. They end with this session, or go back to what was stored before.
+    unsaved: BTreeSet<SourceId>,
     /// In the order of the tab bar.
     tabs: Vec<Arc<Tab>>,
     /// All of this session. A run that its tab no longer names is finished, and its rows are gone.
@@ -74,6 +76,7 @@ impl Workspace {
             Command::SetPassword { source, password } => self.set_password(source, password),
             Command::SourceChanged { source, change } => match change {
                 SourceChange::Password(state) => self.password_is(source, state),
+                SourceChange::Saved(saved) => self.source_is_saved(source, saved),
             },
             Command::OpenTab {
                 source,
@@ -143,6 +146,11 @@ impl Workspace {
         self.sources.get(&id)
     }
 
+    /// `false` if the disk refused the source as it is now, so that the next start will not know it like this.
+    pub fn is_saved(&self, id: SourceId) -> bool {
+        !self.unsaved.contains(&id)
+    }
+
     pub fn tabs(&self) -> &[Arc<Tab>] {
         &self.tabs
     }
@@ -197,6 +205,18 @@ impl Workspace {
         let event = self.set_password_state(id, state)?;
         let changed = event.and(self.source(id)).cloned();
         Ok(done(event, changed.map(Effect::SaveSource)))
+    }
+
+    fn source_is_saved(&mut self, id: SourceId, saved: bool) -> Result<Applied, Rejection> {
+        if !self.sources.contains_key(&id) {
+            return Err(Rejection::UnknownSource);
+        }
+        let news = if saved {
+            self.unsaved.remove(&id)
+        } else {
+            self.unsaved.insert(id)
+        };
+        Ok(done(news.then_some(Event::SourceChanged(id)), None))
     }
 
     /// Returns the event if this is news.
