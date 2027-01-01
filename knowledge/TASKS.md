@@ -474,7 +474,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T207:** `⌘C` on a name has the rule of `build`, which `app` reaches only through `Language`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Sequences are left out.
 - **For SCH-2 (S11) and whoever shows a definition:** a default with `CASE` has several lines. An expression in an index stands in parentheses, one in a partition key does not. An exclusion constraint is only among the indexes. An identity column is `Counter`, a `serial` is an expression with `nextval`.
 
-**T205 · The catalog is cached and searched** · `review`
+**T205 · The catalog is cached and searched** · `done`
 `runtime`, module `catalog` · SCH-1, SCH-3 · after T204
 - **Done when:** filtering 5,000 tables takes under 100 ms. An error "does not exist" reads the schema again, once. With the catalog session cut, the cache still answers with its age.
 - **First, in `connector-api`, `connector-postgres` and `testkit`:** `extension` in `Relation`, `Function` and `UserType` is the name of the extension that brought it. `TypeKind` has `Base` and `Multirange`. `SchemaInfo::tables` leaves out the tables of extensions. If the role may not read `pg_extension`, nothing belongs to one and the number counts all tables.
@@ -510,6 +510,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, module `schema` · SCH-1, SCH-3 · after T205
 - **Done when:** typing filters, and Enter opens and runs the table. An unchanged tab comes forward instead of a second one. Loading, empty, partial and failed schemas look different.
 - **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
+- **Also here:** the sentence "Tandem has read the schema again" under an error for a name that does not exist. `Catalogs::missing` has its words (T205).
 
 **T208 · Panels, split and window return as they were** · `todo` · **UI**
 `app`, module `shell` · APP-1, APP-5 · after T203, T206
