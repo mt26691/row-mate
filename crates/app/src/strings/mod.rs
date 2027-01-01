@@ -4,6 +4,8 @@
 
 pub mod editor;
 pub mod grid;
+pub mod numbers;
+pub mod progress;
 pub mod sources;
 pub mod start;
 pub mod status;

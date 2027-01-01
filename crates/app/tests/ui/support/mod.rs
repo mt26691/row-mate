@@ -14,7 +14,7 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, TestAppContext, Window,
+    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, Window,
     test::TestWindowExt,
 };
 use std::{sync::Arc, time::Duration};
@@ -71,6 +71,15 @@ impl Given {
 
     /// Opens the window as after a start.
     pub fn open(self, cx: &mut TestAppContext) -> Opened {
+        self.open_with(cx, |desk, window, cx| Shell::open(Some(desk), window, cx))
+    }
+
+    /// Opens a window with something else in it, such as a single view.
+    pub fn open_with<V: 'static + Render>(
+        self,
+        cx: &mut TestAppContext,
+        view: impl FnOnce(Entity<Desk>, &mut Window, &mut App) -> Entity<V> + 'static,
+    ) -> Opened {
         // Stopped, so that its time only passes when a test says so.
         let tokio = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -94,9 +103,7 @@ impl Given {
         let desk = cx.update(|cx| Desk::new(wiring, cx));
         let shown = desk.clone();
         let window = cx.update(|cx| {
-            gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-                Shell::open(Some(shown), window, cx)
-            })
+            gpui_kit::open_window(window_options(cx), cx, |window, cx| view(shown, window, cx))
         });
         cx.run_until_parked();
         let (window, _) = cx.foreground_executor().block_test(window).unwrap();

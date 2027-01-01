@@ -3,7 +3,7 @@
 use crate::{desk::Desk, editor::Editor, grid::Grid, theme};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render,
-    Styled, Window,
+    StyleRefinement, Styled, Window,
     component::resizable::{resizable_panel, v_resizable},
     div, px,
 };
@@ -49,14 +49,21 @@ impl Render for Pane {
             Some(Environment::Production) => palette.production.into(),
             _ => gpui_kit::transparent_black(),
         };
-        div()
+        Editor::handle_commands(&self.editor, div())
             .flex_1()
             .min_h_0()
             .border_l(px(3.))
             .border_color(edge)
             .child(
                 v_resizable(("work", self.tab.number()))
-                    .child(resizable_panel().size(px(300.)).child(self.editor.clone()))
+                    // Drawn only when it changes itself. Beside it the time of a run counts ten times a second.
+                    .child(
+                        resizable_panel().size(px(300.)).child(
+                            self.editor
+                                .clone()
+                                .cached(StyleRefinement::default().size_full()),
+                        ),
+                    )
                     .child(resizable_panel().child(self.grid.clone())),
             )
     }
