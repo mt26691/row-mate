@@ -325,7 +325,6 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Order and ends** are in `ARCHITECTURE.md`, section 4. Measured in a release on Xvfb, 15 starts each: first picture after 177 ms, and 175 ms before this task.
 - **For T113:** `App::start_in(&home, …)` starts with a home of its own, and a second call with the same home finds what the first left. `add_source(name, address)` adds one through the form, which is the known source: nothing of ours writes into the database past the store. `life.rs` runs with every slice and covers starting, ends, refusals and the log. It takes about 25 s.
 - **Open until T105 is merged:** quitting while a statement runs on a real server, `pg_stat_activity` after it, and a marker as cell, notice and error text of a run. Add them to `life.rs`.
-- **Not kept as promised:** without a keychain the form says "This one works until you quit, then you are asked again". Nobody asks: after a restart the run fails because there is no password, and this version cannot change a source. It needs a task in `app`, or other words.
 - **For T210:** the second copy says "Tandem is already open" in a window of its own and ends with 1 when it is closed.
 - **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
 - **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
@@ -402,7 +401,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206
-- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201
