@@ -114,6 +114,10 @@ After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged t
 
 A full envelope channel slows the agent, never the human. Human commands do not use it.
 
+**Starting.** The window comes first and waits for nothing. Beside it, on a blocking thread: the folder, the store with its lock, the sources, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
+
+**Ending.** The last window, the key for quitting, SIGTERM, SIGINT and SIGHUP take the same way: the windows close, then the runtime lets servers go and finishes what is being saved, for 2 s at most, then the log is written, for 0.5 s at most. Usually that is under 0.1 s. A second signal, or 5 s, ends the process at once. SIGHUP is left alone under `nohup`. A panic on the UI thread ends the app on the same way.
+
 ## 5. Text: who owns it
 
 The editor component owns what is on screen, and `Workspace` owns what counts. See [ADR 2](adr/0002-text-ownership.md).
@@ -384,6 +388,7 @@ SQLite, in the user's data folder, readable only by the user: sources without se
 | Network drops during a write with automatic commit | `outcome_unknown`. The app never repeats it. |
 | The app crashes | Open transactions are rolled back. A statement with automatic commit may still finish. Tabs return as of the last save, and each open run says what may have happened (section 6). |
 | A connector panics | Caught at the task boundary. The run fails and the app stays up. |
+| Anything else of ours panics | Its place is in the log and on stderr, and its text nowhere, because that can hold a value |
 | MCP port is taken | The app starts without MCP and says which port and how to change it |
 | SQLite cannot be written | Work continues, a banner says so, and **agents stop**, because every call must be audited |
 

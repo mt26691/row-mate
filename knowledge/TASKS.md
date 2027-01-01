@@ -318,10 +318,17 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **Careful:** beyond row 645,000 slow scrolling can be swallowed, see `facts/gpui-kit.md`. Formatting our cells must fit in the 10 ms the kit leaves.
 
-**T112 · The app starts as one program** · `todo`
+**T112 · The app starts as one program** · `review`
 `desktop` · all of S1 · after T105, T106, T107, T109
 - **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it, at the most talkative log level too.
 - **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
+- **Order and ends** are in `ARCHITECTURE.md`, section 4. Measured in a release on Xvfb, 15 starts each: first picture after 177 ms, and 175 ms before this task.
+- **For T113:** `App::start_in(&home, …)` starts with a home of its own, and a second call with the same home finds what the first left. `add_source(name, address)` adds one through the form, which is the known source: nothing of ours writes into the database past the store. `life.rs` runs with every slice and covers starting, ends, refusals and the log. It takes about 25 s.
+- **Open until T105 is merged:** quitting while a statement runs on a real server, `pg_stat_activity` after it, and a marker as cell, notice and error text of a run. Add them to `life.rs`.
+- **Not kept as promised:** without a keychain the form says "This one works until you quit, then you are asked again". Nobody asks: after a restart the run fails because there is no password, and this version cannot change a source. It needs a task in `app`, or other words.
+- **For T210:** the second copy says "Tandem is already open" in a window of its own and ends with 1 when it is closed.
+- **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
+- **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
 
 **T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
 - **Also:** connect to one real source of the user, when they are there.

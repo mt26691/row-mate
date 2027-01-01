@@ -41,7 +41,8 @@ fn the_release_starts() {
     let opened = started.elapsed();
     app.wait("the first picture", || {
         let picture = crate::picture::Picture::of_window(&window);
-        (picture.at(0, 20) != picture.at(0, 41)).then_some(())
+        // The title bar, and the line below it.
+        (picture.at(0, 20) != picture.at(0, 39)).then_some(())
     });
     println!(
         "Release: window after {} ms, first picture after {} ms.",
