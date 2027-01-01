@@ -29,6 +29,7 @@ use tandem_connector_api::{
 };
 
 pub use places::Places;
+pub(crate) use places::{Contents, read};
 
 /// Reads a URL or a text such as `host=db.example.com user=an`.
 ///
@@ -73,7 +74,9 @@ pub async fn look_up_password(to: &PostgresConfig, places: Places) -> FoundPassw
 }
 
 /// A disk can take long, for example a home folder on a network.
-async fn off_this_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+pub(crate) async fn off_this_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
     match tokio::task::spawn_blocking(work).await {
         Ok(result) => result,
         // We never cancel it, so it can only have panicked. The runtime reports that as it does for every connector.
