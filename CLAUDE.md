@@ -4,7 +4,7 @@ A native desktop client for SQL databases and cloud logs, shared by a person and
 
 ## Where we are
 
-**Phase 0 is done: knowledge, design and the task list. Building starts with slice S0 in `knowledge/TASKS.md`.** The status column there says where we are. Update this section when a phase changes.
+**Phase 1 is being built, slice by slice, in the order of `knowledge/TASKS.md`.** The status column there says where we are. Update this section when a phase changes.
 
 Phases and gates are in `knowledge/BRIEF.md` section 11. At a gate, show the result. The user said on 2027-01-01 to open pull requests, merge them and continue without waiting.
 
