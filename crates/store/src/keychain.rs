@@ -4,7 +4,7 @@
 //! in it and not derived from its place, then the source. Two data folders therefore never share an entry, and a folder
 //! that was moved or restored finds its own again. Only a copied folder shares its entries with the original.
 //!
-//! **For SRC-2:** delete the entry first and the source afterwards. The other way round, a crash leaves a password that
+//! **Removing a source:** its entry first and the source afterwards. The other way round, a crash leaves a password that
 //! nobody knows of. A second password of a source, as SRC-6 needs it, gets a longer account: `3f…c9/source_7/agent`.
 
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel, sync_channel};
@@ -24,6 +24,8 @@ pub trait Keychain: Send + 'static {
     fn save(&self, account: &str, password: &Secret) -> Result<(), Fault>;
     /// `None` if it works and has nothing.
     fn find(&self, account: &str) -> Result<Option<Secret>, Fault>;
+    /// Fine if it works and has nothing.
+    fn remove(&self, account: &str) -> Result<(), Fault>;
 }
 
 /// For the log. Everybody else only learns that it refused.
@@ -57,6 +59,13 @@ impl Keychain for SystemKeychain {
         match Self::entry(account)?.get_password() {
             Ok(password) => Ok(Some(Secret::new(password))),
             Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn remove(&self, account: &str) -> Result<(), Fault> {
+        match Self::entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -102,6 +111,10 @@ impl KeychainThread {
 
     pub fn find(&self, account: String) -> Result<Option<Secret>, Fault> {
         self.ask(move |keychain| keychain.find(&account))
+    }
+
+    pub fn remove(&self, account: String) -> Result<(), Fault> {
+        self.ask(move |keychain| keychain.remove(&account))
     }
 
     fn ask<T: Send + 'static>(

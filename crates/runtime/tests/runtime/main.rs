@@ -10,6 +10,7 @@ mod odd;
 mod passwords;
 mod reports;
 mod runs;
+mod saving;
 mod side_by_side;
 mod speed;
 mod support;

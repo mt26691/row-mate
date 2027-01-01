@@ -37,3 +37,4 @@ pub use servers::Login;
 // For crates that must not depend on them themselves, such as `app`.
 pub use arrow;
 pub use tandem_connector_api as connector_api;
+pub use tandem_core as core;

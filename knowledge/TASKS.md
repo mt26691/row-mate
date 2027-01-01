@@ -429,9 +429,18 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `core` · TAB-1, SRC-2 · after T201
 - **Done when:** naming follows TAB-1. The 101st closed tab drops the oldest. Changing the source runs nothing. Removing a source leaves its tabs with their text. An agent cannot close or rename.
 
-**T203 · Typed text is on disk after half a second** · `todo`
-`store` · TAB-2, APP-5 · after T201
+**T203 · Typed text is on disk after half a second** · `review`
+`store`, and `SaveWorkspace` and `SaveSources` in `runtime` · TAB-2, APP-5 · after T201
 - **Done when:** killing the process one second after a change loses nothing. A damaged file is set aside and kept. A read-only folder is reported, and reported again when it works. A change of format keeps a copy.
+- **The app does not use it yet.** `apply` asks for no `SaveWorkspace` and refuses `StorageChanged` until T202, and `desktop` opens the store strictly until T208. The tests hand the effect to the runtime themselves.
+- **For T202:** send one `SaveWorkspace` after every change, also after each key, and keep the `Arc` of every tab that did not change. `store` has a place for groups now, so `AddSource` need not refuse them any more. Accept `StorageChanged` at any moment: the first one can come before the first key.
+- **For T214:** `save_sources`, `remove_password` and `remove_source` work in `store`, and the runtime answers `SaveSources`. Remove the keychain entry first and the source afterwards, or a crash leaves a password that nobody knows of. Send the removal through the queue `Sources` in `effects.rs`, or a save that is still waiting brings the source back. A source that the disk refused is not tried again when the disk works again; only tabs are.
+- **For T206:** the same `SaveWorkspace` carries the closed tabs. As long as the disk works, a crash loses up to 500 ms of typing, and closing the app loses nothing.
+- **For T208:** use `Store::open_leniently` in `desktop/src/opening.rs`, and `Ids::unsaved` if `Ids::open` fails then. `Stored::set_aside` comes at every start until something new is stored. "Try saving again" is `Runtime::save_again`, whose answer says what came of it. `InUse`, `Newer`, `NotUpgraded` and a first start in a folder that cannot be written stay errors. So does an update that finds the disk full, because it cannot keep the copy. Three things expect the strict way today: `trouble.rs`, the test `without_the_data_there_is_no_empty_list_but_a_reason` and the proof `a_damaged_file_is_named_in_the_window_and_left_alone`.
+- **For whoever changes the format:** add a migration and read the top of `migrations.rs`. The copy is made by itself, and `killed_at_any_moment_a_change_of_the_format_has_happened_or_it_has_not` shows that it is whole.
+- **Not limited:** a tab of 5 MB is written as a whole after each pause in typing, twice, because SQLite first writes its journal. Set-aside files and copies are never deleted.
+- **Measured:** one key with 200 tabs takes 0.2 to 0.4 ms and writes 8 KB; in a tab of 5 MB 25 ms and 10 MB. The interface thread spends about 0.1 ms on handing over a state while 5 MB are being saved (debug build). The numbers and what they are worth are in `facts/store.md`. In 200 kills no key was lost that was older than 0.51 s.
+- **Not tested:** a power cut, a Mac, and a network disk.
 
 **T204 · The catalog is read by schema** · `todo`
 `connector-postgres`, module `catalog` · SCH-1 · after T201

@@ -5,10 +5,11 @@ use tandem_connector_api::{
     AddressError, Capabilities, Connector, FoundSources, SourceDraft, SourceReport, StatementSpan,
 };
 use tandem_core::{
-    Actor, ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, TabText,
+    Actor, ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, StorageState,
+    StoreError, TabText, WorkspaceStore,
 };
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
 use crate::connectors::{Connectors, Kind};
@@ -21,11 +22,16 @@ use crate::{Answers, HumanResults, Ids, Pending, answers};
 /// are shorter and say more.
 const FORM_PATIENCE: Duration = Duration::from_secs(60);
 
+/// Keeps all that outlives the program. Whoever keeps both parts of it is one.
+pub trait DataStore: SourceStore + WorkspaceStore {}
+
+impl<T: SourceStore + WorkspaceStore> DataStore for T {}
+
 /// What the runtime works with. `desktop` puts it together, and a test does with stand-ins.
 pub struct Parts {
     /// For every [`SourceConfig::Postgres`].
     pub postgres: Arc<dyn Connector>,
-    pub store: Arc<dyn SourceStore>,
+    pub store: Arc<dyn DataStore>,
     /// The same that the interface uses.
     pub ids: Ids,
 }
@@ -100,8 +106,20 @@ impl Runtime {
                 _ => None,
             };
             // Nobody listens only after the end of tokio, and then the program ends too.
-            let _ = self.work.send(Work { effect, rows });
+            let _ = self.work.send(Work::Effect(effect, rows));
         }
+    }
+
+    /// For a human who has made room on the disk and does not want to wait for the next try, which comes by itself a few
+    /// seconds after each error. Says what came of it, which also arrives as
+    /// [`StorageChanged`](tandem_core::Command::StorageChanged) if it is news. Dropping the answer stops nothing.
+    pub fn save_again(&self) -> Pending<StorageState> {
+        let broken = || StorageState::NotSaved(StoreError::NotWritable);
+        let (answer, answered) = oneshot::channel();
+        let _ = self.work.send(Work::SaveAgain(answer));
+        Pending::start(&self.on, broken, async move {
+            answered.await.unwrap_or_else(|_| broken())
+        })
     }
 
     /// The rows of all runs, for the human's eyes.

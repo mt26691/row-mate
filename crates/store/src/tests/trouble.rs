@@ -10,13 +10,15 @@ use std::{process, thread};
 use rusqlite::Connection;
 use tandem_core::{SourceStore, StoreError};
 
-use super::{LONG, Place, READY, Running, StandIn, as_nobody, folder, in_process, source};
+use super::{
+    LONG, Place, READY, Running, StandIn, as_nobody, folder, in_process, source, with, with_mounts,
+};
 use crate::{OpenError, Store};
 
 #[test]
 #[ignore = "started by other tests"]
 fn saves_and_crashes() {
-    let store = Store::with(&folder(), StandIn::default(), LONG).unwrap();
+    let store = with(&folder(), StandIn::default(), LONG).unwrap();
     store.save_source(&source(1)).unwrap();
     process::abort();
 }
@@ -24,7 +26,7 @@ fn saves_and_crashes() {
 #[test]
 #[ignore = "started by other tests"]
 fn saves_and_stays() {
-    let store = Store::with(&folder(), StandIn::default(), LONG).unwrap();
+    let store = with(&folder(), StandIn::default(), LONG).unwrap();
     store.save_source(&source(1)).unwrap();
     println!("{READY}");
     thread::park();
@@ -75,16 +77,25 @@ fn a_full_disk_is_an_error_and_it_goes_on_once_there_is_room() {
     limit(1);
     let mut large = source(2);
     large.name = "x".repeat(100_000).into();
-    assert_eq!(store.save_source(&large), Err(StoreError::NotWritable));
+    assert_eq!(store.save_source(&large), Err(StoreError::DiskFull));
     assert_eq!(store.sources(), Ok(vec![source(1)].into()));
     limit(1_000_000);
     store.save_source(&large).unwrap();
     assert_eq!(store.sources().unwrap().readable.len(), 2);
 }
 
-/// `mount -t tmpfs -o size=256k tmpfs /somewhere`, then run this with `TANDEM_STORE_TEST=/somewhere`.
+/// A real one, which only this process sees.
 #[test]
-#[ignore = "needs a disk of 256 KB, see the comment"]
+#[cfg(target_os = "linux")]
+fn a_disk_that_is_full_takes_nothing_away() {
+    let place = Place::new();
+    let small = "mount -t tmpfs -o size=256k tmpfs \"$TANDEM_STORE_TEST\"";
+    let mut child = with_mounts(small, "trouble::on_a_small_disk", &place.0);
+    assert!(child.status().unwrap().success());
+}
+
+#[test]
+#[ignore = "started by another test, with a disk of 256 KB"]
 fn on_a_small_disk() {
     let folder = folder().join("data");
     let filler = folder.with_extension("filler");
@@ -93,7 +104,7 @@ fn on_a_small_disk() {
         let full = file.as_mut().unwrap().write_all(&[1; 300_000]).unwrap_err();
         assert_eq!(full.kind(), std::io::ErrorKind::StorageFull);
     };
-    let open = || Store::with(&folder, StandIn::default(), LONG);
+    let open = || with(&folder, StandIn::default(), LONG);
 
     fill();
     assert_eq!(open().err(), Some(OpenError::NotWritable));
@@ -106,19 +117,16 @@ fn on_a_small_disk() {
         match store.save_source(&source(number)) {
             Ok(()) => {}
             Err(error) => {
-                assert_eq!(error, StoreError::NotWritable);
+                assert_eq!(error, StoreError::DiskFull);
                 failed += 1;
             }
         }
     }
     assert!(failed > 0);
     let kept = store.sources().unwrap().readable;
-    println!("{failed} refused, {} kept", kept.len());
     drop(store);
-    println!(
-        "opened again while full: {:?}",
-        open().map(|store| store.sources().unwrap().readable == kept)
-    );
+    // Nothing has to be created for that.
+    assert_eq!(open().unwrap().sources().unwrap().readable, kept);
     fs::remove_file(&filler).unwrap();
     let store = open().unwrap();
     assert_eq!(store.sources().unwrap().readable, kept);
@@ -145,10 +153,10 @@ fn opens_a_read_only_folder() {
     assert!(asked.elapsed() < Duration::from_secs(4));
 }
 
-/// Each way to be damaged, and that not one byte of any file changes, journals included.
-#[test]
-fn a_damaged_file_is_refused_and_kept() {
-    type Damage = fn(&Place);
+type Damage = fn(&Place);
+
+/// Each way to be damaged, for a folder with 50 sources that was closed well.
+pub fn damages() -> [(&'static str, Damage); 7] {
     let overwrite = |place: &Place| {
         let mut file = OpenOptions::new()
             .write(true)
@@ -158,7 +166,7 @@ fn a_damaged_file_is_refused_and_kept() {
         file.seek(SeekFrom::End(-4096)).unwrap();
         file.write_all(&[0xa5; 4096]).unwrap();
     };
-    let cases: [(&str, Damage); 7] = [
+    [
         ("not a database", |place| {
             fs::write(place.data().join("tandem.db"), "x".repeat(9000)).unwrap();
         }),
@@ -185,15 +193,25 @@ fn a_damaged_file_is_refused_and_kept() {
             let other = Connection::open(place.data().join("tandem.db")).unwrap();
             other.execute_batch("CREATE TABLE recipe (name)").unwrap();
         }),
-    ];
-    for (name, damage) in cases {
-        let place = Place::new();
-        let store = place.open().unwrap();
-        for number in 0..50 {
-            store.save_source(&source(number)).unwrap();
-        }
-        drop(store);
-        damage(&place);
+    ]
+}
+
+pub fn damaged(damage: Damage) -> Place {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    for number in 0..50 {
+        store.save_source(&source(number)).unwrap();
+    }
+    drop(store);
+    damage(&place);
+    place
+}
+
+/// Not one byte of any file changes, journals included.
+#[test]
+fn a_damaged_file_is_refused_and_kept() {
+    for (name, damage) in damages() {
+        let place = damaged(damage);
         let before = place.files();
         for _ in 0..2 {
             assert_eq!(place.open().err(), Some(OpenError::Damaged), "{name}");
