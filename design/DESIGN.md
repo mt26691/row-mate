@@ -472,6 +472,8 @@ The approval keys use `⌃⌘` because `⌘⇧R`, `⌘⇧K` and `⌘⇧N` have o
 
 - `build.mjs` checks 136 pairs: 4.5:1 for text and 3:1 for control outlines, bars and chart series, in both themes. Chart series stand on `canvas` only.
 - The focus ring is 2 px blue. Every hover action is also reachable by keyboard.
+- A tab comes back with the focus where it was, in the text or in the rows. Otherwise the next key would change the statement.
+- In a list, the arrow keys scroll to where they go.
 - Screen readers get the agent's activity as polite announcements, grouped to at most one every 5 seconds. Approval requests are announced at once.
 - Dragging over the histogram has no keyboard version. The time picker gives the same result.
 - Not verified yet: VoiceOver with the GPUI grid and editor, and keyboard use of these screens. The mockups are static.

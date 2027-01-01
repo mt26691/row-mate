@@ -7,6 +7,7 @@
 //! | | Writes out |
 //! | --- | --- |
 //! | a cell, `grid::value` | all of them, because a person compares values and copies them into a condition |
+//! | a name in a list, [`written_out`] | the [hidden](is_hidden) ones |
 //! | a message, `errors::foreign` | the [hidden](is_hidden) ones but those that [a sentence needs](is_needed_in_a_sentence) |
 
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
@@ -74,6 +75,18 @@ pub(crate) fn is_needed_in_a_sentence(character: char) -> bool {
         character,
         '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'
     ) || character.general_category() == GeneralCategory::SpaceSeparator
+}
+
+/// A name with all of them written out.
+pub(crate) fn written_out(name: &str) -> String {
+    let mut shown = String::with_capacity(name.len());
+    for character in name.chars() {
+        match is_hidden(character) {
+            true => shown.push_str(&number(character)),
+            false => shown.push(character),
+        }
+    }
+    shown
 }
 
 /// `U+200B`

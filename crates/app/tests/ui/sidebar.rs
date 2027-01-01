@@ -118,3 +118,28 @@ fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppCont
         assert!(has_focus(window, FIRST));
     });
 }
+
+#[gpui_kit::test]
+fn a_long_list_follows_the_keyboard(cx: &mut TestAppContext) {
+    let mut given = Given::new();
+    for at in 1..=80 {
+        given = given.source(&format!("orders-{at}"));
+    }
+    let opened = given.open(cx);
+    opened.look(cx, |window, cx| {
+        window.press("tab", cx);
+        window.press("tab", cx);
+    });
+    for (key, id) in [("end", 80u64), ("up", 79), ("home", 1), ("down", 2)] {
+        opened.look(cx, |window, cx| window.press(key, cx));
+        opened.look(cx, |window, _| {
+            assert!(has_focus(window, ("source", id)), "{key}");
+            let (list, row) = (window.find("sources"), window.find(("source", id)));
+            let (list, row) = (list.bounds(), row.bounds());
+            assert!(
+                row.top() >= list.top() && row.bottom() <= list.bottom(),
+                "{key}: {row:?} in {list:?}"
+            );
+        });
+    }
+}

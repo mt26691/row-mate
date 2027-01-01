@@ -161,17 +161,27 @@ impl Grid {
         }
     }
 
-    /// Where the keys go in this half.
     pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
-        let to = match self.shown {
-            Shown::Rows(_) => self.table.focus_handle(cx),
-            Shown::Progress | Shown::Words(_) | Shown::Nothing(_) => self.around.clone(),
-        };
-        window.focus(&to, cx);
+        window.focus(&self.focus_handle(cx), cx);
+    }
+
+    /// Of everything in this half.
+    pub fn around(&self) -> &FocusHandle {
+        &self.around
     }
 
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.around.contains_focused(window, cx)
+    }
+}
+
+/// Where the keys go in this half.
+impl Focusable for Grid {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self.shown {
+            Shown::Rows(_) => self.table.focus_handle(cx),
+            Shown::Progress | Shown::Words(_) | Shown::Nothing(_) => self.around.clone(),
+        }
     }
 }
 
