@@ -15,6 +15,14 @@ pub mod tabs;
 pub mod trouble;
 pub mod window;
 
+/// How these two keys are written in a sentence. Those of a command come from its list.
+pub const ENTER: &str = if cfg!(target_os = "macos") {
+    "↩"
+} else {
+    "Enter"
+};
+pub const ESC: &str = "Esc";
+
 /// The computer the app runs on, as its people call it.
 pub const HERE: &str = if cfg!(target_os = "macos") {
     "this Mac"

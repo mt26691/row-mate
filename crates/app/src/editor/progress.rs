@@ -8,21 +8,25 @@ use super::{Editor, can_cancel, cancel, newest_run, press};
 use crate::{
     commands::editor as actions,
     desk::Desk,
-    errors::{self, Failure},
+    errors::{self, Failure, foreign},
     parts,
-    strings::progress as words,
+    strings::{progress as words, tabs::no_result},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    AppContext, Context, Entity, FocusHandle, FontFeatures, FontWeight, InteractiveElement,
+    App, AppContext, Context, Entity, FocusHandle, FontFeatures, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt, Window, component::v_flex, div, prelude::FluentBuilder, px,
+    Subscription, Task, TestSupportExt, WeakEntity, Window,
+    component::{button::ButtonVariants, v_flex},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tandem_core::{Event, Run, RunId, RunState, TabId};
+use tandem_core::{Event, NoRun, Run, RunId, RunState, Tab, TabId};
 use words::Said;
 
 /// The time is written in tenths of a second.
@@ -30,12 +34,15 @@ const TICK: Duration = Duration::from_millis(100);
 
 pub(crate) struct Progress {
     desk: Entity<Desk>,
+    editor: WeakEntity<Editor>,
     tab: TabId,
     since: Option<Since>,
     ticking: Option<Task<()>>,
     /// Takes the focus from a button that goes, or no key would work in the tab any more.
     focus: FocusHandle,
     cancel: FocusHandle,
+    /// Of the button that stands here when the rows are gone and the text is not.
+    run: FocusHandle,
     failure: Entity<Failure>,
     _events: Subscription,
 }
@@ -56,18 +63,25 @@ impl Progress {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = cx.subscribe_in(&desk, window, |progress, _, event, window, cx| {
-            if matches!(event, Event::RunChanged { tab, .. } if *tab == progress.tab) {
-                progress.follow(window, cx);
+            match event {
+                Event::RunChanged { tab, .. } | Event::TabChanged(tab) if *tab == progress.tab => {
+                    progress.follow(window, cx);
+                }
+                // While nothing has run, its name can be in the words.
+                Event::SourceChanged(_) | Event::SourceRemoved(_) => cx.notify(),
+                _ => {}
             }
         });
         let mut progress = Self {
-            failure: cx.new(|cx| Failure::new(desk.clone(), editor, tab, window, cx)),
+            failure: cx.new(|cx| Failure::new(desk.clone(), editor.clone(), tab, window, cx)),
+            editor: editor.downgrade(),
             desk,
             tab,
             since: None,
             ticking: None,
             focus: cx.focus_handle(),
             cancel: cx.focus_handle(),
+            run: cx.focus_handle(),
             _events: events,
         };
         progress.follow(window, cx);
@@ -91,13 +105,22 @@ impl Progress {
             false => self.ticking = None,
         }
         let offers = state.is_some_and(offers_cancel);
+        let runs = self.offers_run(cx);
         let failed = run.as_deref().is_some_and(errors::has_failed);
         let goes = (!offers && self.cancel.is_focused(window))
+            || (!runs && self.run.is_focused(window))
             || (!failed && self.failure.read(cx).has_focus(window, cx));
         if goes {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    /// Whether something had run here, and nothing of it is left but the text.
+    fn offers_run(&self, cx: &App) -> bool {
+        let workspace = self.desk.read(cx).workspace();
+        let tab = workspace.tab(self.tab);
+        tab.is_some_and(|tab| tab.run.is_none() && tab.no_run != NoRun::Never)
     }
 
     fn since(&self, run: &Run, cx: &Context<Self>) -> Since {
@@ -159,10 +182,19 @@ impl Render for Progress {
             !matches!(run.state, RunState::Finished(_) | RunState::Paused { .. })
         });
         let Said { title, more } = match run {
-            None => Said {
-                title: words::NOTHING_YET.to_owned(),
-                more: words::HOW_TO_RUN.to_owned(),
-            },
+            None => {
+                let tab = workspace.tab(self.tab);
+                let source = tab.and_then(|tab| workspace.source(tab.source));
+                let source = source.map(|source| foreign::name(&source.name));
+                let works =
+                    |tab: &Arc<Tab>| tab.run.is_some() || workspace.session(tab.id).is_some();
+                let connected = workspace.tabs().iter().any(works);
+                no_result(
+                    tab.map_or(NoRun::Never, |tab| tab.no_run),
+                    source.as_deref().unwrap_or(words::THE_SOURCE),
+                    connected,
+                )
+            }
             Some(run) => {
                 let source = workspace.source(run.source);
                 let source = source.map_or(words::THE_SOURCE, |source| source.name.as_str());
@@ -179,6 +211,7 @@ impl Render for Progress {
         // A screen reader reads a status whenever it changes, and the time changes ten times a second.
         let role = if works { Role::Label } else { Role::Status };
         let offers = run.is_some_and(|run| offers_cancel(&run.state));
+        let runs = self.offers_run(cx);
         region
             .h_full()
             .child(match works {
@@ -223,6 +256,17 @@ impl Render for Progress {
                             .on_click(cx.listener(|progress, _, _, cx| {
                                 // Too late only if it has just ended, and the view says so itself.
                                 let _ = cancel(&progress.desk, progress.tab, cx);
+                            }))
+                    }))
+                    .children(runs.then(|| {
+                        press("run-run", &actions::RUN)
+                            .primary()
+                            .track_focus(&self.run)
+                            .on_click(cx.listener(|progress, _, window, cx| {
+                                // Otherwise the tab is closed.
+                                let _ = progress
+                                    .editor
+                                    .update(cx, |editor, cx| editor.run(window, cx));
                             }))
                     })),
             )

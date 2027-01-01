@@ -3,6 +3,10 @@
 //! The kit's controls have a text size of their own, which is not ours. What is here sets it once.
 
 pub(crate) mod hidden;
+pub(crate) mod menu;
+mod ring;
+
+pub use ring::ring;
 
 use crate::{
     commands::Command,
@@ -37,6 +41,14 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         .px(px(10.))
         .accessibility_label(label.clone())
         .child(div().text_size(tokens::size::BODY).child(label))
+}
+
+/// As high and with the same edge, for a content of its own. `says` is for a screen reader.
+pub fn plain_button(id: impl Into<ElementId>, says: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .small()
+        .px(px(10.))
+        .accessibility_label(says)
 }
 
 /// The keys of a command as they are written on this system, for behind its name. Muted in the colour of the text, so it

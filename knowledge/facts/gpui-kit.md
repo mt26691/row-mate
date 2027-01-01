@@ -111,6 +111,14 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - `Radio::on_change` is not called for the one that is already chosen. (source and tested)
 - A menu gives the focus back to what had it before, which after a click is the last field and not the button. With a checked item the arrow keys start there, otherwise the first `down` takes the first item. (tested)
 - `base::Button` and `base::Tab` have a line height of 1, which cuts the marks of `ỵ` and `Ấ`. Set `.line_height(relative(1.5))`. (tested)
+- **`shift-f10` is bound by the kit without a context,** as `ShowContextMenu` from `component::menu`. Such a binding counts as the deepest one, so none of ours in `Root` comes before it. Use that action for a menu of our own. A text field takes it for its menu, unless something around it has `capture_action`. (source and tested)
+- `PopupMenu::build` opens a menu from anywhere, if its owner draws it in `deferred(anchored())`, focuses it and drops it on `DismissEvent`. It runs what was chosen first and then gives the focus back to `action_context`, unless that has moved it. `app/src/parts/menu.rs` does this. (source and tested)
+- A `base::Tab` outside of `base::Tabs` keeps the focus handle that it gets. A left press does not focus it, but a right or a middle one does, unless its `on_mouse_down` calls `window.prevent_default()`. (source and tested)
+- **A filter that only hears `Change` stands still while Unikey composes,** and that is the whole last word. Use `cx.observe` on the field and compare its value. (tested with Unikey, Telex)
+- A drag that ends outside of every `on_drop` tells nobody. Ask `cx.has_active_drag()` from time to time. `on_drag_move` is called wherever the mouse is. What is drawn at the mouse does not get the font of the window and needs its own `.font_family`. (source and tested)
+- A row of a `uniform_list` is as wide as its content, unless it has `.w_full()`. (seen)
+- **The focus stays in a view that is no longer drawn,** and the keys are lost. So whoever changes what is on top has to move it, also when another way than a click did it. (tested)
+- `Svg::with_transformation` can turn by time, and then the view is not drawn again for each step. With reduced motion GPUI leaves such a turn out. (source, the first half seen)
 - `StyledText::with_font_family_overrides` changes only whole runs and does nothing otherwise, **without a word**. Give the same range to `with_highlights` too, even with an empty style. (tested)
 
 ## Testing the interface
@@ -122,6 +130,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - Any program of the same user can control an app that has the driver, **including its approval buttons**. It works only in debug builds unless `driver-in-release` is on. Never turn that on. (source)
 - Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
 - It finds the kit's controls. An element of our own needs an id and `.test_support()`, which does nothing in a normal build. Its `windows` shows no title on Linux. (tested)
+- `focused()` of a snapshot **panics** for a `base::Tab`, because the kit watches it before our focus handle is there. Test what the focus does instead. (tested)
 - It enables `test-support`, which slows drawing. Do not measure speed with it. (source)
 
 ## Running on Linux without a screen

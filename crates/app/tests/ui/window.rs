@@ -6,7 +6,8 @@ use gpui_kit::{
     component::{ActiveTheme, Theme, ThemeMode},
 };
 use tandem_app::{
-    commands, shell,
+    commands::{self, tabs, window},
+    shell,
     theme::{
         self,
         tokens::{DARK, LIGHT},
@@ -19,7 +20,9 @@ fn every_command_of_the_window_is_handled_wherever_the_focus_starts(cx: &mut Tes
         let opened = given.open(cx);
         opened.look(cx, |window, cx| {
             assert!(window.focused(cx).is_some(), "without focus no key arrives");
-            for command in commands::all().filter(|c| c.context == commands::window::CONTEXT) {
+            let all = commands::all().filter(|command| command.context == window::CONTEXT);
+            // That key opens the menu of what has the focus, and this has none.
+            for command in all.filter(|command| command.id != tabs::MENU.id) {
                 let action = (command.action)();
                 assert!(window.is_action_available(&*action, cx), "{}", command.id);
             }

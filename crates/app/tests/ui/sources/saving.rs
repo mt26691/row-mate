@@ -38,7 +38,11 @@ fn the_form_says_what_became_of_it_and_can_no_longer_be_changed(cx: &mut TestApp
             "nothing is left to fill"
         );
         assert_eq!(window.find(row).selected(), Some(true));
-        assert!(window.try_find(("status", 0usize)).is_none(), "it is saved");
+        assert_eq!(
+            window.find(("status", 0usize)).label(),
+            Some("No tab open"),
+            "it is saved"
+        );
         window.click("form-close", cx);
     });
     opened.look(cx, |window, _| {
