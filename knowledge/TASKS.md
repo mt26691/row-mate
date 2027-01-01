@@ -351,9 +351,13 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Refused and ignored parameters** stand with their reasons in `sources/settings.rs`.
 - **Not there:** a service that we cannot follow is missing in the found list, because `FoundSources` has no place for the reason. Typed as `service=…` it says why. The system-wide file counts only through `PGSYSCONFDIR`, since its default place is fixed when libpq is built. Windows has other file names.
 
-**T115 · Every value keeps its exact text** · `todo`
+**T115 · Every value keeps its exact text** · `review`
 `connector-postgres`, module `values` · GRID-1 · after T105
 - **Done when:** a table with every type, `infinity`, `1.50`, years before Christ and an unknown type equals `psql`'s text on 15 to 19. Reading 1,000,000 integers takes less memory than their text.
+- **Native are** `boolean`, `smallint`, `integer`, `bigint`, `oid`, `date` and `timestamp`, and domains over them. The table at the top of `read/values.rs` says which text leads back to which value. Everything else is text, also years from 10000 on. The text alone decides and no setting, so a `DateStyle` that changes in the middle of a result is safe.
+- **`timestamptz` is always text,** because the array has no place for the offset, which changes with summer time and has seconds for old dates. Cost: a million take 26 to 33 MB instead of 8 MB. Reading it in the connector would not save the app a reader of its own, because `infinity` and other styles stay text anyway.
+- **For T111 and S6:** nothing outside our tests builds the text again yet. `Cell::Boolean` is `t` or `f`, `Cell::Date` `2026-02-01`, `Cell::Timestamp` `2026-02-01 10:12:07.12` without zeros at the end of the fraction. To show a `timestamptz` in the zone of the app, read its text, and only in the form `2026-02-01 10:12:07.12+07:06:30`. Any other form is shown as it came. To copy what `psql` prints, copy the text.
+- **Measured,** release build, version 18, 1,000,000 values in the result store: `integer` 4.0 MB, `bigint` 8.0 MB, their text 9.9 MB. Only a `bigint` of less than four digits takes more than its text: 8.0 MB against 5.1 MB for one digit. `date` 4.0 against 14.1 MB, `timestamp` 8.0 against 29.9 MB. 1,000,000 rows of five columns take as long as before (0.32 to 0.45 s on a quiet machine) and 2 to 10 % more processor time, also if two columns have an `infinity` in every batch.
 
 **T116 · Results stay under the memory cap** · `review`
 `runtime`, module `results` · RUN-2, GRID-1 · after T107
