@@ -91,6 +91,14 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - On Linux, light or dark comes from the desktop portal over D-Bus, just after the window opens. Without a portal it is light. (tested with a stand-in for the portal, at the start and on a change)
 - **Without a display, GPUI opens a window nobody can see and runs forever.** `app::open` looks at `cx.displays()` first. A display that does not answer ends the program with a readable panic. (tested)
 - **Where a window is means something else on each system.** On macOS `bounds()` counts from the corner of the window's own display, and opening needs `display_id` beside it. On X11 all monitors are one display, the position counts from its corner, and `PlatformDisplay::uuid` is always zero. A Wayland window never learns its position. On macOS and Wayland `uuid` is the name of a display that stays over restarts, and it is an error if Wayland gives the display no name. `WindowBounds::Maximized` and `Fullscreen` hold the size to go back to. (source: `window.rs` and `display.rs` of `gpui_platform_macos` and `gpui_platform_linux` 0.3.0; not tried)
+- **Opening a window where it was, on X11.** (tested with real windows on Xvfb, openbox 3.6.1 and no window manager; `shell/place.rs`)
+  - It opens 2 px further right than asked, so we ask for 2 px less.
+  - GPUI gives the window no position hint. A window manager that places windows itself, as openbox does, then puts it in the middle. The size comes back.
+  - `WindowBounds::Maximized` and `Fullscreen` are asked for before the window is there, and a window manager ignores that. Open it `Windowed` and call `zoom` or `toggle_fullscreen` afterwards.
+  - `window_bounds()` is never `Fullscreen`. Ask `is_fullscreen()`.
+- `Window` can be resized and not moved by us. (source)
+- When the app quits, views are released before the observer of the end runs. What a view still has to say, it says in `on_release`. (tested)
+- **`App::reveal_path`** on Linux asks the desktop portal over D-Bus and, without one, starts `xdg-open` with the folder, not with the file. Nobody hears if that fails. (source, second half tested) The platform for tests panics there.
 - `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux)
 - **Bringing a window forward is `Window::activate_window`.** `App::activate` does nothing on Linux, and on macOS it brings forward the program, so call both. (source)
   - **X11:** it sends `_NET_ACTIVE_WINDOW` as an application and without a time, and the window manager decides. With openbox 3.6.1 a covered and a minimised window come to the front with the keyboard. One on another workspace stays there and gets `_NET_WM_STATE_DEMANDS_ATTENTION`. (tested) Other window managers were not tried.
@@ -103,6 +111,8 @@ What is lost there can be collected: a `canvas` before the table with its own li
 
 ## Fields, buttons and menus
 
+- `resize_handle` can be grabbed on 9 px, whatever is drawn. `.inside(HandleEdge::Leading)` puts all of them on one side of the line, for example so that they do not cover a scrollbar on the other. (source, tested)
+- What is drawn `deferred`, such as a menu, is not cut by `overflow_hidden` of what it stands in. A shadow is, if it is not deferred. (tested)
 - **A mouse press on a kit `Button` does not focus it,** so the focus stays in the last field and that field never hears that it was left. Look at what a button needs when it is pressed. (source and tested)
 - Text that appears when a field is left can move a button away between press and release, and the click is lost. A field keeps the release for itself, so a container needs `capture_any_mouse_up`. (tested)
 - `InputState::set_value` empties the undo history and sends no `Change`. Text that is still being composed sends none either, and losing the focus commits it. (tested)
@@ -126,6 +136,8 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - `#[gpui_kit::test]` with `TestAppContext` runs interface tests without a window. Elements are found by role, label or id. (source)
 - The feature `driver` with `GPUI_KIT_DRIVER=stdin` or `socket:<path>` runs the real app from a script: `click label:Run`, `type …`, `key secondary-s`, `find role:status`, `screenshot /tmp/a.png`. Windows must be opened with `gpui_kit::open_window`. The guide is `website/docs/driver.md` in the kit's repository. (tested)
 - Views and observers hear of a change when the outermost `update` ends. Two keys inside one `update_window` are therefore not what a person does: press each in an update of its own. (tested)
+- The same holds for several keys in one line of the driver, `key escape secondary-w`: the second one may find what the first has changed by an event as it was before. Two lines are two moments. (tested, and real keys without a pause do work)
+- Two parts of a window may have the same ids. `window.within("side-right").find("editor")` and the driver's `find id:editor within=side-right` choose. Without that, `find` in a test panics and names both. (tested)
 - On Linux its `screenshot` fails with "not implemented for this platform". Photograph the virtual display instead: `import -window root`. (tested)
 - Any program of the same user can control an app that has the driver, **including its approval buttons**. It works only in debug builds unless `driver-in-release` is on. Never turn that on. (source)
 - Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
