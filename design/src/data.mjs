@@ -132,7 +132,7 @@ const theirs = `<h2 style="margin-top:6px">What agents can do here</h2><ul class
     <li><b>Agents see only what I send them</b><p>Hides your tabs and results of this source until you press Send to agent.</p>${sw(0, 'Agents see only what I send them')}</li></ul>`;
 // The password of a source that exists. Its value is never in the field, so the words say that there is one, and nothing shows how long it is.
 const STORED = { ph: 'Stored. Type to replace it', note: 'Kept in the keychain' };
-const pwField = ({ ph = '~/.pgpass is used if empty', note = '', msg = '', c = '' } = {}) => `<div class="rowf ${msg ? 'd-top' : ''}"><span>Password</span><span><span class="r"><input aria-label="Password" type="password" class="field ${c}" ${c.includes('wrong') ? 'aria-invalid="true"' : ''} placeholder="${ph}">${note ? `<span class="dim nowrap" style="flex:none">${note}</span>` : ''}</span>${msg}</span></div>`;
+const pwField = ({ ph = '~/.pgpass is used if empty', note = '', msg = '', c = '' } = {}) => `<div class="rowf d-top"><span>Password</span><span><span class="r" style="flex-wrap:wrap;row-gap:4px"><input aria-label="Password" type="password" class="field ${c}" style="flex:1 1 176px" ${c.includes('wrong') ? 'aria-invalid="true"' : ''} placeholder="${ph}">${note ? `<span class="dim nowrap" style="flex:none">${note}</span>` : ''}</span>${msg}</span></div>`;
 // Host, port or role is another one now: the stored password does not go there.
 const WAS = 'linh_ro on <span class="nowrap">replica-2.db.example.com:5432</span>';
 const notHere = (why = 'Tandem does not send it to another server.') => `<span class="d-msg q" role="status"><b>The stored password was for ${WAS}.</b> ${why} Saving forgets it.</span>`;
