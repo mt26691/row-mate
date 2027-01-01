@@ -5,23 +5,52 @@ use std::fmt::Write;
 use tandem_connector_api::{ColumnKind, ColumnMeta};
 use tokio_postgres::Column;
 
+/// What the server says about a column when it prepares a statement.
+pub(super) struct Described {
+    name: String,
+    /// The number of its type. A domain counts as what it is made of.
+    of: u32,
+    modifier: i32,
+    /// The column of a table or a view that it comes from, or zeros.
+    relation: u32,
+    number: i16,
+}
+
+/// `types` are the real ones, because the driver has been told `text`, see [`Heard`](crate::connect::Heard).
+pub(super) fn described(columns: &[Column], types: &[u32]) -> Vec<Described> {
+    let columns = columns.iter().zip(types);
+    columns
+        .map(|(column, of)| Described {
+            name: column.name().to_owned(),
+            of: *of,
+            modifier: column.type_modifier(),
+            relation: column.table_oid().unwrap_or(0),
+            number: column.column_id().unwrap_or(0),
+        })
+        .collect()
+}
+
 /// A question for the names of the types, as the server writes them. `None` without a column.
 ///
-/// The server describes a domain as the type behind it, so for a column of a table or a view its own type is looked up.
-/// For an expression it does not tell.
-pub(super) fn ask_for_names(columns: &[Column], types: &[u32]) -> Option<String> {
+/// A column of a table can have a domain, and its name is what the human knows. For an expression the server does not
+/// tell.
+pub(super) fn ask_for_names(columns: &[Described]) -> Option<String> {
     if columns.is_empty() {
         return None;
     }
     let mut list = String::new();
-    for (at, (column, of)) in columns.iter().zip(types).enumerate() {
+    for (at, column) in columns.iter().enumerate() {
+        let Described {
+            of,
+            modifier,
+            relation,
+            number,
+            ..
+        } = column;
+        let comma = if at == 0 { "" } else { ", " };
         let _ = write!(
             list,
-            "{}({at}, {of}::pg_catalog.oid, {}, {}::pg_catalog.oid, {})",
-            if at == 0 { "" } else { ", " },
-            column.type_modifier(),
-            column.table_oid().unwrap_or(0),
-            column.column_id().unwrap_or(0),
+            "{comma}({at}, {of}::pg_catalog.oid, {modifier}, {relation}::pg_catalog.oid, {number})"
         );
     }
     Some(format!(
@@ -38,17 +67,13 @@ pub(super) fn ask_for_names(columns: &[Column], types: &[u32]) -> Option<String>
     ))
 }
 
-pub(super) fn describe(
-    columns: &[Column],
-    types: &[u32],
-    names: &[Option<String>],
-) -> Vec<ColumnMeta> {
-    let described = columns.iter().zip(types).zip(names);
-    described
-        .map(|((column, of), name)| ColumnMeta {
-            name: column.name().into(),
-            type_name: name.clone().unwrap_or_default(),
-            kind: kind(*of),
+pub(super) fn named(columns: Vec<Described>, names: Vec<Option<String>>) -> Vec<ColumnMeta> {
+    let columns = columns.into_iter().zip(names);
+    columns
+        .map(|(column, type_name)| ColumnMeta {
+            name: column.name.into(),
+            type_name: type_name.unwrap_or_default(),
+            kind: kind(column.of),
         })
         .collect()
 }

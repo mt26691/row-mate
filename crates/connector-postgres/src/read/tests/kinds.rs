@@ -133,7 +133,7 @@ async fn settings_of_the_human_do_not_confuse_us() {
         let (end, rows) = run(&session, "SELECT price, 'ế 🗓', 'a\\' FROM orders").await;
         assert_eq!(end, Ok(Extent::All));
         assert_eq!(rows.columns().unwrap()[0].type_name, "price");
-        assert_eq!(self::rows(&session, "SELECT 'ế 🗓', 'a\\'").await, ["ế 🗓 a\\"]);
+        assert_eq!(self::rows(&session, "SELECT 'ế 🗓', length('ế 🗓'), 'a\\'").await, ["ế 🗓 3 a\\"]);
     })
     .await;
 }

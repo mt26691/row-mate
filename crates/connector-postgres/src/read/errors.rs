@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use tandem_connector_api::{DatabaseCause, DatabaseError};
+use tandem_connector_api::{DatabaseCause, DatabaseError, RunError};
 use tokio_postgres::Error;
 use tokio_postgres::error::{DbError, ErrorPosition, Severity, SqlState};
 
@@ -86,6 +86,11 @@ pub(super) fn database_error(
         // trace here, and its message can hold anything.
         ran: ran || said.where_().is_some(),
     }
+}
+
+/// Of something that was only prepared: the human already gave this name to a statement.
+pub(super) fn is_name_taken(error: &RunError) -> bool {
+    matches!(error, RunError::Database(said) if said.code == SqlState::DUPLICATE_PSTATEMENT.code())
 }
 
 /// The server counts characters from 1. Behind the last one is a place too, where something is missing.

@@ -133,8 +133,8 @@ impl Address {
                 stream.set_nodelay(true)?;
                 let socket = SockRef::from(&stream);
                 socket.set_tcp_keepalive(&KEEPALIVE)?;
-                // macOS has `TCP_RXT_CONNDROPTIME` for this, and `socket2` does not know it. Setting it would take
-                // `unsafe`.
+                // macOS has an option of its own for this, which neither `socket2` nor `libc` know. Setting it would
+                // take `unsafe`.
                 #[cfg(target_os = "linux")]
                 socket.set_tcp_user_timeout(Some(UNTAKEN))?;
                 Ok(Stream::Tcp(stream))
@@ -333,5 +333,24 @@ impl<S: TlsStream + Unpin> TlsConnect<S> for Ready {
 
     fn connect(self, line: S) -> Self::Future {
         std::future::ready(Ok(line))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// That this ends a session was tried by hand, because it takes a network that goes away.
+    #[tokio::test]
+    async fn what_nobody_takes_is_given_up() {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = Address::Tcp(server.local_addr().unwrap());
+        let Stream::Tcp(stream) = address.connect().await.unwrap() else {
+            panic!("another kind of connection");
+        };
+        let untaken = SockRef::from(&stream).tcp_user_timeout().unwrap();
+        assert_eq!(untaken, Some(UNTAKEN));
     }
 }

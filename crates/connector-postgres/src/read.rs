@@ -59,6 +59,10 @@ const ASK_AGAIN: Duration = Duration::from_millis(500);
 /// A server that has not stopped after this time is given up. If somebody waits, the runtime does that sooner.
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 
+/// The driver names what it prepares `s0`, `s1` and so on, and `PREPARE s1` is a likely thing to type. So many names in
+/// a row can be taken.
+const NAMES: usize = 20;
+
 /// The encoding is a matter between the driver and the server. And with the other setting off, the server would read a
 /// text in another way than we do.
 const OPEN: &str = "\
@@ -85,8 +89,7 @@ pub(crate) async fn run(
     let plan = off_this_thread(move || plan(&text))
         .await
         .map_err(RunError::Refused)?;
-    // The run before left it in a state that nobody knows.
-    if !session.heard.is_idle() {
+    if !session.is_ready() {
         return Err(RunError::ConnectionLost);
     }
     let now = Instant::now();
@@ -128,22 +131,29 @@ impl Run<'_> {
         limits: RunLimits,
         rows: &mut dyn RowSink,
     ) -> Result<Extent, RunError> {
-        let prepared = match self.prepare().await {
-            Ok(prepared) => prepared,
-            Err(RunError::ConnectionLost) => return Err(RunError::ConnectionLost),
-            Err(error) => {
-                self.roll_back().await?;
-                return Err(error);
+        let mut tries = 1;
+        let prepared = loop {
+            match self.prepare().await {
+                Ok(prepared) => break prepared,
+                Err(RunError::ConnectionLost) => return Err(RunError::ConnectionLost),
+                Err(error) => {
+                    self.roll_back().await?;
+                    if tries == NAMES || !errors::is_name_taken(&error) {
+                        return Err(error);
+                    }
+                    tries += 1;
+                }
             }
         };
         let client = &self.session.client;
         let types = self.session.heard.take_types();
-        let names = match columns::ask_for_names(prepared.columns(), &types) {
+        let columns = columns::described(prepared.columns(), &types);
+        let names = match columns::ask_for_names(&columns) {
             Some(question) => Some(client.simple_query_raw(&question).await.map_err(lost)?),
             None => None,
         };
         self.sent = Instant::now();
-        let (answer, ending) = self.send(&prepared).await?;
+        let (answer, ending) = self.send(prepared).await?;
 
         let read = async {
             let mut answer = answer?;
@@ -154,7 +164,7 @@ impl Run<'_> {
             let columns = if self.plan.copies {
                 vec![columns::of_lines()]
             } else {
-                columns::describe(prepared.columns(), &types, &names)
+                columns::named(columns, names)
             };
             let batch = Batch::new(columns.len());
             rows.columns(columns);
@@ -184,6 +194,8 @@ impl Run<'_> {
 
     /// Opens the transaction and lets the server look at the statement. Nothing of it has run then.
     async fn prepare(&mut self) -> Result<tokio_postgres::Statement, RunError> {
+        self.began = Instant::now();
+        self.sent = self.began;
         let client = &self.session.client;
         let opening = client.simple_query_raw(OPEN).await.map_err(lost)?;
         let (opening, prepared) = join!(read_all(opening), client.prepare(self.text));
@@ -219,7 +231,7 @@ impl Run<'_> {
     /// Sends the statement and, right behind it, what ends the transaction.
     async fn send(
         &self,
-        prepared: &tokio_postgres::Statement,
+        prepared: tokio_postgres::Statement,
     ) -> Result<(Result<Answer, Fault>, SimpleQueryStream), RunError> {
         let client = &self.session.client;
         let end = if self.plan.keeps {
@@ -229,10 +241,12 @@ impl Run<'_> {
         };
         if !self.plan.copies {
             let answer = client.simple_query_raw(self.text).await.map_err(lost)?;
+            // Before the end, because behind it a pooler can give us another server, and this one keeps the name.
+            drop(prepared);
             let ending = client.simple_query_raw(end).await.map_err(lost)?;
             return Ok((Ok(Answer::of_rows(answer)), ending));
         }
-        let mut lines = pin!(client.copy_out(prepared));
+        let mut lines = pin!(client.copy_out(&prepared));
         // The first look sends it. Waiting for the answer first would leave the transaction open in between.
         let begun = poll_fn(|context| Poll::Ready(lines.as_mut().poll(context))).await;
         let ending = client.simple_query_raw(end).await.map_err(lost)?;
@@ -318,9 +332,7 @@ impl Run<'_> {
         }
         while start.elapsed() < STOP_LIMIT {
             // A server that waits for us to read can sleep through a cancel until somebody reads, so both at once.
-            let (asked, rest) = join!(self.session.ask_to_cancel(), timeout(ASK_AGAIN, &mut rest));
-            // It may still arrive, and nobody knows when.
-            asked.map_err(|_| Fault::Lost)?;
+            let ((), rest) = join!(self.session.ask_to_cancel(), timeout(ASK_AGAIN, &mut rest));
             if let Ok(has_more) = rest {
                 return has_more;
             }

@@ -13,9 +13,12 @@ use super::answer::Row;
 use super::errors::Fault;
 
 /// Large enough that handing one over costs next to nothing for each row, and small enough that the human sees rows
-/// move and a cancel does not wait.
+/// move, and that the cap of the memory, which counts whole batches, is exceeded by little.
 const MOST_ROWS: u64 = 8_192;
 const MOST_BYTES: usize = 1 << 20;
+
+/// What a cell takes even if it is empty: where its text ends.
+const CELL: usize = size_of::<i32>();
 
 pub(super) struct Batch {
     schema: Arc<Schema>,
@@ -30,7 +33,9 @@ impl Batch {
         let fields = (0..columns).map(|at| Field::new(at.to_string(), DataType::Utf8, true));
         Self {
             schema: Arc::new(Schema::new(fields.collect::<Vec<_>>())),
-            columns: (0..columns).map(|_| StringBuilder::new()).collect(),
+            columns: (0..columns)
+                .map(|_| StringBuilder::with_capacity(0, 0))
+                .collect(),
             rows: 0,
             bytes: 0,
         }
@@ -51,12 +56,12 @@ impl Batch {
                 for (at, column) in self.columns.iter_mut().enumerate() {
                     let value = row.try_get(at)?;
                     column.append_option(value);
-                    self.bytes += value.map_or(0, str::len);
+                    self.bytes += CELL + value.map_or(0, str::len);
                 }
             }
             Row::Line(line) if self.columns.len() == 1 => {
                 self.columns[0].append_value(line);
-                self.bytes += line.len();
+                self.bytes += CELL + line.len();
             }
             _ => return Err(Fault::Lost),
         }

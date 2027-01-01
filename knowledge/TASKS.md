@@ -239,11 +239,20 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T110:** `statement_at` returns `None` in comments that stand alone and after the second empty line. Then there is no bracket and nothing to run. `split` takes 14 ms for 50,000 lines in a release build: not on the UI thread.
 - **For T703 and T709:** `quick_look` needs `$1` instead of `:name`. Every function call is `Unknown`, also `count(*)`. More than 1 MB, or about 47 operators in a chain, is `Unknown` with `CannotTell`. `SELECT u.wipe FROM users u` is a `Read` here although it can call a function: only the server's tree shows that (ADR 3).
 
-**T105 · Rows pause at the limit and stop on cancel** · `todo`
+**T105 · Rows pause at the limit and stop on cancel** · `review`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
 - **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
 - **Cancelling:** wait until the server has closed the connection that carried the cancel, or it hits the next statement (`facts/postgres.md`, tested). The driver's `cancel_query` does not wait. A paused read whose rows are all sent gets no error, so end it with `Extent::Limit` yourself. `contract::check` tests both.
+- **How a run is kept from writing** is at the top of `read.rs`. The server does it, with a read-only transaction around each run that is rolled back. Our look at the text (`language/plan.rs`) only gives a clear answer early. A function that reaches out of the transaction is the human's own: another server, a file, an advisory lock, `COPY … TO PROGRAM` inside a function.
+- **Undone although it says it worked:** `SELECT set_config(…, false)`, `lo_create` on 15, `pg_notify`. `SET`, `RESET`, `DISCARD PLANS` and `PREPARE` stay. `SET standard_conforming_strings = off` and `client_encoding` have no effect, because we and the server must read the same text.
+- **Refused, though it only reads:** `DECLARE`, `LISTEN`, `LOCK`, `ANALYZE`, `DISCARD ALL` (by the server), a procedure that commits (by the server), and `COPY (…) TO STDOUT` with more than about 47 operators in a chain, which our parser cannot read.
+- **The pause** ends 0.5 s before `statement_timeout` or `transaction_timeout` would. `idle_in_transaction_session_timeout` does not shorten it: the end of the transaction is sent with the statement, so the server never waits for us inside one.
+- **For T111:** a statement without a result has an empty list of columns. `COPY … TO STDOUT` has one column, `COPY`, with one line in each row.
+- **For T115:** the place is `read/batch.rs`, where a row of texts becomes arrays. The real type of each column is `of` in `read/columns.rs`; the driver is told `text` for all of them (`connect/listener.rs`).
+- **For T703:** `ROLLBACK` and the list in `plan.rs` are what has to change. `ConnectionLost` has no room for the reason, so "an administrator ended the session" (`57P01`) is only in the log, as its code.
+- **On macOS** a network that goes away with a statement on its way is noticed only when the system gives up. Linux gives up after 60 s.
+- **Measured,** release build, version 18 on the same machine: 1,000,000 rows of five columns take 0.44 to 0.57 s through the runtime, and 0.69 to 0.71 s with `psql -qAt` to `/dev/null`. The server alone needs 0.44 s to make the text. We use 0.5 s of processor time beside it, half of it in the driver. Paused in a result of 1 TB, the process stayed at 9.4 MB for 60 s.
 
 **T106 · Sources are stored, passwords go to the keychain** · `review`
 `store` · SRC-1 · after T101

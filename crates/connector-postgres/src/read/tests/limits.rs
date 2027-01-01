@@ -86,6 +86,18 @@ async fn a_cancel_at_any_time_hits_only_what_runs() {
     }
 }
 
+/// The runtime stops waiting for a cancel as soon as the run ends.
+#[tokio::test]
+async fn a_cancel_that_nobody_waits_for_does_not_hit_the_next_one() {
+    let server = DifficultServer::take().await;
+    let session = session(&server.login()).await;
+    for wait in 0..100 {
+        let short = timeout(Duration::from_micros(wait * 100), session.cancel());
+        let _ = join!(run(&session, "SELECT pg_sleep(0.002)"), short);
+        still_works(&session, "a cancel").await;
+    }
+}
+
 #[tokio::test]
 async fn a_cancel_before_the_statement_was_sent_keeps_it_from_running() {
     let db = Database::on(18).await;
@@ -122,6 +134,43 @@ async fn nothing_stays_open_when_nobody_wants_more() {
         still_works(&session, ENDLESS).await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_full_memory_ends_the_statement_on_the_server_too() {
+    on_each_version(async |db| {
+        let session = session(&db.login()).await;
+        let start = Instant::now();
+        let small = Collector::new().with_room_for(1);
+        let (end, rows) = run_into(&session, ENDLESS, RunLimits::MOST_ROWS, small).await;
+        assert_eq!((end, rows.batches().len()), (Ok(Extent::Memory), 1));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(open_on_the_server(&db).await, "0");
+        still_works(&session, ENDLESS).await;
+    })
+    .await;
+}
+
+/// The cap of the memory counts whole batches. Many empty cells take room too.
+#[tokio::test]
+async fn no_batch_is_larger_than_4_mb() {
+    let db = Database::on(18).await;
+    let session = session(&db.login()).await;
+    let empty = vec!["NULL"; 1_600].join(", ");
+    for text in [
+        ENDLESS.to_owned(),
+        format!("SELECT {empty} FROM generate_series(1, 10000)"),
+        "SELECT repeat('x', 900000) FROM generate_series(1, 20)".into(),
+    ] {
+        let stop = Collector::new().at_limit([AtLimit::Stop]);
+        let (_, rows) = run_into(&session, &text, 10_000, stop).await;
+        let sizes = rows
+            .batches()
+            .iter()
+            .map(|batch| batch.get_array_memory_size());
+        let most = sizes.max().unwrap();
+        assert!(most < 4 << 20, "{most} bytes");
+    }
 }
 
 /// What fits into the buffers on the way needs no patience: the server has finished before anybody asks for more.
