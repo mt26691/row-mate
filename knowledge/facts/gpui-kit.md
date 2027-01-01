@@ -127,6 +127,9 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - **A filter that only hears `Change` stands still while Unikey composes,** and that is the whole last word. Use `cx.observe` on the field and compare its value. (tested with Unikey, Telex)
 - A drag that ends outside of every `on_drop` tells nobody. Ask `cx.has_active_drag()` from time to time. `on_drag_move` is called wherever the mouse is. What is drawn at the mouse does not get the font of the window and needs its own `.font_family`. (source and tested)
 - A row of a `uniform_list` is as wide as its content, unless it has `.w_full()`. (seen)
+- **Something that gives way "first" still takes the rest along.** With `flex_shrink(1000.)` on one of two texts, the other loses a thousandth of what is missing, which is less than a pixel and enough for dots in a name that nearly fits. `1e8` leaves it whole. (seen in a picture at 200 px, gone after the change)
+- **`cx.notify()` in an `on_focus_in` or `on_blur` listener is lost,** because these run while the window is being drawn, and nothing asks for the next frame. `cx.defer` and change the view there. (source, seen in the app; tests draw again at every look and do not show it)
+- An element with `.track_focus(&handle)` takes its place in the order of Tab from the handle: `cx.focus_handle().tab_stop(true)`. (source and tested)
 - **The focus stays in a view that is no longer drawn,** and the keys are lost. So whoever changes what is on top has to move it, also when another way than a click did it. (tested)
 - `Svg::with_transformation` can turn by time, and then the view is not drawn again for each step. With reduced motion GPUI leaves such a turn out. (source, the first half seen)
 - `StyledText::with_font_family_overrides` changes only whole runs and does nothing otherwise, **without a word**. Give the same range to `with_highlights` too, even with an empty style. (tested)
@@ -143,6 +146,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
 - It finds the kit's controls. An element of our own needs an id and `.test_support()`, which does nothing in a normal build. Its `windows` shows no title on Linux. (tested)
 - `focused()` of a snapshot **panics** for a `base::Tab`, because the kit watches it before our focus handle is there. Test what the focus does instead. (tested)
+- `debug_a11y_tree_json` has the role at the node, and label, level and place in the set under its `aria`. (tested)
 - It enables `test-support`, which slows drawing. Do not measure speed with it. (source)
 
 ## Running on Linux without a screen
@@ -157,6 +161,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - **Linux, X11:** with Unikey through IBus, letters after ế, ệ, ấ, ờ and similar were lost: `Tiếng Việt có dấu` became `TiếViệcó dấ`, at any typing speed. The cause is `zed-xim-ctext` 0.3.0, function `compound_text_to_utf8`: text after the end mark of a UTF-8 section is dropped. Adding that text in the branch `(0x25, 0x40)` made the sentence exact. macOS and Wayland do not use this code. (tested)
 - **Linux, X11:** a click while Unikey composes writes the syllable twice, `một` becomes `mộtmột`, also in a window with nothing but the kit's editor. GPUI resets the input method there, and IBus answers that by sending what it has. Seen with the corrected copy below. (tested)
 - `scripts/dev-env.sh ui` keeps a corrected copy outside this repository, for our own tests. Build with `--config 'paths=["/opt/tandem-dev/xim-ctext"]'`, which goes with `--locked` and leaves `Cargo.lock` alone, unlike `patch`. `scripts/prove.sh` does it for a slice that types. Shipping the fix needs the user's decision, see question 8 in `../README.md`.
+- **A letter typed where no field is can begin a composition.** Who opens a field at that letter and moves the focus there tears the syllable apart. An `EntityInputHandler` of our own takes the first letters, passes each call on to the `InputState` of the field, and gives up the keyboard when nothing is being composed any more. `app/src/schema/typing.rs` does it. (tested with calls as Telex makes them; not with Unikey itself)
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)
 - GPUI builds an AccessKit tree, used by VoiceOver, Narrator and Orca. Not tried here. (source)
