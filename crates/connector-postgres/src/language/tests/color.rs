@@ -111,7 +111,7 @@ const EVERYDAY: [&str; 48] = [
     "CREATE MATERIALIZED VIEW days AS SELECT 1 WITH NO DATA",
     "CREATE FUNCTION add(a int, b int) RETURNS int LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT a + b $$",
     "CREATE TRIGGER touch BEFORE INSERT OR UPDATE OF status ON orders FOR EACH ROW EXECUTE FUNCTION touch()",
-    "CREATE TYPE mood AS ENUM ('sad', 'ok')",
+    "CREATE TYPE parcel_size AS ENUM ('small', 'large')",
     "ALTER TABLE users ADD COLUMN type text, DROP COLUMN IF EXISTS value, ALTER COLUMN name SET NOT NULL, \
      ALTER COLUMN id TYPE bigint",
     "ALTER TABLE users RENAME COLUMN name TO value",

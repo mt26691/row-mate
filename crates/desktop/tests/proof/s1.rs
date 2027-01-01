@@ -705,7 +705,7 @@ async fn a_person_connects_runs_looks_and_cancels() {
             photograph(&mut app, "5-error");
             app.drive("key down down secondary-enter");
             app.until_says("id:run-state", "Running for 1");
-            photograph(&mut app, "6-running");
+            app.photograph_moving(&format!("way-{width}-{theme}-6-running"));
             app.drive("key secondary-.");
             app.until_says("id:run-state", "Cancelled after");
             photograph(&mut app, "7-cancelled");

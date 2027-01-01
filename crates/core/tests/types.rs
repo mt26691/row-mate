@@ -86,6 +86,15 @@ fn a_run_has_a_sensible_limit_whatever_was_asked() {
 }
 
 #[test]
+fn a_rerun_for_more_rows_keeps_the_size_of_a_page() {
+    let first = RunLimits::default();
+    let again = first.with_another_page(1_000).with_another_page(2_500);
+    assert_eq!((again.max_rows(), again.page()), (3_000, 500));
+    assert_eq!(first.with_another_page(999_900).max_rows(), 1_000_000);
+    assert_eq!(first.with_another_page(u64::MAX).max_rows(), 1_000_000);
+}
+
+#[test]
 fn a_clock_that_was_set_back_gives_no_time_instead_of_a_huge_one() {
     let (early, late) = (Timestamp::from_micros(1_000), Timestamp::from_micros(3_000));
     assert_eq!(late.since(early), Duration::from_millis(2));

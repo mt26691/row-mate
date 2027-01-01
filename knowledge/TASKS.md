@@ -460,6 +460,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206
 - **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+- **The password of a changed source:** another host, port or role means that the stored one is forgotten (SRC-2). `core` decides that, and the form says it before Save: the field is empty and asks for the password of the new place. `PasswordChange::Keep` holds for every other change.
 
 **T213 · Sources stand in groups** · `todo` · **UI**
 `app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
@@ -473,6 +474,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **The store keeps its own lock.** It decides alone if the disk takes over 0.3 s† or the folder cannot hold a lock or a socket. Then nobody can ask, and a second start says so in its window.
 - **On another workspace** the window stays there, and openbox only marks it. GPUI cannot ask for more, see `facts/gpui-kit.md`.
 - **For T308:** it can find the app on the same socket, and that answer is never out of date, unlike the file with a port in `MCP.md`, which a crash leaves behind. It needs a second word beside `show`, which tells the port and does nothing, and a decision where `cli` learns the folder: `data::folder` is in `desktop`. Never take `tandem.lock` to find out whether the app runs, or a start in that moment believes that it is the second.
+- **Two displays of one person,** such as a remote desktop beside the local one: the window comes forward on the first display, and the second start ends without a word. A person at the second display sees nothing happen. Left like that, because Linux comes after the Mac.
 - **Tried by hand only:** another person of this machine, who gets no answer from our socket, and whose answer we do not believe. That needs root.
 - **To look at on a Mac:** `open -n` twice, once with the window in the Dock and once with another app in front.
 
@@ -538,14 +540,14 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
-- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own. One word above the rows says what agents get of this result, and its card says why.
+- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own or is also made from another masked column. One word above the rows says what agents get of this result, and its card says why.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
 
 **T314 · Masks reach every copy in the catalog** · `todo`
 `connector-postgres`, module `catalog` · SAFE-1 · after T204, T313
-- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. After `RENAME COLUMN` a mask stays, and the source menu says why. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
+- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. One made from `email` and `phone` is masked until neither of them is. After `RENAME COLUMN` a mask stays, and the source menu says why. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
 
 **T315 · A result the human loaded is checked in the background** · `todo`
 `connector-postgres` module `read`, `runtime` · AGT-12 · after T313

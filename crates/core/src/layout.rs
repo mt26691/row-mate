@@ -1,14 +1,15 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 
 use crate::{GroupName, TabId};
 
 /// How the window looked when the human left it. Widths and heights are in the pixels of the design, whatever the
 /// screen makes of them.
 ///
-/// It can come from a damaged file. So every number has its range in its type, and one that is missing counts as never
-/// chosen. Only the tabs can be wrong: ask the workspace whether they exist.
+/// It can come from a damaged file, or from another version. So every number has its range in its type, and what is
+/// missing or cannot be read counts as never chosen, alone. Only the tabs can be wrong: ask the workspace whether they
+/// exist.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Found")]
 pub struct Layout {
     /// `None` until the human has moved or resized it.
     pub window: Option<WindowPlace>,
@@ -24,7 +25,6 @@ pub struct Layout {
     /// Where the keyboard is, and where a new tab opens.
     pub focused: Side,
     /// The groups of sources that show only their name. One that no source has means nothing. Ask [`Self::is_folded`].
-    #[serde(deserialize_with = "possible_names")]
     pub folded: Vec<GroupName>,
 }
 
@@ -41,11 +41,61 @@ impl Layout {
     }
 }
 
-/// Without those that cannot be a name. They must not cost the human the rest of the layout.
-fn possible_names<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<GroupName>, D::Error> {
-    let names = Vec::<String>::deserialize(from)?;
-    let possible = names.iter().filter_map(|name| GroupName::new(name).ok());
-    Ok(possible.collect())
+/// A layout as it is read.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Found {
+    window: Perhaps<WindowPlace>,
+    sidebar: Perhaps<Panel<200, 400>>,
+    agent_panel: Perhaps<Panel<260, 480>>,
+    divider: Perhaps<Within<200, 800>>,
+    left: Perhaps<TabId>,
+    right: Perhaps<TabId>,
+    focused: Perhaps<Side>,
+    folded: Perhaps<Vec<Perhaps<String>>>,
+}
+
+/// Empty instead of an error for everything that is no `T`, so that it does not cost the human the rest.
+struct Perhaps<T>(Option<T>);
+
+impl<T> Default for Perhaps<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Perhaps<T> {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Either<T> {
+            Fits(T),
+            Other(IgnoredAny),
+        }
+        Ok(Self(match Either::deserialize(from)? {
+            Either::Fits(value) => Some(value),
+            Either::Other(_) => None,
+        }))
+    }
+}
+
+impl From<Found> for Layout {
+    fn from(found: Found) -> Self {
+        let first = Self::default();
+        let names = found.folded.0.unwrap_or_default().into_iter();
+        Self {
+            window: found.window.0,
+            sidebar: found.sidebar.0.unwrap_or(first.sidebar),
+            agent_panel: found.agent_panel.0.unwrap_or(first.agent_panel),
+            divider: found.divider.0.unwrap_or(first.divider),
+            left: found.left.0,
+            right: found.right.0,
+            focused: found.focused.0.unwrap_or(first.focused),
+            folded: names
+                .filter_map(|name| GroupName::new(&name.0?).ok())
+                .collect(),
+        }
+    }
 }
 
 impl Default for Layout {
