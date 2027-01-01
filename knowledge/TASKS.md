@@ -270,10 +270,15 @@ thrown away · removes a risk of AGT-8 · before T401
 **T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
 - **Also:** connect to one real source of the user, when they are there.
 
-**T114 · A source comes from a URL, `.pgpass` or the service file** · `todo`
+**T114 · A source comes from a URL, `.pgpass` or the service file** · `review`
 `connector-postgres`, module `sources` · SRC-1 · after T101
 - **Done when:** all three give the same source as the form, also with escaped characters, a wildcard line and a file that others can read. The password of a URL is in no error.
 - **Careful:** the driver reads neither file. A `.pgpass` password is read at connect time and not copied.
+- **For T103:** `sources::{read_address, find_sources, look_up_password}` take `Places`. Keep one in the connector, `Places::of_this_machine()`, and let tests pass their own. If the server wants a password and `look_up_password` returns `ignored`, name that file in the message. `schema` is the plain name: quote it.
+- **For T107 and T109:** `read_address` can read the disk (`service=`, `~/.postgresql/root.crt`), so call it away from the UI thread. An empty field is one that the address did not name. A password from the service file arrives in the draft and goes to the keychain like a typed one; `.pgpass` never hands one on.
+- **TLS:** what an address says about it is never weakened. `require` and `verify-ca` check against `~/.postgresql/root.crt` if it exists. `verify-ca` without any certificate file, and `channel_binding=require`, become full verification. `prefer` and `allow` promise nothing and count as not said: full verification, off for localhost, loopback addresses and sockets. The form needs the same rule for a typed host.
+- **Refused and ignored parameters** stand with their reasons in `sources/settings.rs`.
+- **Not there:** a service that we cannot follow is missing in the found list, because `FoundSources` has no place for the reason. Typed as `service=…` it says why. The system-wide file counts only through `PGSYSCONFDIR`, since its default place is fixed when libpq is built. Windows has other file names.
 
 **T115 · Every value keeps its exact text** · `todo`
 `connector-postgres`, module `values` · GRID-1 · after T105
