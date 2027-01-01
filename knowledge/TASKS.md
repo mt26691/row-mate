@@ -451,6 +451,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T214 · The runtime asks for passwords, removes sources and lets sessions go** · `todo`
 `runtime` · SRC-2, SRC-3 · after T202, T203
 - **Done when:** ten runs that need one password ask once, and one answer lets all of them go on or ends them. A wrong password asks again and says why. What was typed goes to the keychain only after the server has taken it. Removing takes the password out of the keychain first, and if that fails the source stays. Closing a tab, giving it another source and `EndSession` leave no connection on the server. `SessionChanged` is true in both directions. A changed source is tested with the password it has.
+- **Another host, port or role forgets the password** (SRC-2, decided on 2027-01-01). `core` does it: with `PasswordChange::Keep` the new record says `NotGiven`, written in one step with the new host, and the old password is taken out of the keychain afterwards. If the keychain refuses, the state stays `NotGiven`, so nobody reads the old one again, and the interface learns that it was left behind. Never answer with `InKeychain` there: the old password would go to the new host. The same holds for "Forget the password". A password typed later replaces the entry.
 
 **T204 · The catalog is read by schema** · `todo`
 `connector-postgres`, module `catalog` · SCH-1 · after T201
