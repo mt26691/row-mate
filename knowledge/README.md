@@ -58,7 +58,6 @@ The ADRs are proposals until the user accepts them.
 | 11 | Should every source be off for agents until you turn it on, or start at Read on production and Write with approval elsewhere, as in the brief? | Off for every source |
 | 12 | How do you reach AlloyDB from your machine today: over a VPN, with Google's Auth Proxy, or through another machine? And with a role and password, or your Google account? | Over a VPN or a proxy you start yourself, with role and password. If it is Google's proxy, Tandem starting it (G2) follows directly. |
 | 13 | Does your BigQuery project pay by the bytes read or for reserved capacity, and how much does a usual query of yours read? | By the bytes. Runs up to 20 GiB without asking, asks above, refuses above 1 TiB. Each source can change both. |
-| 14 | BigQuery's own command cuts fractions of a second from every timestamp. Is that good enough? | Yes, and the column says so. `STRING(created_at)` in the query shows all of it. |
 
 ## Adding a fact
 

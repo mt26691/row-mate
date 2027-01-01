@@ -768,7 +768,7 @@ Databases that exist in a project become ordinary PostgreSQL sources. These rule
   - Ticking a cluster ticks its read pool if it has one, otherwise its primary. The primary can be added.
   - **Role and password** are typed once and hold for all ticked rows; each row can have its own. Google's list has no password, and Tandem asks for none there. Each source gets its own keychain entry.
   - **Databases:** one source is one database, so Tandem signs in to each ticked instance, through `postgres` first†, and lists the databases the role may open. The person ticks. A single one besides `postgres` is ticked already. Templates, `cloudsqladmin` and `alloydbadmin` are left out.
-  - **Group** is the name of the project (SRC-8). **Environment:** `prod` in the name of project, cluster or instance, or in a label, preselects Production. Each row shows its environment and why, and it can be changed before adding.
+  - **Group** is the name of the project (SRC-8). **Environment:** `prod` in the name of project, cluster or instance, or in a label, preselects Production, and `stag`, `test` and `dev` the others. Without a hint it is Production, because that is the careful mistake. Each row shows its environment and why, and it can be changed before adding.
   - The button counts: "Add 4 sources". Names are "cluster / database", with the instance if several of a cluster are ticked.
 - **Fails:** A wrong password is tried once per instance, then asked again, so no role gets locked. An instance without an answer can still be added with a typed database name. What works is added, the rest stays in the list with its reason. Closing the window adds nothing.
 - **Check:** Two instances with three databases, four ticked: four sources in one group, agent mode Off, and the password in neither SQLite nor the log. In a project called `shop-prod` all rows say Production and why; change one to Staging: it is added as Staging. A wrong password causes one failed login per instance on the server.
@@ -778,7 +778,7 @@ Databases that exist in a project become ordinary PostgreSQL sources. These rule
 Finding a database is easy, reaching it is not: a private address answers only inside its network. Google's proxies do not change that, they bring no network of their own.
 
 - **Rules:** Only ticked instances are tried. First the private address for 3 s†, then the public one if there is one. What answered is shown and can be changed: "Direct, private", "Direct, public", or "Through a proxy that I run", with its port on this machine. Port 5432, never the port of Google's connection pool, which our sessions do not fit.
-- **Certificate:** Full check first, as in SRC-1. Cloud SQL's list contains the authority of the instance: Tandem takes it and checks against it, and says that the address is not part of that check. AlloyDB's list does not contain one. Then the person chooses a file or "Encrypted only"; Tandem never lowers the check by itself.
+- **Certificate:** Full check first, as in SRC-1. Cloud SQL's list contains the authority of the instance: Tandem takes it and checks against it, and says that the address is not part of that check. AlloyDB's list does not contain one. Then the person chooses a file or "Encrypted only", once for all AlloyDB rows; Tandem never lowers the check by itself.
 - **Fails:** "10.20.0.5 gave no answer in 3 s. A private address answers only inside its network. Connect your VPN, or choose a proxy that runs on this machine." An instance with neither address needs a proxy.
 - **Check:** With a private address that is silent and a public one that answers, the source uses the public one and says so. With both silent, both are named, and the other instances go on. An instance that is not ticked sees no connection.
 
@@ -786,7 +786,7 @@ Finding a database is easy, reaching it is not: a private address answers only i
 
 "Sync", without surprises: what is new, what is gone, what has moved.
 
-- **Rules:** From the menu of a source or group, the palette, and the error of a source that cannot be reached. Compared by Google's own name and id of the instance. Shows New, Gone, New address, and Now primary or Now read-only, which comes first. Unchanged ones are only counted. Ticked lines are applied: "Apply 2 changes". Names, groups and environment that the person chose stay. A new address forgets the password, as in SRC-2. An address the person set by hand is shown and not ticked. "Last looked 3 days ago" stands in the window.
+- **Rules:** From the menu of a source or group, the palette, and the error of a source that cannot be reached. Compared by Google's own name and id of the instance. Shows New, Gone, New address, and Now primary or Now read-only, which comes first. New is what was not there at the last look, so Tandem remembers the names and ids it saw; what was there and never added is one folded line. Unchanged ones are only counted. Ticked lines are applied: "Apply 2 changes". Names, groups and environment that the person chose stay. A new address forgets the password, as in SRC-2. An address the person set by hand is shown and not ticked. "Last looked 3 days ago" stands in the window.
 - **Gone** is said only if Google's answer was complete. After an error or a silent region it says "could not be checked". A gone source stays, with a mark, until the person removes it (SRC-2).
 - **Fails:** Closing it or losing the network changes nothing.
 - **Check:** Between two looks the fake gcloud adds one instance, drops one, moves one and turns a replica into a primary: four lines, and no source differs until Apply. With the region silent, nothing is called gone.
@@ -904,10 +904,10 @@ Fifty small queries a day must not meet a single question, and one `SELECT *` ov
 
 ### BQ-8 Show BigQuery's values truthfully (Phase 1, B1)
 
-- **Rules:** Column names and types come from the check. Every digit of `NUMERIC`, `BIGNUMERIC` and `INT64` stays. NULL and empty text differ. `STRUCT` and `ARRAY` are shown as JSON, with the fields in the order of the table, and open in the viewer (GRID-5). `JSON`, `GEOGRAPHY`, `BYTES`, `INTERVAL` and `RANGE` as BigQuery's text. `DATETIME` as stored; `TIMESTAMP` is UTC and follows APP-4.
-- **Not possible through `bq`: fractions of a second.** It cuts them from every `TIMESTAMP`, also inside a `STRUCT`. So the column says "to the second", the value has no `.000`, and a copy has none either. The tooltip gives the way out: `STRING(created_at)` in the query. Showing them would take a direct call to Google with an access token inside Tandem, which is ruled out (C21).
-- **Fails:** A `STRUCT` with two fields of one name arrives with one of them lost: the cell says so instead of showing half. An empty `ARRAY` and NULL cannot be told apart, because BigQuery stores both as empty.
-- **Check:** For a table with every type, each value equals the one in Google's API answer, except the fractions. `12345678901234567890.123456789` keeps all digits. `STRUCT(1 AS z, 2 AS a)` shows `z` first.
+- **Rules:** Names, types and order of the columns come from BigQuery's own answer, and so does every value. Every digit of `NUMERIC`, `BIGNUMERIC` and `INT64` stays. NULL and empty text differ. `STRUCT` and `ARRAY` are shown as JSON, with the fields in the order of the table, and open in the viewer (GRID-5). `JSON`, `GEOGRAPHY`, `BYTES`, `INTERVAL` and `RANGE` as BigQuery's text. `DATETIME` as stored; `TIMESTAMP` is UTC, has its microseconds and follows APP-4.
+- **Where the values come from:** what `bq` prints has lost the fractions of a second, the order of the columns and one of two fields with the same name. What it writes into its log of Google's answers has all of it (`facts/bigquery.md`). Tandem reads that log. It is no promise of Google, so Tandem tries it once when it connects.
+- **Fails:** If a newer SDK writes the log differently, Tandem reads what `bq` prints and says what is missing: the column is "to the second", the value has no `.000`, a copy has none either, and the tooltip gives the way out, `STRING(created_at)` in the query. A `STRUCT` that has lost a field says so instead of showing half. An empty `ARRAY` and NULL cannot be told apart in either case, because BigQuery stores both as empty.
+- **Check:** For a table with every type, each value equals the one in Google's API answer, the microseconds of a `TIMESTAMP` inside a `STRUCT` included. `12345678901234567890.123456789` keeps all digits. `STRUCT(1 AS z, 2 AS a)` shows `z` first. With a log that looks different, rows still come, and each loss is named.
 
 ### BQ-9 Write GoogleSQL (Phase 1, B1)
 
@@ -1178,7 +1178,7 @@ New on 2027-01-01, with Google Cloud and BigQuery, and not accepted yet:
 | # | What the documents contradict or leave open | Used here until decided |
 | --- | --- | --- |
 | C20 | The brief has BigQuery under "Not in v1". | The user's later word wins. `README.md` needs the decision. |
-| C21 | GRID-1 wants exact values, and the brief forbids access tokens in Tandem. `bq` cuts fractions of a second, so for BigQuery both cannot hold. | No token. The column says "to the second" (BQ-8) |
+| C21 | GRID-1 wants exact values, and the brief forbids access tokens in Tandem. What `bq` prints has no fractions of a second. | Both hold: Tandem reads the values from the log of `bq`, and says "to the second" only if that fails (BQ-8) |
 | C22 | TAB-2 and architecture 11: results are gone after a restart, run again. For BigQuery that would mean to pay again. | The job's id is kept, and the rows are loaded from BigQuery (BQ-7). Still no row on our disk. |
 | C23 | SRC-2 forgets the password when the address changes. GCP-5 finds new addresses of the same instance. | SRC-2 wins: the person types it again |
 | C24 | `SECURITY.md` knows neither a proxy that lets its visitors in without a password, nor a database without a statement tree. | GCP-7 and BQ-11, until `SECURITY.md` has them |
@@ -1196,7 +1196,6 @@ The four in `README.md` stay open; question 1 decides the phase of SRC-7. New:
 | Do you sign in to AlloyDB with a role and password, or with your Google account? | Role and password |
 | Does your BigQuery project pay by the bytes read or for reserved capacity, and how much does a usual query of yours read? | By the bytes, without money on screen. Asks above 20 GiB, refuses above 1 TiB. |
 | Does BigQuery have to come before the agent features (S3 to S6)? | After S3, before the agent edits and runs |
-| Do you need fractions of a second from BigQuery so much that Tandem may hold an access token in memory? | No; to the second, and `STRING(…)` in the query |
 
 ## Needs a screen or state
 
