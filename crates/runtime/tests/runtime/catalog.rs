@@ -877,14 +877,17 @@ async fn a_source_that_goes_takes_everything_with_it() {
         source: source.id,
         leave_password: false,
     };
-    // The keychain does not let go of the password, so the source stays, and what is known of it.
-    store.set_keychain(Mood::Refuses);
-    app.press(remove.clone());
-    app.listen_for(Duration::from_secs(1)).await;
-    assert!(app.workspace.source(source.id).is_some());
-    assert_eq!((app.view(), fake.open_sessions()), (known, 0));
+    // The keychain or the disk does not let go of it, so the source stays, and what is known of it.
+    for (keychain, disk) in [(Mood::Refuses, Mood::Works), (Mood::Works, Mood::Refuses)] {
+        store.set_keychain(keychain);
+        *store.disk.lock().unwrap() = disk;
+        app.press(remove.clone());
+        app.listen_for(Duration::from_secs(1)).await;
+        assert!(app.workspace.source(source.id).is_some());
+        assert_eq!((app.view(), fake.open_sessions()), (known.clone(), 0));
+    }
 
-    store.set_keychain(Mood::Works);
+    *store.disk.lock().unwrap() = Mood::Works;
     fake.on_catalog(of("billing"), script().hold(&gate));
     app.open(of("billing"));
     gate.reached().await;

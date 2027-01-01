@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn vietnamese_is_found_with_its_marks_and_without() {
         // The second has its marks as characters of their own.
-        let view = tables(&["Đối soát", "Đo\u{302}\u{301}i", "doi", "đơn_hàng"]);
+        let view = tables(&["Đối soát", "Đo\u{302}\u{301}i", "doi", "đơn_hàng", "dấu"]);
         for (text, expected) in [
             ("doi soat", &["[Đối] [soát]"][..]),
             ("DOI", &["[Đối] soát", "[Đo\u{302}\u{301}i]", "[doi]"]),
@@ -554,6 +554,7 @@ mod tests {
             ("đo", &["[Đố]i soát", "[Đo\u{302}\u{301}]i", "[đơ]n_hàng"]),
             ("đôi", &["[Đối] soát", "[Đo\u{302}\u{301}i]"]),
             ("đồi", &[]),
+            ("dau", &["[dấu]"]),
             ("hang", &["đơn_[hàng]"]),
             ("hăng", &[]),
         ] {
