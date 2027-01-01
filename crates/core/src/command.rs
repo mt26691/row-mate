@@ -205,7 +205,7 @@ pub enum Rejection {
     /// Comes with what is there now, so that the sender need not ask again and get a third version.
     #[error("the tab is at a newer revision")]
     OldRevision { current: Revision, text: TabText },
-    /// A position behind the end, or in the middle of a character.
+    /// A position behind the end, in the middle of a character, or in what another edit of the same command replaces.
     #[error("the position is not in the text")]
     OutsideText,
     #[error("the tab is running something else")]
@@ -213,7 +213,4 @@ pub enum Rejection {
     /// The run is over, or no longer paused.
     #[error("too late for that")]
     TooLate,
-    /// The types of a slice come before its logic. Whoever gets this has met a command in between.
-    #[error("not built yet")]
-    NotBuilt,
 }

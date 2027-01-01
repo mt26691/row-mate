@@ -205,9 +205,15 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T107:** ids come from the sender, and must not repeat after a restart. `app` may not use `connector-api`, so hand on what it needs.
 - **For T108:** `fake_connector.rs` and `headless.rs` in `testkit` are stubs.
 
-**T102 · `Workspace` carries sources, tabs and reads** · `todo`
+**T102 · `Workspace` carries sources, tabs and reads** · `review`
 `core` · RUN-1, RUN-2, EDIT-3 · after T101
 - **Done when:** property tests over random orders of commands show that a rejected command changes nothing and that no run leaves a final state. An agent that sends a human command is rejected. An old revision does not run. Typing into 50,000 lines takes under 1 ms per `apply`.
+- **Measured:** worst of 10,000 edits 6 µs, in a debug build 53 µs. Repeat with `cargo test --release -p tandem-core typing`; `scripts/check.sh` skips it. Single edits of several ms do occur on this machine. They are context switches and page faults, and a loop without our code has them too. Replacing all 2.5 MB at once takes 2 ms, in a debug build 50 ms.
+- **For T107:** a tab stays blocked until `RunFinished` comes, so send exactly one for every `StartRun`, also if it is cancelled while it waits for a connection. After `EndPause` the run is already over here, and its `RunFinished` is refused with `TooLate`. That is no fault. `DropResult` needs no `ResultEvicted`. `ContinueRun` can meet a run whose time has just ended.
+- **For T110:** `AlreadyRunning` also comes while a cancel waits for its answer. An edit that changes nothing keeps the revision and causes no event.
+- **For T116:** do not evict a run that is not over. It could not load more.
+- **For T401:** overlapping edits are refused with `OutsideText`. They deserve a rejection of their own.
+- **For S4 and S5:** who may send what is the table in `senders.rs`. Agents may only open tabs so far, and nobody counts them yet. Cancelling an agent's read when the human runs (RUN-1) belongs in `run_tab`, which now answers `AlreadyRunning`.
 
 **T103 · A connection is tested, and every failure is told apart** · `todo`
 `connector-postgres`, module `connect` · SRC-1 · after T101, T108

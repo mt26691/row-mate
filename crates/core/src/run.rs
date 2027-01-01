@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use crate::{
-    Actor, Hidden, Revision, RunError, RunId, SourceId, TabId, TabText, TextRange, Timestamp,
+    Actor, Hidden, Progress, Revision, RunError, RunId, SourceId, TabId, TabText, TextRange,
+    Timestamp,
 };
 
 /// One statement that was, is or will be run. Later changes to the tab do not reach it.
@@ -28,6 +29,33 @@ pub struct Run {
     /// When the statement went to the server.
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
+}
+
+impl Run {
+    /// Takes in what the runtime reports. Reports can pass each other on their way, so nothing known is lost and
+    /// nothing goes back.
+    pub(crate) fn learn(&mut self, progress: Progress, at: Timestamp) {
+        let (tally, state) = match progress {
+            Progress::Found(statement) => {
+                self.statement.get_or_insert(statement);
+                return;
+            }
+            Progress::Started => (self.tally, RunState::Running),
+            Progress::Rows(tally) => (tally, RunState::Streaming),
+            Progress::Paused { tally, left } => (tally, RunState::Paused { until: at + left }),
+        };
+        // Rows prove it as well, if they come first.
+        self.started_at.get_or_insert(at);
+        self.tally = self.tally.or_more(tally);
+        if state.stage() >= self.state.stage() {
+            self.state = state;
+        }
+    }
+
+    pub(crate) fn finish(&mut self, end: RunEnd, at: Timestamp) {
+        self.state = RunState::Finished(end);
+        self.finished_at = Some(at);
+    }
 }
 
 /// What the sender wants to run, in the text it saw.
@@ -75,6 +103,15 @@ pub struct Tally {
     pub took: Duration,
 }
 
+impl Tally {
+    pub(crate) fn or_more(self, other: Self) -> Self {
+        Self {
+            rows: self.rows.max(other.rows),
+            took: self.took.max(other.took),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunState {
     /// Waits for a connection.
@@ -90,6 +127,20 @@ pub enum RunState {
     Cancelling(CancelReason),
     /// Nothing leaves this state.
     Finished(RunEnd),
+}
+
+impl RunState {
+    /// No report moves a run to a lower one. Only "Load more" does, from a pause back to the rows.
+    fn stage(&self) -> u8 {
+        match self {
+            Self::Queued => 0,
+            Self::Running => 1,
+            Self::Streaming => 2,
+            Self::Paused { .. } => 3,
+            Self::Cancelling(_) => 4,
+            Self::Finished(_) => 5,
+        }
+    }
 }
 
 /// How a run ended. Rows that had arrived stay, whichever it was.

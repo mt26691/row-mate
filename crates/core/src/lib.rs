@@ -8,11 +8,13 @@
 //! - **`Debug` is safe to log.** Statements, values, hosts and what a server said print as `[hidden]`.
 
 mod command;
+mod edits;
 mod error;
 mod facts;
 mod hidden;
 mod ids;
 mod run;
+mod senders;
 mod source;
 mod tab;
 mod time;

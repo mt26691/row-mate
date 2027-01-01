@@ -97,6 +97,8 @@ Rules:
 - Time comes from `Envelope::at`. `core` never reads a clock, so tests control it.
 - `apply` finishes in well under a millisecond. Parsing, sorting and anything that grows with data is an effect.
 - A rejection changes nothing.
+- What a command creates takes its id. An id that has created something, of whatever kind, creates nothing else.
+- A report about a run that is over or unknown is refused like any other command. Whoever sent it can ignore that.
 
 ## 4. Threads
 
@@ -120,6 +122,8 @@ The editor component owns what is on screen, and `Workspace` owns what counts. S
 Comparing is fast enough, a few hundred microseconds for 50,000 lines, and it is needed: after a composition the editor reports one edit that replaces the whole document, which would otherwise conflict with everything.
 
 **Agent edit.** `apply` decides, then `app` calls `replace_ranges`.
+
+**Several edits in one command** all refer to the text before any of them and are applied in the order of `replace_ranges`. If one does not fit or two overlap, all are refused.
 
 **Composition.** While Telex or VNI composition is open, the editor reports nothing, and an outside edit would break it. `app` watches `is_composing()` on every notification from the editor, not only on edits, because a cancelled composition produces none. It sends `SetComposing`, and `core` turns every agent edit for that tab into a proposal until composition ends.
 
@@ -190,6 +194,9 @@ States added to the brief, and why:
 - Exception: if the text or a value contains an agent's change that the human has neither accepted nor run before, the full check comes first, and `awaiting_approval` is then the question of RUN-5, asked and answered by the same person.
 - With manual commit, the first statement that is not clearly a read opens a transaction. Later runs join it. A `BEGIN` the human types does the same.
 - While the tab's own agent write waits for commit, Run leads to its card.
+- Run is refused while another run of the human works in the tab, also until the server has answered a cancel.
+- Run ends a paused one at once, as stopped at the limit and not as cancelled. The effects say so to the runtime before they start the new one.
+- A tab shows its newest run only. So each run drops the rows of the one before, and keeps the rest of its record. Without its rows a paused run cannot load more.
 
 An approval stores a hash of text, parameter values, source and facts. `apply` compares the first three when the run starts, and the connector repeats the check inside the run's own transaction and compares the facts.
 
