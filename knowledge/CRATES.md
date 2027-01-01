@@ -72,4 +72,5 @@ Read: `facts/gpui-kit.md`, `../design/DESIGN.md`, architecture 4, 5, 12, and the
 - `RunTab` carries the revision that was painted, not the newest one.
 - The approval card has no default button, and Enter does nothing on it.
 - All use of the kit's editor and table goes through one module.
+- The kit's `driver` is for development builds. It could press the approval buttons, so it never ships.
 - Colours, sizes and motion come from `design/tokens.json`. Text comes from the one strings module.

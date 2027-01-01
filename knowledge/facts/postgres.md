@@ -69,4 +69,4 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 
 ## Servers for testing
 
-`/opt/tandem-dev/pg.sh up` starts PostgreSQL 15 to 19 on `127.0.0.1:5515` to `5519`, user `postgres`, no password. In a new container, install them with `micromamba create -n pg18 -c conda-forge postgresql=18` for each version. Run `initdb` and `pg_ctl` as a user other than root. (tested)
+`scripts/dev-env.sh pg` installs and starts PostgreSQL 15 to 19 on `127.0.0.1:5515` to `5519`, user `postgres`, no password. `scripts/dev-pg.sh up` and `down` start and stop them. Each test creates its own database and drops it. (tested)

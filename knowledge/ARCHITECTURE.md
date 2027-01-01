@@ -308,13 +308,14 @@ Phase 0 checks, each thrown away afterwards.
 | Vietnamese input through a real system engine (Unikey, Telex, X11) | Letters were lost. The cause is one line in a dependency and concerns X11 only; with the line fixed, the test sentence was exact. See `facts/gpui-kit.md`. |
 | Cursor against direct reading, 15 to 19 | Direct, see ADR 5 |
 | PostgreSQL types as text with parameters | Works through `PREPARE` and `EXECUTE` |
+| Grid with 1,000,000 × 50, without a GPU | 5 to 7 ms to build a frame, the same as with 10,000 rows |
 | gcloud streaming, paging, exit codes | `facts/gcloud.md`, against a stand-in for the API |
 
 **Still open:**
 
 | Question | Go if | Otherwise | Needs |
 | --- | --- | --- | --- |
-| Grid, 1,000,000 × 50 | No frame over 33 ms | Own grid on GPUI, or Tauri | the user's Mac |
+| Grid, 1,000,000 × 50, on a real GPU | No frame over 33 ms | Own grid on GPUI, or Tauri | the user's Mac |
 | Vietnamese on macOS, system and third-party tools, while an agent edits | No lost or doubled character in 200 edits | Tauri | the user's Mac |
 | gcloud on a real project, with `--log-http` | Request count known for three typical filters | Lower the budget | the user's project |
 | Box between editor lines | Possible without forking the kit | Dock it under the editor, as `DESIGN.md` describes | nothing |

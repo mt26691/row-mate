@@ -1,0 +1,31 @@
+#!/bin/bash
+# dev-env.sh [pg|ui|all] — what the tests need on a Linux machine without a screen. Run as root, safe to repeat.
+#   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only.
+#   ui  libraries and a virtual display for building, driving and photographing the app.
+set -euo pipefail
+D=${TANDEM_DEV:-/opt/tandem-dev}; HERE=$(cd "$(dirname "$0")" && pwd); WHAT=${1:-all}
+mkdir -p "$D"/{data,run}; chmod 755 "$D"
+
+if [ "$WHAT" != ui ]; then
+  id pgtest >/dev/null 2>&1 || useradd -r -d "$D" -s /bin/bash pgtest   # initdb refuses to run as root
+  [ -x "$D/micromamba" ] || { curl -fsSL -o "$D/micromamba" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-linux-64; chmod +x "$D/micromamba"; }
+  for v in 15 16 17 18 19; do
+    [ -x "$D/pg/envs/pg$v/bin/initdb" ] || "$D/micromamba" create -y -q -r "$D/pg" -n "pg$v" -c conda-forge --override-channels "postgresql=$v"
+  done
+  "$HERE/dev-pg.sh" up
+fi
+
+if [ "$WHAT" != pg ]; then
+  P="xvfb openbox imagemagick xdotool xclip mesa-vulkan-drivers libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libwayland-dev ibus ibus-unikey cmake clang"
+  # shellcheck disable=SC2086
+  dpkg -s $P >/dev/null 2>&1 || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $P >/dev/null; }
+  # X11 input methods lose letters after characters like "ế" (knowledge/facts/gpui-kit.md). Fixed here for our own
+  # tests only, in a copy outside the repository. Use it with:
+  #   cargo ... --config 'patch.crates-io.zed-xim-ctext.path="/opt/tandem-dev/xim-ctext"'
+  if [ ! -d "$D/xim-ctext" ]; then
+    curl -fsSL https://static.crates.io/crates/zed-xim-ctext/zed-xim-ctext-0.3.0.crate | tar -xz -C "$D"
+    sed -i 's/(Some(0x25), Some(0x40)) => {}/(Some(0x25), Some(0x40)) => result.push_str(\&encoding_rs::mem::decode_latin1(iter.as_slice())),/' "$D/zed-xim-ctext-0.3.0/src/lib.rs"
+    grep -q 'decode_latin1(iter.as_slice())' "$D/zed-xim-ctext-0.3.0/src/lib.rs"
+    mv "$D/zed-xim-ctext-0.3.0" "$D/xim-ctext"
+  fi
+fi
