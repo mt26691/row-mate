@@ -1,11 +1,13 @@
 //! The window: title bar, sidebar, tabs and status bar. Each of them has a folder of its own and draws itself.
 
-mod start;
-
-pub(crate) use start::start;
-
 use crate::{
-    desk::Desk, sidebar::Sidebar, status::Status, strings::window as text, tabs::Tabs, theme,
+    desk::Desk,
+    sidebar::Sidebar,
+    sources,
+    status::Status,
+    strings::{start, window as text},
+    tabs::Tabs,
+    theme,
 };
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
@@ -111,7 +113,13 @@ impl Render for Shell {
                             .child(parts.tabs.clone()),
                     )
                     .child(parts.status.clone()),
-                None => shell.child(start(false, &self.focus, palette)),
+                None => shell.child(sources::start_screen(
+                    start::NO_SOURCE,
+                    start::CANNOT_ADD_YET.into(),
+                    Vec::new(),
+                    &self.focus,
+                    palette,
+                )),
             })
     }
 }

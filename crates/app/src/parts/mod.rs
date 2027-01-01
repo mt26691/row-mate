@@ -7,8 +7,9 @@ use crate::{
     theme::tokens::{self, Palette},
 };
 use gpui_kit::{
-    ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt,
+    Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
+    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TestSupportExt,
+    base::ObservedElement,
     component::{
         Icon, Sizable, Size,
         button::{Button, ButtonVariants},
@@ -26,6 +27,17 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         .px(px(10.))
         .accessibility_label(label.clone())
         .child(div().text_size(tokens::size::BODY).child(label))
+}
+
+/// 28 px high, for the buttons that end a form.
+pub fn big_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .small()
+        .h(px(28.))
+        .px(px(14.))
+        .accessibility_label(label.clone())
+        .child(div().text_size(tokens::size::UI).child(label))
 }
 
 /// Only an icon, without an edge. `name` is what a screen reader says and what the tooltip shows.
@@ -46,6 +58,67 @@ pub fn icon_button(
 /// An icon as it stands beside text.
 pub fn small(icon: impl Into<Icon>) -> Icon {
     icon.into().with_size(Size::Size(px(14.)))
+}
+
+/// In which colour the first words of a note stand.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Warning,
+    Error,
+}
+
+/// A sentence on the screen. A screen reader finds the same words.
+pub type Said = ObservedElement<Stateful<Div>>;
+
+pub fn said(id: impl Into<ElementId>, role: Role, words: impl Into<SharedString>) -> Said {
+    div().id(id).role(role).aria_label(words).test_support()
+}
+
+/// A sentence that only informs.
+pub fn quiet(id: impl Into<ElementId>, words: impl Into<SharedString>, palette: &Palette) -> Said {
+    let words = words.into();
+    said(id, Role::Label, words.clone())
+        .text_color(palette.text_2)
+        .child(words)
+}
+
+/// First what is so, which stands out, then what to do.
+pub fn note(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    (what, then): &(String, String),
+    palette: &Palette,
+) -> Said {
+    let all = format!("{what} {then}");
+    let note = said(
+        id,
+        match tone {
+            Tone::Plain => Role::Label,
+            Tone::Warning | Tone::Error => Role::Alert,
+        },
+        all.clone(),
+    )
+    .text_color(palette.text_2);
+    let color = match tone {
+        Tone::Plain => {
+            let strong = HighlightStyle {
+                color: Some(palette.text.into()),
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..HighlightStyle::default()
+            };
+            return note.child(StyledText::new(all).with_highlights([(0..what.len(), strong)]));
+        }
+        Tone::Warning => palette.warning,
+        Tone::Error => palette.error,
+    };
+    note.child(
+        div()
+            .text_color(color)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(what.clone()),
+    )
+    .child(div().child(then.clone()))
 }
 
 /// The word that marks a source. Production has a colour of its own everywhere, and always the word too.

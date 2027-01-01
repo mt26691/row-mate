@@ -21,14 +21,16 @@ fn bar_of(window: &Window) -> (Vec<String>, Option<usize>) {
 }
 
 #[gpui_kit::test]
-fn without_a_tab_there_is_no_bar(cx: &mut TestAppContext) {
+fn without_a_tab_there_is_only_the_start(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
     opened.look(cx, |window, cx| {
-        assert!(window.try_find("tab-bar").is_none());
         // No tab says on which source a new one would open.
+        assert!(window.try_find("tabs-new").is_none());
         window.press("secondary-t", cx);
     });
-    assert!(bar(&opened, cx).0.is_empty());
+    assert_eq!(bar(&opened, cx), (vec!["Start".into()], Some(0)));
+    opened.look(cx, |window, cx| window.click(FIRST, cx));
+    assert_eq!(bar(&opened, cx), (vec!["orders-dev".into()], Some(0)));
 }
 
 #[gpui_kit::test]

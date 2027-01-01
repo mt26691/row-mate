@@ -5,42 +5,81 @@
 //! cargo build -p tandem-desktop --lib -p tandem-app --example look --features tandem-app/driver,tandem-desktop/driver
 //! ```
 //!
-//! Then start `target/debug/examples/look` on a display, with `GPUI_KIT_DRIVER` to press buttons from outside. Without
-//! an argument there is no source, with `sources` there are four. Runs answer as the fake connector is told to below.
+//! Then start `target/debug/examples/look` on a display, with `GPUI_KIT_DRIVER` to press buttons from outside. Runs
+//! answer as the fake connector is told to below. Arguments, in any order:
+//!
+//! - `sources`: there are four. Otherwise there is none yet.
+//! - `found`: files of other programs name three more, and one file was ignored.
+//! - `no-host`, `no-port`, `no-trust`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
+//! - `no-keychain`, `no-disk`: what refuses a source that is saved.
+//!
+//! The form understands the address `postgres://linh_ro:secret@replica-2.db.example.com:5432/billing`.
 
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
-use std::{env, error::Error, sync::Arc};
+use std::{env, error::Error, sync::Arc, time::Duration};
 use store::MemoryStore;
 use tandem_app::desk::Wiring;
 use tandem_core::{
-    Environment, PasswordState, PostgresConfig, Source, SourceConfig, SourceId, TlsMode,
+    ConnectCause, ConnectError, Environment, PasswordState, PostgresConfig, Secret, Source,
+    SourceConfig, SourceId, TlsMode,
 };
-use tandem_runtime::{Ids, Parts, Runtime, Workers};
-use tandem_testkit::{FakeConnector, script};
+use tandem_runtime::{
+    FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime, SourceDraft,
+    SourceReport, TlsReport, Workers,
+};
+use tandem_testkit::{FakeConnector, Script, script};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let sources = match env::args().nth(1).as_deref() {
-        Some("sources") => vec![
+    let asked: Vec<_> = env::args().skip(1).collect();
+    let asked = |what: &str| asked.iter().any(|asked| asked == what);
+    let sources = match asked("sources") {
+        true => vec![
             source(1, "orders-replica", Environment::Production),
             source(2, "orders-primary", Environment::Production),
             source(3, "orders-staging", Environment::Staging),
             source(4, "checkout_dev", Environment::Development),
         ],
-        _ => Vec::new(),
+        false => Vec::new(),
     };
     let connector = FakeConnector::new();
     connector.on_any(|_| {
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
         Some(script().text(["id", "full_name"], &rows))
     });
+    let replica = postgres("replica-2.db.example.com", "billing", "linh_ro");
+    connector.on_address(
+        "postgres://linh_ro:secret@replica-2.db.example.com:5432/billing",
+        SourceDraft {
+            config: replica,
+            password: Some(Secret::new("secret")),
+        },
+    );
+    connector.on_connect(connecting(asked));
+    connector.set_report(SourceReport {
+        took: Duration::ZERO,
+        server: "PostgreSQL 16.4".into(),
+        tls: Some(TlsReport {
+            version: "TLS 1.3".into(),
+            verified: true,
+        }),
+        role: "linh_ro".into(),
+        readable_tables: 18,
+        writable_tables: 0,
+    });
+    if asked("found") {
+        connector.set_found(found());
+    }
+    let store = MemoryStore::default();
+    store.lock_keychain(asked("no-keychain"));
+    store.fill_disk(asked("no-disk"));
 
     let workers = Workers::start()?;
     let ids = Ids::unsaved();
     let parts = Parts {
         postgres: Arc::new(connector),
-        store: Arc::new(MemoryStore::default()),
+        store: Arc::new(store),
         ids: ids.clone(),
     };
     let (runtime, answers) = Runtime::start(workers.handle(), parts);
@@ -60,15 +99,115 @@ fn source(id: u64, name: &str, environment: Environment) -> Source {
         id: SourceId::new(id),
         name: name.into(),
         environment,
-        config: SourceConfig::Postgres(PostgresConfig {
-            host: "localhost".into(),
-            port: 5432,
-            database: "orders".into(),
-            role: "tester".into(),
-            schema: None,
-            tls: TlsMode::Off,
-            authority: None,
-        }),
+        config: postgres("localhost", "orders", "tester"),
         password: PasswordState::NotGiven,
+    }
+}
+
+fn postgres(host: &str, database: &str, role: &str) -> SourceConfig {
+    SourceConfig::Postgres(PostgresConfig {
+        host: host.into(),
+        port: 5432,
+        database: database.into(),
+        role: role.into(),
+        schema: None,
+        tls: TlsMode::at_first(host),
+        authority: None,
+    })
+}
+
+fn found() -> FoundSources {
+    let found = |name: &str, place: &str, config| FoundSource {
+        name: name.into(),
+        place: place.into(),
+        draft: SourceDraft {
+            config,
+            password: None,
+        },
+    };
+    FoundSources {
+        sources: vec![
+            found(
+                "replica-1.db.example.com / checkout",
+                "~/.pgpass",
+                postgres("replica-1.db.example.com", "checkout", "linh_ro"),
+            ),
+            found(
+                "localhost:5432 / checkout_dev",
+                "~/.pgpass",
+                postgres("localhost", "checkout_dev", "linh"),
+            ),
+            found(
+                "service “staging”",
+                "~/.pg_service.conf",
+                postgres("staging.db.example.com", "checkout", ""),
+            ),
+        ],
+        ignored: vec![IgnoredFile {
+            path: env::home_dir().unwrap_or_default().join("old/.pgpass"),
+            why: IgnoredWhy::OthersCanRead,
+        }],
+    }
+}
+
+/// The words are those of PostgreSQL and of the systems, as far as they have any.
+fn connecting(asked: impl Fn(&str) -> bool) -> Script {
+    let issuer = Some(String::from("Example Internal Root CA").into());
+    let failures = [
+        (
+            "no-host",
+            ConnectCause::UnknownHost,
+            None,
+            "failed to lookup address information: Name or service not known",
+        ),
+        (
+            "no-port",
+            ConnectCause::ClosedPort,
+            None,
+            "Connection refused (os error 111)",
+        ),
+        (
+            "no-trust",
+            ConnectCause::UntrustedCertificate { issuer },
+            None,
+            "This computer does not trust the certificate of the server.",
+        ),
+        (
+            "no-login",
+            ConnectCause::WrongPassword,
+            Some("28P01"),
+            "password authentication failed for user \"linh_ro\"",
+        ),
+        (
+            "no-database",
+            ConnectCause::UnknownDatabase,
+            Some("3D000"),
+            "database \"billing\" does not exist",
+        ),
+        (
+            "no-slot",
+            ConnectCause::NoFreeSlot,
+            Some("53300"),
+            "sorry, too many clients already",
+        ),
+        (
+            "no-idea",
+            ConnectCause::Other,
+            Some("57P03"),
+            "the database system is starting up",
+        ),
+    ];
+    let wait = script().wait(Duration::from_millis(42));
+    if asked("no-answer") {
+        return wait.hang();
+    }
+    let failure = failures.into_iter().find(|(name, ..)| asked(name));
+    match failure {
+        Some((_, cause, code, message)) => wait.fail(ConnectError {
+            cause,
+            code: code.map(Into::into),
+            message: message.into(),
+        }),
+        None => wait,
     }
 }

@@ -3,9 +3,17 @@
 //! How to write them: "Words" in `design/DESIGN.md`.
 
 pub mod editor;
+pub mod form;
 pub mod grid;
 pub mod sources;
 pub mod start;
 pub mod status;
 pub mod tabs;
 pub mod window;
+
+/// The computer the app runs on, as its people call it.
+pub const HERE: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};

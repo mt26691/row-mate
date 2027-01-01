@@ -290,10 +290,17 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Difficult server,** on port 5520: `let server = DifficultServer::take().await`, then `server.login()`, `.wrong_password()`, `.unknown_host()` and so on. `let full = server.no_free_slot().await` uses up the connections until `full` is dropped. One test at a time has it.
 - **Notes:** `cargo test` now needs the servers, and fails with the name of the script if they are not running. `testkit` switches on `test-util` of tokio, so a build without `testkit` compiles tokio and 11 outside crates a second time, once for each target folder (about 20 s).
 
-**T109 · A source is added, tested and chosen** · `todo` · **UI**
+**T109 · A source is added, tested and chosen** · `review` · **UI**
 `app`, module `sources` · SRC-1 · after T101, T114
 - **Done when:** each of the six failures marks its field. Saving works without a test. A pasted URL fills the form and the password is not visible.
 - **Careful:** show nothing about agents yet.
+- **Every screen** gets a `Desk`: `send` a command and have the reply at once, subscribe for what changed, read `workspace()`. Words go into `strings`. `parts` has the buttons, and `note`, `quiet` and `said` for text that a screen reader must find. They keep Vietnamese marks whole, the kit's own button does not.
+- **To look at a screen,** `examples/look.rs` runs the whole window on a fake connector. Its first lines say how, with arguments such as `sources`, `found`, `no-trust` and `no-disk`.
+- **Tests:** `Given::new().source("orders").open(cx)`, then `look` to press and read, `pass` to let time go by, and `without_runtime` for the moment between a command and its answer.
+- **For T112:** call `run_with(Wiring { … })` and remove `run`, the window without a desk and `CANNOT_ADD_YET`. The proof of S0 looks for `start-title` and `start-note` in that window.
+- **For T113:** ids are `start-enter`, `sidebar-add`, `form-address`, `form-label`, `form-environment-0` to `-3`, `form-host` and so on, `form-test`, `form-connected`, `form-save`, `form-open`. Press `enter` after typing an address.
+- **Wanted from `core`:** `UntrustedCertificate` is also the cause if the certificate is for another host or has expired, and then no certificate file helps. Only the message tells. With a reason in the cause, the form can name the right remedy.
+- **Not there:** a source cannot be changed or removed after it was saved. There is one form at a time.
 
 **T110 · A tab runs the bracketed statement** · `todo` · **UI**
 `app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
