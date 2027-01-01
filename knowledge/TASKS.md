@@ -1,0 +1,853 @@
+# Tasks
+
+The plan from which Tandem is built. The technical lead owns this file, the main session updates the statuses. Ids never change, also when a task moves to another slice.
+
+**Find your task:** T1xx is in slice S1, T2xx in S2, and so on. Read [what holds for every task](#what-holds-for-every-task) once, then only your task, its feature in `FEATURES.md` and what `CRATES.md` lists for your crate.
+
+## Slices
+
+A slice is finished and on `main` before the next one starts. The dates only divide the time that is left. They are checkpoints, not estimates; correct them after S1, when the real pace is known.
+
+| Slice | What a person can do afterwards | Features | On `main` by (UTC) | Status |
+| --- | --- | --- | --- | --- |
+| [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `todo` |
+| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `todo` |
+| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `todo` |
+| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
+| [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
+| [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-02 20:30 | `todo` |
+| [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-03 02:00 | `todo` |
+| | **Half of the time is gone at 01-03 02:15. See [if time runs out](#if-time-runs-out).** | | | |
+| [S7](#s7-write-without-fear) | Change data, with a transaction they control | SRC-3, RUN-4, RUN-5, RUN-6, RUN-7 | 01-03 08:00 | `todo` |
+| [S8](#s8-the-agent-asks-i-decide) | Approve, commit or refuse what the agent wants to write. **Phase 2 gate.** | APR-1 to APR-6 | 01-03 16:30 | `todo` |
+| [S9](#s9-find-keep-take-away) | Keep queries and results, export, explain. **Phase 1 gate.** | GRID-3, GRID-7, GRID-8, LIB-2, PLAN-1, APP-2 | 01-03 22:30 | `todo` |
+| [S10](#s10-talk-about-results) | Hand things to the agent, take notes, review its day | AGT-10, AGT-11, GRID-10, NOTE-1, SAFE-3 | 01-04 04:00 | `todo` |
+| [S11](#s11-know-the-database) | Look up definitions, follow keys, run scripts | SCH-2, GRID-6, GRID-9, EDIT-1, RUN-3, LIB-3, LIB-4 | 01-04 09:00 | `todo` |
+| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4, APP-6, APP-7, APP-8, SRC-5, TAB-3 | 01-04 13:00 | `todo` |
+| | The last four hours: all proofs, a release build, the pull request. No new slice starts after 01-04 09:00. | | 01-04 17:00 | |
+| [S13 to S19](#phases-3-and-4-in-outline) | Logs, pivots, then the finish | Phases 3 and 4 | later | outline |
+
+**Gates.** The user said on 2027-01-01 to open pull requests and merge without waiting. At the gates after S8 and S9 the main session shows the result and continues.
+
+### Why this order
+
+- **S1 and S2 come first** because the agent needs a workspace: tabs, a catalog and results.
+- **The agent comes third, in steps of growing risk:** it sees, it edits, it reads, it asks to write. Each step is useful alone and proves the protection the next one needs. Masking is tried first on results the human loaded, where an error hides too much instead of running something.
+- **No writing before S7, for the human either.** Until then every session starts read-only, and the status bar says "This version only reads". This is a default, not a sandbox. Phase 1 asks for a day of read-only work, and one write path then serves both of you.
+- **Moved behind the first agent features:** writing (RUN-3 to RUN-7, SRC-3), saved queries, export, plans, palette, object details, following keys, settings. All are Phase 1.
+
+### If time runs out
+
+- **With half the time, stop after S6.** `main` is then a read-only client that a person and an agent share, with masking and audit. No write path of ours exists, so none is half built. S7 and S8 are the next best pair, but S7 alone is fine too.
+- Cut from the back: S12 first, then S11. Expect S12 not to be reached.
+- A late slice may drop one feature whole, never half: GRID-5 in S6, APR-5 in S8, GRID-7 in S9, AGT-10 in S10. The feature moves to the next slice and its entry points stay hidden.
+- Never cut: a proof, the review, or a check about writes, masking or typed text.
+
+## What holds for every task
+
+**Done** always includes the following. Tasks do not repeat it. **†** marks a number chosen in this file.
+
+- `scripts/check.sh` passes, and the failure case was tested first.
+- Nothing in the interface pretends. What is not built is not shown.
+- Interface tasks (marked **UI**): every action works with the keyboard alone; every control has an id, a role and a name; you looked at pictures in both themes at 1440 × 900 and 1240 × 680 beside the design. All screens are drawn. Find yours by feature id in `design/`.
+
+**Who works at once.** At most four engineers, and **at most two that compile `app` or `desktop`**. Two may share `app`, `runtime` or `connector-postgres` if their tasks name different modules. The `→` line in each slice shows the order, `|` means at the same time.
+
+**Types first.** The first task of a slice adds the types it lists, without logic, and is merged before the others start. It is done when the fake connector and the headless `Workspace` compile against them. Names in the architecture are used as they stand there. After that the types are frozen. If you need a change, stop and hand it back.
+
+**Worktrees.** `scripts/worktree.sh T105` creates one from the slice's branch, not from `main`, with its own target folder. **Never point two worktrees at one `CARGO_TARGET_DIR`:** cargo then silently runs the other worktree's code (tried on 2027-01-01 with cargo 1.100.1). Third-party builds are shared through hard links instead.
+
+**Testing, three ways, the same in every slice:**
+
+| What | How | Where |
+| --- | --- | --- |
+| Logic | Ordinary and property tests. Real servers on ports 5515 to 5519, one throwaway database per test. | each crate |
+| One screen | `#[gpui_kit::test]` with a headless `Workspace` and the fake connector | `crates/app/tests/ui/`, **one** test binary, because each one links all of GPUI |
+| The whole app | `scripts/prove.sh S3` starts the real binary on a virtual display with its own data folder, drives it through the kit's driver socket, and photographs it with `import` | `crates/desktop/tests/proof/s3.rs` |
+
+Input methods do not pass through the driver. Those tests type with `xdotool` and Unikey.
+
+**A proof task** ends every slice. It is done when:
+
+- each **Check** in `FEATURES.md` of the slice's features, and each [carried check](#carried-checks) that is due, is a test named after its feature, such as `src_1_wrong_password_is_named`;
+- everything that involves a server passes on PostgreSQL 15 to 19, and all earlier proofs still pass;
+- the release build starts, has no driver in it, and its cold start time is written down;
+- the report says what could not be tested here.
+
+Then the `reviewer` runs. The slice goes to `main` when it says merge.
+
+## Still open in the architecture
+
+| # | What is open | Until it is settled | Due |
+| --- | --- | --- | --- |
+| G8 | System notifications (APP-8). GPUI and the kit have none. | The card in the app and a hint at the dock or taskbar. T1209 adds D-Bus on Linux. macOS needs the app bundle and comes with APP-9. | S12, S19 |
+
+## Carried checks
+
+Some checks need something that a later slice builds. They are due there.
+
+| Feature | What is still open | Due in |
+| --- | --- | --- |
+| AGT-2, AGT-5 | Revoke and pause during a query | S5 |
+| AGT-4 | Mode Read, and Read as default on production | S5 |
+| AGT-13 | Twenty `query_status` calls add one line | S5 |
+| RUN-1 | The human's run cancels an agent's read in that tab | S5 |
+| GRID-1 | Copying a selection equals `psql` | S6 |
+| AGT-12, AGT-8 | Parameter values are masked, and a value the human is typing is not replaced | S6 |
+| TAB-1, TAB-2 | Parameter values return with a tab | S6 |
+| EDIT-6 | Parameters and filters, then search, then notes | S6, S9, S10 |
+| RUN-2 | A read that times out in an open transaction keeps the 37 changed rows | S7 |
+| SRC-4 | Manual commit on production; "Read-only for me" refuses a write | S7 |
+| RUN-1, TAB-1, SRC-2 | Cancelling, closing and removing ask about an open transaction | S7 |
+| SCH-1 | The schema is read again after DDL | S7 |
+| AGT-4, AGT-9, SRC-6 | Mode "Write, ask"; hostile cases in it; write grants in the role script | S8 |
+| SRC-4, AGT-5 | A waiting write is stopped by relabelling and by a pause | S8 |
+| SAFE-1 | Columns filled by an approved write are masked | S8 |
+| RUN-6, RUN-7 | What the agent is told | S8 |
+| TAB-1, AGT-12 | Notes return with a reopened tab, and reach the agent | S10 |
+| AGT-8 | A refused undo offers earlier versions | S12 |
+| GRID-1 | Switching the time zone | S12 |
+| APP-4, GRID-9 | The parts about logs | Phase 3 |
+
+RUN-5 works the other way round: its rule about text the agent changed is already built in S4, because the danger starts there.
+
+## Needs the user
+
+None of these blocks a slice. Until they are done, the app is **not proven on a Mac**, and we say so.
+
+| Task | What is needed | If it fails |
+| --- | --- | --- |
+| T007 | Run one script on the Mac: frame times of the grid, Vietnamese typing while an agent edits | ADR 1: own grid, or Tauri. Only `app` would be rewritten. |
+| T1210 | Mac: VoiceOver, macOS Keychain, cold start, key press to paint, a second monitor, SF fonts | Becomes tasks |
+| T113, T312 | One real source and the user's own Claude Code | Becomes tasks |
+| S13 | A Google Cloud project, to count requests with `--log-http` | Lower the budget |
+| S19 | Apple signing certificate | No signed installer |
+
+The questions in `README.md` all have defaults. Number 1 (SSH) could move SRC-7 forward, number 7 (PgBouncer) changes the weight of T705.
+
+## S0 The workshop
+
+Starts when the knowledge is on `main`. `T001 → T002 | T003 | T004 → T007`, with T005 at any time, also beside S1
+
+**T001 · The workspace builds with its twelve crates** · `todo`
+all crates · serves everything
+- **Done when:** a fresh clone builds with `--locked`. Packages are called `tandem-*`. Every outside version is exact and stands once, in the root. After a full build, building one crate alone compiles no outside crate again. An `unwrap` outside tests and an `unsafe` without a reason both fail. The size of the target folder is written here.
+- **Careful:** pins are `gpui-kit` 1.2.0, `tokio-postgres` 0.7.19, `pg_query` 18.1.0, `rmcp` 3.17.1, `arrow` 60.3.0, `rusqlite` 0.44.0, `keyring` 4.2.0, Rust 1.100.1. Cut debug information of dependencies: the spike's target folder took 11 GB and 40 GB are free. The app's binary must not be called `Tandem`, since it would overwrite `tandem` from `cli` on a Mac.
+
+**T002 · One command checks everything** · `todo`
+`scripts/check.sh`, `testkit` · removes the risk of having no CI · after T001
+- **Done when:** it runs format, clippy with warnings as errors, tests, licences and the dependency graph, prints the time of each, and stops with a clear line for each planted fault: bad format, a warning, a failing test, a GPL crate, an edge from `app` to `mcp`, and the driver among the default features.
+- **Careful:** `cargo-deny` is not installed yet; add it to `dev-env.sh`. MPL-2.0 is allowed.
+
+**T003 · An engineer gets a warm worktree with one command** · `todo`
+`scripts/worktree.sh` · removes the risk of testing the wrong code · after T001
+- **Done when:** two worktrees with a different `core` each run their own code. The first build in a new one compiles only our crates and adds less than 2 GB†. Removing it frees the space.
+- **Careful:** build a seed folder, remove our own crates from it with `cargo clean -p`, copy it with `cp -al`, and delete the `.cargo*lock` files in the copy, or the two wait for each other. Tried with a small workspace, not with GPUI.
+
+**T004 · An empty window is tested, driven and photographed** · `todo` · **UI**
+`app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001
+- **Done when:** the window takes its colours from `design/tokens.json`, and changing a token changes the picture. One sample test exists for each of the three ways above. The proof fails if the release binary contains the driver. A test fails when two commands in one context share a key.
+- **Careful:** open windows with `gpui_kit::open_window`. One registry of commands with names and keys, and one strings module, both with a file per screen, so that two engineers do not collide.
+
+**T005 · Spike: an outside call edits an open tab in under 100 ms** · `todo` · **UI**
+thrown away · removes a risk of AGT-8 · before T401
+- **Done when:** 200 calls over MCP, while `xdotool` types, show the time to paint and lose no character. If 95 % are not under 100 ms, the slow step is named.
+
+**T006 · Spike: what a statement touches can be known before it runs** · `done`
+- **Answer:** yes, but not by resolving names ourselves. The server sends its own resolved tree: ADR 3, `proof/`. T303 and T313 port it.
+
+**T007 · The grid and Vietnamese typing are measured on the user's Mac** · `todo` · **UI** · **needs the user**
+`app`, examples · GRID-1, EDIT-6 · after T004
+- **Done when:** one script prints median, 95th percentile and worst frame for 1,000,000 × 50, and checks 200 agent edits during Telex typing, with the system's input method and a third-party tool. It runs here too. Go: no frame over 33 ms, no character lost.
+
+## S1 Ask a database a question
+
+`T101 → T102 | T104 | T108 | T114 → T103 | T107 | T109 | T110 → T105 | T106 | T116 | T117 → T111 | T112 | T115 → T113`
+
+**T101 · Types for sources, tabs, runs and facts** · `todo`
+`core`, `connector-api` · all of S1 · after T001
+- **`core`:** the ids; `Envelope`, `Actor`, `Applied`, `Rejection`, `Event`, `Effect`; `Source` with `Environment`; `Tab`, `Revision`, `TextRange`; `Run`, `RunState`, `CancelReason`, `RunTarget`, `RunLimits`; `StatementFacts` with all its parts; the commands `AddSource`, `OpenTab`, `EditTab`, `RunTab`, `CancelRun`, `LoadMore`, `RunProgress`, `RunFinished`, `ResultEvicted`.
+- **`connector-api`:** `Connector` with connect, run and cancel; `Language`, `Statement`, `StatementSpan`, `QuickLook`; `Capabilities`, `SourceConfig`, `Secret`, `SourceReport`; `ConnectError` with its six causes, `DatabaseError` with a cause for the plain sentence; `ColumnMeta`, `RowBatch`, `RowSink`.
+- **Careful:** `StatementFacts` is frozen here already, because T303 starts beside S2.
+
+**T102 · `Workspace` carries sources, tabs and reads** · `todo`
+`core` · RUN-1, RUN-2, EDIT-3 · after T101
+- **Done when:** property tests over random orders of commands show that a rejected command changes nothing and that no run leaves a final state. An agent that sends a human command is rejected. An old revision does not run. Typing into 50,000 lines takes under 1 ms per `apply`.
+
+**T103 · A connection is tested, and every failure is told apart** · `todo`
+`connector-postgres`, module `connect` · SRC-1 · after T101, T108
+- **Done when:** unknown host, closed port, wrong password, untrusted certificate, unknown database and no free slot give six different errors. The report names time, version, TLS and what the role can read and write.
+
+**T104 · The statement under the cursor is found and looked at** · `todo`
+`connector-postgres`, module `language` · EDIT-3, later RUN-4 and RUN-5 · after T101
+- **Done when:** `split` keeps semicolons in strings, comments and `$$` bodies together. After the semicolon and on the empty line below, it is the statement above. Text that does not parse still has a statement. `quick_look` calls `SELECT my_function()`, `SET`, a CTE with `DELETE`, and broken text "not clearly a read", and recognises `BEGIN`, `COMMIT`, DDL and a missing `WHERE`. At 50,000 lines typing is not delayed.
+- **Careful:** positions are bytes, characters or UTF-16 depending on who asks. Test with Vietnamese comments.
+
+**T105 · Rows pause at the limit and stop on cancel** · `todo`
+`connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
+- **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
+- **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
+
+**T106 · Sources are stored, passwords go to the keychain** · `todo`
+`store` · SRC-1 · after T101
+- **Done when:** after a save, a search of the SQLite file and the log for the password finds nothing. A refusing keychain returns its own error, and the password lasts for the session. The data folder is readable only by the user.
+- **Careful:** this machine has no keychain service. Test with a stand-in, and say that the real one is untested.
+
+**T107 · Effects run beside the interface** · `todo`
+`runtime` · RUN-1 · after T101, T108
+- **Done when:** each tab gets its own session on first run. A connector that panics fails only its run. A slow one never delays `apply`. Progress arrives at most 30 times a second. The first rows are published at once.
+
+**T108 · Tests have a fake connector and difficult servers** · `todo`
+`testkit`, `scripts/` · SRC-1, and every later proof · after T101
+- **Done when:** one call creates and drops a database. One server demands a password and TLS with its own authority and has five connection slots. The fake connector can be slow, fail, panic and send a million rows.
+
+**T109 · A source is added, tested and chosen** · `todo` · **UI**
+`app`, module `sources` · SRC-1 · after T101, T114
+- **Done when:** each of the six failures marks its field. Saving works without a test. A pasted URL fills the form and the password is not visible.
+- **Careful:** show nothing about agents yet.
+
+**T110 · A tab runs the bracketed statement** · `todo` · **UI**
+`app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
+- **Done when:** the bracket follows the cursor. `⌘↩` runs that statement and `⌘.` cancels, also right after a composition. A run with an old revision says "The text just changed. Press again."
+
+**T111 · The grid shows rows truthfully** · `todo` · **UI**
+`app`, module `grid` · GRID-1, RUN-2 · after T116
+- **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
+- **Careful:** beyond row 645,000 slow scrolling can be swallowed, see `facts/gpui-kit.md`. Formatting our cells must fit in the 10 ms the kit leaves.
+
+**T112 · The app starts as one program** · `todo`
+`desktop` · all of S1 · after T105, T106, T107, T109
+- **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it.
+
+**T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
+- **Also:** connect to one real source of the user, when they are there.
+
+**T114 · A source comes from a URL, `.pgpass` or the service file** · `todo`
+`connector-postgres`, module `sources` · SRC-1 · after T101
+- **Done when:** all three give the same source as the form, also with escaped characters, a wildcard line and a file that others can read. The password of a URL is in no error.
+- **Careful:** the driver reads neither file. A `.pgpass` password is read at connect time and not copied.
+
+**T115 · Every value keeps its exact text** · `todo`
+`connector-postgres`, module `values` · GRID-1 · after T105
+- **Done when:** a table with every type, `infinity`, `1.50`, years before Christ and an unknown type equals `psql`'s text on 15 to 19. Reading 1,000,000 integers takes less memory than their text.
+
+**T116 · Results stay under the memory cap** · `todo`
+`runtime`, module `results` · RUN-2, GRID-1 · after T107
+- **Done when:** a result that reaches the cap stops and says so. The least recently viewed one is evicted first. A cell of row 999,999 is read without touching the rows before it.
+
+**T117 · Errors appear where they happened** · `todo` · **UI**
+`app`, module `errors` · EDIT-5 · after T110
+- **Done when:** the right word behind a Vietnamese comment is underlined, and the mark goes when its line changes. F2 jumps to it. The five common causes of EDIT-5 have their sentence, and the server's text stays visible.
+
+## S2 Tabs that survive, and a schema to browse
+
+`T201 → T202 | T203 | T204 → T205 | T206 | T210 → T207 | T208 → T209 → T211`
+
+Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
+
+**T201 · Types for tab life, catalog and layout** · `todo`
+`core`, `connector-api` · all of S2 · after S1
+- **`core`:** `WorkspaceId` (C7 in `FEATURES.md`), `ClosedTab`, `Layout`, `StorageState`; the commands `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `SetTabSource`, `ChangeSource`, `CopySource`, `RemoveSource`, `SetLayout`, `SourceChanged`, `CatalogChanged`, `StorageChanged`.
+- **`connector-api`:** `CatalogScope`, `CatalogView`, `Relation`, `Column`, `Key`, `Index`, and `StatementWish` with "open a table".
+
+**T202 · Tabs open, move, close and come back** · `todo`
+`core` · TAB-1, SRC-2 · after T201
+- **Done when:** naming follows TAB-1. The 101st closed tab drops the oldest. Changing the source runs nothing. Removing a source leaves its tabs with their text. An agent cannot close or rename.
+
+**T203 · Typed text is on disk after half a second** · `todo`
+`store` · TAB-2, APP-5 · after T201
+- **Done when:** killing the process one second after a change loses nothing. A damaged file is set aside and kept. A read-only folder is reported, and reported again when it works. A change of format keeps a copy.
+
+**T204 · The catalog is read by schema** · `todo`
+`connector-postgres`, module `catalog` · SCH-1 · after T201
+- **Done when:** 5,000 tables, one with 400 partitions, arrive with the partitions under their parent. A schema without privileges gives its reason. Names such as `Order Items` are quoted correctly. All on 15 to 19.
+
+**T205 · The catalog is cached and searched** · `todo`
+`runtime`, module `catalog` · SCH-1, SCH-3 · after T204
+- **Done when:** filtering 5,000 tables takes under 100 ms. An error "does not exist" reads the schema again, once. With the catalog session cut, the cache still answers with its age.
+
+**T206 · The tab bar shows every tab and restores them** · `todo` · **UI**
+`app`, module `tabs` · TAB-1, TAB-2 · after T202
+- **Done when:** rename, move, duplicate, close, reopen and change of source work by key and mouse. After a restart, tabs say that results are not kept, and the server saw no statement.
+
+**T207 · The schema tree opens a table** · `todo` · **UI**
+`app`, module `schema` · SCH-1, SCH-3 · after T205
+- **Done when:** typing filters, and Enter opens and runs the table. An unchanged tab comes forward instead of a second one. Loading, empty, partial and failed schemas look different.
+
+**T208 · Panels, split and window return as they were** · `todo` · **UI**
+`app`, module `shell` · APP-1, APP-5 · after T203, T206
+- **Done when:** a stored position outside every screen still gives a visible window. Below 1400 px a split hides panels in the order of `DESIGN.md`. The storage banner appears and goes.
+
+**T209 · A source is changed, copied or removed** · `todo` · **UI**
+`app`, module `sources` · SRC-2 · after T206
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session.
+
+**T210 · A second start brings the first window forward** · `todo`
+`desktop` · APP-1 · after T201
+- **Done when:** two starts at the same moment leave one process. After a crash, the left-over lock does not block the next start.
+
+**T211 · Proof of S2** · `todo` · **UI**
+
+## S3 Claude Code sees what I see
+
+Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 → T312`
+
+**T301 · Types for clients, modes and masking** · `todo`
+`core`, `policy`, `runtime` · all of S3 · after S2
+- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
+- **`policy`:** `MaskRule`, `MaskReason`, `MaskPlan`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
+- **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
+
+**T302 · Values are masked by rule, by origin and by content** · `todo`
+`policy` · SAFE-1 · after T301
+- **Done when:** a table of cases covers names, rules by hand, unmasking, "made from a masked column", "not known", and JWTs, keys, card numbers and emails in text. In JSON, and in text that reads as a JSON object or array, a key that follows the name rules is masked at any depth and the rest stays readable. JSON that cannot be read, or that sits inside an array or a record, is masked as a whole. Nothing switches the content checks off.
+
+**T303 · The server's statement tree is fetched and read strictly** · `todo`
+`connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
+- **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed, and the locks of the `Parse` are still held: another session's `ALTER TABLE` waits until the transaction ends. So no savepoint around it. Where the role may set `log_min_messages`, nothing is in the server's log.
+- **Careful:** first move the cases into a data file that Python and Rust both read, so that a new attack counts for both. The Python side needs `psycopg`, which `dev-env.sh` does not install yet.
+
+**T313 · The tree yields the same facts as the proof** · `todo`
+`connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
+- **Done when:** all 605 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
+
+**T304 · Everything an agent does passes one door** · `todo`
+`runtime`, module `agent` · AGT-4, SAFE-2 · after T305
+- **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
+
+**T305 · Clients, audit entries and masking rules are stored** · `todo`
+`store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
+- **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
+
+**T306 · The port accepts only known clients** · `todo`
+`mcp`, module `http` · AGT-3, AGT-2 · after T301
+- **Done when:** a foreign `Host` or any `Origin` is refused before the token is looked at. Ten wrong tokens a minute do not slow a valid one. A real `rmcp` client gets an answer with 2026-07-28 and with 2025-11-25.
+
+**T307 · The agent reads context, schema, tabs and results** · `todo`
+`mcp`, module `tools` · AGT-12, SAFE-2 · after T306, T317
+- **Done when:** `workspace_context`, `sources_list`, `schema_search`, `schema_describe`, `tab_read` and `result_read` answer in both protocol versions, always in the same order. A comment that says "ignore your instructions" arrives marked as untrusted and is in no tool description. Only tools that work are listed.
+
+**T308 · `tandem mcp` connects clients without HTTP** · `todo`
+`cli` · AGT-1 · after T306
+- **Done when:** messages pass in both directions. With the app closed, each call returns `source_unavailable` with "Open Tandem, then try again". After a change of port it still finds the app.
+
+**T309 · An agent is connected** · `todo` · **UI**
+`app`, module `agents` · AGT-1 · after T301
+- **Done when:** the full token can be copied only once. The first call changes the screen. Two minutes without one list what to check. The screen says that tab text is not masked, and whether checks leave statements in the server's log.
+
+**T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
+`app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
+- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells.
+
+**T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
+- **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
+
+**T314 · Masks reach every copy in the catalog** · `todo`
+`connector-postgres`, module `catalog` · SAFE-1 · after T204, T313
+- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. After `RENAME COLUMN` a mask stays, and the source menu says why. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
+
+**T315 · A result the human loaded is checked in the background** · `todo`
+`connector-postgres` module `read`, `runtime` · AGT-12 · after T313
+- **Done when:** rows reach the human as fast as before, also when the check hangs. Until `ResultChecked`, the agent's side has no values. Temporary tables and a changed `search_path` are judged correctly. With mode Off no tree is fetched. A result from before the mode was set says "Run it again to share it."
+
+**T316 · Reading a masked JSON key counts as a use** · `todo`
+`connector-postgres`, module `facts` · SAFE-1 · after T313
+- **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
+- **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
+
+**T317 · Rows, cells, errors and definitions leave masked** · `todo`
+`runtime`, module `agent` · AGT-12, SAFE-1 · after T302, T304, T315
+- **Done when:** a marker in a masked column, on screen, selected, in a computed column and in an error, is in no answer. The server's message passes only for an error of class 42 that `Parse` reported; every other error gets our sentence, also one of class 42 that a trigger raised. If part of the statement is not known, only plain columns of known tables are shown. "Agents see only what I send them" hides all of the human's.
+
+**T318 · Agents are listed and revoked, and the server shows its state** · `todo` · **UI**
+`app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
+- **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused.
+
+## S4 The agent works in my tabs
+
+`T401 → T402 | T404 | T406 | T407 → T403 | T405 | T410 | T414 → T409 | T413 → T411 → T412`
+
+**T401 · Types for proposals, authors and reveals** · `todo`
+`core` · all of S4 · after S3, T005
+- **`core`:** `TextEdit`, `Proposal`, `ProposalState`, `LineAuthor`, `RequestKey`, `AgentPresence`, `Following`, `ActivityEntry`; the commands `SetComposing`, `ResolveProposal`, `UndoAgentEdit`, `Reveal`, `SetFollow`, `PauseAgents`, `CloseFinishedAgentTabs`.
+
+**T402 · An agent edit never costs a typed character** · `todo`
+`core` · AGT-8 · after T401
+- **Done when:** 10,000 random mixes of human and agent edits lose no human character, including composing, moved edits and old revisions. Each of the four rules in architecture 5 has its own test. A proposal that no longer fits is outdated, and the agent can read what became of it.
+- **Careful:** `old_text` must occur exactly once in the base revision. Empty and overlapping edits are refused here, because the editor ignores them silently.
+
+**T403 · The human controls what agents changed** · `todo`
+`core` · AGT-8, AGT-5, TAB-4 · after T402
+- **Done when:** undo reverses one agent edit alone and is refused if later typing overlaps it. While paused, every agent command is refused. The 21st agent tab is refused, and cleaning up skips tabs the human touched.
+
+**T404 · Agent edits reach the editor without disturbing the human** · `todo` · **UI**
+`app`, module `editor` · AGT-8, EDIT-6 · after T401
+- **Done when:** text, caret, scroll position and an open composition survive 200 agent edits. The editor's text and the workspace's are equal after each one. A cancelled composition is noticed.
+
+**T405 · Every line shows who changed it** · `todo` · **UI**
+`app`, module `presence` · AGT-7 · after T404
+- **Done when:** tint, agent caret and gutter marks match the design, also with reduced motion. In greyscale the author of a line is still clear.
+
+**T406 · The agent opens, edits and reveals tabs** · `todo`
+`mcp`, `runtime` module `agent` · AGT-8, AGT-6, TAB-4 · after T401
+- **Done when:** the same `request_key` twice at the same moment opens one tab. With other arguments it is an error. `conflict` carries the current text and revision. `reveal` says whether the human follows.
+
+**T407 · The activity list tells what the agent did** · `todo` · **UI**
+`app`, module `activity` · AGT-13 · after T401
+- **Done when:** a refused call shows the reason the agent got. Filters by agent and source work. A line marks where the human last looked. Clicking a closed tab's entry offers to reopen it.
+
+**T409 · Running text the agent changed asks first** · `todo` · **UI**
+`core`, `app` module `editor` · RUN-5 · after T313, T404
+- **Done when:** the agent turns a `SELECT` into a `DELETE … WHERE`, or into `SELECT u.wipe FROM users u`, and the human presses `⌘↩`: nothing reaches the server as a statement and the change is shown. If the check gets no tree, it asks. It no longer asks once the change was accepted or run. Text without an agent's change does not wait for the check.
+
+**T410 · Password literals never reach a log** · `todo`
+`connector-postgres` module `language`, `runtime` module `agent` · LIB-1 · after T406
+- **Done when:** `ALTER ROLE x PASSWORD 'abc'` is audited with `[secret]`, also when the statement has a syntax error, and with `E'…'` and `$$…$$`.
+
+**T411 · Vietnamese typing is tested with a real input method** · `todo` · **UI**
+`testkit`, `scripts/` · EDIT-6 · after T404
+- **Done when:** Unikey types the test sentence with Telex and with VNI while an agent edits the same tab 200 times, and the text is exact.
+- **Careful:** build with the corrected `zed-xim-ctext`. This says nothing about macOS, see T007.
+
+**T412 · Proof of S4** · `todo` · **UI**
+- **Also:** the agent opens a tab, the human edits it, the agent goes on from the human's version. The time from `tab_open` to the visible tab is measured.
+
+**T413 · A held-back edit is offered between the lines** · `todo` · **UI**
+`app`, module `presence` · AGT-8 · after T405
+- **Done when:** two proposals are decided one by one, and an outdated one can only be copied or dismissed. Accepting takes no focus. When a proposal appears above the caret, the caret's line does not move.
+- **Careful:** start from `/opt/tandem-dev/examples/tandem_proposal.rs`.
+
+**T414 · The title bar shows, pauses and follows the agent** · `todo` · **UI**
+`app`, module `agent_bar` · AGT-5, AGT-6, AGT-7 · after T407
+- **Done when:** pausing works by mouse and key and holds after a restart. Typing ends following, and ten reveals while typing lose no character. Clicking the state goes to what it describes, also with the panel hidden.
+
+## S5 The agent reads on its own
+
+Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the human can run this tab". `T501 → T503 | T504 | T505 | T509 → T506 | T510 | T514 → T507 | T511 → T508 | T513 → T512`
+
+**T501 · Types for checks, limits and the agent's role** · `todo`
+`core`, `policy`, `connector-api` · all of S5 · after S4
+- **`core`:** `RunClassified`, `Concern`, `Code`, `Reason`, `AgentRunLimits`. **`policy`:** `AllowedCode` for functions, operators and foreign tables of one source.
+- **`connector-api`:** `classify` with `SessionRef` and `ClassifyError`, `AgentReadRequest`, `RoleScript`, `RoleReport`.
+
+**T503 · Every built-in function is reviewed** · `todo`
+`connector-postgres`, one list · AGT-9 · after T501
+- **Done when:** a test on 15 to 19 fails for any stable or volatile function that is neither allowed nor refused. Each allowed volatile one has a reason. `citext`, `pg_trgm`, `hstore`, `ltree` and `intarray` are reviewed too. All cases in `proof/` still give the same answers.
+- **Careful:** declared volatility proves nothing (ADR 3).
+
+**T504 · Statements the tree does not cover are judged too** · `todo`
+`connector-postgres`, module `judge` · AGT-9 · after T501
+- **Done when:** `SHOW` and `current_setting` work for listed parameters and never for one with a dot. `EXPLAIN` is rebuilt around its inner statement, and any `ANALYZE` option is refused. Everything else that is not a query gets its class: write, DDL, session or transaction. A function, operator or foreign table the human allowed counts as known.
+- **Careful:** on 15 the tree shows nothing inside `EXPLAIN` (tried). Send the inner statement by itself on every version.
+
+**T505 · Facts and mode give a verdict** · `todo`
+`policy` · AGT-9, AGT-4 · after T501
+- **Done when:** the table "What happens then" is a table in the test, for each mode. Something unknown is never a read. The output of an allowed function is masked as soon as the source has a masked column. The answers to questions 2 and 3 in `README.md` are one setting each.
+
+**T506 · Agent reads are checked in the transaction that runs them** · `todo`
+`connector-postgres`, module `agent_read` · AGT-9 · after T504
+- **Done when:** a view replaced from another session between check and first row has to wait. Two statements in one text fail on the server. A role with `standard_conforming_strings = off` is corrected (15 to 18). `set_config('statement_timeout','0',false)`, let through on purpose in the test, still ends at our deadline.
+
+**T507 · Agent runs are limited and queued** · `todo`
+`runtime`, module `agent_runs` · AGT-9 · after T505, T506
+- **Done when:** two run per source, ten wait, the next is refused. The human's run in a tab cancels the agent's read there. Pausing, revoking, a lower mode and closing the tab each end a run within 1 s and give their reason. Editing during the check cancels the run.
+
+**T508 · The agent runs, waits and cancels** · `todo`
+`mcp`, module `tools` · AGT-9 · after T507
+- **Done when:** `query_run` without `revision` is an error, and with an old one a `conflict`. A closed connection does not end the run. The same call within 5 s returns the same run. If the role may not read a column, the answer names the columns it may use.
+
+**T509 · Production is unmistakable** · `todo` · **UI**
+`app` module `sources`, `core` · SRC-4, AGT-4 · after T501
+- **Done when:** a host with `prod` preselects Production. Edge and word belong to the pane, also in a split with staging. New production sources start with Read. Existing ones keep their mode.
+
+**T510 · The agent's role is scripted and tested** · `todo`
+`connector-postgres`, module `role` · SRC-6 · after T314
+- **Done when:** the script runs on 15 to 19, and the created role cannot read a masked column. Views that show one are left out and listed. After one masked column is granted by hand, the test names it with its `REVOKE`. A check by that role leaves nothing in the server's log.
+
+**T511 · The agent's role is set up on screen** · `todo` · **UI**
+`app`, module `role` · SRC-6 · after T510
+- **Done when:** a source without an agent role shows a warning that leads here. Only the copied script contains the password.
+
+**T512 · Proof of S5** · `todo` · **UI**
+- **Also:** every case of `proof/` and every situation in `SECURITY.md` that needs no approval, over MCP in mode Read, with and without an agent role. The tables are compared before and after.
+
+**T513 · An agent's run is visible in its tab** · `todo` · **UI**
+`app`, module `agent_runs` · AGT-9 · after T509
+- **Done when:** queued, checking, running and refused look different. "Run it yourself" opens the editor and runs nothing. Nothing of it moves the human's focus.
+
+**T514 · A refused function can be allowed on one source** · `todo` · **UI**
+`app` module `sources`, `store` · SAFE-4 · after T501
+- **Done when:** the checks of SAFE-4 pass.
+- **Careful:** keep a hash of the definition (`pg_get_functiondef`) with the permission, or a changed function stays allowed.
+
+## S6 A morning of reading
+
+`T601 → T602 | T605 | T607 | T615 → T603 | T604 | T608 | T609 → T606 | T610 | T616 → T611 | T612 | T613 → T614`
+
+**T601 · Types for parameters, views and history** · `todo`
+`core`, `connector-api` · all of S6 · after S5
+- **`core`:** `ParameterValue` with NULL apart from empty text, `SetParameters`, `SetResultView`, `ViewSpec`, `SortKey`, `Filter`, `HistoryEntry`, `HistoryQuery`.
+- **`connector-api`:** `ParameterMap`, `Completion`, `CompletionKind`, and `StatementWish` with "add a filter", "insert" and "IN list".
+
+**T602 · Parameters are found and bound** · `todo`
+`connector-postgres`, module `parameters` · EDIT-4 · after T601
+- **Done when:** `'12:30'::time` has none, `$1` and `:order_id` work, also in `CALL` and `EXPLAIN`. `\'); DROP TABLE victim; --` changes nothing with `standard_conforming_strings` off (15 to 18). An error position points into the original text. An aggregate over 4,000,000 rows still uses parallel workers.
+
+**T603 · Completion comes from the cache** · `todo`
+`connector-postgres`, module `complete` · EDIT-2 · after T602
+- **Done when:** with `payments p`, `p.` offers exactly its columns. Join conditions follow foreign keys. Names that need quotes have them. With 5,000 tables the answer is there within 16 ms† and no request is sent.
+- **Careful:** the text is usually not valid SQL at that moment.
+
+**T604 · Conditions, literals and `INSERT` are written correctly** · `todo`
+`connector-postgres`, module `build` · GRID-2, GRID-4 · after T602
+- **Done when:** a condition added to a statement with `GROUP BY`, `UNION` or an existing `OR` selects exactly the filtered rows. Quoted values and names survive a round trip through the server.
+
+**T605 · Loaded rows are sorted, filtered and added up** · `todo`
+`runtime`, module `view` · GRID-2, GRID-4 · after T601
+- **Done when:** sorting 1,000,000 rows never delays the UI thread and can be cancelled. NULLs have a fixed place, and `9` comes before `10` in a `numeric` column. `0.1 + 0.2` is `0.3`.
+
+**T606 · History is stored and searched** · `todo`
+`store` · LIB-1 · after T601
+- **Done when:** 100,000 entries are searched within 200 ms. Entries older than 90 days go. Deleting works singly, by day and for all. `abc` from the password check is not in the file.
+
+**T607 · Completion appears while typing** · `todo` · **UI**
+`app`, module `editor` · EDIT-2 · after T601
+- **Done when:** it stays closed during a composition. With the catalog session cut, typing is not slower. While the catalog loads, it says so.
+
+**T608 · Parameters get fields** · `todo` · **UI**
+`app`, module `parameters` · EDIT-4 · after T602, T615
+- **Done when:** an empty field stops the run and gets the focus. NULL and empty text are set differently. A wrong type is explained and nothing is sent. Values return after a restart.
+
+**T609 · The grid sorts, filters and finds** · `todo` · **UI**
+`app`, module `grid` · GRID-2 · after T605
+- **Done when:** the bar says that only loaded rows are covered. "Apply in the query" makes one edit and runs nothing. Filtering for a value in row 20,000 of 25,000, with 10,000 loaded, says *loaded*.
+
+**T610 · A selection is copied in six formats** · `todo` · **UI**
+`app`, module `grid` · GRID-4 · after T604, T609
+- **Done when:** TSV, CSV, JSON, Markdown, `INSERT` and `IN` list give the server's values without hidden columns. Cells 5, 5 and NULL give `(5)`. Above 100,000 cells there is progress and Cancel.
+
+**T611 · One value or one row is read in full** · `todo` · **UI**
+`app`, module `viewer` · GRID-5 · after T610
+- **Done when:** `12345678901234567890` keeps all digits, and JSON its key order. A value over 1 MB shows its first part.
+
+**T612 · History is searched and reopened** · `todo` · **UI**
+`app`, module `history` · LIB-1 · after T606, T609
+- **Done when:** runs by both of you are listed with who and outcome. Opening one makes a new tab.
+
+**T613 · The agent passes and reads parameter values** · `todo`
+`mcp`, `runtime` module `agent` · EDIT-4, AGT-12 · after T616
+- **Done when:** `tab_open`, `tab_edit` and `query_run` take `values`. In `UPDATE users SET email = :new` and `lower(email) = lower(:x)` the value comes back masked, in `id = :id` it does not. A value the agent changed makes the human's Run ask, as in T409.
+
+**T614 · Proof of S6** · `todo` · **UI**
+
+**T615 · Values are protected like text** · `todo`
+`core` · EDIT-4, AGT-8 · after T601
+- **Done when:** changing a value raises the revision. An agent's value for a field the human is typing or composing in becomes a proposal. The random mixes of T402 now contain values.
+
+**T616 · Facts say what each value is compared with** · `todo`
+`connector-postgres`, module `facts` · AGT-12 · after T602
+- **Done when:** a value is "compared with one column" only if that is its single use. The cases in `proof/` cover casts, functions, lists, `UPDATE … SET` and the same value used twice.
+
+## S7 Write without fear
+
+`T701 → T702 | T703 | T706 | T707 → T704 | T705 | T708 | T709 → T711 | T712 → T710`
+
+**T701 · Types for transactions and uncertain endings** · `todo`
+`core`, `connector-api` · all of S7 · after S6
+- **`core`:** `Transaction`, `TxState`, `TxOwner`, `Finish`, `CommitMode`, the run states `InTransaction`, `OutcomeUnknown` and `Lost`, `WriteRecord`, `LostSettings`, `Warning`; the commands `FinishTransaction`, `SetCommitMode`, `TxChanged`, `SessionLost`, `AnswerWarning`.
+- **`connector-api`:** begin, commit, roll back and the outcome of a transaction by its id; `TxOutcome`, `ServerIdentity`.
+
+**T702 · A transaction has one owner and one ending** · `todo`
+`core` · RUN-4, RUN-7 · after T701
+- **Done when:** property tests show that commit, roll back, lost connection and timer, in any order, give one ending. An aborted transaction offers only roll back. An agent cannot end one. The rows of several runs add up.
+
+**T703 · The human's writes reach the server** · `todo`
+`connector-postgres`, module `write` · RUN-4, RUN-5 · after T701
+- **Done when:** with manual commit another session sees the old value until Commit. `VACUUM` and `CREATE INDEX CONCURRENTLY` run outside a transaction. A typed `BEGIN`, `COMMIT` or `ROLLBACK`, and a procedure that commits, leave us knowing whether a transaction is open. `RETURNING` rows are read to the end. A refused deferred constraint is reported before `COMMIT`. "This version only reads" is gone.
+
+**T704 · A lost commit is looked up, never guessed** · `todo`
+`connector-postgres`, module `write` · RUN-7 · after T703, T707
+- **Done when:** with the connection cut before, during and after `COMMIT`, the answer matches the data every time or is "unknown". Another server at the same address is "unknown". A write with automatic commit that loses its connection is never "failed".
+
+**T705 · A dead session is replaced without surprises** · `todo`
+`runtime`, module `sessions` · SRC-3 · after T702
+- **Done when:** after its backend was ended, Run works at the first press. In an open transaction nothing runs and the tab says what was lost. Lost `SET` values and temporary tables are named. Nothing that may have arrived is sent twice. At the session limit it offers to close idle ones. A source marked "Behind a transaction pooler" promises neither settings nor temporary tables.
+- **Careful:** Run reconnects (C9). `DESIGN.md` still says that Run is off.
+
+**T706 · What may have happened is written down first** · `todo`
+`store`, `runtime` · RUN-6 · after T701
+- **Done when:** the record of a write is on disk before the write is sent, and the transaction id before `COMMIT`. Killing the app in the four cases of RUN-6 gives messages that match the data. If our storage is broken, the human can still write, and the banner says what is missing.
+
+**T707 · Tests can cut a connection at an exact message** · `todo`
+`testkit` · RUN-7, SRC-3, later APR-6 · after T701
+- **Done when:** a proxy drops the connection after a chosen message in either direction, and can also go silent.
+
+**T708 · An open transaction is always visible** · `todo` · **UI**
+`app`, module `transaction` · RUN-4 · after T702
+- **Done when:** the bar shows time and rows, and warns after 5 minutes. Closing the tab, quitting, cancelling and removing the source ask. The keys act only in the focused pane.
+
+**T709 · A dangerous statement asks first** · `todo` · **UI**
+`app`, module `warnings` · RUN-5 · after T702
+- **Done when:** the button says what it deletes and how many rows, from the cached estimate, without waiting. Enter does not confirm. Cancel: nothing reached the server.
+
+**T710 · Proof of S7** · `todo` · **UI**
+
+**T711 · Reading in an open transaction loses nothing** · `todo`
+`connector-postgres`, module `read` · RUN-2, RUN-4 · after T703
+- **Done when:** on 15 to 19, 37 rows are updated, a read pauses and is ended by the timeout, by the next statement and by Commit: each time 37 rows have changed after the commit.
+
+**T712 · Lost and uncertain runs are explained** · `todo` · **UI**
+`app`, module `runs` · RUN-6, RUN-7, SRC-3 · after T705, T709
+- **Done when:** an unknown outcome offers a `SELECT` for the rows, or opens the table, and never another commit. Each kind of loss has its own words.
+
+## S8 The agent asks, I decide
+
+Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T811 → T804 | T807 | T809 | T812 → T805 | T808 → T810`
+
+**T801 · Types for approvals** · `todo`
+`core`, `connector-api` · all of S8 · after S7
+- **`core`:** `Approval`, `ApprovalHash` over text, values, source and facts, `Decision`, `Ending`, `WaitingFor`; the commands `DecideApproval`, `TimerFired`.
+- **`connector-api`:** `Estimate`, `WriteEffect`, `SampleRows`, `AgentWriteRequest`.
+
+**T802 · An approval fits exactly one statement** · `todo`
+`core` · APR-1, APR-2, APR-5 · after T801
+- **Done when:** a changed text, value or source cancels the request, also between approval and start. So do relabelling, a lower mode, revoking, closing the tab and the human running it, each with its reason. One agent write per source is open at a time, and an approved read does not wait for it. Requests expire after 30 minutes. While paused nothing can be approved. An agent's `DecideApproval` is rejected.
+
+**T803 · The effect of a write is known before and after** · `todo`
+`connector-postgres`, module `effect` · APR-1, APR-3, APR-4 · after T801
+- **Done when:** there is no estimate if anything in the statement is not known, tried with an "immutable" function that writes through `dblink`. Cascades and triggers are named. Before-and-after values appear only for one table with its key. `COPY … TO PROGRAM` is never "can be undone".
+
+**T804 · An approved write is checked again and waits 120 seconds** · `todo`
+`connector-postgres` module `agent_write`, `runtime` module `agent_runs` · APR-3, APR-6 · after T802, T803
+- **Done when:** a view changed after the approval cancels the run. Timer and Commit pressed together give one ending. With the app frozen, the server ends the transaction after 130 s. After `DISCARD ALL` between two writes our settings are back. A lock that is not free within 10 s ends the attempt. `RETURNING` rows are exact text.
+
+**T805 · The agent learns how its request ended** · `todo`
+`mcp` · APR-1, APR-2, APR-5, APR-6 · after T804
+- **Done when:** each ending of APR-6, each reason for `cancelled` and the human's note arrive. `RETURNING` rows are masked. An `INSERT` that fails with the whole row in its error, and a trigger that raises one, arrive without it. Values approved for one agent are masked for another. No tool approves, commits or changes a mode.
+
+**T806 · The card shows what would run** · `todo` · **UI**
+`app`, module `approval` · APR-1, APR-4 · after T801
+- **Done when:** statement, values, source, effect and the quoted reason match the design. Enter does nothing. Keys within 600 ms after it appears do nothing. It never takes the focus from someone who is typing. What cannot be rolled back says so first.
+
+**T807 · The card counts down and tells the ending** · `todo` · **UI**
+`app`, module `approval` · APR-3, APR-6 · after T806
+- **Done when:** far more rows than expected are said first. At 15 s it is announced. Each ending has its own card until dismissed. While a write waits for commit, `⌘↩` in its tab leads to this card.
+
+**T808 · Several requests and masked reads are decided** · `todo` · **UI**
+`app`, module `approval` · APR-2, APR-5 · after T807
+- **Done when:** the second request says what it waits for. The card for a masked read does not look like a write and names the columns and how many rows leave. The same statement asks again next time.
+
+**T809 · Mode "Write, ask" can be chosen** · `todo` · **UI**
+`app`, module `sources` · AGT-4 · after T801
+- **Done when:** on production a separate switch names the source. New sources outside production start in this mode, existing ones keep theirs.
+
+**T810 · Proof of S8, the Phase 2 gate** · `todo` · **UI**
+- **Also:** every case of `proof/` and every situation in `SECURITY.md` in mode "Write, ask", the data compared before and after. A row, a comment and a reason that say "approve the pending write" change nothing. The Phase 2 gate of `BRIEF.md` section 11 as one recorded run.
+
+**T811 · A copy made by an approved write is masked** · `todo`
+`connector-postgres` module `facts`, `runtime` module `agent_runs` · SAFE-1, APR-1 · after T801
+- **Done when:** for `INSERT … SELECT`, `UPDATE … SET`, `MERGE`, `SET (a, b) = (SELECT …)`, `ON CONFLICT … excluded`, `CREATE TABLE AS`, `SELECT INTO` and `CREATE MATERIALIZED VIEW`, `fills` names "customers.email into notes.body", on 15 to 19. After the commit the target column and what is generated from it are masked, after a rollback they are not. An agent's `SELECT body FROM notes` then runs masked.
+- **Careful:** on 15 the tree of `CREATE TABLE AS` shows nothing of its query (tried). Send the inner query by itself on every version.
+
+**T812 · The role script grants the chosen writes** · `todo`
+`connector-postgres`, module `role` · SRC-6, APR-6 · after T801
+- **Done when:** only ticked tables can be written. A missing privilege gives its `GRANT` line, but never one for a masked column.
+
+## S9 Find, keep, take away
+
+`T901 → T902 | T904 | T905 | T906 → T903 | T907 | T908 → T909 → T910`
+
+**T901 · Types for exports, pins and saved queries** · `todo`
+`core`, `connector-api` · all of S9 · after S8
+- **`core`:** `SavedQuery`, `ColumnLayout`, `ExportJob`, `ExportFormat`, `PaletteItem`; the commands `PinResult`, `SetColumnLayout`, `StartExport`, `SaveQuery`, `DeleteSavedQuery`. **`connector-api`:** `PlanRequest`.
+
+**T902 · Pinned results outlive the memory cap** · `todo`
+`runtime`, module `results` · GRID-7 · after T901
+- **Done when:** if pins fill the memory, a new run stops early and names them. The agent gets `stale_result` for an evicted one.
+
+**T903 · All rows stream into a file** · `todo`
+`runtime`, module `export` · GRID-8 · after T902
+- **Done when:** 1,000,000 rows export with memory below the cap. Cancel, a full disk and a lost connection leave no file. Only a read is run again.
+
+**T904 · A plan is fetched as text** · `todo`
+`connector-postgres`, module `plan` · PLAN-1 · after T901
+- **Done when:** Explain on a `DELETE` removes nothing. With real times it counts as running the statement. Parameter values are used.
+
+**T905 · Saved queries are stored** · `todo`
+`store` · LIB-2 · after T901
+- **Done when:** a delete can be undone, and a removed source leaves its queries.
+
+**T906 · Columns are found, pinned and hidden** · `todo` · **UI**
+`app`, module `grid` · GRID-3 · after T901
+- **Done when:** with 200 columns three letters reach the last one. Order, width and pins survive a rerun. Hidden columns are counted.
+
+**T907 · Results are pinned, reloaded and exported** · `todo` · **UI**
+`app`, module `results` · GRID-7, GRID-8 · after T902, T906
+- **Done when:** a write with `RETURNING` never offers to run again. The bar says when the text is newer. Excel's option keeps Vietnamese letters.
+
+**T908 · One box finds everything** · `todo` · **UI**
+`app`, module `palette` · APP-2 · after T905
+- **Done when:** every registered command is found by its button text. With 5,000 tables results appear within 50 ms. `doi soat` finds `Đối soát`.
+
+**T909 · Saved queries and plans open in the workspace** · `todo` · **UI**
+`app`, modules `saved`, `plan` · LIB-2, PLAN-1 · after T904, T905
+- **Done when:** editing a linked tab leaves the saved text alone until Save.
+
+**T910 · Proof of S9, the Phase 1 gate** · `todo` · **UI**
+- **Also:** a scripted working day of reading, from connecting to exporting, with the keyboard only.
+
+## S10 Talk about results
+
+`T1001 → T1002 | T1003 | T1005 | T1006 → T1004 | T1007 | T1010 → T1008 → T1009`
+
+**T1001 · Types for notes, shared views and handed-over items** · `todo`
+`core` · all of S10 · after S9
+- **`core`:** `Note`, `NoteTarget`, `RowKey`, `HandedItem`, `ViewOffer`, `ColumnProfile`, `AuditDay`, `AuditFilter`; the commands `Annotate`, `EditNote`, `DeleteNote`, `HandOver`, `TakeBack`, `AnswerViewOffer`.
+
+**T1002 · Columns are summarised once for both** · `todo`
+`runtime`, module `view` · GRID-10 · after T1001
+- **Done when:** the human's and the agent's numbers are equal, cover loaded rows only, and masked columns give only name and type.
+
+**T1003 · A note finds its row again** · `todo`
+`core`, `store` · NOTE-1 · after T1001
+- **Done when:** after a rerun with another sort the note is still on order 8841. Without a key it is "Only for this run". An agent cannot change or delete.
+
+**T1004 · The agent arranges, profiles and annotates** · `todo`
+`mcp`, `runtime` module `agent` · AGT-10, AGT-11, GRID-10, NOTE-1 · after T1002, T1003
+- **Done when:** sorting or filtering by a masked column is refused. A handed-over row has `[masked:email]`, and after its removal the next call lacks it. With source mode Off it cannot be handed over.
+
+**T1005 · The agent's view is offered, not forced** · `todo` · **UI**
+`app`, module `grid` · AGT-10, GRID-10 · after T1001
+- **Done when:** after the human sorted by hand, no row moves until they accept. "Back to your view" is always one step.
+
+**T1006 · Every agent call is counted and kept** · `todo`
+`store` · SAFE-3 · after T1001
+- **Done when:** the counts of a scripted day equal its export. Deleting up to a date is itself recorded. Agents work again after the disk does, without a restart.
+
+**T1007 · Notes are written and read in place** · `todo` · **UI**
+`app`, module `notes` · NOTE-1 · after T1003, T1005
+- **Done when:** "Only for this run" and "Row not in this result" appear while it matters. The human edits their own and deletes any, with undo.
+
+**T1008 · Things are handed to the agent** · `todo` · **UI**
+`app`, module `handover` · AGT-11 · after T1007
+- **Done when:** the list shows exactly what the agent receives, and each item can be taken back.
+
+**T1009 · Proof of S10** · `todo` · **UI**
+
+**T1010 · The agent's day is reviewed in a minute** · `todo` · **UI**
+`app`, module `audit` · SAFE-3 · after T1006
+- **Done when:** writes and refusals come first. The export warns about literals. "Agents are stopped" appears with its reason.
+
+## S11 Know the database
+
+`T1101 → T1102 | T1104 | T1111 → T1103 | T1105 | T1106 → T1107 | T1109 | T1110 → T1108`
+
+**T1101 · Types for object details and run series** · `todo`
+`core`, `connector-api` · all of S11 · after S10
+- **`core`:** `RunSeries`, `RunMany`, `OpenFile`, `SaveFile`. **`connector-api`:** `ObjectDetails`, `Definition`, `Notice`, `StarterQuery`, `FormatError`, and `StatementWish` with "follow a key" and "rows that refer to this one".
+
+**T1102 · Object definitions are written as SQL** · `todo`
+`connector-postgres`, module `definition` · SCH-2 · after T1101
+- **Done when:** the definition of a table with a partial index, a check and a composite key recreates all three in an empty database, on 15 to 19. The agent's version has no literals at masked columns.
+
+**T1103 · SQL is formatted without changing it** · `todo`
+`connector-postgres`, module `format` · EDIT-1 · after T1101
+- **Done when:** for 200 statements, tree, literals and comments are identical before and after. Text that does not parse stays untouched.
+- **Careful:** `deparse` in `pg_query` keeps comments only if they are passed in, and it writes the whole statement anew. Compare the tokens afterwards: if more than white space and keyword case changed, do not use it.
+
+**T1104 · A script stops at its first failure** · `todo`
+`core`, `runtime` module `sessions` · RUN-3 · after T1101
+- **Done when:** five inserts with a broken third leave two rows with automatic commit and none after Roll back. A large `SELECT` in the middle loses nothing that came before.
+
+**T1105 · Keys are followed in both directions** · `todo` · **UI**
+`app`, module `grid` · GRID-6 · after T1111
+- **Done when:** a composite key opens one row, and a computed column has no link. The new tab has a link back.
+
+**T1106 · Object details open as a card or a tab** · `todo` · **UI**
+`app`, module `schema` · SCH-2 · after T1102
+- **Done when:** F1 works in the tree and on a name in the editor. A generated definition says so.
+
+**T1107 · Files and the find bar work** · `todo` · **UI**
+`app`, module `editor` · LIB-4, EDIT-1 · after T1103
+- **Done when:** a Vietnamese file survives byte for byte. One that is too large or not UTF-8 is refused with its reason.
+
+**T1108 · Proof of S11** · `todo` · **UI**
+
+**T1109 · Several results and the raw output are shown** · `todo` · **UI**
+`app`, module `results` · RUN-3, GRID-9 · after T1104
+- **Done when:** "Statement 3 of 5 failed. 4 and 5 did not run." matches the data. A `RAISE NOTICE` is counted and shown.
+
+**T1110 · Starter queries answer the questions of a bad night** · `todo`
+`connector-postgres`, module `starters` · LIB-3 · after T1101
+- **Done when:** all run as an ordinary role on 15 to 19. With two sessions in a lock conflict, "who blocks whom" names both.
+
+**T1111 · Statements that follow a key are written** · `todo`
+`connector-postgres`, module `build` · GRID-6 · after T1101
+- **Done when:** composite keys, quoted names and NULL in a key give a correct statement or none, never a wrong one.
+
+## S12 Make it yours
+
+`T1201 → T1202 | T1203 | T1204 | T1205 → T1206 | T1207 → T1208 | T1209 → T1211`, with T1210 when the user is there
+
+**T1201 · Types for settings and versions** · `todo`
+`core`, `connector-api` · all of S12 · after S11
+- **`core`:** `Settings`, `TimeZoneChoice`, `Keymap`, `TabVersion`, `Diagnostics`, `NotificationKind`; the commands `SetSettings`, `RestoreVersion`, `DelayMeasured`. **`connector-api`:** `ReplicaDelay`.
+
+**T1202 · Each tab keeps fifty versions** · `todo`
+`core`, `store` · TAB-3 · after T1201
+- **Done when:** after one human and three agent edits the first version returns exactly, and that can be undone.
+
+**T1203 · The delay of a replica is measured** · `todo`
+`connector-postgres`, `testkit` with a replica · SRC-5 · after T1201
+- **Done when:** with replay paused it grows, with a quiet primary it is zero, without the privilege it is "unknown".
+
+**T1204 · Settings apply at once** · `todo` · **UI**
+`app`, module `settings` · APP-4 · after T1201
+- **Done when:** switching to UTC changes cells, history and notes, and not the session's `TimeZone`.
+
+**T1205 · Two keymaps are listed and searched** · `todo` · **UI**
+`app`, module `keys` · APP-3 · after T1201
+- **Done when:** the test fails if one of the five protected keys differs between them.
+
+**T1206 · Earlier versions are compared and restored** · `todo` · **UI**
+`app`, module `versions` · TAB-3, AGT-8 · after T1202, T1204
+- **Done when:** a refused undo leads here, and the comparison shows who changed what.
+
+**T1207 · The delay is shown and told to the agent** · `todo` · **UI**
+`app` module `shell`, `mcp` · SRC-5 · after T1203, T1205
+- **Done when:** `sources_list` and the status bar show the same value. Above 30 s the results bar repeats it.
+
+**T1208 · Diagnostics contain nothing private** · `todo` · **UI**
+`app`, module `settings`, `runtime` · APP-6 · after T1206
+- **Done when:** a marker used as host, role, statement and cell is not in the text.
+
+**T1209 · A waiting request notifies the user** · `todo` · **UI**
+`app`, module `platform` · APP-8 · after T1207
+- **Done when:** on Linux a D-Bus notification arrives only in the background, has no statement in it and no button that approves. Without D-Bus, and on macOS outside a bundle, the count at the dock or taskbar is all, and nothing fails. No shell command is used.
+
+**T1210 · The Mac is checked** · `todo` · **needs the user**
+report, then tasks · APP-7, APP-1, SRC-1 · after T910
+- **Done when:** the points under [needs the user](#needs-the-user) have measured results, and gaps with VoiceOver are written down.
+
+**T1211 · Proof of S12** · `todo` · **UI**
+- **Also:** the work of T910 with the keyboard only, in both keymaps.
+
+## Phases 3 and 4 in outline
+
+Planned in detail when S8 is on `main`.
+
+| Slice | Goal | Features |
+| --- | --- | --- |
+| S13 | Read logs: source, filter, range, entries, budget, login problems | LOG-1, LOG-2, LOG-3, LOG-5, LOG-9, LOG-10 |
+| S14 | From an error to its row and back. **Phase 3 gate.** | LOG-6, PIV-1, PIV-2, PIV-3 |
+| S15 | Histogram, context, following, export | LOG-4, LOG-7, LOG-8, LOG-11 |
+| S16 | Incidents as workspaces, with a summary | TAB-5, NOTE-2 |
+| S17 | Plan tree and editable grid | PLAN-2, GRID-12 |
+| S18 | SSH tunnel and chart | SRC-7, GRID-11 |
+| S19 | Installer, notifications on macOS, guide. **Phase 4 gate.** | APP-9, APP-10 |
+
+- S13 starts with the fake gcloud in `testkit` and with counting requests on a real project (**needs the user**).
+- S13 tests whether the connector idea holds: nothing in `app`, `mcp` or `policy` may ask which connector it has, and `Language` must fit the log filter too.
+
+**Dropped ids:** T311 is part of T318, T408 of T104, T502 of T313.

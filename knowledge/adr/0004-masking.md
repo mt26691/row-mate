@@ -1,0 +1,24 @@
+# 4. A masked column may only be a plain output column
+
+Proposed, 2027-01-01. The rule stands since the second version; how we know where a value comes from changed with ADR 3.
+
+**Situation.** Values leak without being shown: through a row count, a join, a sort order or removed duplicates. PostgreSQL's own report of a column's origin names a view instead of the table, and says nothing for expressions, `UNION` and aggregates.
+
+**Decision.** One rule instead of a list: a masked column may pass through to the output unchanged, and is then replaced. Every other use asks the human. Both are read from the server's statement tree, by following each column through joins, subqueries, CTEs and `UNION ALL`.
+
+Computing something from a masked value is a use even if the result is thrown away, because it can fail or change the number of rows.
+
+**JSON** has masked keys inside one column. What may be done with it freely is a short list, and everything else asks. Two versions that listed the dangerous functions instead were broken.
+
+A **view** counts as a table: what it shows of a masked column is masked, whatever the view does with it. Its own conditions do not count as a use, because the agent cannot change them. A **row-level policy** belongs to the table in the same way.
+
+**Rejected.**
+- *Match output names.* `SELECT email AS x` defeats it.
+- *List the dangerous uses.* The review found four we had missed, within an hour.
+- *Look only at values.* Catches emails and tokens, not names or salaries.
+- *Trust the server's reported origin.* See above.
+- *Ask for every statement on a table with masked columns.* `SELECT status, count(*) FROM users GROUP BY 1` is harmless and common.
+
+**Cost.** A copy of a value is only masked when we can see the copy being made. `SECURITY.md` lists which copies we follow and which we do not.
+
+**Changes our mind.** If people approve masked reads all day, one comparison with one literal can be allowed (question 3 in `../README.md`).
