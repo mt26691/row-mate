@@ -10,6 +10,7 @@ What Tandem does in Phases 1 to 4. The principles in `BRIEF.md` win over anythin
 - No **Keys** line: no shortcut of its own. Everything is in the palette and reachable with Tab and arrow keys.
 - **Fails** lists only what is special. Ordinary empty, loading and error wording is in `design/DESIGN.md`.
 - C1, C2 and so on: [Conflicts and gaps](#conflicts-and-gaps).
+- G1, G2, B1 and B2 behind a phase: [the steps of Google Cloud and BigQuery](#steps-of-google-cloud-and-bigquery). They are not part of the gate of their phase.
 - The brief's performance targets apply everywhere.
 
 ## Overview
@@ -101,6 +102,27 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | LOG-9 | Request budget | 3 | brief | part |
 | LOG-10 | Login and gcloud problems | 3 | brief | part |
 | LOG-11 | Take logs elsewhere | 3 | inferred: colleagues use the console | no |
+| GCP-1 | Choose a Google account and project | 1, G1 | user, 2027-01-01 | no |
+| GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | no |
+| GCP-3 | Make sources from them | 1, G1 | user, 2027-01-01 | no |
+| GCP-4 | How an instance is reached | 1, G1 | inferred: AlloyDB mostly has private addresses only | no |
+| GCP-5 | Look again | 1, G1 | user, 2027-01-01 ("sync") | no |
+| GCP-6 | When Google says no | 1, G1 | inferred: every call can be refused | no |
+| GCP-7 | Google's proxy, started by Tandem | 1, G2 | inferred: it brings certificates and sign-in without a token in Tandem | no |
+| GCP-8 | Sign in with the Google account | 1, G2 | inferred: many AlloyDB users have no password | no |
+| BQ-1 | Add a BigQuery source | 1, B1 | user, 2027-01-01 | no |
+| BQ-2 | Browse datasets and tables | 1, B1 | user, 2027-01-01 | no |
+| BQ-3 | Look at a table for free | 1, B1 | inferred: Enter on a table is the first step, and `SELECT *` pays for the whole table | no |
+| BQ-4 | See what a statement will read | 1, B1 | user, 2027-01-01 | no |
+| BQ-5 | Stop an expensive run | 1, B1 | user, 2027-01-01 | no |
+| BQ-6 | Run and cancel in BigQuery | 1, B1 | user, 2027-01-01 | no |
+| BQ-7 | More rows, also after a restart | 1, B1 | inferred: BigQuery keeps a paid result for a day | no |
+| BQ-8 | Show BigQuery's values truthfully | 1, B1 | inferred: GRID-1, and `bq` changes some values | no |
+| BQ-9 | Write GoogleSQL | 1, B1 | inferred: it is not PostgreSQL's language | no |
+| BQ-10 | When BigQuery says no | 1, B1 | inferred: every call can be refused | no |
+| BQ-11 | Keep agents out of BigQuery | 1, B1 | inferred: masking has no proof there | no |
+| BQ-12 | Parameters for BigQuery | 1, B2 | inferred: EDIT-4 | no |
+| BQ-13 | The agent drafts, you run | 2, B2 | inferred: the safe half of working together | no |
 | PIV-1 | Pivot rules | 3 | brief | no |
 | PIV-2 | From a log entry to rows | 3 | brief | part |
 | PIV-3 | From a cell to logs | 3 | brief, by time inferred | part |
@@ -650,7 +672,7 @@ One Markdown text: notes in order of time, the statements they belong to, and co
 
 ### LOG-1 Add a Google Cloud source (Phase 3)
 
-- **Rules:** Project, account known to gcloud, environment, optional bucket, location and view for central logging. Shows which gcloud was found. The test reads one entry.
+- **Rules:** Account and project are chosen as in GCP-1. Environment, optional bucket, location and view for central logging. Shows which gcloud was found. The test reads one entry.
 - **Fails:** LOG-10.
 - **Check:** `gcloud config list` is identical before and after adding, testing and running.
 
@@ -707,7 +729,7 @@ The filter found the error, but the cause is in the lines it hides.
 
 ### LOG-10 Login and gcloud problems (Phase 3)
 
-- **Rules:** Each case has its own text and next step: gcloud not found, with the places searched and Choose file; login expired, with the command; no permission, with the role; unknown project or API off; gcloud silent for 60 s†, then ended.
+- **Rules:** Each case has its own text and next step: gcloud not found, with the places searched and Choose file; login expired, with the command; no permission, with the role; unknown project or API off; gcloud silent for 60 s†, then ended. The texts are those of GCP-6.
 - **Agent:** `source_unavailable` with the reason.
 - **Check:** The fake gcloud plays each case, and each message differs.
 
@@ -715,6 +737,277 @@ The filter found the error, but the cause is in the lines it hides.
 
 - **Rules:** Export loaded entries as in GRID-8. Copy an entry as JSON, the gcloud command quoted for the shell, or a Logs Explorer link with filter and range.
 - **Check:** The copied command, pasted in a terminal, returns the same entries.
+
+## Google Cloud
+
+Databases that exist in a project become ordinary PostgreSQL sources. These rules hold for the whole group:
+
+- **Only reading.** Every call goes through `gcloud`, with account and project given each time and arguments as a list. Nothing changes the user's gcloud settings, switches on an API or touches an instance.
+- **Nothing by itself.** No look at the start, none in the background. Every change to a source is ticked by the person.
+- **Agent:** Cannot start a look, add a source or see what was found. What becomes a source starts at Off.
+- **Invisible to others.** Who does not use Google Cloud sees one entry, "From Google Cloud…", where a source is added.
+
+### GCP-1 Choose a Google account and project (Phase 1, G1)
+
+"I have a project. Which databases are in it?"
+
+- **Rules:** The accounts that gcloud knows, its active one chosen already. Then the project: a list with a filter over name and id, the last 5† used ones first. A project id can be typed at any time, also while the list loads or when the organisation forbids it. gcloud is found as in LOG-10, and the screen says which one.
+- **Fails:** GCP-6. An empty list says that gcloud shows only projects where the account has a role, and points to the field for the id.
+- **Keys:** Type to filter, ↩ chooses.
+- **Check:** 2,000 projects are filtered within 100 ms†. With the list refused, a typed id works. `gcloud config list` and the active account are the same before and after, also when another account was chosen.
+
+### GCP-2 See which databases a project has (Phase 1, G1)
+
+- **Rules:** AlloyDB and Cloud SQL are asked at the same time, in all regions, and each shows its own state: a refusal by one never hides the other. A row has name, kind and version, primary, read pool, replica or secondary, region, private and public address, and whether it runs. In a cluster, what can only be read stands above the primary. What is a source already says under which name. MySQL and SQL Server are one folded line: "3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server". A stopped instance is shown and cannot be ticked†. No instance is contacted here.
+- **Fails:** A region that did not answer is named. Nothing found: "No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod", with "Another project".
+- **Check:** With AlloyDB refused and two Cloud SQL instances, both are listed beside the refusal. With a region that does not answer, its name is there and the rest is usable.
+
+### GCP-3 Make sources from them (Phase 1, G1)
+
+- **Rules:**
+  - Ticking a cluster ticks its read pool if it has one, otherwise its primary. The primary can be added.
+  - **Role and password** are typed once and hold for all ticked rows; each row can have its own. Google's list has no password, and Tandem asks for none there. Each source gets its own keychain entry.
+  - **Databases:** one source is one database, so Tandem signs in to each ticked instance, through `postgres` first†, and lists the databases the role may open. The person ticks. A single one besides `postgres` is ticked already. Templates, `cloudsqladmin` and `alloydbadmin` are left out.
+  - **Group** is the name of the project (SRC-8). **Environment:** `prod` in the name of project, cluster or instance, or in a label, preselects Production. Each row shows its environment and why, and it can be changed before adding.
+  - The button counts: "Add 4 sources". Names are "cluster / database", with the instance if several of a cluster are ticked.
+- **Fails:** A wrong password is tried once per instance, then asked again, so no role gets locked. An instance without an answer can still be added with a typed database name. What works is added, the rest stays in the list with its reason. Closing the window adds nothing.
+- **Check:** Two instances with three databases, four ticked: four sources in one group, agent mode Off, and the password in neither SQLite nor the log. In a project called `shop-prod` all rows say Production and why; change one to Staging: it is added as Staging. A wrong password causes one failed login per instance on the server.
+
+### GCP-4 How an instance is reached (Phase 1, G1)
+
+Finding a database is easy, reaching it is not: a private address answers only inside its network. Google's proxies do not change that, they bring no network of their own.
+
+- **Rules:** Only ticked instances are tried. First the private address for 3 s†, then the public one if there is one. What answered is shown and can be changed: "Direct, private", "Direct, public", or "Through a proxy that I run", with its port on this machine. Port 5432, never the port of Google's connection pool, which our sessions do not fit.
+- **Certificate:** Full check first, as in SRC-1. Cloud SQL's list contains the authority of the instance: Tandem takes it and checks against it, and says that the address is not part of that check. AlloyDB's list does not contain one. Then the person chooses a file or "Encrypted only"; Tandem never lowers the check by itself.
+- **Fails:** "10.20.0.5 gave no answer in 3 s. A private address answers only inside its network. Connect your VPN, or choose a proxy that runs on this machine." An instance with neither address needs a proxy.
+- **Check:** With a private address that is silent and a public one that answers, the source uses the public one and says so. With both silent, both are named, and the other instances go on. An instance that is not ticked sees no connection.
+
+### GCP-5 Look again (Phase 1, G1)
+
+"Sync", without surprises: what is new, what is gone, what has moved.
+
+- **Rules:** From the menu of a source or group, the palette, and the error of a source that cannot be reached. Compared by Google's own name and id of the instance. Shows New, Gone, New address, and Now primary or Now read-only, which comes first. Unchanged ones are only counted. Ticked lines are applied: "Apply 2 changes". Names, groups and environment that the person chose stay. A new address forgets the password, as in SRC-2. An address the person set by hand is shown and not ticked. "Last looked 3 days ago" stands in the window.
+- **Gone** is said only if Google's answer was complete. After an error or a silent region it says "could not be checked". A gone source stays, with a mark, until the person removes it (SRC-2).
+- **Fails:** Closing it or losing the network changes nothing.
+- **Check:** Between two looks the fake gcloud adds one instance, drops one, moves one and turns a replica into a primary: four lines, and no source differs until Apply. With the region silent, nothing is called gone.
+
+### GCP-6 When Google says no (Phase 1, G1)
+
+- **Rules:** Each case has its own text and next step: gcloud not found, with the places searched and "Choose file…"; no account, or login expired, with the command to copy; no permission, with the role to ask for (`roles/alloydb.viewer`, `roles/cloudsql.viewer`); unknown project; too many requests; no answer for 60 s†, then ended. An API that is off means that the project most likely has nothing there: "AlloyDB is switched off in shop-prod, so there is probably no cluster. Tandem does not switch it on."
+- **Check:** The fake gcloud plays each case, and each text differs. In the case "API is off", no call to switch it on is made and nothing waits for an answer.
+
+### GCP-7 Google's proxy, started by Tandem (Phase 1, G2)
+
+`alloydb-auth-proxy` and `cloud-sql-proxy` take care of certificates and sign-in. Today the person starts one in a terminal for each instance and forgets it there.
+
+- **Rules:** One more way in GCP-4, "Through Google's proxy". Tandem looks for the program as for gcloud and never downloads it; if it is missing, it shows Google's page. Private, public or Private Service Connect is chosen in the source, as the proxy does not find out by itself. It starts with the first connection, one for each instance, and ends 10 minutes after the last one and when Tandem quits. It signs in by itself, so no token passes through Tandem.
+- **No open door.** It listens on a socket in a folder that only the user can open, never on a port: with GCP-8 whoever reaches it needs no password.
+- **After a crash** it goes on running. At the next start Tandem ends those that it has on record and can recognise by start time and program. One that the person started is never ended.
+- **Fails:** It ends: the tab says so with the proxy's last line, and the next run starts it again. No network: the text of GCP-4, since a proxy does not help there. Not ready after 10 s†: ended, with its words.
+- **Check:** Kill Tandem, start it: the old proxy is gone, and one started by hand still runs. While it runs, no port is open, and another user of the machine cannot connect.
+
+### GCP-8 Sign in with the Google account (Phase 1, G2)
+
+- **Rules:** Needs GCP-7. No password is asked or stored; the role is the name of the account. Cloud SQL's proxy takes this sign-in only from Google's second login, `gcloud auth application-default login`, which can be another person's. So the test shows who the server sees. The agent's role (SRC-6) gets a proxy of its own without this sign-in, or the agent would arrive as the human.
+- **Fails:** Sign-in by account not switched on in the instance, no such user in the database, and second login missing have their own texts.
+- **Check:** With the agent's role set, the server sees the human's account only in the human's sessions.
+
+## BigQuery
+
+Every query is paid by the bytes it reads, and `LIMIT 500` does not make it cheaper. So the number comes first. These rules hold for the whole group:
+
+- **Only reading,** for the human too. What BigQuery itself does not call a `SELECT` is refused.
+- **Everything through `bq`** from the Google Cloud SDK. Account and project are given each time, in the environment of that one process where `bq` has no argument for it. The user's own `~/.bigqueryrc` is not read, because it can name a table to write results to.
+- **Nothing that costs happens without Run.** Browsing, checking, previews and "Load more" are free.
+- **Sizes are in MiB, GiB and TiB,** as Google bills. Money is shown only after the person typed a price per TiB, since regions differ and a project with reserved capacity pays nothing per query.
+
+### BQ-1 Add a BigQuery source (Phase 1, B1)
+
+- **Rules:** Account and project as in GCP-1: this project pays. Optional: more projects whose data is shown, and a dataset for short names. Environment and group as everywhere. Two limits and a price (BQ-5). There is no password and no place to choose: BigQuery finds the region from the data. GCP-2 then shows BigQuery as one line for each project, "BigQuery, 14 datasets".
+- **Test:** Free. It lists the datasets and lets BigQuery check `SELECT 1`, which shows whether the account may run queries here. Each can work without the other, and the report says which.
+- **Fails:** BQ-10.
+- **Check:** `gcloud config list` is the same before and after. An account that may query but not list can save the source and run.
+
+### BQ-2 Browse datasets and tables (Phase 1, B1)
+
+- **Rules:**
+  - Datasets when the source unfolds, tables when a dataset does, columns when a table does. Each is one free request, cached with its age and "Read again". Tandem never asks `INFORMATION_SCHEMA`, which costs at least 10 MB each time.
+  - **Daily tables** are one row: names that end in a date with at least two† of a kind, such as `events_`, with their number and first and last day. Unfolded: newest first, 100† at a time.
+  - Up to 50,000† tables of a dataset, then "The first 50,000 tables".
+  - A table shows columns with nested fields below them, rows, size, partition column, "filter required" and clustering. Views, materialized views and external tables have their own mark.
+  - ⌘C copies the full name in backticks; for daily tables with `*`.
+- **Fails:** A dataset without permission is dimmed with the reason, the others work.
+- **Check:** A dataset with 3,000 daily tables of two kinds and five others has seven rows. `bq` gives only 50 without being asked for more: with 51 tables all are there. Browsing everything creates no job.
+
+### BQ-3 Look at a table for free (Phase 1, B1)
+
+- **Rules:** Enter on a table opens a tab with `SELECT * FROM …` and **does not run it**. Instead it shows the first 500 stored rows, which costs nothing. The bar says "Preview of events_20270101, free. Not the result of the statement above." "Load more" goes on. On daily tables, the newest day. Works without the filter that a partitioned table demands.
+- **Fails:** A view or external table has no stored rows: the tab opens with the statement, its size (BQ-4) and "Press Run to see rows".
+- **Check:** Enter on a table of 2 TiB shows rows, and no query job exists afterwards.
+
+### BQ-4 See what a statement will read (Phase 1, B1)
+
+- **Rules:** BigQuery checks the bracketed statement without running it, which is free. Beside Run: "Reads 1.2 GiB", with the money if a price is set. It follows BigQuery's own word for how sure it is: "Reads at most" for clustered tables, which can be far too high, "at least", or "BigQuery cannot say". "From the cache, free" if it says so.
+  - 1 s† after the last key, in the tab on top, never during a composition, one check at a time, and only the newest text counts. This sends unfinished text to Google, so each source can be set to "Check when I press Run".
+  - A number belongs to exactly this text. With the next key it goes.
+  - The same check finds errors and marks them (EDIT-5), before anything is paid.
+- **Limits:** "0 B" can be wrong for tables with row policies, where BigQuery always says 0. The tooltip says so, and the limit of BQ-5 still holds.
+- **Check:** Change one letter after the check: the old number is gone at once. Type without a pause for 10 s: no check is sent. With an unknown column, the word is marked and no job exists.
+
+### BQ-5 Stop an expensive run (Phase 1, B1)
+
+Fifty small queries a day must not meet a single question, and one `SELECT *` over a year of events must.
+
+- **Rules:** Two numbers for each source, and **every run tells BigQuery the most the person has agreed to**, so BigQuery itself refuses more, without charge.
+
+  | The check says | What happens | Limit sent to BigQuery |
+  | --- | --- | --- |
+  | Up to 20 GiB† (about $0.12 at $6.25 per TiB), or from the cache | Runs without a question | 20 GiB |
+  | More, or "cannot say" | Asks. The button repeats it: "Read 340 GiB" | The number shown plus 10 %†; 20 GiB if there is none |
+  | More than 1 TiB† (about $6.25) | Refused, with the way to the source's limits | nothing is sent |
+
+  - Enter does not confirm. The question names the source, the tables and, if the number is "at most", that it can be much less. It tells once that `LIMIT` does not help, and what does: fewer columns, a filter on the partition column.
+  - Without a check that fits the text, Run waits for one. Without a limit nothing is sent: `bq` silently drops a limit of 0.
+  - Functions that start with `AI.` or `ML.` always ask, because Google bills models separately, and the limit may not cover it.
+  - Afterwards the bar says what was billed. Its tooltip has the sum of today for this source, "counted by Tandem on this machine".
+- **What costs what:**
+
+  | Action | Cost |
+  | --- | --- |
+  | Check, preview, browsing, "Load more", sorting and filtering loaded rows | Nothing |
+  | Run, and "Apply in the query" followed by Run | What was read, at least 10 MB for each table |
+  | The same text again within a day, tables unchanged | Nothing, if BigQuery still has it in its cache. So Tandem adds nothing to the text. |
+  | A failed query | Nothing |
+  | A cancelled query | Up to the full price |
+
+- **Fails:** The tables grew since the check: BigQuery refuses, and Tandem says "Nothing was charged. It would read more than the 374 GiB you agreed to", with "Check again".
+- **Check:** In what the fake `bq` received, every run has a limit, and it is the one in the table. 21 GiB: Enter on the question sends nothing. Set the first number to 0: the form refuses.
+
+### BQ-6 Run and cancel in BigQuery (Phase 1, B1)
+
+- **Rules:**
+  - The check also says what kind of statement it is. Only `SELECT` runs. Others are refused by name: "This version only reads. This is an `INSERT`." A script with several statements is refused too. `CREATE TEMP FUNCTION` directly above a query belongs to it.
+  - Tandem chooses the job's id and writes it down before sending. So a run is never paid twice: the same id cannot run again, and after a break Tandem asks for that job instead of sending the text anew.
+  - The states say what happens: checking, waiting in BigQuery, running with time, reading rows. Starting `bq` alone takes a moment, so even small queries take seconds.
+  - The statement goes in through standard input, so it does not stand in the list of processes.
+- **Cancel** ends the job in BigQuery, not only our process. "Cancelled. BigQuery may still charge up to 1.2 GiB", then what it billed.
+- **Fails:** Network lost: "The query goes on in BigQuery", and Tandem finds it again when the network is back. No answer to Cancel for 30 s†: says so, with the job's id to copy.
+- **Keys:** ⌘↩, ⌘. as everywhere.
+- **Known limit:** A `SELECT` can call a function that runs elsewhere and changes something. As with PostgreSQL, that is the human's own.
+- **Check:** `DELETE`, `CREATE TABLE … AS SELECT`, `EXPORT DATA`, `CALL` and `SELECT 1; SELECT 2` are refused, and no job exists. Kill `bq` while it waits: the rows still come, and there is one job. A `~/.bigqueryrc` with a destination table changes nothing.
+
+### BQ-7 More rows, also after a restart (Phase 1, B1)
+
+- **Rules:** 500 rows, then "Load more" reads the next 500 from the finished job: free, without running again, always the same rows. The 60 s of RUN-2 do not apply. BigQuery keeps a result for about a day and promises nothing. After a restart, or when memory was needed, the tab says "BigQuery has these rows until about 18:40 tomorrow" with "Load rows, free". Closing a tab cancels its query. Quitting does not: it is paid anyway, and its rows can be loaded after the next start; the app says so once when it quits.
+- **Fails:** Result gone: "BigQuery no longer has this result", and Run again, with its number. The job never arrived: "It did not reach BigQuery. Nothing was charged."
+- **Check:** 1,250 rows load in three steps with one query job. Kill the app while the query runs, start it, load: the rows are there, and still one query job.
+
+### BQ-8 Show BigQuery's values truthfully (Phase 1, B1)
+
+- **Rules:** Column names and types come from the check. Every digit of `NUMERIC`, `BIGNUMERIC` and `INT64` stays. NULL and empty text differ. `STRUCT` and `ARRAY` are shown as JSON, with the fields in the order of the table, and open in the viewer (GRID-5). `JSON`, `GEOGRAPHY`, `BYTES`, `INTERVAL` and `RANGE` as BigQuery's text. `DATETIME` as stored; `TIMESTAMP` is UTC and follows APP-4.
+- **Not possible through `bq`: fractions of a second.** It cuts them from every `TIMESTAMP`, also inside a `STRUCT`. So the column says "to the second", the value has no `.000`, and a copy has none either. The tooltip gives the way out: `STRING(created_at)` in the query. Showing them would take a direct call to Google with an access token inside Tandem, which is ruled out (C21).
+- **Fails:** A `STRUCT` with two fields of one name arrives with one of them lost: the cell says so instead of showing half. An empty `ARRAY` and NULL cannot be told apart, because BigQuery stores both as empty.
+- **Check:** For a table with every type, each value equals the one in Google's API answer, except the fractions. `12345678901234567890.123456789` keeps all digits. `STRUCT(1 AS z, 2 AS a)` shows `z` first.
+
+### BQ-9 Write GoogleSQL (Phase 1, B1)
+
+- **Rules:** Colours and the bracket follow GoogleSQL: `#` and `--` comments, `'''` and `"""`, `r''`, `b''`, names in backticks with hyphens and dots, `@name`, `@@name`. Text in double quotes is a string here and not a name. Semicolons in all of these do not split. Changing a tab from PostgreSQL to BigQuery colours it anew, changes no letter and runs nothing. Until BQ-12, a statement with `@name` is refused: "Tandem cannot fill in parameters for BigQuery yet."
+- **Check:** This is one statement: ``SELECT "a;b", """x;'y""" FROM `my-project.d.events_*` # ;``. So is `SELECT r'\d;' -- ;`. 50,000 lines are as fast as in EDIT-1.
+
+### BQ-10 When BigQuery says no (Phase 1, B1)
+
+- **Rules:** BigQuery's text stays visible, with one sentence and a next step above it for: `bq` missing beside a gcloud that exists, with the command that adds it; login expired; may not run queries in the paying project; may not read the table; table not found; **filter on the partition column missing**, naming the column; data in two regions; over the limit; the project's daily quota used up; too many at once. Missing permission names the role and the project, because the paying project and the one with the data are often two.
+- **Check:** The fake `bq` plays each case, and each sentence differs. An error that comes with exit code 0 or without JSON is never shown as an empty result.
+
+### BQ-11 Keep agents out of BigQuery (Phase 1, B1)
+
+Masking and the agent's checks rest on PostgreSQL's own tree of a statement. BigQuery gives no such tree, only the list of tables, so nobody can say which column a value comes from.
+
+- **Rules:** The mode is Off and cannot be raised. The menu says why: "Tandem cannot yet tell what to mask in BigQuery." As in AGT-4, no answer to an agent contains the source, its tabs, rows, errors or names, also while it is in front. "Send to agent" is off there. A tab changed from PostgreSQL to BigQuery leaves the agent's view at once.
+- **For an agent that reads on its own,** a later version needs: a proof like ADR 3 that gives the origin of every output column, nested fields, `SELECT *`, views and wildcard tables included; an account of its own whose rights are the real barrier; a limit for each run and day that a human sets; and errors without values.
+- **Check:** With a BigQuery tab in front, with rows and an error, no tool output contains a marker placed in the source's name, text, table, value or error.
+
+### BQ-12 Parameters for BigQuery (Phase 1, B2)
+
+- **Rules:** `@name` gets a field as in EDIT-4, with the type that the check reports. Values never stand in the list of processes, and the text `NULL` differs from NULL: both go wrong with `bq`'s plain argument.
+- **Check:** The value `'; DROP TABLE t; --` and the text `NULL` arrive exactly. While it runs, neither is in the list of processes.
+
+### BQ-13 The agent drafts, you run (Phase 2, B2)
+
+- **Rules:** Mode Draft becomes possible. The agent sees datasets, tables and columns, opens and edits tabs, and gets the result of the check: bytes, and an error with its position. A check reads no row, so its error holds no value. After the human ran it the agent learns that it ran, and gets **no row, no value, no row count and no error of the run**. After an edit by an agent, a run asks from 1 GiB† on, so it cannot make an expensive query look like yours.
+- **Agent:** `schema_search`, `schema_describe`, `tab_open`, `tab_edit`, `tab_read`. `query_run` returns `not_allowed`, "the human can run this tab".
+- **Check:** With a marker in every cell and in an error of the run, no tool returns it. The agent changes a statement from 10 MiB to 5 GiB: Run asks and shows the change.
+
+### What a BigQuery source changes in other features
+
+| Feature | In B1 |
+| --- | --- |
+| SRC-1 | BQ-1 instead |
+| SRC-2 | Same, without a password. Another account or project holds for new runs. |
+| SRC-3, SRC-5, SRC-6, SRC-7 | Hidden: there is no session, replica, role or tunnel |
+| SRC-4 | Same mark and edge. No manual commit, since nothing is written. |
+| SRC-8 | Same |
+| SCH-1 | BQ-2 |
+| SCH-2 | Hidden. Size, partitions and columns are in the tree. |
+| SCH-3 | BQ-3: a free preview, and the statement does not run |
+| EDIT-1 | Colours and comment toggle as in BQ-9. Formatting hidden. |
+| EDIT-2 | Hidden, B2 at the earliest |
+| EDIT-3 | Same, with the rules of BQ-9 |
+| EDIT-4 | Hidden, BQ-12 |
+| EDIT-5 | Same, and already before the run |
+| EDIT-6, TAB-1, TAB-3, TAB-5 | Same |
+| TAB-2 | Same. Rows can be loaded again (BQ-7). |
+| RUN-1, RUN-2 | BQ-6, BQ-7 |
+| RUN-3 | Hidden: one query at a time |
+| RUN-4, RUN-7 | Hidden: nothing is written |
+| RUN-5 | The question is about cost (BQ-5) |
+| RUN-6 | Not lost: the job is found by its id (BQ-7) |
+| GRID-1 | BQ-8 |
+| GRID-2, GRID-3, GRID-5, GRID-9 to GRID-11 | Same. Raw also has job id, region and bytes. |
+| GRID-4 | Same, with GoogleSQL's quotes in an `IN` list. `INSERT` hidden. |
+| GRID-6, GRID-12 | Hidden |
+| GRID-7 | Same. A result that left memory is loaded again for free. |
+| GRID-8 | "All rows" reads the finished job and runs nothing again |
+| PLAN-1, PLAN-2 | Hidden: BigQuery has no `EXPLAIN` |
+| LIB-1 | Same, with the bytes billed |
+| LIB-2, LIB-4 | Same |
+| LIB-3 | Hidden |
+| TAB-4, all AGT, APR and SAFE | No part of it, because the mode is Off (BQ-11) |
+| NOTE-1 | "Only for this run", as there is no primary key |
+| PIV-1 to PIV-3 | Not offered as a target: each click would cost |
+| APP-2, APP-6, APP-8 | Same. Diagnostics have no project, dataset or job id. |
+
+### Where the numbers come from
+
+| Statement | Source |
+| --- | --- |
+| $6.25 per TiB, the first TiB of a month free, at least 10 MB for each query and table, `LIMIT` does not help, errors and cache free, a cancelled query up to the full price | Google's price page, read on 2027-01-01. Prices of other regions were not read. |
+| Above the limit a query fails without charge; what "at most" means | Description of the API inside the SDK |
+| `bq` cuts fractions, sorts fields by name, drops a limit of 0, has no argument for the account, lists 50 by default, reads values from a file if one has that name | Source of `bq`, read, not run |
+| Cache of about a day, only for exactly the same text; `INFORMATION_SCHEMA` at least 10 MB; 0 bytes for row policies; estimates of clustered tables far too high | Excerpts of Google's documentation and issue tracker from a search. The pages could not be opened. |
+| Google's proxies bring no network, do not end with the program that started them, and take the Cloud SQL sign-in only from the second login | Their own descriptions and source, read, not run |
+| gcloud offers to switch on an API that is off. With its prompts disabled, the answer is no. | Source of gcloud, read, not run |
+| A check and a preview are free; the check says when the cache will answer; `CREATE TEMP FUNCTION` with a query counts as `SELECT`; whether the limit covers `AI.` and `ML.`; the names of the roles in GCP-6 | **Not checked.** To be tried on a real project before G1 and B1 are finished. |
+| How DataGrip and Google's console do it | DataGrip's help could not be opened. Plugins for it add the same free check, which suggests that it was missing. |
+
+## Steps of Google Cloud and BigQuery
+
+Each is finished and on `main` before the next. **Discovery comes first:** it is smaller, uses the connector that exists, and builds what BigQuery needs as well: finding gcloud, account and project, and Google's refusals.
+
+| Step | What a person can do afterwards | Features | When |
+| --- | --- | --- | --- |
+| G1 | Pick a project, tick its AlloyDB and Cloud SQL databases, have them as sources, and look again later | GCP-1 to GCP-6 | After S2, while form and groups are fresh |
+| B1 | Ask BigQuery a question, know the price before, and never pay more than agreed | BQ-1 to BQ-11 | After S3, because the user asked for it. Its connector is built beside S3. Copying with a format, filters and history come later, for both databases at once. |
+| G2 | Reach an instance without starting a proxy by hand, and without a password | GCP-7, GCP-8 | After G1 if the person uses Google's proxy today, otherwise after S9 |
+| B2 | Fill in parameters, and let the agent draft | BQ-12, BQ-13 | After B1, when the user asks |
+
+**Checks.** All checks of the features run here against a fake `gcloud` and a fake `bq` that record what they receive, and real PostgreSQL servers in place of the instances. They prove what Tandem sends and how it reads the answers, not that Google behaves so.
+
+**Needs the user's own project,** and until then we say "not proven against Google":
+
+- G1: one look at a project with AlloyDB, once over their usual network. Is the private address reached, and which certificate does AlloyDB show?
+- B1, with a dataset of a few MiB, for less than one cent: the kinds of statement that the check names; a limit below the size is refused and billed with 0; a preview and "Load more" are billed with 0; the same id twice is refused; rows after a restart; a cancelled query; a table that demands a filter; how long `bq` takes on their Mac.
+- G2: both proxies, one crash, and a sign-in with the account.
 
 ## Pivots
 
@@ -825,12 +1118,30 @@ From download to the first agent call, then roles, modes, masking and its limits
 - A file to move the whole setup to another machine: rare, and entering sources again takes minutes.
 - Comparing two plans, filling many cells at once: after real use.
 
+**Google Cloud**
+
+- Looking by itself, at the start or every hour: sources would change under someone's hands, and each look needs a login.
+- Searching all projects at once: three calls for each of hundreds of projects. One project at a time answers the question.
+- Offering the names of roles from Google's list: one more permission that can be missing, for a word the person knows. G2 may need it.
+- Downloading Google's proxy: Tandem would have to vouch for somebody else's program.
+- Offering the project's logs in the same list: there is no log source before Phase 3. LOG-1 then takes account and project from GCP-1.
+
+**BigQuery**
+
+- Writing, scripts, `EXPORT DATA`: this version only reads.
+- A limit for the whole day: only Tandem would count, and only on this machine. Google's own quota for a user does it properly.
+- Completion and formatting: GoogleSQL needs its own, and ⌘C on a table covers the long names.
+- Saved queries, jobs and schedules of Google's console: a second library beside ours.
+- Old "legacy SQL": Google advises against it.
+
 ## Later
 
 Under "Not in v1" in the brief. Only the interfaces stay open.
 
 - Comparing or joining two results, such as staging against production: close to joining sources locally. First candidate after v1; until then pin or export.
-- MySQL, SQLite, BigQuery, CloudWatch: further connectors.
+- MySQL, SQLite, CloudWatch: further connectors. BigQuery left this list on 2027-01-01, by the user's wish.
+- Agents that read BigQuery on their own: needs the proof named in BQ-11.
+- PostgreSQL through Google's Data API, which reaches private instances without a network: one statement at a time, without a session, and it has to be switched on in the instance.
 - Waking the agent, a chat panel: needs an LLM API.
 - Sharing saved queries and rules: a team feature.
 - Crash reports sent automatically: telemetry.
@@ -862,6 +1173,16 @@ The defaults below were accepted on 2027-01-01, and the other documents follow t
 | C18 | Agent edits are applied 1.5 s after the human stops typing, and a run by the human needs no approval. No document covers the human running a write the agent has just put there. | RUN-5 asks first |
 | C19 | The agent reads tab text, so a sensitive literal the human types there reaches it unmasked. `SECURITY.md` does not list this. | Accepted, and said on the setup screen |
 
+New on 2027-01-01, with Google Cloud and BigQuery, and not accepted yet:
+
+| # | What the documents contradict or leave open | Used here until decided |
+| --- | --- | --- |
+| C20 | The brief has BigQuery under "Not in v1". | The user's later word wins. `README.md` needs the decision. |
+| C21 | GRID-1 wants exact values, and the brief forbids access tokens in Tandem. `bq` cuts fractions of a second, so for BigQuery both cannot hold. | No token. The column says "to the second" (BQ-8) |
+| C22 | TAB-2 and architecture 11: results are gone after a restart, run again. For BigQuery that would mean to pay again. | The job's id is kept, and the rows are loaded from BigQuery (BQ-7). Still no row on our disk. |
+| C23 | SRC-2 forgets the password when the address changes. GCP-5 finds new addresses of the same instance. | SRC-2 wins: the person types it again |
+| C24 | `SECURITY.md` knows neither a proxy that lets its visitors in without a password, nor a database without a statement tree. | GCP-7 and BQ-11, until `SECURITY.md` has them |
+
 ## Questions for the user
 
 The four in `README.md` stay open; question 1 decides the phase of SRC-7. New:
@@ -871,6 +1192,11 @@ The four in `README.md` stay open; question 1 decides the phase of SRC-7. New:
 | Which DataGrip keymap do you use? | The macOS default |
 | Are your logs in the project itself or in a central log bucket? | In the project; bucket fields are optional |
 | Is there a PgBouncer in transaction mode in front of production? | No; SRC-3 has the setting |
+| How do you reach AlloyDB from your machine today: over a VPN, with Google's Auth Proxy, through another machine, or not at all? | Over a VPN or a proxy that you start. With Google's proxy, G2 follows G1 directly. Through another machine needs SRC-7. |
+| Do you sign in to AlloyDB with a role and password, or with your Google account? | Role and password |
+| Does your BigQuery project pay by the bytes read or for reserved capacity, and how much does a usual query of yours read? | By the bytes, without money on screen. Asks above 20 GiB, refuses above 1 TiB. |
+| Does BigQuery have to come before the agent features (S3 to S6)? | After S3, before the agent edits and runs |
+| Do you need fractions of a second from BigQuery so much that Tandem may hold an access token in memory? | No; to the second, and `STRING(…)` in the query |
 
 ## Needs a screen or state
 
@@ -937,3 +1263,29 @@ For the designer: what the mockups do not show yet.
 - SRC-7: SSH fields, changed host key
 - GRID-11, GRID-12: chart; pending edits, row changed meanwhile
 - PLAN-2, APP-9: plan tree; update ready, update failed
+
+**Google Cloud, G1**
+
+- GCP-1: entry where a source is added; account and project with filter; typing an id while the list loads or is refused
+- GCP-2: list with clusters, instances and what cannot be opened; one kind refused beside one that works; region without an answer; nothing found
+- GCP-3, GCP-4: role and password for all rows, and for one; databases to tick; suggested environment with its reason; trying the addresses, none answers; certificate not checked; some added, some not
+- GCP-5: New, Gone, New address, Now primary; "could not be checked"; nothing changed; mark on a source that is gone
+- GCP-6: one state for each case
+
+**Google Cloud, G2**
+
+- GCP-7, GCP-8: proxy starting, ended, program not found; who the server sees
+
+**BigQuery, B1**
+
+- BQ-1: source form with limits and price; test that half works
+- BQ-2, BQ-3: daily tables as one row, folded and unfolded; nested columns; preview with its bar; view without a preview
+- BQ-4: checking, "Reads", "at most", "cannot say", from the cache, error found before the run
+- BQ-5: the question with its button; refused above the second limit; refused by BigQuery; billed afterwards
+- BQ-6, BQ-7: the states of a run; cancelled with what it cost; not a `SELECT`; network lost; rows to load after a restart, and no longer there
+- BQ-8: column marked "to the second"; nested values in cell and viewer; lost field
+- BQ-10, BQ-11: the sentences; mode menu that stays Off, with the reason
+
+**BigQuery, B2**
+
+- BQ-12, BQ-13: fields for `@name`; what the agent is told after your run; question after an agent's edit

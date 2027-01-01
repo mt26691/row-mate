@@ -35,6 +35,9 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | 2027-01-01 | SQL gets its colours in S2, and no longer in S11 | user |
 | 2027-01-01 | Sources can be put into groups with names of one's own (SRC-8) | user |
 | 2027-01-01 | Every source starts at Off for agents, and the human turns each one on. The brief had Read on production and Write with approval elsewhere, which would show an agent everything from its first call. See question 11. | Claude |
+| 2027-01-01 | Tandem can query BigQuery (BQ-1 and on). The brief had it under "Not in v1". | user |
+| 2027-01-01 | Tandem finds the databases of a Google Cloud project: AlloyDB, Cloud SQL for PostgreSQL, BigQuery (GCP-1 and on) | user |
+| 2027-01-01 | Their order: finding databases (G1) right after S2, BigQuery (B1) right after S3. The user asked for both, so they do not wait for S6 as the product manager proposed. | Claude |
 
 The ADRs are proposals until the user accepts them.
 
@@ -53,6 +56,9 @@ The ADRs are proposals until the user accepts them.
 | 9 | Do ⌘3 for the list of all tabs and ⇧F6 for renaming a tab fit what your hands know from DataGrip? | Yes, until you say otherwise |
 | 10 | When Tandem asks for a password it does not have, should it be kept in the keychain unless you choose otherwise? | Yes. The other choice keeps it until you quit |
 | 11 | Should every source be off for agents until you turn it on, or start at Read on production and Write with approval elsewhere, as in the brief? | Off for every source |
+| 12 | How do you reach AlloyDB from your machine today: over a VPN, with Google's Auth Proxy, or through another machine? And with a role and password, or your Google account? | Over a VPN or a proxy you start yourself, with role and password. If it is Google's proxy, Tandem starting it (G2) follows directly. |
+| 13 | Does your BigQuery project pay by the bytes read or for reserved capacity, and how much does a usual query of yours read? | By the bytes. Runs up to 20 GiB without asking, asks above, refuses above 1 TiB. Each source can change both. |
+| 14 | BigQuery's own command cuts fractions of a second from every timestamp. Is that good enough? | Yes, and the column says so. `STRING(created_at)` in the query shows all of it. |
 
 ## Adding a fact
 
