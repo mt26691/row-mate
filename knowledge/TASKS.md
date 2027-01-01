@@ -155,10 +155,16 @@ all crates · serves everything
 - **Done when:** two worktrees with a different `core` each run their own code. The first build in a new one compiles only our crates and adds less than 2 GB†. Removing it frees the space.
 - **Careful:** build a seed folder, remove our own crates from it with `cargo clean -p`, copy it with `cp -al`, and delete the `.cargo*lock` files in the copy, or the two wait for each other. Tried with a small workspace, not with GPUI.
 
-**T004 · An empty window is tested, driven and photographed** · `doing` · **UI**
+**T004 · An empty window is tested, driven and photographed** · `review` · **UI**
 `app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001
 - **Done when:** the window takes its colours from `design/tokens.json`, and changing a token changes the picture. One sample test exists for each of the three ways above. The proof fails if the release binary contains the driver. A test fails when two commands in one context share a key.
 - **Careful:** open windows with `gpui_kit::open_window`. One registry of commands with names and keys, and one strings module, both with a file per screen, so that two engineers do not collide.
+- **Where things go in `app`:** one file per screen in `shell/` (how it looks), `commands/` (what can be done, with names and keys; add the file to `commands::all`), `strings/` (all its texts) and `tests/ui/`. Colours from `theme::palette(cx)`, sizes and type from `theme::tokens`, never a number that a token has. `build/main.rs` writes them from `tokens.json`: a wrong token stops the build, a missing one is a compile error.
+- **A proof:** add `tests/proof/s1.rs` to `desktop` and its name to `main.rs`. Every test is `#[ignore]`, so that a plain `cargo test` compiles it and says it did not run. `App::start` gives an app with its own home; `find`, `drive`, `press` (a real key) and `photograph` do the rest. Pictures are in `target/proof/S1/`.
+- **While working:** `scripts/prove.sh S1 --no-release`, about 10 seconds. The full proof builds the release as well, the first time 33 minutes of processor time.
+- **Measured:** the release is 51 MB. Its window is there after 0.2 to 0.3 s and the first picture after 0.6 to 0.9 s, with a warm disk, without a GPU, and while other builds ran. `prove.sh` prints both.
+- **The log** (`desktop/src/log.rs`) lets in only the crates that its list `KEPT` names. A crate that is not there is silent.
+- **Careful:** controls of the kit bring their own text size, 14 or 16 px. Give them ours. The dark layer behind a dialog has no token; `theme/kit.rs` has the value of the mockups.
 
 **T005 · Spike: an outside call edits an open tab in under 100 ms** · `todo` · **UI**
 thrown away · removes a risk of AGT-8 · before T401

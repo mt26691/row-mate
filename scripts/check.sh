@@ -52,6 +52,8 @@ advisories
 step graph '^`.*`' cargo test-one tandem-testkit --locked --test dependencies
 # This variable also covers the warnings of cargo itself, which `-D warnings` does not.
 step clippy '^(warning|error)' env CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked
+# The proofs are behind a feature that the steps above leave out.
+step proofs '^(warning|error)' env CARGO_BUILD_WARNINGS=deny cargo clippy -p tandem-desktop --all-targets --features driver --locked
 step tests '^test .* FAILED$|^error' cargo test --workspace --locked
 
 if [ -n "$SKIPPED" ]; then
