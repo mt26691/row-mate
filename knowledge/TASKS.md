@@ -328,7 +328,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206
-- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session.
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201
