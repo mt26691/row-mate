@@ -330,8 +330,8 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T301 · Types for clients, modes and masking** · `todo`
 `core`, `policy`, `runtime` · all of S3 · after S2
-- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
-- **`policy`:** `MaskRule`, `MaskReason`, `MaskPlan`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
+- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
+- **`policy`:** `MaskRule`, `MaskReason`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
 - **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
 
 **T302 · Values are masked by rule, by origin and by content** · `todo`
@@ -394,7 +394,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T317 · Rows, cells, errors and definitions leave masked** · `todo`
 `runtime`, module `agent` · AGT-12, SAFE-1 · after T302, T304, T315
-- **Done when:** a marker in a masked column, on screen, selected, in a computed column and in an error, is in no answer. The server's message passes only for an error of class 42 that `Parse` reported; every other error gets our sentence, also one of class 42 that a trigger raised. If part of the statement is not known, only plain columns of known tables are shown. "Agents see only what I send them" hides all of the human's.
+- **Done when:** a marker in a masked column, on screen, selected, in a computed column and in an error, is in no answer. The server's message passes only for an error of class 42 that `Parse` reported; every other error gets our sentence, also one of class 42 that a trigger raised. If part of the statement is not known, every column computed from that part is masked, as in `proof/`. "Agents see only what I send them" hides all of the human's.
 
 **T318 · Agents are listed and revoked, and the server shows its state** · `todo` · **UI**
 `app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
@@ -465,7 +465,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T501 · Types for checks, limits and the agent's role** · `todo`
 `core`, `policy`, `connector-api` · all of S5 · after S4
 - **`core`:** `RunClassified`, `Concern`, `Code`, `Reason`, `AgentRunLimits`. **`policy`:** `AllowedCode` for functions, operators and foreign tables of one source.
-- **`connector-api`:** `classify` with `SessionRef` and `ClassifyError`, `AgentReadRequest`, `RoleScript`, `RoleReport`.
+- **`connector-api`:** `Session::classify` with `ClassifyError`, `AgentReadRequest`, `RoleScript`, `RoleReport`.
 
 **T503 · Every built-in function is reviewed** · `todo`
 `connector-postgres`, one list · AGT-9 · after T501
@@ -583,7 +583,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 
 **T616 · Facts say what each value is compared with** · `todo`
 `connector-postgres`, module `facts` · AGT-12 · after T602
-- **Done when:** a value is "compared with one column" only if that is its single use. The cases in `proof/` cover casts, functions, lists, `UPDATE … SET` and the same value used twice.
+- **Done when:** a value is "compared with columns" only if that is its single use, and the facts name each of these columns. The cases in `proof/` cover casts, functions, lists, `UPDATE … SET` and the same value used twice.
 
 ## S7 Write without fear
 
