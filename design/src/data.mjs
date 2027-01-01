@@ -8,7 +8,7 @@ const ed = (ls, o = {}) => editor(ls.map(l => typeof l === 'string' ? [l, { in: 
 const t1 = (name, { on, badge = '', bad, icon = 'table' } = {}) => `<div class="tab ${on ? 'on' : ''}">${icon ? ic(icon) : ''}${name}${badge ? `<span class="badge mine ${bad ? 'e' : ''}">${badge}</span>` : ''}</div>`;
 const strip = (...t) => `<div class="tabs">${t.join('')}<div class="tab" title="New tab ⌘T">${ic('plus')}</div></div>`;
 const low = (text, acts = '') => `<div class="bar"><span class="grow">${text}</span>${acts}</div>`;
-const prog = '<div class="prog"><i></i></div>';
+const prog = '<div class="prog"></div>';
 const caret = '<span class="caret h"></span>';
 const menu = (items, style, { foot = '' } = {}) => `<div class="pop" role="menu" style="${style}"><ul>${items.map(i => i === '-' ? '<li class="d-rule"></li>' : typeof i === 'string' ? `<li class="d-head">${i}</li>` : `<li role="menuitem" class="${i[2] ?? ''}">${i[0]}${i[1] ? `<span class="end">${i[1]}</span>` : ''}</li>`).join('')}</ul>${foot ? `<div class="d-foot">${foot}</div>` : ''}</div>`;
 const k = s => `<kbd>${s}</kbd>`;

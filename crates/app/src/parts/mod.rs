@@ -24,6 +24,11 @@ use gpui_kit::{
 };
 use tandem_core::Environment;
 
+/// The thin line at the top of a place where something runs. It shows no share, because nobody knows how much is left.
+pub fn running_line(palette: &Palette) -> Div {
+    div().flex_none().h(px(2.)).w_full().bg(palette.human)
+}
+
 /// 24 px high, with an edge. `.primary()` makes it the main one of its place, of which there is at most one.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     let label = label.into();

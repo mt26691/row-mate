@@ -9,6 +9,7 @@ use crate::{
     commands::editor as actions,
     desk::Desk,
     errors::{self, Failure},
+    parts,
     strings::progress as words,
     theme::{self, tokens},
 };
@@ -16,7 +17,6 @@ use gpui_kit::{
     AppContext, Context, Entity, FocusHandle, FontFeatures, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
     Subscription, Task, TestSupportExt, Window, component::v_flex, div, prelude::FluentBuilder, px,
-    relative,
 };
 use std::{
     sync::Arc,
@@ -181,10 +181,10 @@ impl Render for Progress {
         let offers = run.is_some_and(|run| offers_cancel(&run.state));
         region
             .h_full()
-            .child(div().flex_none().h(px(2.)).w_full().when(works, |line| {
-                line.bg(palette.line)
-                    .child(div().h_full().w(relative(0.38)).bg(palette.human))
-            }))
+            .child(match works {
+                true => parts::running_line(palette),
+                false => div().flex_none().h(px(2.)),
+            })
             .child(
                 v_flex()
                     .flex_1()

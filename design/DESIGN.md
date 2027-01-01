@@ -435,6 +435,7 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts are, such as 10,000 rows. The mockups still draw `1,290,000`.
 - Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".
 - There is one results bar, above the rows, with at most one button. "Load more" stands there and not in a line below the rows as in the mockups, where it would be 10,000 rows away.
+- While a statement runs, a whole line of 2 px stands above its place. It never shows a share, because nobody knows how much is left.
 - Masked columns say "masked for agents" in the header, and "sent to agent" where you allowed it. You always see full values.
 - Notes put a small corner on the cell in the colour of whoever wrote them.
 - The results bar states the scope: "Filter and sort apply to loaded rows".

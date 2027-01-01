@@ -295,9 +295,7 @@ impl Render for Grid {
             .child(div().flex_1().min_h_0().child(below))
             .children(error)
             .when(works, |half| {
-                let line = div().absolute().top_0().left_0().h(px(2.)).w_full();
-                let done = div().h_full().w(relative(0.38)).bg(palette.human);
-                half.child(line.bg(palette.line).child(done))
+                half.child(parts::running_line(palette).absolute().top_0().left_0())
             })
     }
 }
