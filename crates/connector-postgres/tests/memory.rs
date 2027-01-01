@@ -1,5 +1,6 @@
 //! What a server can make us hold. A process of its own, because the memory of a process belongs to all its threads.
-#![cfg(all(test, target_os = "linux"))]
+#![cfg(test)]
+#![cfg(target_os = "linux")]
 
 use tandem_connector_api::{Connector, RunError, RunLimits, Session, Statement};
 use tandem_connector_postgres::PostgresConnector;
