@@ -54,6 +54,8 @@ The server resolves the statement and sends us its own tree of it, without plann
 
 If the server sends no tree, nothing is known, and the agent is refused.
 
+**Late is not known.** Everything that parses shares one thread, where a text of 1 MB, the longest we take, needs up to two seconds. A check can wait that long behind each other text. Before the text was scanned nothing of it goes to the server, and until the check has returned there are no facts at all, not even some. Who stops waiting counts the statement as not known, never as harmless.
+
 ### What happens then
 
 | Class | Draft | Read | Write with approval |

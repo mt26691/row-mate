@@ -204,10 +204,12 @@ What libpq does. Checked with `psql` against a server of our own that asks for t
 
 `pg_query` 18.1.0 contains the grammar of 18.6. Limits were found with a probe in debug and release builds on Linux.
 
-- Every thread that calls `pg_query` takes one of the process's 1,024 pthread keys and never gives it back. After 1,100 short threads none was left. So all parsing runs on one thread, `language/parser.rs`. (tested; macOS has fewer keys, unverified)
+- Every thread that calls `pg_query` takes one of the process's 1,024 pthread keys and never gives it back. After 1,100 short threads none was left. So everything that parses or scans runs on one thread, `language/parser.rs`: 3,000 threads that ask it use one key together, and 1,023 if they call `pg_query` themselves. (tested on Linux; macOS has fewer keys, unverified)
 - With a stack of 64 KB it overflowed and ended the process. From 128 KB on, 3,000 levels of nesting gave an error and no crash, and so did 200,000 levels with 8 MB. It limits itself to the stack that is left, at most 2 MB. (tested, source)
 - **Runs of operator characters take quadratic time**: 10,000 comments inside each other without a blank between them, 40 KB, took 1.7 s in a release build. 200,000 did not end within two minutes in a debug build. PostgreSQL's scanner reads the whole run again at each `/*`. (tested, source)
 - A release build parses 1 MB of `VALUES` in 0.3 s and 10 MB in 3.5 s. One string of 10 MB takes 60 ms. (tested)
+- **The worst of 16 shapes of 1 MB, `SELECT -a,-a,…`, takes 1.5 to 2.1 s to parse**, and 1 MB of operators 0.7 s to scan. With 100 KB it is 0.14 s and 0.06 s. (tested, release build, time of the processor)
+- So a question to the parser thread waits up to two seconds for each text of 1 MB that is in front of it, and everybody who asks has at most one there. `facts::judge` asks twice, first to scan and then to parse. Until it returns, there are no facts. (source, ours; a test keeps the thread busy meanwhile)
 - A NUL byte gives an error. Broken text gives an error too, and then there is **no token at all**, not even those before the fault. So the scanner of `pg_query` cannot split a text somebody is typing. (tested)
 - **A word is a name where the statement gives the same tree with the word in quotes.** That tells for every place what a word is that is not reserved. We read the SQL files that come with PostgreSQL's source that way and kept only how often a word stands behind which other one; the table in `language/words.rs` is written by hand from the grammar and checked with our own statements. (tested)
 - In `B'…'` and `X'…'` two quotes are the end and a new string, not one quote. Every server refuses `$1a`, and the scanner of `pg_query` reads it as two tokens. (tested, all)
