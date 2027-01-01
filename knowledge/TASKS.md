@@ -443,9 +443,16 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, module `sources` · SRC-2 · after T206
 - **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 
-**T210 · A second start brings the first window forward** · `todo`
-`desktop` · APP-1 · after T201
+**T210 · A second start brings the first window forward** · `review`
+`desktop`, `run_with` in `app` · APP-1 · after T201
 - **Done when:** two starts at the same moment leave one process. After a crash, the left-over lock does not block the next start.
+- **How:** `desktop/src/single.rs`. `tandem.lock` in the data folder says who is first, and the first one listens on `tandem.sock` beside it. The second asks before it has a window, and ends with 0 and without a word. Measured: after 0.12 s.
+- **If the first one hangs,** the second opens its window after 3 s† and says "Tandem is already open", as before. It ends with 1 when the person closes it, because a message that leaves by itself may not have been read. Its words send the person to the other window, which does not react then; better ones belong to `strings/trouble.rs`.
+- **The store keeps its own lock.** It decides alone if the disk takes over 0.3 s† or the folder cannot hold a lock or a socket. Then nobody can ask, and a second start says so in its window.
+- **On another workspace** the window stays there, and openbox only marks it. GPUI cannot ask for more, see `facts/gpui-kit.md`.
+- **For T308:** it can find the app on the same socket, and that answer is never out of date, unlike the file with a port in `MCP.md`, which a crash leaves behind. It needs a second word beside `show`, which tells the port and does nothing, and a decision where `cli` learns the folder: `data::folder` is in `desktop`. Never take `tandem.lock` to find out whether the app runs, or a start in that moment believes that it is the second.
+- **Tried by hand only:** another person of this machine, who gets no answer from our socket, and whose answer we do not believe. That needs root.
+- **To look at on a Mac:** `open -n` twice, once with the window in the Dock and once with another app in front.
 
 **T211 · Proof of S2** · `todo` · **UI**
 

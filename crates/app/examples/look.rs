@@ -169,7 +169,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             None => Ok(wiring),
         }
     };
-    tandem_app::run_with(opening, pending(), move || workers.finish(&closer))?;
+    tandem_app::run_with(
+        opening,
+        pending(),
+        async || pending().await,
+        move || workers.finish(&closer),
+    )?;
     Ok(())
 }
 

@@ -14,10 +14,12 @@ use tokio::runtime::Handle;
 /// Empty until there is a runtime to close.
 pub type LateCloser = Arc<OnceLock<Closer>>;
 
-/// Begins at once, on a thread where the disk may take its time.
+/// Begins at once, on a thread where the disk may take its time. If `taken`, another Tandem is known to have the data,
+/// and there is no wait for it.
 pub fn start(
     on: &Handle,
     folder: Option<PathBuf>,
+    taken: bool,
 ) -> (
     impl Future<Output = Result<Wiring, NoWiring>> + use<>,
     LateCloser,
@@ -25,7 +27,10 @@ pub fn start(
     let closer = LateCloser::default();
     let opening = on.spawn_blocking({
         let (on, folder, closer) = (on.clone(), folder.clone(), closer.clone());
-        move || open(&on, folder.as_deref(), &closer)
+        move || match taken {
+            true => Err(Trouble::InUse),
+            false => open(&on, folder.as_deref(), &closer),
+        }
     });
     let wiring = async move {
         // The other error is a panic, and its place is in the log.
@@ -41,7 +46,7 @@ pub fn start(
 fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wiring, Trouble> {
     let started = Instant::now();
     let folder = folder.ok_or(Trouble::NoFolder)?;
-    // Before anything else in there, because it holds the lock that keeps a second Tandem out.
+    // Before anything else in there, because its lock keeps a second Tandem out also where `single` cannot tell.
     let store = Store::open(folder).map_err(trouble)?;
     let mut parts = Parts {
         postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
@@ -85,27 +90,13 @@ fn trouble(error: OpenError) -> Trouble {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs, process};
+    use crate::scratch::Folder;
+    use std::fs;
     use tandem_runtime::Workers;
-
-    /// A folder that is gone afterwards.
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Self {
-            Self(env::temp_dir().join(format!("tandem-{name}-{}", process::id())))
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn open(folder: Option<&Path>) -> (Result<Wiring, NoWiring>, LateCloser, Workers) {
         let workers = Workers::start().unwrap();
-        let (wiring, closer) = start(workers.handle(), folder.map(Path::to_owned));
+        let (wiring, closer) = start(workers.handle(), folder.map(Path::to_owned), false);
         let wiring = workers.handle().block_on(wiring);
         (wiring, closer, workers)
     }
@@ -123,29 +114,29 @@ mod tests {
         assert_eq!(refused(None), Trouble::NoFolder);
 
         let damaged = Folder::new("damaged");
-        fs::create_dir(&damaged.0).unwrap();
-        fs::write(damaged.0.join("tandem.db"), [b'x'; 8192]).unwrap();
-        assert_eq!(refused(Some(&damaged.0)), Trouble::Damaged);
-        let kept = fs::read(damaged.0.join("tandem.db")).unwrap();
+        fs::create_dir(&*damaged).unwrap();
+        fs::write(damaged.join("tandem.db"), [b'x'; 8192]).unwrap();
+        assert_eq!(refused(Some(&damaged)), Trouble::Damaged);
+        let kept = fs::read(damaged.join("tandem.db")).unwrap();
         assert_eq!(kept, [b'x'; 8192], "the file is as it was");
 
         // The store is fine here, and the count of the starts is not.
         let uncounted = Folder::new("uncounted");
-        fs::create_dir_all(uncounted.0.join("starts")).unwrap();
-        assert_eq!(refused(Some(&uncounted.0)), Trouble::NotWritable);
+        fs::create_dir_all(uncounted.join("starts")).unwrap();
+        assert_eq!(refused(Some(&uncounted)), Trouble::NotWritable);
     }
 
     #[test]
     fn a_second_one_is_refused_until_the_first_has_ended() {
         let folder = Folder::new("twice");
-        let (first, closer, workers) = open(Some(&folder.0));
+        let (first, closer, workers) = open(Some(&folder));
         let first = first.expect("a new folder can be opened");
         assert!(first.sources.is_empty());
-        assert_eq!(refused(Some(&folder.0)), Trouble::InUse);
+        assert_eq!(refused(Some(&folder)), Trouble::InUse);
 
         drop(first);
         workers.finish(closer.get().unwrap());
-        let (next, ..) = open(Some(&folder.0));
+        let (next, ..) = open(Some(&folder));
         assert!(next.is_ok(), "{:?}", next.err());
     }
 }
