@@ -29,15 +29,14 @@ pub struct Database {
 impl Database {
     pub fn open(folder: &Path, migrations: &[&str]) -> Result<Self, OpenError> {
         folder::prepare(folder)?;
+        let _alone = folder::lock(folder, WAIT)?;
         let files = Files::of(folder);
         files.close_to_others()?;
-        let created = files.create()?;
-        let opened = connect(&files, migrations);
-        if created && opened.is_err() {
-            files.remove_if_empty();
+        if files.are_missing()? {
+            files.create(migrations)?;
         }
         Ok(Self {
-            connection: Mutex::new(opened?),
+            connection: Mutex::new(connect(&files, migrations)?),
         })
     }
 
@@ -154,6 +153,8 @@ struct Files {
     data: PathBuf,
     /// What SQLite has not yet moved into the data file.
     journal: PathBuf,
+    /// A new one until it is complete.
+    unfinished: PathBuf,
 }
 
 impl Files {
@@ -161,6 +162,7 @@ impl Files {
         Self {
             data: folder.join(FILE),
             journal: folder.join(format!("{FILE}-wal")),
+            unfinished: folder.join(format!("{FILE}.new")),
         }
     }
 
@@ -170,34 +172,56 @@ impl Files {
         folder::close_to_others(&self.journal)
     }
 
-    /// Returns `false` if there is a database already.
-    ///
-    /// For SQLite an empty file is a new database, and it deletes the journal beside one. For us both mean that
-    /// something was lost.
-    fn create(&self) -> Result<bool, OpenError> {
+    /// For SQLite an empty file is a new database, and it deletes the journal beside one. We never leave an empty one
+    /// behind, so for us both mean that something was lost.
+    fn are_missing(&self) -> Result<bool, OpenError> {
         match size(&self.data) {
-            Some(0) => return Err(OpenError::Damaged),
-            Some(_) => return Ok(false),
-            None if size(&self.journal) > Some(0) => return Err(OpenError::Damaged),
-            None => {}
-        }
-        let created = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&self.data);
-        match created {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(_) => Err(OpenError::NotWritable),
+            Some(0) => Err(OpenError::Damaged),
+            Some(_) => Ok(false),
+            None if size(&self.journal) > Some(0) => Err(OpenError::Damaged),
+            None => Ok(true),
         }
     }
 
-    /// Otherwise the next start would take what we just created for a damaged file.
-    fn remove_if_empty(&self) {
-        if size(&self.data) == Some(0) {
-            // If it stays, the next start says that it is damaged, and nothing is lost.
-            let _ = fs::remove_file(&self.data);
+    /// The file gets its name when it is complete. Whoever is killed before that leaves a `.new` that the next start
+    /// throws away, and nothing that looks like damage.
+    fn create(&self, migrations: &[&str]) -> Result<(), OpenError> {
+        self.remove_unfinished()
+            .map_err(|_| OpenError::NotWritable)?;
+        let created = self.fill(migrations);
+        if created.is_err() {
+            let _ = self.remove_unfinished();
+        }
+        created
+    }
+
+    fn fill(&self, migrations: &[&str]) -> Result<(), OpenError> {
+        let not_written = |_: io::Error| OpenError::NotWritable;
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&self.unfinished)
+            .map_err(not_written)?;
+        let refused = |error: rusqlite::Error| refusal(&error, OpenError::NotWritable);
+        let mut connection =
+            Connection::open_with_flags(&self.unfinished, OpenFlags::SQLITE_OPEN_READ_WRITE)
+                .map_err(refused)?;
+        // A journal would be one more file to throw away, and there is nothing to take back.
+        connection
+            .pragma_update(None, "journal_mode", "OFF")
+            .map_err(refused)?;
+        migrate(&mut connection, 0, migrations)?;
+        connection.close().map_err(|(_, error)| refused(error))?;
+        // Otherwise a power cut can leave the name without the content.
+        file.sync_all().map_err(not_written)?;
+        fs::rename(&self.unfinished, &self.data).map_err(not_written)
+    }
+
+    fn remove_unfinished(&self) -> io::Result<()> {
+        match fs::remove_file(&self.unfinished) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            removed => removed,
         }
     }
 }

@@ -1,6 +1,6 @@
 # Architecture
 
-Status: proposal, reviewed independently twice on 2027-01-01. No product code exists yet. Facts behind the choices are in `facts/`, hard-to-reverse choices in `adr/`.
+Status: reviewed independently twice on 2027-01-01, and built slice by slice. What exists is in the status column of `TASKS.md`; everything else here is the plan. Facts behind the choices are in `facts/`, hard-to-reverse choices in `adr/`.
 
 ## 1. In one paragraph
 
@@ -369,7 +369,7 @@ The masking engine itself is in `policy`, as plain functions over columns, so it
 
 SQLite, in the user's data folder, readable only by the user: sources without secrets, masks and allowed functions, tabs with their text, values and earlier versions, closed tabs, run history, saved queries, notes, handed-over items, pivot rules, settings and layout, clients with a hash of their token, audit log. Each slice adds its own tables. Secrets go to the OS keychain. Results are never written.
 
-- **One process per data folder.** `desktop` holds a lock there and listens on a local socket. A second start finds the lock, asks the first to show its window, and ends.
+- **One process per data folder.** The lock of SQLite keeps a second one out, which says so and ends. From T210 on, `desktop` also listens on a local socket, and a second start asks the first to show its window.
 - Tab text is saved 500 ms after the last change. After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 

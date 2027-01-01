@@ -253,7 +253,9 @@ fn a_panic_during_a_write_takes_it_back_and_the_store_goes_on() {
 fn the_workspace_starts_with_what_was_stored() {
     let place = Place::new();
     let store = place.open().unwrap();
-    store.save_source(&source(1)).unwrap();
+    let mut refused = source(1);
+    refused.password = PasswordState::OnlyThisSession;
+    store.save_source(&refused).unwrap();
     let mut kept = source(2);
     kept.password = PasswordState::InKeychain;
     store.save_source(&kept).unwrap();

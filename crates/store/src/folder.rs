@@ -1,9 +1,11 @@
 //! The data folder is readable only by its owner.
 
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, DirBuilder, File, Permissions, TryLockError};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::OpenError;
 
@@ -18,6 +20,27 @@ pub fn prepare(folder: &Path) -> Result<(), OpenError> {
         .create(folder)
         .map_err(|_| OpenError::NotWritable)?;
     close_to_others(folder)
+}
+
+/// Lets one process at a time look at the folder and create what is missing. Dropping it lets the next one in, and so
+/// does the end of the process. What keeps others out for as long as the app is open is the lock of SQLite.
+pub fn lock(folder: &Path, wait: Duration) -> Result<Option<File>, OpenError> {
+    let Ok(opened) = File::open(folder) else {
+        return Ok(None);
+    };
+    let started = Instant::now();
+    loop {
+        match opened.try_lock() {
+            Ok(()) => return Ok(Some(opened)),
+            Err(TryLockError::WouldBlock) if started.elapsed() > wait => {
+                return Err(OpenError::InUse);
+            }
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(10)),
+            // Some network folders cannot lock a folder. Then only two first starts in the same moment are in each
+            // other's way.
+            Err(TryLockError::Error(_)) => return Ok(None),
+        }
+    }
 }
 
 /// Takes away what others may do with a file or a folder. What does not exist is fine.
