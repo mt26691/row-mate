@@ -126,7 +126,7 @@ In their own database within two minutes: a form, a pasted URL, or a pick from `
 
 ### SRC-2 Change, copy and remove a source (Phase 1)
 
-- **Rules:** A new host, role or password applies to new sessions. A copy starts with the default agent mode. Removing lists what uses the source and deletes its passwords. Its tabs keep their text: "Source removed. Choose another."
+- **Rules:** A new host, role or password applies to new sessions. A copy starts with the default agent mode. Removing lists what uses the source and deletes its passwords. Its tabs keep their text: "Source removed. Choose another." A password that Tandem does not have is asked for when the source is used, and goes to the keychain† or is kept until the app quits. A source that this version cannot read is listed, never changed, and can only be removed.
 - **Fails:** An open transaction is asked about first: "Roll back and remove".
 - **Check:** Remove a source with two open tabs: both work on another source, and the keychain entry is gone.
 
@@ -248,7 +248,7 @@ New, rename, move, duplicate, close, reopen, change source.
 
 - **Rules:** Named after a comment on the first line, else the main table, until renamed†. Changing the source runs nothing. Closing never asks about text: the last 100† closed tabs can be reopened with text, values and notes. Closing cancels a running read and asks about an open transaction.
 - **Agent:** Opens and edits. Cannot close or rename.
-- **Keys:** ⌘T, ⌘W, ⌘⇧T reopen, ⌃Tab.
+- **Keys:** ⌘T, ⌘W, ⌘⇧T reopen, ⌃Tab, ⌘3† list of all tabs, ⇧F6† rename, ⌃⇧PgUp† and ⌃⇧PgDn† move.
 - **Check:** Close an unsaved tab, restart, reopen it: text and values are back.
 
 ### TAB-2 Never lose typed text (Phase 1)

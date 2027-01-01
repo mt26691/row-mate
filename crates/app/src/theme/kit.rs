@@ -18,8 +18,9 @@ const REM: f32 = 16.0;
 /// `human_tint` on our surfaces.
 const ROW_ALPHA: u8 = 0x22;
 
-/// The dark layer behind a dialog. The mockups have it in their CSS, `tokens.json` has no name for it.
-const VEIL: &str = "#00000038";
+/// How strong the layer behind a dialog is, in percent, in light and in dark. The color is a token, and its description
+/// says the strength, because a token cannot be seen through.
+const VEIL: [u8; 2] = [22, 50];
 
 /// The theme for one mode. Written as JSON, because the kit keeps some of its colours private and takes them only so.
 pub(super) fn config(
@@ -28,7 +29,7 @@ pub(super) fn config(
     ui: &str,
     mono: Option<&SharedString>,
 ) -> Result<ThemeConfig, serde_json::Error> {
-    let colors: Map<String, Value> = colors(palette)
+    let colors: Map<String, Value> = colors(mode, palette)
         .into_iter()
         .map(|(name, color)| (name.to_owned(), color.into()))
         .collect();
@@ -48,7 +49,7 @@ pub(super) fn config(
 }
 
 /// Every name once, grouped by our colour.
-fn colors(p: &Palette) -> Vec<(&'static str, String)> {
+fn colors(mode: ThemeMode, p: &Palette) -> Vec<(&'static str, String)> {
     let solid = [
         ("background", p.canvas),
         ("accordion.background", p.canvas),
@@ -181,11 +182,13 @@ fn colors(p: &Palette) -> Vec<(&'static str, String)> {
         ("chart.bearish", p.error_mark),
     ];
     let row = format!("{}{ROW_ALPHA:02X}", p.human);
+    let strength = VEIL[usize::from(mode.is_dark())];
+    let veil = format!("{}{:02X}", p.veil, u16::from(strength) * 255 / 100);
     let see_through = [
         ("list.active.background", row.as_str()),
         ("table.active.background", row.as_str()),
         ("scrollbar.background", "#00000000"),
-        ("overlay", VEIL),
+        ("overlay", veil.as_str()),
     ];
     let solid = solid.map(|(name, color)| (name, color.to_string()));
     let see_through = see_through.map(|(name, color)| (name, color.to_owned()));
@@ -240,12 +243,23 @@ mod tests {
         "drop_target.background",
     ];
 
+    const MODES: [(ThemeMode, &Palette); 2] = [
+        (ThemeMode::Light, &tokens::LIGHT),
+        (ThemeMode::Dark, &tokens::DARK),
+    ];
+
     fn both() -> [ThemeConfig; 2] {
-        [
-            (ThemeMode::Light, &tokens::LIGHT),
-            (ThemeMode::Dark, &tokens::DARK),
-        ]
-        .map(|(mode, palette)| config(mode, palette, "Inter", None).unwrap())
+        MODES.map(|(mode, palette)| config(mode, palette, "Inter", None).unwrap())
+    }
+
+    #[test]
+    fn the_veil_is_as_strong_as_the_design_says() {
+        let design: Value =
+            serde_json::from_str(include_str!("../../../../design/tokens.json")).unwrap();
+        let said = design["color"]["veil"]["use"].as_str().unwrap();
+        let [light, dark] = VEIL;
+        let ours = format!("at {light} % in light and {dark} % in dark");
+        assert!(said.contains(&ours), "{said}");
     }
 
     #[test]
@@ -268,9 +282,9 @@ mod tests {
 
     #[test]
     fn the_kit_knows_every_name_we_set_and_each_is_set_once() {
-        for (config, palette) in both().iter().zip([&tokens::LIGHT, &tokens::DARK]) {
+        for (config, (mode, palette)) in both().iter().zip(MODES) {
             let (kit, mut seen) = (json!(config.colors), HashSet::new());
-            for (name, color) in colors(palette) {
+            for (name, color) in colors(mode, palette) {
                 assert_eq!(kit[name], color, "{name}");
                 assert!(seen.insert(name), "{name} is set twice");
             }
