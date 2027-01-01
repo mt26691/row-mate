@@ -126,6 +126,7 @@ fn end() -> impl Strategy<Value = RunEnd> {
         RunEnd::Failed(RunError::ConnectionLost),
         RunEnd::Failed(RunError::Broken),
         RunEnd::Cancelled(CancelReason::ByHuman),
+        RunEnd::Abandoned(CancelReason::ByHuman),
     ])
 }
 

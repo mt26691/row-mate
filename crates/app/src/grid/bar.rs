@@ -276,7 +276,7 @@ pub fn offer(run: &Run, target: Option<RunTarget>) -> Option<Offer> {
         RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) => rerun,
         // The same statement would stop at the same place.
         RunState::Finished(RunEnd::Succeeded(_)) => None,
-        RunState::Finished(RunEnd::Cancelled(_)) => again,
+        RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Abandoned(_)) => again,
         _ => None,
     }
 }
@@ -348,7 +348,10 @@ impl Render for Bar {
             let strong = matches!(
                 run.state,
                 RunState::Finished(
-                    RunEnd::Succeeded(Extent::Memory) | RunEnd::Cancelled(_) | RunEnd::Failed(_)
+                    RunEnd::Succeeded(Extent::Memory)
+                        | RunEnd::Cancelled(_)
+                        | RunEnd::Abandoned(_)
+                        | RunEnd::Failed(_)
                 )
             );
             (self.said(run, since, left, cx), strong)

@@ -148,7 +148,10 @@ impl RunState {
 pub enum RunEnd {
     Succeeded(Extent),
     Failed(RunError),
+    /// The server has stopped it, or never got it.
     Cancelled(CancelReason),
+    /// The server did not answer the cancel, and the connection was closed. The statement may still run there.
+    Abandoned(CancelReason),
 }
 
 /// How much of a result was loaded.

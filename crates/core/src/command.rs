@@ -170,7 +170,7 @@ pub enum Effect {
     ContinueRun { run: RunId },
     /// End a paused run where it is, because the tab runs something else. Nobody cancelled it.
     EndPause { run: RunId },
-    /// The reason comes back in [`RunEnd::Cancelled`], unless the run ended by itself first.
+    /// The reason comes back in [`RunEnd::Cancelled`] or [`RunEnd::Abandoned`], unless the run ended by itself first.
     CancelRun { run: RunId, reason: CancelReason },
     /// Nobody can see this result any more.
     DropResult { run: RunId },

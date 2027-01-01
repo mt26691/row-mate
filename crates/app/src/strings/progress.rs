@@ -70,12 +70,13 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
             "Cancelled",
             format!("The statement was not sent to {source}."),
         ),
-        RunEnd::Cancelled(_) => said(
-            format!("Cancelled after {}", took(run)),
-            match run.tally.rows {
-                0 => "No rows had arrived.".to_owned(),
-                _ => format!("{rows} had arrived."),
-            },
+        RunEnd::Cancelled(_) => said(format!("Cancelled after {}", took(run)), arrived(run)),
+        RunEnd::Abandoned(_) => said(
+            "Cancel got no answer",
+            format!(
+                "{source} did not react for 5 s, so Tandem closed the connection. The statement may still run there. {}",
+                arrived(run)
+            ),
         ),
         RunEnd::Failed(_) => said("The run failed", how_far(run, source)),
     }
@@ -87,18 +88,20 @@ pub fn how_far(run: &Run, source: &str) -> String {
         return String::new();
     };
     let lost = *error == RunError::ConnectionLost;
-    match (run.started_at, run.tally.rows) {
+    match run.started_at {
         // The server may have been asked what it is.
         _ if matches!(error, RunError::Refused(_)) => "The statement was not run.".to_owned(),
-        (None, _) => format!("The statement was not sent to {source}."),
+        None => format!("The statement was not sent to {source}."),
         // What is said about a lost connection names the rows.
-        (Some(_), _) if lost => format!("Failed after {}.", took(run)),
-        (Some(_), 0) => format!("Failed after {}. No rows had arrived.", took(run)),
-        (Some(_), rows) => format!(
-            "Failed after {}. {} had arrived.",
-            took(run),
-            numbers::rows(rows)
-        ),
+        Some(_) if lost => format!("Failed after {}.", took(run)),
+        Some(_) => format!("Failed after {}. {}", took(run), arrived(run)),
+    }
+}
+
+fn arrived(run: &Run) -> String {
+    match run.tally.rows {
+        0 => "No rows had arrived.".to_owned(),
+        rows => format!("{} had arrived.", numbers::rows(rows)),
     }
 }
 

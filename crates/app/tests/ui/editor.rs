@@ -261,8 +261,12 @@ fn a_cancelled_run_waits_for_the_server(cx: &mut TestAppContext) {
     assert_eq!(says(&opened, "run-cancel", cx), None, "once is enough");
     opened.pass(cx, SECOND * 4);
     let (title, more) = progress(&opened, cx);
-    assert!(title.starts_with("Cancelled after 6."), "{title}");
-    assert_eq!(more, "500 rows had arrived.");
+    assert_eq!(title, "Cancel got no answer");
+    assert_eq!(
+        more,
+        "orders-dev did not react for 5 s, so Tandem closed the connection. The statement may still run there. 500 \
+         rows had arrived."
+    );
     assert_eq!(able(&opened, cx), (true, false));
 }
 
