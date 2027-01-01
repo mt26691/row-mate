@@ -275,6 +275,15 @@ impl App {
         picture
     }
 
+    /// The same while a statement works. Its time changes ten times a second, and on a busy machine two pictures take
+    /// longer than that, so none would be like the one before.
+    pub fn photograph_at_work(&mut self, name: &str) {
+        // What the driver has found is on the display one frame later.
+        thread::sleep(Duration::from_millis(100));
+        let picture = Picture::of_window(&self.window());
+        picture.save(&from_script("TANDEM_PROOF_PICTURES").join(format!("{name}.png")));
+    }
+
     /// Presses a key through the display, the way a keyboard does, and not through the driver.
     pub fn press(&mut self, key: &str) {
         self.take_keyboard();
