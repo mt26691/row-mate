@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::FocusTrapElement,
     component::{
@@ -29,6 +29,18 @@ pub(crate) struct Focus {
     pub around: FocusHandle,
     /// Where the next key goes at first, and when somebody presses beside everything.
     pub first: FocusHandle,
+}
+
+impl Focus {
+    /// A press on words or on the veil would leave nobody with the focus, and the next keys would be lost.
+    fn keep(self) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        move |_, window, cx| {
+            if !self.around.contains_focused(window, cx) {
+                self.first.focus(window, cx);
+            }
+            window.prevent_default();
+        }
+    }
 }
 
 type Leave = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -106,8 +118,7 @@ impl RenderOnce for Question {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
         let (by_action, by_key) = (self.leave.clone(), self.leave);
-        let Focus { around, first } = self.focus;
-        let trapped = around.clone();
+        let trapped = self.focus.around.clone();
         let says = SharedString::from(format!("{}. {}", self.title, self.says));
         let card = v_flex()
             .id(self.id)
@@ -186,6 +197,8 @@ impl RenderOnce for Question {
                     .overflow_hidden()
                     .child(LiveRegion::new("question-news", says).assertive()),
             )
+            // Here too, because the card itself would take it before the veil hears of the press.
+            .on_mouse_down(MouseButton::Left, self.focus.clone().keep())
             .focus_trap(self.id, &trapped);
         div()
             .id("question-veil")
@@ -202,13 +215,7 @@ impl RenderOnce for Question {
             .justify_center()
             .p(px(16.))
             .bg(cx.theme().overlay)
-            // A press on words or on the veil would leave nobody with the focus, and the next keys would be lost.
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                if !around.contains_focused(window, cx) {
-                    first.focus(window, cx);
-                }
-                window.prevent_default();
-            })
+            .on_mouse_down(MouseButton::Left, self.focus.keep())
             // Before a field, which ends a composition with it and lets it go on to us.
             .capture_action(move |_: &Escape, window, cx| {
                 let input = window.focused_input(cx);

@@ -23,10 +23,11 @@ pub fn words(trouble: Trouble) -> (&'static str, String) {
         ),
         Trouble::Damaged => (
             "Your sources could not be read",
-            "The file that holds them is damaged. Tandem has changed nothing, and your databases are not affected. If \
-             you have a backup of the folder below, put it back. To start anew, move tandem.db and tandem.db-wal out \
-             of it, both together. Then start Tandem again. Without a backup you add your sources and their passwords \
-             once more.",
+            // Usually it is set aside and the window opens, see `strings/storage.rs`.
+            "The file that holds them is damaged, and Tandem has left it where it is. Your databases are not affected. \
+             If you have a backup of the folder below, put it back. To start anew, move tandem.db and tandem.db-wal \
+             out of it, both together. Then start Tandem again. Without a backup you add your sources and their \
+             passwords once more.",
         ),
         Trouble::NotUpgraded => (
             "Your data does not fit this version",

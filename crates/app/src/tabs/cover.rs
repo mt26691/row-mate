@@ -1,17 +1,18 @@
 //! What covers the content of a tab until somebody has answered: the question for a password.
 //!
-//! The content below it is drawn, and nobody can get into it, neither with the mouse nor with Tab.
+//! The content below it is drawn, and nobody can get into it, neither with the mouse nor with Tab. Each side of the
+//! window shows the question of its own tab, and only the side that the person works on takes the keys.
 
 use super::{Place, Tabs};
 use crate::sources::Ask;
 use gpui_kit::{
-    AnyElement, AppContext, Context, Div, Entity, InteractiveElement, ParentElement, Styled,
+    AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Styled,
     Window,
     component::{WindowExt, v_flex},
     div,
 };
 use std::collections::BTreeMap;
-use tandem_core::SourceId;
+use tandem_core::{Side, SourceId};
 
 /// The questions that are open.
 pub(super) type Covers = BTreeMap<SourceId, Asked>;
@@ -42,7 +43,11 @@ impl Tabs {
             Some((source.id, run.map(|run| Place::Tab(run.tab))))
         });
         let asked: BTreeMap<_, _> = asked.collect();
-        let places = self.places(cx);
+        let sides = self.sides(cx).iter();
+        let places: Vec<_> = sides
+            .flat_map(|side| self.places(*side, cx))
+            .chain(self.tops(cx))
+            .collect();
 
         let mut had_focus = false;
         let mut went = Vec::new();
@@ -63,11 +68,10 @@ impl Tabs {
         for (source, tab) in asked {
             // Nobody has a tab that waits when it is the schema that is read. Then it covers what the person looks at,
             // and stays there, so that they can go on in another tab.
-            let stands = |at: &Place| places.contains(at) || *at == top;
             match self.covers.get_mut(&source) {
                 Some(open) => match tab {
                     Some(tab) => open.at = tab,
-                    None if !stands(&open.at) => open.at = top,
+                    None if !places.contains(&open.at) => open.at = top,
                     None => {}
                 },
                 None => {
@@ -92,18 +96,25 @@ impl Tabs {
     /// Whether the next key goes into a field outside of what is on top, or chooses something.
     fn writes_elsewhere(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let chooses = self.menu.is_some() || self.list.is_some();
-        chooses || (window.has_focused_input(cx) && !self.below.contains_focused(window, cx))
+        let below = &self.half(self.side(cx)).below;
+        chooses || (window.has_focused_input(cx) && !below.contains_focused(window, cx))
     }
 
-    /// What is on top, with the question over it if there is one.
-    pub(super) fn covered(&self, place: Place, content: AnyElement, cx: &Context<Self>) -> Div {
+    /// What is on top of this side, with the question over it if there is one.
+    pub(super) fn covered(
+        &self,
+        side: Side,
+        place: Place,
+        content: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Div {
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .child(
                 v_flex()
-                    .track_focus(&self.below)
+                    .track_focus(&self.half(side).below)
                     .size_full()
                     .children(self.draw_unstored(place, cx))
                     .child(content),
@@ -112,8 +123,9 @@ impl Tabs {
     }
 
     /// Somebody came into the content with Tab, although a question covers it.
-    pub(super) fn entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.question_at(self.top(cx)).is_some() {
+    pub(super) fn entered(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        if self.question_at(self.top_of(side, cx)).is_some() {
+            self.look_at(side, cx);
             self.take_focus(window, cx);
         }
     }

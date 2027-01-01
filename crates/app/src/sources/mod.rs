@@ -6,6 +6,7 @@ mod field;
 mod form;
 mod found;
 mod rows;
+mod set_aside;
 mod start;
 
 pub(crate) use ask::Ask;

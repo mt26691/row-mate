@@ -1,7 +1,8 @@
 //! What stands in the window before there is a source: how to get one.
 
-use super::Found;
+use super::{Found, set_aside};
 use crate::{
+    desk::Desk,
     parts::{self, Tone},
     strings::{form as form_text, start as text},
     theme::{
@@ -27,6 +28,7 @@ pub enum StartEvent {
 }
 
 pub struct Start {
+    desk: Entity<Desk>,
     found: Entity<Found>,
     focus: FocusHandle,
     _found: Subscription,
@@ -35,9 +37,10 @@ pub struct Start {
 impl EventEmitter<StartEvent> for Start {}
 
 impl Start {
-    pub fn new(found: Entity<Found>, cx: &mut Context<Self>) -> Self {
+    pub fn new(desk: Entity<Desk>, found: Entity<Found>, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
+            desk,
             _found: cx.observe(&found, |_, _, cx| cx.notify()),
             found,
         }
@@ -125,7 +128,16 @@ impl Render for Start {
         }
         below.extend(ignored);
         below.push(h_flex().child(enter).into_any_element());
-        start_screen(text::ADD_TO_START, note, below, &self.focus, palette)
+        let damaged = self.desk.read(cx).workspace().set_aside();
+        let damaged = damaged.map(|file| set_aside::card(file, cx).into_any_element());
+        screen(
+            damaged,
+            text::ADD_TO_START,
+            note,
+            below,
+            &self.focus,
+            palette,
+        )
     }
 }
 
@@ -137,10 +149,26 @@ pub fn start_screen(
     focus: &FocusHandle,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
+    screen(None, title, note, below, focus, palette)
+}
+
+fn screen(
+    above: Option<AnyElement>,
+    title: &'static str,
+    note: SharedString,
+    below: Vec<AnyElement>,
+    focus: &FocusHandle,
+    palette: &Palette,
+) -> impl IntoElement + use<> {
+    let from_top = match above {
+        Some(_) => px(40.),
+        None => px(56.),
+    };
     let content = v_flex()
         .w_full()
         .max_w(px(760.))
         .gap(px(20.))
+        .children(above)
         .child(
             v_flex()
                 .child(
@@ -178,7 +206,7 @@ pub fn start_screen(
                 .items_start()
                 .justify_center()
                 .px(tokens::space::XXL)
-                .pt(px(56.))
+                .pt(from_top)
                 .pb(tokens::space::XXL)
                 .child(content)
                 .overflow_y_scrollbar(),

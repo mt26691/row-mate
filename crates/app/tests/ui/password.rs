@@ -1,5 +1,7 @@
 //! The question for a password: when it is asked, what each answer does, and where the focus is.
 
+mod two_sides;
+
 use crate::{
     editor::{able, sent, shows},
     support::{Given, Opened, has_focus},
@@ -575,6 +577,11 @@ fn nobody_gets_into_the_tab_below(cx: &mut TestAppContext) {
         window.click("editor-source", cx);
     });
     assert!(in_the_field(&opened, cx));
+    // On the words of the card.
+    for words in ["question-title", "password-why"] {
+        opened.click(words, cx);
+        assert!(in_the_field(&opened, cx), "{words}");
+    }
     type_in("x", &opened, cx);
     opened.desk.read_with(cx, |desk, _| {
         let text = &desk.workspace().tab(TabId::new(1001)).unwrap().text;

@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -50,6 +50,26 @@ impl App {
             Path::new(env!("CARGO_BIN_EXE_tandem-desktop")),
             change,
         )
+    }
+
+    /// On a disk that [`Self::break_disk`] can break.
+    pub fn start_on_a_weak_disk(home: &Path) -> Self {
+        // The system ends a program whose file may not grow. What is ignored before it starts stays ignored.
+        let start = home.join("start");
+        let binary = env!("CARGO_BIN_EXE_tandem-desktop");
+        let script = format!("#!/bin/sh\ntrap '' XFSZ\nexec '{binary}'\n");
+        fs::write(&start, script).unwrap();
+        fs::set_permissions(&start, fs::Permissions::from_mode(0o700)).unwrap();
+        Self::start_binary(home, &start, |_| {})
+    }
+
+    /// No file of this app can grow from now on, or all can again. Every write fails then, as on a disk that broke.
+    pub fn break_disk(&self, broken: bool) {
+        let limit = match broken {
+            true => "--fsize=0:unlimited",
+            false => "--fsize=unlimited:unlimited",
+        };
+        run("prlimit", &["--pid", &self.child.id().to_string(), limit]);
     }
 
     /// A start that is not expected to open a window, because there is one already.

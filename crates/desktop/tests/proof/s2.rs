@@ -1,0 +1,213 @@
+//! S2: sources and tabs stay, in a window that is where it was.
+//!
+//! Every test is named after the feature in `knowledge/FEATURES.md` whose check it is. What a display cannot show better
+//! is proved elsewhere:
+//!
+//! | Check | Proved by |
+//! | --- | --- |
+//! | APP-1: a place on a monitor that is gone | `a_position_outside_of_every_screen_still_gives_a_window_that_can_be_seen` in `app` |
+//! | APP-1: what hides at which width, every key and the mouse | `panels.rs` and `tabs/split.rs` in the tests of `app` |
+//! | APP-5: a damaged file | `app_5_a_damaged_file_is_set_aside_and_the_window_says_where` in `life.rs` |
+//! | TAB-2: a power cut in the middle of saving | `going_on.rs` in `store` |
+
+use crate::{
+    app::{App, new_home, run},
+    s1::{address, open_on_the_server},
+};
+use serde_json::Value;
+use std::{
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+use tandem_testkit::Database;
+
+/// TAB-2 promises what was typed this long before the app dies.
+const TYPED_BEFORE: Duration = Duration::from_secs(1);
+
+const REFUNDS: &str = "-- Hoàn tiền hôm nay 🧾
+SELECT id, 'Nguyễn Thị Hằng' AS customer
+FROM refunds
+WHERE note = E'it''s\\tfine';";
+
+/// What a person sees of the window and of its tabs.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    window: (usize, usize),
+    sources: Vec<String>,
+    /// From left to right, with the one on top.
+    left: Vec<(String, bool)>,
+    right: Vec<(String, bool)>,
+    /// How wide the sidebar and the two sides are.
+    widths: [u64; 3],
+    /// Of the two texts, the one with the keyboard.
+    on_the_right: bool,
+}
+
+fn elements(app: &mut App, selector: &str) -> Vec<Value> {
+    let found = app.drive(&format!("find {selector}"));
+    found["elements"].as_array().unwrap().clone()
+}
+
+fn label(element: &Value) -> String {
+    element["label"].as_str().unwrap().to_owned()
+}
+
+fn seen(app: &mut App) -> Seen {
+    let window = app.look();
+    let mut bar = |side: &str| {
+        let tabs = elements(app, &format!("role:tab within={side}"));
+        let on_top = |tab: &Value| tab["selected"].as_bool().unwrap();
+        tabs.iter().map(|tab| (label(tab), on_top(tab))).collect()
+    };
+    let (left, right) = (bar("side-left"), bar("side-right"));
+    let sources = elements(app, "role:ListBoxOption within=sidebar");
+    Seen {
+        window: (window.width, window.height),
+        sources: sources.iter().map(label).collect(),
+        left,
+        right,
+        widths: ["sidebar", "side-left", "side-right"].map(|part| width(app, part)),
+        on_the_right: app.find("id:editor within=side-right")["focused"] == true,
+    }
+}
+
+fn width(app: &mut App, part: &str) -> u64 {
+    let width = app.find(&format!("id:{part}"))["bounds"]["width"].as_f64();
+    width.unwrap().round() as u64
+}
+
+/// The whole text of the tab that has the keyboard, as a person copies it.
+fn text(app: &mut App) -> String {
+    app.drive("key secondary-a secondary-c");
+    let copied = run("xclip", &["-selection", "clipboard", "-o"]).stdout;
+    String::from_utf8(copied).unwrap()
+}
+
+/// With the size that the app gives itself, and not the one of the driver.
+fn start_as_it_was(home: &Path) -> (App, Duration) {
+    let started = Instant::now();
+    let mut app = App::start_in(home, |command| {
+        command.env_remove("GPUI_KIT_DRIVER_SIZE");
+    });
+    app.until("id:side-right");
+    (app, started.elapsed())
+}
+
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn app_1_and_tab_2_all_is_where_it_was_after_a_crash_and_after_quitting() {
+    let db = Database::on(18).await;
+    db.execute("CREATE TABLE refunds (id int, note text)").await;
+    let home = new_home();
+    let mut app = App::start_in(&home, |command| {
+        command.env_remove("GPUI_KIT_DRIVER_SIZE");
+    });
+    app.add_source("billing-dev", "postgres://tester@localhost/billing");
+    app.open_source("orders-dev", &address(&db.login()));
+
+    app.run("SELECT 1 AS one");
+    app.wait_for_cell("1");
+    app.write(REFUNDS);
+    for statement in ["SELECT 2 FROM payouts", "SELECT 3", "SELECT 4 FROM locks"] {
+        app.drive("key secondary-t");
+        app.write(statement);
+    }
+    // Closes "locks", names the one without a name, and puts it before "payouts".
+    app.drive("key secondary-w shift-f6 secondary-a");
+    app.drive("type three");
+    app.drive("key enter ctrl-shift-pageup");
+
+    let window = app.window();
+    run("xdotool", &["windowsize", "--sync", &window, "1420", "860"]);
+    app.drive("drag id:sidebar-edge 241 400");
+    app.drive("key secondary-\\");
+    app.until("id:side-right");
+    app.drive("drag id:divider 840 400");
+    // To the left, to its other tab, and back.
+    app.drive("key ctrl-alt-\\ ctrl-tab ctrl-alt-\\");
+    app.drive("type 3");
+    thread::sleep(TYPED_BEFORE);
+
+    app.photograph("app-1-before");
+    let before = seen(&mut app);
+    let [(comment, true), (payouts, false)] = &before.left[..] else {
+        panic!("{:?}", before.left);
+    };
+    assert!(comment.starts_with("Hoàn tiền hôm nay 🧾"), "{comment}");
+    assert!(payouts.starts_with("payouts"), "{payouts}");
+    assert!(before.right[0].0.starts_with("three"), "{before:?}");
+    assert_eq!(before.window, (1420, 860));
+    let [sidebar, left, right] = before.widths;
+    assert!(sidebar < 250 && left > right + 10, "{before:?}");
+    assert!(before.on_the_right);
+    app.photograph("app-1-before");
+    app.signal("KILL");
+    app.end();
+
+    for end in ["a crash", "quitting"] {
+        let (mut app, took) = start_as_it_was(&home);
+        println!("After {end} all tabs are there in {} ms.", took.as_millis());
+        assert_eq!(seen(&mut app), before, "after {end}");
+        app.photograph(&format!("app-1-after-{}", end.replace(' ', "-")));
+        app.until_says(
+            "id:run-state within=side-left",
+            "Results are not kept after a restart",
+        );
+        app.until_says("id:run-state within=side-right", "Nothing has run here yet");
+        assert_eq!(text(&mut app), "SELECT 33", "after {end}");
+        app.drive("key ctrl-alt-\\");
+        assert_eq!(text(&mut app), REFUNDS, "after {end}");
+
+        // The closed one too. It goes again, and the first one comes back to the top.
+        app.drive("key secondary-shift-t");
+        app.until("role:tab label:\"locks, orders-dev, Local\"");
+        assert_eq!(text(&mut app), "SELECT 4 FROM locks", "after {end}");
+        app.drive("key secondary-w ctrl-tab ctrl-alt-\\");
+        let open = open_on_the_server(&db).await;
+        let sessions = db
+            .value("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'Tandem' AND datname = current_database()")
+            .await;
+        assert_eq!((&*open, &*sessions), ("0", "0"), "nobody has used a source");
+        app.press("ctrl+q");
+        assert!(app.end().success(), "{}", app.stderr());
+    }
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh S2"]
+fn app_5_what_is_not_saved_is_said_until_it_is_saved_again() {
+    const LINE: &str = "id:storage-says";
+    let home = new_home();
+    let mut app = App::start_on_a_weak_disk(&home);
+    app.open_source("orders-dev", "postgres://tester@localhost/orders");
+    app.write("SELECT 'before'");
+    thread::sleep(TYPED_BEFORE);
+    assert!(!app.is_there(LINE));
+
+    app.break_disk(true);
+    app.write("SELECT 'typed while nothing could be saved'");
+    app.until(LINE);
+    let said = app.until_says(LINE, "Your tabs are not being saved.");
+    println!("{said}");
+    app.photograph("app-5-not-saved");
+    app.drive("click id:storage-again");
+    app.until_says(LINE, "Your tabs are still not being saved.");
+
+    app.break_disk(false);
+    app.drive("click id:storage-again");
+    let started = Instant::now();
+    while app.is_there(LINE) {
+        assert!(started.elapsed() < Duration::from_secs(10), "it stays");
+        thread::sleep(Duration::from_millis(5));
+    }
+    app.signal("KILL");
+    app.end();
+    let mut app = App::start_in(&home, |_| {});
+    app.until("id:editor");
+    assert_eq!(
+        text(&mut app),
+        "SELECT 'typed while nothing could be saved'"
+    );
+    assert!(!app.is_there(LINE));
+}
