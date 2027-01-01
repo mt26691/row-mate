@@ -1,14 +1,16 @@
 //! With migrations of its own, because the real list only ever grows.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
-use tandem_core::SourceStore;
+use tandem_core::{SourceStore, WorkspaceId, WorkspaceStore};
 
 use super::{Place, READY, Running, folder, in_process, source};
 use crate::OpenError;
 use crate::database::Database;
+use crate::migrations::ALL;
 
 const FIRST: &str = "CREATE TABLE tab (id INTEGER PRIMARY KEY, text TEXT NOT NULL) STRICT;
     CREATE TABLE version (tab INTEGER NOT NULL REFERENCES tab ON DELETE CASCADE) STRICT;
@@ -71,8 +73,67 @@ fn a_migration_that_fails_leaves_the_old_state() {
         // The good one before it is taken back as well.
         let opened = Database::open(&place.data(), &[FIRST, SECOND, migration]);
         assert_eq!(opened.err(), Some(OpenError::NotUpgraded), "{migration}");
+        // Nothing of ours can be set aside or read then either.
+        let opened = Database::open_leniently(&place.data(), &[FIRST, SECOND, migration]);
+        assert_eq!(opened.err(), Some(OpenError::NotUpgraded), "{migration}");
         is_old(&place.data());
+        // However often it is tried, there is one copy.
+        let files: Vec<_> = place.files().into_keys().collect();
+        assert_eq!(files, ["tandem-version-1.db", "tandem.db"]);
+        copy_is_old(&place);
     }
+}
+
+/// Uses the copy in the way that a human would who goes back to the version before.
+fn copy_is_old(place: &Place) {
+    let back = Place::new();
+    fs::create_dir(back.data()).unwrap();
+    fs::copy(
+        place.data().join("tandem-version-1.db"),
+        back.data().join("tandem.db"),
+    )
+    .unwrap();
+    is_old(&back.data());
+}
+
+/// With the real formats: the first one, as the app of S1 left it, and all that came later.
+#[test]
+fn a_change_of_the_format_keeps_a_copy_that_only_the_owner_can_read() {
+    let place = Place::new();
+    let old = || Database::open(&place.data(), &ALL[..1]).unwrap();
+    let add = "INSERT INTO source (id, name, environment, config, password_state)
+        VALUES (1, 'kept', 'Local', '{}', 'NotGiven')";
+    old().write(|data| data.execute(add, [])).unwrap();
+    assert_eq!(place.files().len(), 1, "a new folder has nothing to copy");
+
+    let copy = place.data().join("tandem-version-1.db");
+    let mut times = Vec::new();
+    for _ in 0..2 {
+        let store = place.open().unwrap();
+        assert_eq!(store.sources().unwrap().unreadable.len(), 1);
+        assert_eq!(store.workspace(WorkspaceId::FIRST), Ok(None));
+        let found = fs::metadata(&copy).unwrap();
+        assert_eq!(found.permissions().mode() & 0o7777, 0o600);
+        times.push(found.modified().unwrap());
+    }
+    assert_eq!(times[0], times[1], "the next start copies nothing");
+    assert!(!place.files().contains_key("tandem-version-1.db.new"));
+
+    fs::rename(copy, place.data().join("tandem.db")).unwrap();
+    assert_eq!(number(&old(), "SELECT count(*) FROM source"), 1);
+}
+
+#[test]
+fn without_a_copy_the_format_does_not_change() {
+    let place = Place::new();
+    drop(Database::open(&place.data(), &[FIRST]).unwrap());
+    // Something is in the way.
+    fs::create_dir_all(place.data().join("tandem-version-1.db/x")).unwrap();
+    let opened = Database::open(&place.data(), &[FIRST, SECOND]);
+    assert_eq!(opened.err(), Some(OpenError::NotWritable));
+    is_old(&place.data());
+    fs::remove_dir_all(place.data().join("tandem-version-1.db")).unwrap();
+    Database::open(&place.data(), &[FIRST, SECOND]).unwrap();
 }
 
 /// The usual way to change a table in SQLite.
@@ -117,7 +178,85 @@ fn a_migration_that_is_interrupted_leaves_the_old_state() {
     assert!(begun);
     assert!(process.is_alive());
     drop(process);
+    copy_is_old(&place);
     is_old(&place.data());
+}
+
+/// So much that each step takes a moment: the copy, the change and its way into the data file.
+const LARGE: &str = "CREATE TABLE tab (id INTEGER PRIMARY KEY, text TEXT NOT NULL) STRICT;
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8000)
+        INSERT INTO tab SELECT i, hex(randomblob(500)) FROM n;";
+const REBUILD: &str =
+    "CREATE TABLE new_tab (id INTEGER PRIMARY KEY, text TEXT NOT NULL, title TEXT) STRICT;
+    INSERT INTO new_tab SELECT id, text, 'none' FROM tab;
+    DROP TABLE tab;
+    ALTER TABLE new_tab RENAME TO tab;";
+
+#[test]
+#[ignore = "started by another test, which kills it"]
+fn rebuilds_a_table() {
+    println!("{READY}");
+    let started = Instant::now();
+    drop(Database::open(&folder(), &[LARGE, REBUILD]).unwrap());
+    println!("took {}", started.elapsed().as_micros());
+    thread::park();
+}
+
+#[test]
+fn killed_at_any_moment_a_change_of_the_format_has_happened_or_it_has_not() {
+    let original = Place::new();
+    drop(Database::open(&original.data(), &[LARGE]).unwrap());
+    let whole = |data: &Path, migrations: &[&'static str]| {
+        let all = "SELECT count(*) FROM tab WHERE length(text) = 1000";
+        let database = Database::open(data, migrations).unwrap();
+        assert_eq!(number(&database, all), 8000);
+    };
+    let start = |place: &Place| {
+        fs::create_dir(place.data()).unwrap();
+        let data = place.data().join("tandem.db");
+        fs::copy(original.data().join("tandem.db"), data).unwrap();
+        Running::start(in_process("migrating::rebuilds_a_table", &place.data()))
+    };
+    // The same once without the kill, to know how long it takes here and now.
+    let place = Place::new();
+    let mut process = start(&place);
+    let took = process.line_with("took ");
+    let took = Duration::from_micros(took.parse().unwrap());
+    drop(process);
+
+    let (mut copied, mut old, mut new) = (0, 0, 0);
+    for moment in 0..30 {
+        let place = Place::new();
+        let process = start(&place);
+        thread::sleep(took * moment / 24);
+        // With `kill -9`.
+        drop(process);
+        let copy = place.data().join("tandem-version-1.db");
+        if copy.exists() {
+            copied += 1;
+            let back = Place::new();
+            fs::create_dir(back.data()).unwrap();
+            fs::copy(copy, back.data().join("tandem.db")).unwrap();
+            whole(&back.data(), &[LARGE]);
+        }
+        match Database::open(&place.data(), &[LARGE]) {
+            Ok(database) => {
+                old += 1;
+                drop(database);
+                whole(&place.data(), &[LARGE]);
+            }
+            Err(error) => {
+                new += 1;
+                assert_eq!(error, OpenError::Newer { found: 2, known: 1 });
+                assert!(place.data().join("tandem-version-1.db").exists());
+            }
+        }
+        whole(&place.data(), &[LARGE, REBUILD]);
+        let left: Vec<_> = place.files().into_keys().collect();
+        assert_eq!(left, ["tandem-version-1.db", "tandem.db"]);
+    }
+    println!("{took:?}: {copied} copied, {old} old, {new} new");
+    assert!(old > 0 && new > 0, "the kill never came in time, or always");
 }
 
 #[test]
@@ -163,9 +302,9 @@ fn a_newer_database_is_refused_and_not_touched() {
 
 #[test]
 fn the_real_migrations_start_from_nothing_and_from_every_version() {
-    for version in 0..=crate::migrations::ALL.len() {
+    for version in 0..=ALL.len() {
         let place = Place::new();
-        drop(Database::open(&place.data(), &crate::migrations::ALL[..version]).unwrap());
+        drop(Database::open(&place.data(), &ALL[..version]).unwrap());
         let store = place.open().unwrap();
         store.save_source(&source(1)).unwrap();
         assert_eq!(store.sources().unwrap().readable.len(), 1);

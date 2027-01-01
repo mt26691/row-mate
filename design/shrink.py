@@ -1,10 +1,22 @@
-# python3 design/shrink.py — reduces design/shots to 256 colours, in place. Needs Pillow and numpy.
+# python3 design/shrink.py — reduces design/shots to 256 colours, in place. Needs Pillow, numpy and zopfli, all from PyPI.
 # Token colours always stay exact: an ordinary reduction turns a rare red into the magenta of production.
+# zopfli packs the biggest ones a tenth smaller and changes no pixel. Half a minute each, so only those.
 import glob, json, os
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
+import zopfli.png
 from PIL import Image
+BIG, LIMIT = 290_000, 10_000_000
+
+def pack(f):
+    with open(f, 'rb') as file: old = file.read()
+    new = zopfli.png.optimize(old, num_iterations=1, num_iterations_large=1, filter_strategies='0')
+    if len(new) < len(old):
+        with open(f, 'wb') as file: file.write(new)
+
 here = os.path.dirname(os.path.abspath(__file__))
 tokens = json.load(open(f'{here}/tokens.json'))['color'].values()
+new = []
 for f in sorted(glob.glob(f'{here}/shots/*.png')):
     im = Image.open(f)
     if im.mode == 'P': continue
@@ -20,3 +32,9 @@ for f in sorted(glob.glob(f'{here}/shots/*.png')):
     out = Image.fromarray(near[inv].reshape(key.shape))
     out.putpalette(pal.astype(np.uint8).tobytes())
     out.save(f, optimize=True)
+    new.append(f)
+if __name__ == '__main__':
+    with ProcessPoolExecutor() as pool: list(pool.map(pack, [f for f in new if os.path.getsize(f) > BIG]))
+    size = sum(map(os.path.getsize, glob.glob(f'{here}/shots/*')))
+    print(f'design/shots has {size:,} bytes')
+    if size >= LIMIT: raise SystemExit(f'That is over the limit of {LIMIT:,}.')

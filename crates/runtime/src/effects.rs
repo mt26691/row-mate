@@ -4,9 +4,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tandem_core::{CancelReason, Command, Effect, RunId, Source, SourceChange, SourceStore, TabId};
+use tandem_core::{
+    CancelReason, Command, Effect, RunId, Source, SourceChange, SourceId, SourceStore,
+    StorageState, StoredSources, TabId,
+};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::answers::Reply;
@@ -15,21 +18,24 @@ use crate::guard::blocking;
 use crate::passwords::Passwords;
 use crate::results::{Memory, Rows, Store, report};
 use crate::run::{Job, Order};
+use crate::runtime::DataStore;
+use crate::saving::{Ask, Saving};
 use crate::sessions::Seat;
 
-/// An effect, and the place for the rows if it has some.
-pub(crate) struct Work {
-    pub effect: Effect,
-    pub rows: Option<Arc<Rows>>,
+pub(crate) enum Work {
+    /// With the place for the rows if it has some.
+    Effect(Effect, Option<Arc<Rows>>),
+    SaveAgain(oneshot::Sender<StorageState>),
 }
 
 pub(crate) struct Effects {
     reply: Reply,
     connectors: Arc<Connectors>,
     passwords: Arc<Passwords>,
-    sources: UnboundedSender<Arc<Source>>,
-    /// They write sources and passwords and report evictions, and end when nobody can send them any more.
-    helpers: [JoinHandle<()>; 3],
+    sources: UnboundedSender<Sources>,
+    workspaces: UnboundedSender<Ask>,
+    /// They write sources, passwords and tabs and report evictions, and end when nobody can send them any more.
+    helpers: [JoinHandle<()>; 4],
     /// One for each tab that ever ran something.
     seats: HashMap<TabId, Seat>,
     runs: HashMap<RunId, UnboundedSender<Order>>,
@@ -41,9 +47,11 @@ impl Effects {
     pub fn new(
         reply: Reply,
         connectors: Arc<Connectors>,
-        store: Arc<dyn SourceStore>,
+        store: Arc<dyn DataStore>,
         memory: Arc<Memory>,
     ) -> Self {
+        let (workspaces, asked) = mpsc::unbounded_channel();
+        let save_workspaces = tokio::spawn(Saving::new(store.clone()).work(asked, reply.clone()));
         let (sources, waiting) = mpsc::unbounded_channel();
         let save_sources = tokio::spawn(save_sources(store.clone(), waiting, reply.clone()));
         let (passwords, save_passwords) = Passwords::new(store, reply.clone());
@@ -54,7 +62,13 @@ impl Effects {
             connectors,
             passwords: Arc::new(passwords),
             sources,
-            helpers: [save_sources, save_passwords, report_evictions],
+            workspaces,
+            helpers: [
+                save_sources,
+                save_passwords,
+                save_workspaces,
+                report_evictions,
+            ],
             seats: HashMap::new(),
             runs: HashMap::new(),
             at_work: JoinSet::new(),
@@ -71,7 +85,11 @@ impl Effects {
         loop {
             tokio::select! {
                 work = asked.recv() => match work {
-                    Some(work) => self.start(work),
+                    Some(Work::Effect(effect, rows)) => self.start(effect, rows),
+                    // The helpers listen for as long as this exists.
+                    Some(Work::SaveAgain(answer)) => {
+                        let _ = self.workspaces.send(Ask::TryAgain(answer));
+                    }
                     None => break,
                 },
                 Some(ended) = self.at_work.join_next() => {
@@ -85,10 +103,11 @@ impl Effects {
         self.close().await;
     }
 
-    fn start(&mut self, Work { effect, rows }: Work) {
+    fn start(&mut self, effect: Effect, rows: Option<Arc<Rows>>) {
         match effect {
-            // The helpers listen for as long as this exists.
-            Effect::SaveSource(source) => drop(self.sources.send(source)),
+            Effect::SaveSource(source) => drop(self.sources.send(Sources::One(source))),
+            Effect::SaveSources(sources) => drop(self.sources.send(Sources::Several(sources))),
+            Effect::SaveWorkspace(now) => drop(self.workspaces.send(Ask::Save(now))),
             Effect::SavePassword { source, password } => self.passwords.save(source, password),
             Effect::StartRun { run, source } => {
                 let (id, Some(rows)) = (run.id, rows) else {
@@ -117,14 +136,12 @@ impl Effects {
             Effect::EndPause { run } => self.order(run, Order::EndPause),
             Effect::CancelRun { run, reason } => self.order(run, Order::Cancel(reason)),
             Effect::DropResult { run } => self.results.drop_result(run),
-            // The workspace refuses every command that leads to one of these.
-            Effect::SaveSources(_)
-            | Effect::StorePassword { .. }
+            // T214. Nothing in the interface sends a command that leads to one of these.
+            Effect::StorePassword { .. }
             | Effect::AnswerPassword { .. }
             | Effect::ForgetPassword { .. }
             | Effect::RemoveSource { .. }
-            | Effect::EndSession { .. }
-            | Effect::SaveWorkspace(_) => {
+            | Effect::EndSession { .. } => {
                 tracing::error!("asked for something that is not built");
             }
         }
@@ -138,6 +155,8 @@ impl Effects {
     }
 
     async fn close(mut self) {
+        // First, because a server that does not answer can use up all the time that the end of the program has.
+        drop(self.workspaces);
         for orders in self.runs.values() {
             let _ = orders.send(Order::Cancel(CancelReason::TabClosed));
         }
@@ -150,21 +169,48 @@ impl Effects {
     }
 }
 
+enum Sources {
+    One(Arc<Source>),
+    /// All or none of them, and only their group has changed.
+    Several(StoredSources),
+}
+
+impl Sources {
+    fn ids(&self) -> Vec<SourceId> {
+        match self {
+            Self::One(source) => vec![source.id],
+            Self::Several(StoredSources {
+                readable,
+                unreadable,
+            }) => {
+                let readable = readable.iter().map(|source| source.id);
+                readable
+                    .chain(unreadable.iter().map(|source| source.id))
+                    .collect()
+            }
+        }
+    }
+}
+
 /// One after the other, because the last state of a source has to win.
 async fn save_sources(
     store: Arc<dyn SourceStore>,
-    mut waiting: UnboundedReceiver<Arc<Source>>,
+    mut waiting: UnboundedReceiver<Sources>,
     reply: Reply,
 ) {
-    while let Some(source) = waiting.recv().await {
-        let (id, store) = (source.id, store.clone());
-        let saved = blocking(move || store.save_source(&source)).await;
+    while let Some(sources) = waiting.recv().await {
+        let (ids, store) = (sources.ids(), store.clone());
+        let save = move || match sources {
+            Sources::One(source) => store.save_source(&source),
+            Sources::Several(sources) => store.save_sources(&sources),
+        };
+        let saved = blocking(save).await;
         if let Ok(Err(error)) = &saved {
-            tracing::warn!(source = %id, %error, "a source was not saved");
+            tracing::warn!(sources = ids.len(), %error, "sources were not saved");
         }
-        let change = SourceChange::Saved(matches!(saved, Ok(Ok(()))));
-        reply
-            .send(Command::SourceChanged { source: id, change })
-            .await;
+        for source in ids {
+            let change = SourceChange::Saved(matches!(saved, Ok(Ok(()))));
+            reply.send(Command::SourceChanged { source, change }).await;
+        }
     }
 }

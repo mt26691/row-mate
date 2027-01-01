@@ -103,7 +103,7 @@ fn catalog() -> (SchemaList, Schema) {
     };
     let part = |year, rows| Partition {
         relation: table("public", &format!("payments_{year}"), &[]).relation,
-        bound: format!("FOR VALUES IN ({year})").into(),
+        bound: format!("IN ({year})").into(),
         rows,
         partitions: None,
     };
@@ -156,6 +156,15 @@ fn contain(fake: &FakeConnector, list: SchemaList, contents: Vec<Schema>) {
         let columns = columns.map(|one| column(&one.name, &one.type_name, ColumnKind::Integer));
         let rows = script().made(columns.collect(), 0, |_| unreachable!("there are no rows"));
         fake.on(text.trim_end_matches(';'), rows);
+    }
+    // Takes some time, so that a cancel can come in the middle.
+    let slowly = script()
+        .rows(1)
+        .wait(Duration::from_millis(5))
+        .rows(1)
+        .wait(Duration::from_millis(5));
+    for schema in &contents {
+        fake.on_catalog(CatalogScope::Schema(schema.name.clone()), slowly.clone());
     }
     fake.set_catalog(list, contents);
 }
@@ -296,6 +305,18 @@ async fn every_fault_in_reading_the_catalog_is_found_by_its_rule() {
             Fault::QuotesNothing,
             "every table can be opened under its name: SELECT * FROM public.Order Items",
         ),
+        (
+            Fault::OtherNamesOfTypes,
+            "every table can be opened under its name: assertion `left == right` failed: SELECT * FROM public.\"Order Items\": the type of id",
+        ),
+        (
+            Fault::ACancelledReadingLooksWhole,
+            "a reading that was cancelled is never a whole one: assertion `left == right` failed: it ended well",
+        ),
+        (
+            Fault::DeadAfterACancel,
+            "a reading that was cancelled is never a whole one: assertion `left == right` failed: the next statement",
+        ),
     ];
     for (fault, rule) in cases {
         let (fake, given) = fake_and_given();
@@ -327,6 +348,9 @@ enum Fault {
     SendsTypesTwice,
     ClosedLooksEmpty,
     QuotesNothing,
+    OtherNamesOfTypes,
+    ACancelledReadingLooksWhole,
+    DeadAfterACancel,
 }
 
 #[tokio::test(start_paused = true)]
@@ -528,8 +552,16 @@ impl Session for FaultySession {
         let fault = self.fault;
         let mut between = FaultyCatalog { found, fault };
         let end = self.inner.catalog(scope, &mut between).await;
-        if end.is_err() && fault == Fault::DeadAfterAnError {
+        let was_cancelled = matches!(&end, Err(RunError::Database(error)) if error.code == "57014");
+        if end.is_err() && fault == Fault::DeadAfterAnError
+            || was_cancelled && fault == Fault::DeadAfterACancel
+        {
             self.dead.store(true, Ordering::Relaxed);
+        }
+        if was_cancelled && fault == Fault::ACancelledReadingLooksWhole {
+            between.take(CatalogPart::Functions(Ok(Vec::new())));
+            between.take(CatalogPart::Types(Ok(Vec::new())));
+            return Ok(());
         }
         match scope {
             CatalogScope::Schema(name) if name == "audit" && fault == Fault::ClosedLooksEmpty => {
@@ -556,8 +588,12 @@ struct FaultyCatalog<'a> {
 }
 
 impl CatalogSink for FaultyCatalog<'_> {
-    fn take(&mut self, part: CatalogPart) {
-        match (self.fault, &part) {
+    fn take(&mut self, mut part: CatalogPart) {
+        match (self.fault, &mut part) {
+            (Fault::OtherNamesOfTypes, CatalogPart::Relations(some)) => {
+                let columns = some.iter_mut().flat_map(|one| &mut one.columns);
+                columns.for_each(|one| one.type_name += " (our name)");
+            }
             (Fault::ForgetsTheFunctions, CatalogPart::Functions(_)) => return,
             (Fault::SendsTypesTwice, CatalogPart::Types(_)) => self.found.take(part.clone()),
             _ => {}

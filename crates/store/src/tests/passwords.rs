@@ -9,7 +9,7 @@ use std::{fs, process};
 use tandem_core::{PasswordState, Secret, Source, SourceId, SourceStore, StoreError};
 use tracing_subscriber::filter::LevelFilter;
 
-use super::{LONG, Place, StandIn, folder, in_process, source};
+use super::{LONG, Place, StandIn, folder, in_process, source, with};
 use crate::Store;
 use crate::keychain::{Fault, Keychain};
 
@@ -25,6 +25,10 @@ impl Keychain for Answers {
 
     fn find(&self, _account: &str) -> Result<Option<Secret>, Fault> {
         self.0.map(|found| found.map(Secret::new))
+    }
+
+    fn remove(&self, _account: &str) -> Result<(), Fault> {
+        self.0.map(drop)
     }
 }
 
@@ -54,6 +58,11 @@ impl Keychain for Locked {
     fn find(&self, account: &str) -> Result<Option<Secret>, Fault> {
         self.wait();
         self.inner.find(account)
+    }
+
+    fn remove(&self, account: &str) -> Result<(), Fault> {
+        self.wait();
+        self.inner.remove(account)
     }
 }
 
@@ -87,6 +96,22 @@ fn a_saved_password_is_found_again_and_replaced() {
 }
 
 #[test]
+fn a_removed_password_is_gone_and_that_of_another_source_is_not() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    let other = SourceId::new(8);
+    for id in [ID, other] {
+        store.save_password(id, &Secret::new("x")).unwrap();
+    }
+    // The second time there is nothing to remove, and that is fine.
+    for _ in 0..2 {
+        store.remove_password(ID).unwrap();
+        assert_eq!(store.password(ID), Ok(None));
+    }
+    assert_eq!(store.password(other), Ok(Some(Secret::new("x"))));
+}
+
+#[test]
 fn a_keychain_that_refuses_has_its_own_error_and_nothing_else_does() {
     for fault in [Fault::Missing, Fault::NoAccess, Fault::Other] {
         let place = Place::new();
@@ -94,6 +119,7 @@ fn a_keychain_that_refuses_has_its_own_error_and_nothing_else_does() {
         let saved = store.save_password(ID, &Secret::new("x"));
         assert_eq!(saved, Err(StoreError::KeychainRefused));
         assert_eq!(store.password(ID), Err(StoreError::KeychainRefused));
+        assert_eq!(store.remove_password(ID), Err(StoreError::KeychainRefused));
         store.save_source(&source(7)).unwrap();
         assert_eq!(store.sources(), Ok(vec![source(7)].into()));
     }
@@ -107,7 +133,7 @@ fn a_keychain_that_waits_for_a_human_ends_in_an_error_and_works_once_it_is_unloc
     let place = Place::new();
     let (keychain, unlock) = locked();
     let asked = keychain.asked.clone();
-    let store = Store::with(&place.data(), keychain, SOON).unwrap();
+    let store = with(&place.data(), keychain, SOON).unwrap();
 
     let start = Instant::now();
     let saved = store.save_password(ID, &Secret::new("first"));
@@ -132,7 +158,7 @@ fn a_keychain_that_waits_for_a_human_ends_in_an_error_and_works_once_it_is_unloc
 fn closing_does_not_wait_for_the_keychain() {
     let place = Place::new();
     let (keychain, _unlock) = locked();
-    let store = Store::with(&place.data(), keychain, SOON).unwrap();
+    let store = with(&place.data(), keychain, SOON).unwrap();
     assert!(store.password(ID).is_err());
     let asked = Instant::now();
     drop(store);
@@ -147,6 +173,9 @@ fn a_keychain_that_panics_is_an_error_now_and_later() {
             panic!("on purpose")
         }
         fn find(&self, _account: &str) -> Result<Option<Secret>, Fault> {
+            panic!("on purpose")
+        }
+        fn remove(&self, _account: &str) -> Result<(), Fault> {
             panic!("on purpose")
         }
     }
@@ -197,7 +226,7 @@ fn a_new_database_in_the_same_folder_does_not_find_the_old_passwords() {
     assert_eq!(store.password(ID), Ok(Some(Secret::new("old"))));
 }
 
-fn has(files: &BTreeMap<String, Vec<u8>>, text: &str) -> Vec<String> {
+pub fn has(files: &BTreeMap<String, Vec<u8>>, text: &str) -> Vec<String> {
     let text = text.as_bytes();
     let found = files
         .iter()
@@ -206,7 +235,7 @@ fn has(files: &BTreeMap<String, Vec<u8>>, text: &str) -> Vec<String> {
 }
 
 /// Logs everything of every crate into the data folder, as the app could at its most talkative.
-fn log_everything() {
+pub fn log_everything() {
     let log = Arc::new(File::create(folder().join("tandem.log")).unwrap());
     tracing_subscriber::fmt()
         .with_max_level(LevelFilter::TRACE)
@@ -239,7 +268,7 @@ fn use_passwords() {
 }
 
 fn open(keychain: impl Keychain) -> Store {
-    Store::with(&folder(), keychain, LONG).unwrap()
+    with(&folder(), keychain, LONG).unwrap()
 }
 
 #[test]
@@ -270,7 +299,7 @@ fn crashes_while_writing() {
 fn crashes_while_the_keychain_is_locked() {
     use_passwords();
     let (keychain, _unlock) = locked();
-    let store = Store::with(&folder(), keychain, SOON).unwrap();
+    let store = with(&folder(), keychain, SOON).unwrap();
     store.save_source(&source(8)).unwrap();
     assert!(store.save_password(ID, &Secret::new(MARKERS[0])).is_err());
     process::abort();

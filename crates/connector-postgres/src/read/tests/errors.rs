@@ -161,6 +161,50 @@ async fn a_missing_right_has_a_cause() {
     );
 }
 
+/// The app then reads the catalog again, so it must not be told for anything else.
+#[tokio::test]
+async fn a_name_that_does_not_exist_has_a_cause() {
+    on_each_version(async |db| {
+        db.execute(
+            "CREATE TABLE t (id int, name text);
+             CREATE FUNCTION misses() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT a FROM gone); END $$",
+        )
+        .await;
+        let session = session(&db.login()).await;
+        for text in [
+            "SELECT * FROM gone",
+            "SELECT * FROM nowhere.t",
+            "SELECT gone FROM t",
+            "SELECT u.id FROM t",
+            "SELECT gone(1)",
+            "SELECT \"Gone\"(1)",
+            "SELECT nowhere.gone(1)",
+            "SELECT id::gone FROM t",
+            "SELECT 'ế', gone(id) FROM t",
+            "EXPLAIN SELECT * FROM gone",
+        ] {
+            let cause = error(&session, text).await.cause;
+            assert_eq!(cause, Some(DatabaseCause::DoesNotExist), "{text}");
+        }
+        for text in [
+            "SELECT misses()",
+            "SELECT * FROM t WHERE id = name",
+            "SELECT * FROM t WHERE id IN (name)",
+            "SELECT * FROM t WHERE id BETWEEN name AND name",
+            "SELECT nullif(id, name) FROM t",
+            "SELECT * FROM t WHERE id LIKE 1",
+            "SELECT * FROM t JOIN (SELECT ''::text AS id) AS u USING (id)",
+            "SELECT CASE id WHEN name THEN 1 END FROM t",
+            "SHOW gone",
+            "SELEC 1",
+        ] {
+            assert_eq!(error(&session, text).await.cause, None, "{text}");
+        }
+        still_works(&session, "errors").await;
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_zero_byte_is_found_before_it_cuts_the_text_off() {
     let db = Database::on(18).await;

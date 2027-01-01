@@ -92,11 +92,14 @@ Rules:
 
 - `core` checks who may send what. Nobody else repeats the check, and nobody can skip it.
 - `RunTab` with an old revision is refused, for both actors. An agent gets `conflict`, a human "The text just changed. Press again."
+- **A revision must not come again for another text.** A crash can lose half a second of typing that an agent has already read, so the first change of a tab after a start jumps ahead by 1,000. One gap is left: a second crash before that change is saved.
 - **The revision counts text and parameter values together.** `SetParameters` raises it and follows the same rules as an edit (section 5), so an agent cannot replace a value the human is typing.
 - A `request_key` is reserved by `apply` before anything else, so two retries that arrive together cannot both start. The same key with different arguments is an error.
 - Time comes from `Envelope::at`. `core` never reads a clock, so tests control it.
 - `apply` finishes in well under a millisecond. Parsing, sorting and anything that grows with data is an effect.
 - A rejection changes nothing.
+- Whatever changes what is stored about tabs or the layout ends with one `SaveWorkspace`. `apply` adds it in one place, so no command can forget it.
+- A source that is being removed takes no other command until that is done or refused, because saving it would bring it back.
 - What a command creates takes its id. An id that has created something, of whatever kind, creates nothing else.
 - A report about a run that is over or unknown is refused like any other command. Whoever sent it can ignore that.
 - Numbers never repeat in one data folder. The file `starts` counts the starts of the app and is the upper half of every number, so a clock that is set back does no harm.
@@ -384,7 +387,9 @@ SQLite, in the user's data folder, readable only by the user: sources without se
 - **A layout may come from a damaged file.** Each number has its range in its type and becomes the nearest possible one. A folded group that no source has means nothing. Only the interface can say whether a position is still on a screen.
 - **The group of a source** is a name on it, and there is no list of groups. Case and the way an accent is typed make no other group. Nothing reads it for safety. Ungrouping, joining two and undoing both are one command and one transaction, and they include sources that this version cannot read.
 - **Sources stand in the order of their ids,** which is the order in which they were added: every start takes numbers above all that are stored, also if its count was lost.
-- Tab text is saved 500 ms after the last change. After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
+- **Tab text is saved 500 ms after the first change that is not saved yet,** so somebody who never stops typing is saved too. After an error the runtime tries again every 5 s, and at once when the human asks (`Runtime::save_again`). When the app ends, the last state is saved first, before anything waits for a server.
+- **The file is never lost to trouble.** Before an update changes the format, the old file stays as `tandem-version-N.db`. A damaged one is moved to `tandem-damaged-N.db` with its journal, and a new one begins. What only a newer version can read stays in its row until the human changes that very thing. The names are in `store/src/lib.rs`.
+- After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 
 ## 12. Performance

@@ -5,14 +5,14 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | File | What it is |
 | --- | --- |
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
-| `shots/` | The first state of every screen in light, and the main screens in dark as well. `shoot.cjs` makes every other state and theme. |
+| `shots/` | The first state of every screen in light, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
 | `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
 node design/shoot.cjs /tmp/shots 2 run-states,solo dark # any screen, every state, any theme, needs Playwright
-node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10 MB
+node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10,000,000 bytes
 ```
 
 Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0.
@@ -24,14 +24,14 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
 | SRC-1 Add and test a PostgreSQL source | 1 | `source-form` Tested · Found on this Mac · Test failed · Keychain refused<br>`first-use` No source<br>`source-states` Unknown host · Closed port · Untrusted certificate · Unknown database · No free slot · URL pasted with a password |
-| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
+| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Its password while it is changed: `source-form` Changing a source · Changed to another host; `source-states` Nothing is changed · Another host or port · Another role · Tested without typing one · Saved without typing one · Saved, its old password stayed<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
 | SRC-3 Keep sessions usable | 1 | `source-form` Tested<br>`source-states` New session, settings lost · Lost during a transaction · Session limit reached |
 | SRC-4 Mark environments | 1 | `source-form` Tested<br>`source-states` Write refused by “Read-only for me” · Label chosen from the name |
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
 | SRC-6 Give the agent its own role | 2 | `source-form` With agents and logs<br>`write-endings` Privilege missing · Masked read, privilege taken away<br>`agent-setup` Script for Read · Script for Write with approval · Test passed · Test finds masked columns it can read |
 | SRC-7 SSH tunnel | 4 | `connect-extras` Entered by hand · Alias from the SSH config · First time, unknown host key · Host key has changed · SSH failed · SSH works, PostgreSQL failed |
 | SRC-8 Sources in groups | 1 | `solo` Sources in groups<br>`schema-states` All folded · One open, down to a table · A folded group needs something · Filter · Sources this version cannot use · From the menu of a source, ⌘G · Dragged onto a group · Dragged out, all others have a group · Menu of a group · Renamed to one that exists · Ungrouped · Put together<br>`source-form` Tested<br>`source-states` Choosing a group in the form · Typing a new name · In the form, chosen · The list of sources above a tab<br>Words, keys: [Sources in groups](#sources-in-groups) |
-| SCH-1 Browse the schema | 1 | `solo` Ready<br>`schema-states` all, with Read again after an error · Read again, and it is in another schema · Read again, the server gave no place<br>Words, keys: [Schema tree](#schema-tree) |
+| SCH-1 Browse the schema | 1 | `solo` Ready · Every kind of row · Every kind of row, 200 px<br>`schema-states` all, with Read again after an error · Read again, and it is in another schema · Read again, the server gave no place<br>Words, keys: [Schema tree](#schema-tree) |
 | SCH-2 Object details and definition | 1 | `object` Details · Definition<br>`schema-states` Short card, F1 on a name |
 | SCH-3 Open a table's rows | 1 | `schema-states` Menu of a table<br>`object` Details<br>`export` Choose |
 | EDIT-1 Write SQL | 1 | `solo` Ready<br>`editor-states` Find and replace · Text that cannot be formatted |
@@ -268,6 +268,12 @@ The results panel is drawn on `states`. The other panels use these words.
 | Cannot be read by this version | 2 sources cannot be used · This version cannot use reports-archive | Remove… / Close · Choose a source |
 | Removing | Remove staging-primary? | Roll back and remove, without a transaction Remove the source / Keep the source |
 | Edited while connected | **Saved.** 2 tabs still have a connection from before. Their next run opens a new one by itself. | Close both connections |
+| Password field, nothing changed | Stored. Type to replace it, beside it: Kept in the keychain | Save changes is off, with "Nothing is changed yet." |
+| Another host, port or role, before Save | ~/.pgpass is used if empty, below it: **The stored password was for linh_ro on replica-2.db.example.com:5432.** Tandem does not send it to another server. Saving forgets it. · With only another role: Tandem does not send it for another role. | Save changes / Test connection |
+| Tested like that | **PostgreSQL did not let linh_ro in.** Type the password for this server. The stored one was not sent: it was for linh_ro on replica-2.db.example.com:5432. · In the list: Login refused. You can save the source anyway, then Tandem asks when you use it. | Test again |
+| Saved like that | **Saved.** Tandem has no password for billing-replica now. It asks when you use the source. | |
+| Saved, old password stayed | **Saved.** The old password is still in the keychain. Tandem does not use it. Delete it in Keychain Access: entry “Tandem”, account 3f…c9/source_6. | Copy the account |
+| A copy | A copy starts without a password, so that none goes to another server by mistake. | |
 | Being removed | removing, in its row · macOS may ask you now whether Tandem may use its password. Nothing runs on this source meanwhile. | |
 | Keychain keeps the password | **staging-primary was not removed** macOS did not let Tandem delete the password. Nothing was removed, and the source works as before. | Try again / Remove all but the password / Keep it |
 | Removed without it | **staging-primary is removed.** Its password is still in the keychain. Delete it in Keychain Access: entry “Tandem”, account 3f…c9/source_7. | Copy the account |
@@ -275,6 +281,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | It is in another schema | There is a settlements in billing. Write billing.settlements to use it. | Go to the error |
 | The server gave no place | The server did not say where in your statement the error is. The name may stand inside a function or a view that it uses. | Search every source |
 | Schema not read | The schema could not be read · billing could not be read · The functions could not be read, then the server’s text | Try again |
+| Row of an extension | From postgis, at the right 782, or 5 found while filtering. Tooltip: Extension postgis: 1 table, 2 views, 770 functions, 9 types | |
 | Filter finds nothing | **Nothing is called “paymet”** Tandem looked at the tables, views, functions and types of public, read 2 h ago. billing is not read yet. | Clear the filter / Read billing too |
 | Group | No group · New group “kho hàng” · A group only sorts the list. The environment decides what Tandem asks before it runs. | |
 | Group renamed to an existing one | prod exists already. ↩ puts both together, Esc keeps test. · “test” is part of “prod” now | Undo |
@@ -529,14 +536,19 @@ Screen `split`, each window at its real size.
 
 Screen `schema-states`, at the real width of the sidebar.
 
-- **Order.** Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. The number beside a schema counts its tables.
+- **Order.** Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. Last comes one folded row for each extension. The number beside a schema counts its tables, without those of an extension.
 - **Numbers.** Rows are the server's estimate. A table it never counted shows none, not 0. Partitions are one row with their number.
+- **Partitions** start under the word Partitions, so nobody takes them for tables of the schema. One that has partitions itself has an arrow in the free place before its name, and they start one step further in. Deeper than that nothing moves in any further.
+- **Extensions.** What an extension put into a schema stands in one row at its end, "From postgis", with the number of all it holds. Several stand there by name. One that put something into two schemas has a row in both. Inside are tables, views, functions and types, in this order and without folders of their own: the icon says what each is. They open, copy and say the same as anywhere else. If Tandem cannot tell which tables and views belong to an extension, they stand among the others and the number is smaller.
+- **Functions** have the types they take at the right, because several can have one name.
+- **When there is little room,** numbers stay whole. First the type of a column and the types a function takes are cut at their end, down to 40 px. Then the name loses its middle (`text_ellipsis_middle`): "paym…2019" and "paym…2020" stay apart. A partition loses its front (`text_ellipsis_start`), because its table stands above it: "…026_02". Below 240 px the words "function", "type" and "materialized" and the types a function takes go altogether. The tooltip always has the whole name and what was cut. Our own words, such as Keys and indexes, are cut at their end.
+- **Icons,** by their names in Lucide: `database`, `folder`, `table-2`, `panel-top` for views, `braces` for types, `hash` for keys and indexes, `package` for an extension. `key` means only that Tandem waits for a password.
 - **Reading.** A ring takes the place of the icon. Rows can be used as they arrive, and so can every other schema.
 - **Failing.** The message stands where the missing part would be, with the server's own text and "Try again". What was read stays.
 - **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. A lost connection also puts the red `!` in the place of the source's icon. The right end of a source row stays free for the agent mode of Phase 2.
 - **After "does not exist".** The schema is read again by itself. PostgreSQL names the missing thing in no field of its own, so Tandem takes the word at the error's position in the statement, with its schema if one is written. It names the schemas it looked in, or the one that has it. Without a position it names nothing and offers no "Go to the error". It never takes the name out of the server's message and never changes your text.
-- **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. It reads nothing by itself.
-- **5,000 tables.** The rows of the source and the schema stay at the top while you scroll.
+- **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. The row of an extension stays, behind everything else of its schema, with "5 found". It is open. Only if it has more than 10 hits, and something outside an extension was found too, it stays folded, so that 300 functions of PostGIS do not hide the next schema. The number beside the schema counts every hit. The filter reads nothing by itself.
+- **5,000 tables.** The rows of the source and the schema stay at the top while you scroll. So does the table while its columns and partitions pass, and the row of an extension while its contents do.
 - **After a restart** every source is folded, because nothing connects by itself.
 
 | Key or click | Does |
@@ -544,15 +556,15 @@ Screen `schema-states`, at the real width of the sidebar.
 | `↑` `↓`, Home, End | Go through the rows |
 | `→`, or the arrow | Unfolds. On a source this connects |
 | `←` | Folds, then goes to the parent |
-| Enter, double click | On a table or view opens its rows. On a source goes to its last tab, or opens one |
+| Enter, double click | On a table, view or partition opens its rows. On a source goes to its last tab, or opens one. On Views, Partitions, an extension and the like folds or unfolds |
 | Click | Selects, on a source as Enter |
-| `⌘C` | Copies the name, with its schema and quotes where needed |
+| `⌘C` | Copies the name, with its schema and quotes where needed. On an extension its name alone |
 | `⇧F10`†, right click | Menu |
 | Letters | Filter. Esc clears it, a second Esc goes back to the tab |
 
 Enter on a table whose unchanged tab is open brings that tab forward. If the tab lost its result in a restart, it runs again. Enter on a function or type does nothing until SCH-2.
 
-**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row.
+**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row. Names are always said in full. "From the extension postgis, 782 objects, folded, level 3". Inside: "box, function, takes geometry, level 4, 6 of 782". A partition: "orders_2026_02, partition of orders, about 351 thousand rows, level 5, 2 of 24". Polite while filtering: "29 found, 27 of them from extensions".
 
 ## Sources in groups
 
@@ -561,7 +573,7 @@ Screens `schema-states` and `source-states`, feature SRC-8. A group is a name on
 - **Order.** Sources without a group come first, in the order they were added, as today. Then the groups by name, upper and lower case alike, "test 2" before "test 10". Inside a group the sources stand in the order they were added. Nobody can change the order: whoever wants a group first puts a number before its name.
 - **What gives way in 256 px: the indent.** A group is a heading with a line above it, and its sources stand as far left as without one. That is why sources without a group come first. Below the groups they would seem to belong to the last one.
 - **Without groups** there is no heading and no line.
-- **The row of a group** has an arrow, the name, and the number of its sources. A long name ends with `…` and its tooltip has all of it. While a table list scrolls, only source and schema stay at the top, not the group.
+- **The row of a group** has an arrow, the name, and the number of its sources. A long name loses its middle, and its tooltip has all of it. While a table list scrolls, only source and schema stay at the top, not the group.
 - **Folding.** A group stays as you left it, also after a restart. Unfolding one connects nothing. A source that you add or move unfolds its group.
 - **Names.** "Prod" and "prod" are one group, and the spelling that exists stays. Renaming changes the spelling. Spaces at the ends go. An empty name keeps the old one.
 - **Putting a source in, and taking it out.** In the form, field Group. In the tree with `⌘G` or the menu: a field with the names that exist, and "No group" at the top. A name that does not exist makes a group. With the mouse: drag the source to any row of a group, folded or not. Dropped among the sources without a group it has none. If there are none, a row "No group" stands at the top while you drag. Nothing is connected, closed or asked.
@@ -574,7 +586,7 @@ Screens `schema-states` and `source-states`, feature SRC-8. A group is a name on
 - **Filter.** Groups without a match go, the others are open and show no number. Clearing the filter folds them as they were. It looks at names of tables, views, functions and types, not at names of groups.
 - **Sources this version cannot read** are one line below all groups, with a line above it. Their group is not shown. Renaming or ungrouping counts for them too, so that no old name comes back with a newer Tandem.
 
-**A folded group speaks for its sources.** What one of them needs stands in place of the number. If several need something: the strongest mark and "2 need you". The tooltip has a line for each: "prod-replica: connection lost". Unfolded, the group shows its number again and the source has the mark.
+**A folded group speaks for its sources.** What one of them needs stands in place of the number. If several need something: the strongest mark and "2 need you". The tooltip has a line for each: "prod-replica: connection lost". Unfolded, the group shows its number again and the source has the mark in the place of its icon. The key is then as dark as the name, and its tooltip says "Tandem waits for the password of prod-primary".
 
 | Mark, strongest first | Word | When |
 | --- | --- | --- |
@@ -602,7 +614,12 @@ Screen `source-states`, and `solo` Password needed.
 - There is one question per source. Other tabs wait for it and say so. "Do not connect" answers for all of them.
 - A wrong password is not stored. After a refusal the question stays, with the field selected.
 - The password is never read aloud, and never stands in an error or a log.
-- **A copy** of a source has no password. Otherwise changing the host would send it to another server.
+- **A stored password** belongs to one source, one host, one port and one role. The field never holds it. It is empty and says "Stored. Type to replace it", so nothing shows how long it is. "Kept in the keychain" goes below the field where there is no room beside it. A screen reader says "Password, stored in the keychain, type to replace it". If it is only held for this session, the field says "Type to replace it", and beside it stands "Until you quit". Emptying the field brings the stored one back.
+- **Another host, port or role** in the form: the stored password is not used any more, neither by Test nor by Save. The sentence below the field appears when you leave the changed field, or when you press Test or Save, and not while you type. It names whom the password was for. Changing it back before Save brings "Stored" back. Spaces at the ends do not count, nor does upper or lower case in the host. Another name for the same server counts as another server, because Tandem does not guess. Another label, group, environment, database, schema or certificate keeps the password.
+- A password that you type is the new one for what stands in the form, and stays if you change the host again. One in a pasted URL counts as typed.
+- **Saving without typing one** is allowed and asks nothing. Tandem looks in `~/.pgpass`, then it asks when the source is used. If tabs are still connected, the line about the password comes first and "2 tabs still have a connection from before…" behind it.
+- **If the keychain does not let go of the old password,** the source is saved all the same. That is safe: Tandem asks the keychain only if the source says that its password is there, and the new host and "no password" are written in one step. What stays is an unused entry, and the line says where to delete it. It takes the place of "Tandem has no password for billing-replica now". It also comes after "Forget the password", where the host stays. It goes when you hide it, or when a password that you give later is stored, because that replaces the old one.
+- **A copy** of a source has no password, also before anything in it is changed, because it is a source of its own. The original keeps its password.
 - **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
 - **Removing** takes the password out of the keychain first, then the source. Meanwhile its row says "removing", and nothing covers the window, because the keychain has its own question. If the keychain refuses, nothing is removed. The question then says what would stay behind and where to delete it. "Remove all but the password" appears only after such a refusal. If the disk refuses, the same question says so, with Try again and Keep it alone.
 - The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
@@ -730,4 +747,5 @@ What the user still has to decide is in `knowledge/README.md`, "Waiting for the 
 | Renaming a saved query in place | As renaming a tab, in `tab-states` |
 | Export of a write's result | As `export` Choose, with All rows off, because it would run the write again |
 | Several carets in the editor | As the editor of GPUI Kit draws them |
+| History and Saved in the sidebar, when the tree is longer than the window, as always at 680 px | The tree scrolls by itself. Both headings stay at the bottom, folded |
 | Where a trusted SSH host key is forgotten | A line in the source form, beside the SSH settings |

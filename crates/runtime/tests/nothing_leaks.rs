@@ -17,8 +17,9 @@ use std::time::Duration;
 use odd::{Odd, Way};
 use support::{App, FakeStore, MARKER, Mood};
 use tandem_core::{
-    Command, ConnectCause, ConnectError, DatabaseError, Environment, PasswordState, PostgresConfig,
-    Secret, Source, SourceConfig, SourceId, TlsMode,
+    ClosedTab, Command, ConnectCause, ConnectError, DatabaseError, Effect, Environment, GroupName,
+    PasswordState, PostgresConfig, Secret, Source, SourceConfig, SourceId, StoredWorkspace, Tab,
+    Timestamp, TlsMode,
 };
 use tandem_testkit::{FakeConnector, Script, connect_error, database_error, script};
 use tokio::time::timeout;
@@ -62,7 +63,25 @@ fn source() -> Source {
             authority: Some(MARKER.into()),
         }),
         password: PasswordState::InKeychain,
-        group: None,
+        group: GroupName::new(MARKER).ok(),
+    }
+}
+
+/// With an open tab and a closed one.
+fn tabs(app: &App) -> StoredWorkspace {
+    let open = Arc::new(Tab {
+        title: Some(MARKER.into()),
+        from_text: Some(MARKER.into()),
+        ..Tab::clone(&app.workspace.tabs()[0])
+    });
+    StoredWorkspace {
+        closed: vec![ClosedTab {
+            tab: open.clone(),
+            closed_at: Timestamp::from_micros(1),
+            index: 0,
+        }],
+        tabs: vec![open],
+        ..StoredWorkspace::default()
     }
 }
 
@@ -121,6 +140,11 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
         password: Some(password()),
         group: None,
     });
+    let tabs = Effect::SaveWorkspace(tabs(&app).into());
+    let several = Effect::SaveSources(vec![source()].into());
+    let runtime = app.runtime.as_mut().unwrap();
+    runtime.carry_out(vec![tabs, several]);
+    let _ = runtime.save_again().await;
     let (runtime, to) = (app.runtime(), source().config);
     let text = statement().as_str().into();
     let _ = runtime.statements(&to, &text).await;
@@ -178,7 +202,9 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         "a run ended",
         "connected",
         "a panic was stopped",
-        "a source was not saved",
+        "sources were not saved",
+        "the tabs were not saved",
+        "the last changes of the tabs were not saved",
         "is given up",
     ] {
         assert!(seen.contains(expected), "the log does not say {expected:?}");
