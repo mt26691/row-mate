@@ -195,6 +195,22 @@ pub(crate) struct Rows {
     batches: Grown<Batch>,
 }
 
+impl Rows {
+    /// Fails if they came before.
+    pub fn describe(&self, columns: Vec<ColumnMeta>) -> Result<(), Broke> {
+        self.columns.set(columns).map_err(|_| Broke)
+    }
+
+    /// Whether the batch has the columns that were described, in types that [`cell`] can show.
+    pub fn accept(&self, batch: &RowBatch) -> bool {
+        let values = batch.records().columns();
+        self.columns.get().is_some_and(|columns| {
+            columns.len() == values.len()
+                && values.iter().all(|values| is_shown(values.data_type()))
+        })
+    }
+}
+
 struct Batch {
     /// The number of its first row in the result.
     start: usize,
@@ -218,29 +234,16 @@ impl Writer {
         Self { rows, count: 0 }
     }
 
-    /// Refused if they came before.
-    pub fn columns(&mut self, columns: Vec<ColumnMeta>) -> Result<(), Broke> {
-        self.rows.columns.set(columns).map_err(|_| Broke)
-    }
-
-    /// `Stop` if no more fit. T116 decides when that is; until then every result fits.
-    pub fn append(&mut self, batch: RowBatch) -> Result<Flow, Broke> {
+    /// Takes a batch that was accepted. `Stop` means that no more fit. T116 decides when that is; until then there is
+    /// no limit.
+    pub fn append(&mut self, batch: RowBatch) -> Flow {
         let records = batch.into_records();
-        let columns = self.rows.columns.get().ok_or(Broke)?;
-        let fits = records.num_columns() == columns.len()
-            && records
-                .columns()
-                .iter()
-                .all(|values| is_shown(values.data_type()));
-        if !fits {
-            return Err(Broke);
-        }
         if records.num_rows() > 0 {
             let start = self.count;
             self.count += records.num_rows();
             self.rows.batches.push(Batch { start, records });
         }
-        Ok(Flow::GoOn)
+        Flow::GoOn
     }
 
     pub fn count(&self) -> u64 {

@@ -7972,9 +7972,11 @@ name = "tandem-runtime"
 version = "0.1.0"
 dependencies = [
  "arrow",
+ "async-trait",
  "tandem-connector-api",
  "tandem-core",
  "tandem-policy",
+ "tandem-testkit",
  "thiserror 2.0.30",
  "tokio",
  "tracing",

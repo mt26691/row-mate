@@ -29,18 +29,24 @@
 //! give it up. Both work in any executor.
 
 mod answers;
+mod connectors;
+mod effects;
 mod guard;
 mod ids;
+mod passwords;
 mod pending;
-#[allow(dead_code, reason = "nobody writes rows until runs are built")]
 mod results;
+mod run;
 mod runtime;
+mod sessions;
+mod statement;
 mod workers;
 
 pub use answers::Answers;
 pub use ids::Ids;
 pub use pending::Pending;
 pub use results::{Cell, HumanResults, ResultRows};
+pub use run::CANCEL_PATIENCE;
 pub use runtime::{Closer, Parts, Runtime};
 pub use workers::Workers;
 
