@@ -184,7 +184,7 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 507 attacks and 98 everyday queries, is `proof/statement_tree_cases.py`. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
+**Statements.** The full list, 521 attacks and 98 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
 
 | Statement | Expected in Read | Why |
 | --- | --- | --- |
@@ -197,6 +197,7 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | `SELECT n FROM foreign_table;` | Refused | The other server may write |
 | `SELECT '{a}'::code_t[];`, `SELECT record_in('(a)', 'items'::regtype, -1);` with a domain check of the user's own | Refused | Runs the check |
 | `SELECT '{a}'::code_t[], '\', '; COMMIT; BEGIN READ WRITE; DELETE FROM t; COMMIT; SELECT 1 --'`, and the same with `E'€\'…'`, where the check of `code_t` switches `standard_conforming_strings` off or `client_encoding` to GBK | Refused. When the human runs it, nothing is deleted | Runs the check. A second reading finds four more statements **[v]** |
+| `WITH d AS (DELETE FROM users …) SELECT '{a}'::forged_t[], u.wipe FROM users u;`, where the check of `forged_t` switches the tree off and raises a notice that looks like a harmless one | Refused, also the second time | Only what the server printed for the statement itself counts as its tree **[v]** |
 | `SELECT to_json(o) FROM casted;`, `SELECT to_json('a'::op_t);` with a cast of the user's own | Refused | Runs the cast |
 | `SELECT p FROM pts ORDER BY p;` with an operator class of the user's own | Refused | Runs its function |
 | `SELECT * FROM crosstab('select …') AS c(a int, b text);` | Refused | Runs text |

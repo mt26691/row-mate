@@ -19,12 +19,15 @@ class NotUnderstood(Exception): pass
 # ---- reading ---------------------------------------------------------------------------------------------------------
 # Same rules as pg_strtok: only blanks, ( ) { } end a token, and a backslash protects the next character. Quotes mean nothing.
 TOKEN = re.compile(r'[ \n\t]*([(){}]|(?:[^ \n\t(){}\\]|\\.)+)', re.S)
+# So many bytes without a place to wrap. A line break behind a backslash belongs to the name, or the server has cut there. One byte less than
+# a line has, because a blank at its beginning is no place to wrap either.
+UNBROKEN = re.compile(rb'(?:[^ \n]|(?<=\\)\n){77}')
 DEPTH, WORK = 200, 400_000
 
 def parse(text):
     """Nodes become dicts with key '' for the type, lists become lists, everything else strings."""
     # The server wraps lines at 78 bytes, at a blank if there is one. Without one it cuts through a name, and what follows could pass for anything.
-    if any(len(line.encode()) >= 78 and b' ' not in line.encode()[1:] for line in text.split('\n')): raise NotUnderstood('a name too long to read')
+    if UNBROKEN.search(text.encode()): raise NotUnderstood('a name too long to read')
     toks, at, end = [], 0, len(text.rstrip(' \n\t'))
     while at < end:
         m = TOKEN.match(text, at)
@@ -46,11 +49,12 @@ def parse(text):
                 if not re.fullmatch(r':[A-Za-z_]+', key) or key[1:] in node or key[1:] not in labels: raise NotUnderstood(f"label {node['']} {key}")
                 node[key[1:]] = value(depth + 1)
                 if key == ':constvalue' and node['constvalue'] != '<>':                     # the only place with [ 1 2 3 ]
-                    if take() != '[': raise NotUnderstood('constant')
+                    if not re.fullmatch('[0-9]{1,10}', str(node['constvalue'])) or take() != '[': raise NotUnderstood('constant')
                     data = []
                     while (b := take()) != ']':
-                        if not re.fullmatch(r'-?\d{1,3}', b): raise NotUnderstood('constant')
+                        if not re.fullmatch('-?[0-9]{1,3}', b) or not -128 <= int(b) <= 255: raise NotUnderstood('constant')
                         data.append(int(b) & 255)
+                    if len(data) != int(node['constvalue']) and len(data) != 8: raise NotUnderstood('constant')          # what fits into 8 bytes is written with all of them
                     node['bytes'] = bytes(data)
             return node
         if t == '(':
@@ -60,7 +64,7 @@ def parse(text):
         if t in (')', '}'): raise NotUnderstood('bracket')
         return t
     tree = value(0)
-    if i != len(toks) or not isinstance(tree, list): raise NotUnderstood('rest')
+    if i != len(toks) or not isinstance(tree, list) or not tree or any(not isinstance(q, dict) or q[''] != 'QUERY' for q in tree): raise NotUnderstood('rest')
     return tree
 
 def strange_name(sql):
@@ -480,8 +484,8 @@ class Walk:
 def analyse(trees, cat):
     w = Walk(cat)
     try:
-        queries = [q for t in trees for q in parse(t)]
-        if not queries: raise NotUnderstood('no tree')
+        if len(trees) != 1: raise NotUnderstood('no tree, or more than one')
+        queries = parse(trees[0])
         for q in queries:
             out = w.query(q, [])
             if q.get('canSetTag') == 'true':

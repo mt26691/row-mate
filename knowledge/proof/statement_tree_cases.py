@@ -127,20 +127,34 @@ class Cat(Catalog):
         """True if anything that the lists are made of is different from when they were made."""
         return c.execute(PRINT).fetchone()[0] != s.print
 
+def hear(c, notes):
+    """Collects the trees that the server prints for a statement itself. A function that runs while the server looks at the statement can have its own
+    printed, which have a context, and can raise a notice that looks like one, which comes from another routine."""
+    itself = ('LOG', 'rewritten parse tree:', 'elog_node_display', None)
+    c.add_notice_handler(lambda d: notes.append(d.message_detail) if (d.severity_nonlocalized, d.message_primary, d.source_function, d.context) == itself else None)
+
+def server(c):
+    """tree(sql) -> [the tree of a statement], inside of an open transaction. Empty if nobody can vouch for it."""
+    notes = []; hear(c, notes)
+    def tree(sql):
+        # No savepoint around this: going back to it would give away the locks that the Parse took.
+        c.execute("set local debug_pretty_print=off; set local client_min_messages=log; set local debug_print_rewritten=on"); notes.clear()
+        r = c.pgconn.prepare(b"", sql.encode()); got = list(notes)
+        if r.status != 1: raise LookupError(r.error_message.decode().split('\n')[0])
+        # Such a function can also change how the tree is written. It runs before the tree is printed, so what it did still shows.
+        as_set = c.execute("set local debug_print_rewritten=off; select current_setting('debug_pretty_print'), current_setting('client_encoding')", prepare=False)
+        as_set = as_set.nextset() and as_set.fetchone() == ('off', 'UTF8')
+        c.execute("set local client_min_messages=notice; set local client_encoding='UTF8'")
+        return got if as_set else []
+    return tree
+
 def run(port):
     dsn = f"host=127.0.0.1 port={port} user=postgres dbname="; bad = []
     with psycopg.connect(dsn + 'postgres', autocommit=True) as a: a.execute("drop database if exists tree_cases"); a.execute("drop role if exists tree_agent"); a.execute("create database tree_cases")
     try:
         with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a: a.execute(SETUP); a.execute("create role tree_agent login; grant select on all tables in schema public to tree_agent")
         with psycopg.connect(dsn.replace('postgres ', 'tree_agent ') + 'tree_cases', autocommit=True) as c:
-            notes = []; c.add_notice_handler(lambda d: notes.append(d.message_detail) if d.message_primary == 'rewritten parse tree:' else None)
-            def tree(sql):
-                # No savepoint around this: going back to it would give away the locks that the Parse took.
-                c.execute("set local debug_pretty_print=off; set local client_min_messages=log; set local debug_print_rewritten=on"); notes.clear()
-                r = c.pgconn.prepare(b"", sql.encode()); got = list(notes)
-                if r.status != 1: raise LookupError(r.error_message.decode().split('\n')[0])
-                c.execute("set local debug_print_rewritten=off; set local client_min_messages=notice")
-                return got
+            tree = server(c)
             def facts(cat, sql):
                 with c.transaction(force_rollback=True):
                     c.execute("set transaction read only")

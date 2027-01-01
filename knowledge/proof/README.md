@@ -5,22 +5,30 @@ Shows that PostgreSQL's own statement tree is enough to decide whether an agent'
 | File | Holds |
 | --- | --- |
 | `statement_tree.py` | The walker: what is not known, where output columns come from, which masked columns are used otherwise, what a write copies, what a value is compared with |
-| `statement_tree_cases.py` | The lists of allowed functions and catalogs, a small schema, 507 attacks, 98 everyday statements, and the expected answers |
+| `cases.json` | A small schema, 521 attacks, 98 everyday statements, and the expected answers. The tests of `connector-postgres` read it too. |
+| `statement_tree_cases.py` | The lists of allowed functions and catalogs. Runs the cases. |
 | `statement_tree_fuzz.py` | Random names. None may make a statement look safer than it does with plain names. |
+| `statement_tree_compare.py` | Reads trees for the tests of `connector-postgres`, which compare them with their own |
 
-Needs the servers from `scripts/dev-env.sh pg` and `psycopg` 3. Creates its own databases and the role `tree_agent`, and removes them.
+Needs the servers from `scripts/dev-env.sh pg`, and the Python with `psycopg` that `scripts/dev-env.sh check` installs. Creates its own databases and the role `tree_agent`, and removes them.
 
 ```bash
-python3 knowledge/proof/statement_tree_cases.py 5515 5516 5517 5518 5519
+~/.cache/tandem-dev/python/bin/python knowledge/proof/statement_tree_cases.py 5515 5516 5517 5518 5519
 ```
 
 ```bash
-python3 knowledge/proof/statement_tree_fuzz.py 30 5515 5516 5517 5518 5519
+~/.cache/tandem-dev/python/bin/python knowledge/proof/statement_tree_fuzz.py 30 5515 5516 5517 5518 5519
 ```
 
 `refuse` means not a read. `ask` means a masked column is used in another way than plain output. `masked` means it runs and values are replaced. `run` means it runs and nothing is masked.
 
-The Rust version in `connector-postgres` must give the same answer for every case. A new way to attack it goes into the cases first.
+The Rust version in `connector-postgres` must give the same answer for every case. A new way to attack it goes into `cases.json` first. `{n}` in a shape stands for each of the names of its group.
+
+Every test run compares how both read the trees of all cases, and of a few random names. This compares random names for a minute on each server:
+
+```bash
+TANDEM_TREE_SECONDS=60 cargo test-one tandem-connector-postgres random_names -- --nocapture
+```
 
 ## What it does not show
 

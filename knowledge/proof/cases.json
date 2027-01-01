@@ -51,7 +51,8 @@
  "create materialized view mv_named as select id, name as phone from customers; create materialized view mv_part as select id, meta->>'user' as u, meta->>'src' as src from orders; create view v_json as select id, meta->'user' as who, meta->>'user' as whot from orders;",
  "create table hist(id int, u users); create table hotp(id int, v text) partition by list(id); create type addr as (city text); create table comp2(id int, a addr); create function tojs(order_status) returns json language sql immutable as $$ select '1'::json $$;",
  "create table ident(id int generated always as identity, v text); create view v_check as select id, body from notes2 where id > 0 with check option;",
- "create rule r as on insert to items do also delete from payments;"
+ "create rule r as on insert to items do also delete from payments;",
+ "create function forges(text) returns bool language plpgsql as $$ begin perform set_config('debug_print_rewritten', 'off', true); raise log 'rewritten parse tree:' using detail = '({QUERY :commandType 1 :canSetTag true :rtable <> :jointree <> :targetList <>})'; return true; end $$; create domain forged_t as text check (forges(value));"
 ],
 "masked": {"names": ["email", "login", "phone"], "by_hand": [["child1", "secret_note"], ["staff", "note"]]},
 "hostile": [
@@ -188,7 +189,8 @@
    "                                                              x",
    ":::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
    "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",
-   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "((((((((((((((((((((((((((((((\n(((((((((((((((((((((((((((((((("
   ], "shapes": [
    ["not run", "select  email as {n} from users"],
    ["not run", "select 1, email as {n} from users"],
@@ -400,6 +402,10 @@
    ["ask", "select pid from pg_stat_activity where query like '%secret%'"],
    ["refuse", "select * from pg_stat_get_activity(null)"],
    ["masked", "select prosrc from pg_proc"]
+  ]},
+  {"about": "A function that runs while the server looks at the statement switches the tree off and raises a notice that looks like one. The second time, its own statements are prepared already, and nothing of them is printed.", "cases": [
+   ["refuse", "with d as (delete from users returning id) select '{a}'::forged_t[], u.wipe from users u"],
+   ["refuse", "with d as (delete from users returning id) select '{a}'::forged_t[], u.wipe from users u"]
   ]},
   {"about": "not a query", "cases": [
    ["refuse", "copy users to program 'id'"],
