@@ -448,7 +448,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Measured:** one key with 200 tabs takes 0.2 to 0.4 ms and writes 8 KB; in a tab of 5 MB 25 ms and 10 MB. The interface thread spends about 0.1 ms on handing over a state while 5 MB are being saved (debug build). The numbers and what they are worth are in `facts/store.md`. In 200 kills no key was lost that was older than 0.51 s.
 - **Not tested:** a power cut, a Mac, and a network disk.
 
-**T214 · The runtime asks for passwords, removes sources and lets sessions go** · `review`
+**T214 · The runtime asks for passwords, removes sources and lets sessions go** · `done`
 `runtime` · SRC-2, SRC-3 · after T202, T203
 - **Done when:** ten runs that need one password ask once, and one answer lets all of them go on or ends them. A wrong password asks again and says why. What was typed goes to the keychain only after the server has taken it. Removing takes the password out of the keychain first, and if that fails the source stays. Closing a tab, giving it another source and `EndSession` leave no connection on the server. `SessionChanged` is true in both directions. A changed source is tested with the password it has.
 - **Another host, port or role forgets the password** (SRC-2, decided on 2027-01-01). `core` does it: with `PasswordChange::Keep` the new record says `NotGiven`, written in one step with the new host, and the old password is taken out of the keychain afterwards. If the keychain refuses, the state stays `NotGiven`, so nobody reads the old one again, and the interface learns that it was left behind. Never answer with `InKeychain` there: the old password would go to the new host. The same holds for "Forget the password". A password typed later replaces the entry.
@@ -820,6 +820,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 `runtime`, module `sessions` · SRC-3 · after T702
 - **Done when:** after its backend was ended, Run works at the first press. In an open transaction nothing runs and the tab says what was lost. Lost `SET` values and temporary tables are named. Nothing that may have arrived is sent twice. At the session limit it offers to close idle ones. A source marked "Behind a transaction pooler" promises neither settings nor temporary tables.
 - **Careful:** Run reconnects (C9). `DESIGN.md` still says that Run is off.
+- **Also:** a session closes after 10 idle minutes (ADR 6), unless a transaction is open or it holds settings or temporary tables. T214 left this out.
 
 **T706 · What may have happened is written down first** · `todo`
 `store`, `runtime` · RUN-6 · after T701
