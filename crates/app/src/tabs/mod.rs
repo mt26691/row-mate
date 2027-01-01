@@ -210,7 +210,7 @@ impl Tabs {
         }
     }
 
-    /// Brings a tab to the top and the cursor into it.
+    /// Brings a tab to the top, and the focus to where it was in there.
     pub fn show(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.desk.read(cx).workspace();
         let Some(source) = workspace.tab(tab).map(|tab| tab.source) else {

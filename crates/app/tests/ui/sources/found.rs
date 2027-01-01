@@ -174,3 +174,34 @@ fn a_label_that_is_taken_gets_a_number(cx: &mut TestAppContext) {
         "localhost / every database 2"
     );
 }
+
+#[gpui_kit::test]
+fn what_cannot_be_seen_in_a_name_is_written_out(cx: &mut TestAppContext) {
+    let given = Given::new();
+    given.connector.set_found(FoundSources {
+        sources: vec![found("a\u{202e}b\u{1b} / orders", config("localhost"))],
+        ignored: Vec::new(),
+    });
+    let opened = given.open(cx);
+    opened.look(cx, |window, _| {
+        let first = window.find(("start-found", 0usize));
+        assert_eq!(first.label(), Some("aU+202EbU+001B / orders"));
+    });
+}
+
+#[gpui_kit::test]
+fn of_very_many_the_first_are_listed_and_the_rest_is_counted(cx: &mut TestAppContext) {
+    let given = Given::new();
+    let sources = (0..1_234).map(|at| found(&format!("db-{at} / orders"), config("localhost")));
+    given.connector.set_found(FoundSources {
+        sources: sources.collect(),
+        ignored: Vec::new(),
+    });
+    let opened = given.open(cx);
+    opened.look(cx, |window, _| {
+        let told = window.find(("start-ignored", 0usize));
+        let told = told.label().unwrap();
+        assert!(told.contains("first 200 of 1,234 sources"), "{told}");
+        assert!(window.try_find(("start-found", 200usize)).is_none());
+    });
+}

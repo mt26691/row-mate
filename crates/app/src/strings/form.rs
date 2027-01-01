@@ -1,6 +1,6 @@
 //! The form of a source.
 
-use super::{HERE, sources};
+use super::{HERE, numbers::count, sources};
 use std::{path::Path, time::Duration};
 use tandem_core::{Environment, TlsMode};
 
@@ -53,6 +53,14 @@ pub const FILLS_THE_FORM: &str = "Fills the form. Passwords in ~/.pgpass stay th
 /// Such as `PostgreSQL, from ~/.pgpass`.
 pub fn from(place: &str) -> String {
     format!("PostgreSQL, from {place}")
+}
+
+pub fn first_of(listed: usize, all: usize) -> Words {
+    let (listed, all) = (count(listed as u64), count(all as u64));
+    words(
+        format!("Only the first {listed} of {all} sources are listed."),
+        "Enter the details of another one.",
+    )
 }
 
 pub fn others_can_read(file: &str) -> Words {
