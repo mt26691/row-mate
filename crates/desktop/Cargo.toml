@@ -1,0 +1,31 @@
+[package]
+name = "tandem-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# For proof runs only, see the same feature in `app`. Build the app itself without it.
+driver = ["tandem-app/driver"]
+
+[dependencies]
+tandem-app.workspace = true
+tandem-connector-gcloud.workspace = true
+tandem-connector-postgres.workspace = true
+tandem-mcp.workspace = true
+tandem-policy.workspace = true
+tandem-runtime.workspace = true
+tandem-store.workspace = true
+
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# Keeps the features of outside crates the same as for the tests of the whole workspace, see .cargo/config.toml.
+gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

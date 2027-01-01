@@ -1,0 +1,3 @@
+# Functions marked as tests and everything under `cfg(test)`. For helper functions in a file under `tests/`,
+# start that file with `#![cfg(test)]`.
+allow-unwrap-in-tests = true

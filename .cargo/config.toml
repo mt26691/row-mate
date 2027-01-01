@@ -1,0 +1,12 @@
+# Cargo picks the features of outside crates from the packages it is told to build, so `cargo build -p tandem-app`
+# compiles much of GPUI a second time. `tandem-desktop` depends on everything and has no library. Naming it beside
+# another crate brings in the features of the whole workspace, and `--lib` then skips it:
+#   cargo build-one tandem-core
+#   cargo clippy-one tandem-core
+#   cargo test-one tandem-core                  only the tests inside `src`
+#   cargo test-one tandem-core --test typing    and those of `tests/typing.rs`
+# The bridge has no library either: cargo build --workspace --bin tandem
+[alias]
+build-one = ["build", "-p", "tandem-desktop", "--lib", "-p"]
+clippy-one = ["clippy", "--profile", "test", "-p", "tandem-desktop", "--lib", "-p"]
+test-one = ["test", "-p", "tandem-desktop", "--lib", "-p"]

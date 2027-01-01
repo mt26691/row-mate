@@ -37,7 +37,7 @@ flowchart TD
 Three changes to the brief's layout:
 
 - **`desktop` is new.** `app` and `mcp` may not know each other or a concrete connector, yet something has to join them. Only `desktop` may depend on everything. It holds no logic.
-- **Packages are called `tandem-core` and so on.** A package named `core` hides Rust's own, and crates that use `serde` or `thiserror` stop compiling (tested). Folders keep the short names.
+- **Packages are called `tandem-core` and so on.** A package named `core` hides Rust's own, and crates that use `serde` or `thiserror` stop compiling (tested). Folders keep the short names. The app's binary is `tandem-desktop`: on a Mac, a file called `Tandem` would overwrite the `tandem` of `cli`. The bundle and the window still say Tandem.
 - **`cli` stands alone.** It forwards messages and must start fast, so it links neither GPUI nor the connectors.
 
 A check over `cargo metadata` fails on any edge not in this picture. It runs locally before every merge, since there is no CI yet. Any crate may use `testkit` in its tests.

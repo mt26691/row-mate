@@ -19,6 +19,9 @@ Checked on 2027-01-01 against `gpui-kit` 1.2.0 and `gpui` 0.3.0. **tested** mean
 - Decorations exist for text, ranges, whole lines, gutter and overview ruler. (source)
 - **A box between two lines works.** `set_spacer_provider` reserves empty rows below a line (`Spacer::below(line, rows)`). An element of ours, a sibling after the editor inside a `relative` container, reads `row_bounds(line)` in its own `prepaint` and draws the box there. The editor sets its layout in `prepaint` too, so both move in the same frame. Scrolling, typing above it and clicking its buttons were tried. The provider counts in line numbers, so call `refresh_spacers` when lines above change. (tested)
 - Stated limit: about 50,000 lines. (source)
+- **Its keys hide ours.** The deeper context wins, and a text field binds `ctrl-.`, `cmd-.`, `ctrl-k` and many more in `Input`. `app/src/commands` therefore binds a command of the window a second time in `Root > Input`. `Root` is around everything in a window, dialogs too. (tested)
+- Without the kit's feature `tree-sitter`, as we build it, the colours for errors and warnings in the text are compiled out and **transparent**, so a marked error cannot be seen. (source, `highlighter/wasm_stub.rs`)
+- The Markdown and HTML view writes text it cannot show into the log as a warning. Our log leaves `gpui_base::text` out. (source)
 
 ## Table
 
@@ -35,18 +38,33 @@ That leaves about 10 ms of a 60 fps frame for our cells and for drawing. What th
 
 The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 at 26 pixels a row, it moves in steps of 2 pixels, so slow trackpad movement can be swallowed there. Row positions themselves are computed in `f64`. (source)
 
+## Theme and window
+
+- A colour that is not set, or that the kit cannot read, is replaced by one of its own **without a word**. The tests in `app/src/theme/kit.rs` go through every name it knows. The `base.*` colours can only be set from JSON. (tested)
+- `Theme::light_theme` and `dark_theme` are ours, so `Theme::change`, the system and the driver's `appearance` all switch between our two. (tested)
+- `font.size` is the unit of all controls, not our text size. At 16, buttons are 24 and 32 px high. Controls set their own text size: 14 px in inputs and small buttons, 16 px in list items. The design has 12 and 13, so a control needs its own text size. (tested)
+- Only the default and the primary button have an edge. (tested)
+- `TitleBar` has a gradient and 34 px unless `.bg` and `.h` say otherwise. On Linux it draws buttons for the window only if the desktop lets the app do that; on X11 without a compositor it does not. (source, second half tested)
+- On Linux, light or dark comes from the desktop portal over D-Bus, just after the window opens. Without a portal it is light. (tested with a stand-in for the portal, at the start and on a change)
+- **Without a display, GPUI opens a window nobody can see and runs forever.** `app::run` looks at `cx.displays()` first. A display that does not answer ends the program with a readable panic. (tested)
+- `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux)
+- On macOS an app stays open without windows unless it asks for `QuitMode::LastWindowClosed`, and nothing after `run` is reached. (source)
+
 ## Testing the interface
 
 - `#[gpui_kit::test]` with `TestAppContext` runs interface tests without a window. Elements are found by role, label or id. (source)
 - The feature `driver` with `GPUI_KIT_DRIVER=stdin` or `socket:<path>` runs the real app from a script: `click label:Run`, `type …`, `key secondary-s`, `find role:status`, `screenshot /tmp/a.png`. Windows must be opened with `gpui_kit::open_window`. The guide is `website/docs/driver.md` in the kit's repository. (tested)
 - On Linux its `screenshot` fails with "not implemented for this platform". Photograph the virtual display instead: `import -window root`. (tested)
 - Any program of the same user can control an app that has the driver, **including its approval buttons**. It works only in debug builds unless `driver-in-release` is on. Never turn that on. (source)
+- Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
+- It finds the kit's controls. An element of our own needs an id and `.test_support()`, which does nothing in a normal build. Its `windows` shows no title on Linux. (tested)
 - It enables `test-support`, which slows drawing. Do not measure speed with it. (source)
 
 ## Running on Linux without a screen
 
 - `scripts/dev-env.sh ui` installs what is needed. The kit's examples then build in about 5 minutes on 4 cores the first time. Look at cargo's own exit code. (tested)
 - With `Xvfb`, `openbox` and the software renderer (llvmpipe) a window opens, takes keys and mouse from `xdotool`, and can be photographed with `import`. Good for behaviour and looks, useless for measuring frame times. (tested)
+- `openbox` keeps a border of 1 px around windows without decoration, so they are 2 px too small, unless its theme says `<keepBorder>no</keepBorder>`. (tested)
 
 ## Input methods and accessibility
 
@@ -55,3 +73,4 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)
 - GPUI builds an AccessKit tree, used by VoiceOver, Narrator and Orca. Not tried here. (source)
+- `App::show_system_notification` and `on_system_notification_response` exist, with code for Linux and macOS. A notification has a tag that replaces an older one, a title, a body and buttons. On macOS it does nothing outside an app bundle. (source, `gpui` 0.3.0; never shown yet)

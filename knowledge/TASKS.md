@@ -10,8 +10,8 @@ A slice is finished and on `main` before the next one starts. The dates only div
 
 | Slice | What a person can do afterwards | Features | On `main` by (UTC) | Status |
 | --- | --- | --- | --- | --- |
-| [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `todo` |
-| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `todo` |
+| [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
+| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `doing` |
 | [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `todo` |
 | [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
@@ -80,7 +80,7 @@ Then the `reviewer` runs. The slice goes to `main` when it says merge.
 
 | # | What is open | Until it is settled | Due |
 | --- | --- | --- | --- |
-| G8 | System notifications (APP-8). GPUI and the kit have none. | The card in the app and a hint at the dock or taskbar. T1209 adds D-Bus on Linux. macOS needs the app bundle and comes with APP-9. | S12, S19 |
+| G8 | System notifications (APP-8). GPUI has them for Linux and macOS (`App::show_system_notification`). On macOS they need the app bundle of APP-9; outside one the call does nothing (source). | The card in the app and a hint at the dock or taskbar | S12, S19 |
 
 ## Carried checks
 
@@ -129,25 +129,56 @@ The questions in `README.md` all have defaults. Number 1 (SSH) could move SRC-7 
 
 Starts when the knowledge is on `main`. `T001 → T002 | T003 | T004 → T007`, with T005 at any time, also beside S1
 
-**T001 · The workspace builds with its twelve crates** · `todo`
+**T001 · The workspace builds with its twelve crates** · `done`
 all crates · serves everything
 - **Done when:** a fresh clone builds with `--locked`. Packages are called `tandem-*`. Every outside version is exact and stands once, in the root. After a full build, building one crate alone compiles no outside crate again. An `unwrap` outside tests and an `unsafe` without a reason both fail. The size of the target folder is written here.
 - **Careful:** pins are `gpui-kit` 1.2.0, `tokio-postgres` 0.7.19, `pg_query` 18.1.0, `rmcp` 3.17.1, `arrow` 60.3.0, `rusqlite` 0.44.0, `keyring` 4.2.0, Rust 1.100.1. Cut debug information of dependencies: the spike's target folder took 11 GB and 40 GB are free. The app's binary must not be called `Tandem`, since it would overwrite `tandem` from `cli` on a Mac.
+- **Measured** on Linux, 4 cores, downloads not counted:
 
-**T002 · One command checks everything** · `todo`
+  | In this order, in one target folder | Time | Size of `target` |
+  | --- | --- | --- |
+  | `cargo build --workspace` | 171 s | 3.0 GB |
+  | `cargo test --workspace` | + 50 s | 3.6 GB |
+  | `cargo clippy --workspace --all-targets` | + 69 s | 4.1 GB |
+
+  No code uses the libraries yet. A debug binary that links all of them has 210 MB, so each interface test binary adds about that much.
+- **One crate alone:** `cargo build-one tandem-core`, also `test-one` and `clippy-one`, from `.cargo/config.toml`. Plain `cargo build -p` compiles dozens of outside crates again (70 for `app`, 77 s), because cargo then chooses other features. Doing that for every crate adds 2.7 GB.
+
+**T002 · One command checks everything** · `done`
 `scripts/check.sh`, `testkit` · removes the risk of having no CI · after T001
 - **Done when:** it runs format, clippy with warnings as errors, tests, licences and the dependency graph, prints the time of each, and stops with a clear line for each planted fault: bad format, a warning, a failing test, a GPL crate, an edge from `app` to `mcp`, and the driver among the default features.
-- **Careful:** `cargo-deny` is not installed yet; add it to `dev-env.sh`. MPL-2.0 is allowed.
+- **Careful:** MPL-2.0 is allowed.
+- **Notes:** the graph check is `crates/testkit/tests/dependencies.rs`. It reads the picture in `ARCHITECTURE.md` itself, so a new edge needs only a change there. Without network the advisories are skipped, the last line says `INCOMPLETE`, and the exit code is 2. `crates/testkit/tests/sources.rs` finds what cargo says nothing about: an `#[ignore]` that nothing starts, a `.rs` file that no `mod` names, a version outside the workspace's `Cargo.toml`, a colour outside the theme. A test that only a person can start goes into its `BY_HAND`. Clippy also reads the code behind `driver` of `desktop`, in the step `proofs`. A full run takes about 20 seconds in a warm worktree and 6 when nothing changed.
 
-**T003 · An engineer gets a warm worktree with one command** · `todo`
+**T003 · An engineer gets a warm worktree with one command** · `done`
 `scripts/worktree.sh` · removes the risk of testing the wrong code · after T001
 - **Done when:** two worktrees with a different `core` each run their own code. The first build in a new one compiles only our crates and adds less than 2 GB†. Removing it frees the space.
-- **Careful:** build a seed folder, remove our own crates from it with `cargo clean -p`, copy it with `cp -al`, and delete the `.cargo*lock` files in the copy, or the two wait for each other. Tried with a small workspace, not with GPUI.
+- **Use:** `scripts/worktree.sh T105` makes `../wt/T105` on branch `s1/T105`, from the branch of the main checkout or the one you name. `scripts/worktree.sh rm T105` removes folder and branch. It refuses while something is not committed, or a commit is in no other branch. That includes commits that were cherry-picked or squashed, because git sees those as new ones.
+- **The seed** in `../wt/.seed` holds the outside crates only, 4.0 GB once. The script compiles what is missing by itself when `Cargo.lock`, a `Cargo.toml`, `.cargo/`, the toolchain or its own list of commands changed. Other runs wait for it. To do that before engineers need it: `scripts/worktree.sh seed`.
+- **Measured** on Linux, 4 cores shared with other builds:
 
-**T004 · An empty window is tested, driven and photographed** · `todo` · **UI**
+  | What | Time | Disk |
+  | --- | --- | --- |
+  | The first seed | 585 s at a load of 8 | 4.0 GB |
+  | The seed again, when no outside crate changed | 2 s | 0 |
+  | A new worktree | 2 s | + 0.4 GB |
+  | Build, test and clippy of the whole workspace in it | 3 s, no outside crate | + 0.1 GB |
+  | The same with a debug app that links GPUI, SQLite and `pg_query` | 7 s, no outside crate | + 0.3 GB |
+
+- **Careful:** do not copy a target folder with `cp -al` alone, as this task first said. Cargo and build scripts write into files that exist, so a build in one worktree changes the others. Only `.rlib` and `.rmeta` are linked, because rustc writes them under another name and renames. The rest is copied.
+- **Not warm:** release builds. For a command that is used often, add a line to `compile` in the script.
+
+**T004 · An empty window is tested, driven and photographed** · `done` · **UI**
 `app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001
 - **Done when:** the window takes its colours from `design/tokens.json`, and changing a token changes the picture. One sample test exists for each of the three ways above. The proof fails if the release binary contains the driver. A test fails when two commands in one context share a key.
 - **Careful:** open windows with `gpui_kit::open_window`. One registry of commands with names and keys, and one strings module, both with a file per screen, so that two engineers do not collide.
+- **Where things go in `app`:** one file per screen in `shell/` (how it looks), `commands/` (what can be done, with names and keys; add the file to `commands::all`), `strings/` (all its texts) and `tests/ui/`. Colours from `theme::palette(cx)`, sizes and type from `theme::tokens`, never a number that a token has. `build/main.rs` writes them from `tokens.json`: a wrong token stops the build, a missing one is a compile error.
+- **A proof:** add `tests/proof/s1.rs` to `desktop` and its name to `main.rs`. Every test is `#[ignore]`, so that a plain `cargo test` compiles it and says it did not run. `App::start` gives an app with its own home; `find`, `drive`, `press` (a real key) and `photograph` do the rest. Pictures are in `target/proof/S1/`.
+- **While working:** `scripts/prove.sh S1 --no-release`, about 10 seconds. The full proof builds the release as well, the first time 33 minutes of processor time.
+- **Measured:** the release is 51 MB. Its window is there after 0.2 to 0.3 s and the first picture after 0.6 to 0.9 s, with a warm disk, without a GPU, and while other builds ran. `prove.sh` prints both.
+- **The log** (`desktop/src/log.rs`) lets in only the crates that its list `KEPT` names. A crate that is not there is silent. Write with `tracing`, never with the kit's `log_err()`: its lines carry a name that is not in the list, and would be lost.
+- **Keys:** a command has `while_typing` if it also has to work while a text field inside its context has the focus, as `⌘↩` in the editor does. Without it the kit's field gets the key first. The tests try every command in every place where it has to work.
+- **Careful:** controls of the kit bring their own text size, 14 or 16 px. Give them ours. The dark layer behind a dialog has no token; `theme/kit.rs` has the value of the mockups.
 
 **T005 · Spike: an outside call edits an open tab in under 100 ms** · `todo` · **UI**
 thrown away · removes a risk of AGT-8 · before T401
@@ -217,7 +248,8 @@ thrown away · removes a risk of AGT-8 · before T401
 
 **T112 · The app starts as one program** · `todo`
 `desktop` · all of S1 · after T105, T106, T107, T109
-- **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it.
+- **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it, at the most talkative log level too.
+- **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
 
 **T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
 - **Also:** connect to one real source of the user, when they are there.
@@ -824,7 +856,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1209 · A waiting request notifies the user** · `todo` · **UI**
 `app`, module `platform` · APP-8 · after T1207
-- **Done when:** on Linux a D-Bus notification arrives only in the background, has no statement in it and no button that approves. Without D-Bus, and on macOS outside a bundle, the count at the dock or taskbar is all, and nothing fails. No shell command is used.
+- **Done when:** on Linux a notification through `App::show_system_notification` arrives only in the background, has no statement in it and no button that approves. Without D-Bus, and on macOS outside a bundle, the count at the dock or taskbar is all, and nothing fails. No shell command is used.
 
 **T1210 · The Mac is checked** · `todo` · **needs the user**
 report, then tasks · APP-7, APP-1, SRC-1 · after T910

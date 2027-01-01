@@ -1,0 +1,64 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+# The project has no licence yet, so nothing may leave by accident.
+publish = false
+
+[workspace.dependencies]
+tandem-core = { path = "crates/core" }
+tandem-policy = { path = "crates/policy" }
+tandem-connector-api = { path = "crates/connector-api" }
+tandem-connector-postgres = { path = "crates/connector-postgres" }
+tandem-connector-gcloud = { path = "crates/connector-gcloud" }
+tandem-runtime = { path = "crates/runtime" }
+tandem-store = { path = "crates/store" }
+tandem-mcp = { path = "crates/mcp" }
+tandem-app = { path = "crates/app" }
+
+arrow = { version = "=60.3.0", default-features = false }
+async-trait = "=0.1.96"
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+pg_query = "=18.1.0"
+proptest = "=1.12.0"
+# One list for the server and the bridge. Otherwise the commands in .cargo/config.toml compile it twice.
+rmcp = { version = "=3.17.1", default-features = false, features = [
+    "macros",
+    "server",
+    "transport-io",
+    "transport-streamable-http-client-reqwest",
+    "transport-streamable-http-server",
+] }
+# Bundled, because the SQLite of the system differs between macOS and Linux.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "cache"] }
+# `ring` and not the default aws-lc-rs: one cryptography library in the app, and no second large C build.
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.158"
+thiserror = "=2.0.30"
+tokio = { version = "=1.55.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-postgres = "=0.7.19"
+tokio-postgres-rustls = { version = "=0.14.0", features = ["ring"] }
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "std", "tracing-log"] }
+
+[workspace.lints.cargo]
+# Dependencies are wired before the code that uses them. Remove this line when slice S3 is done.
+unused_dependencies = "allow"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+undocumented_unsafe_blocks = "deny"
+# It prints values, and a value can be a row or a password.
+dbg_macro = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
