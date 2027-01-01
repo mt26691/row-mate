@@ -136,7 +136,7 @@ impl Effects {
             Effect::EndPause { run } => self.order(run, Order::EndPause),
             Effect::CancelRun { run, reason } => self.order(run, Order::Cancel(reason)),
             Effect::DropResult { run } => self.results.drop_result(run),
-            // The workspace refuses every command that leads to one of these.
+            // T214. Nothing in the interface sends a command that leads to one of these.
             Effect::StorePassword { .. }
             | Effect::AnswerPassword { .. }
             | Effect::ForgetPassword { .. }
