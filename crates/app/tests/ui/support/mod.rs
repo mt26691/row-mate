@@ -14,8 +14,8 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
-    Window, test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, ElementId, Entity, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, Render, TestAppContext, VisualTestContext, Window, test::TestWindowExt,
 };
 use std::{
     cell::Cell,
@@ -67,6 +67,14 @@ impl Given {
             password: PasswordState::NotGiven,
             group: None,
         });
+        self
+    }
+
+    /// The keychain has the password of the source that was given last.
+    pub fn password(mut self, password: &str) -> Self {
+        let source = self.sources.last_mut().unwrap();
+        source.password = PasswordState::InKeychain;
+        self.store.keep_password(source.id, password);
         self
     }
 
@@ -242,6 +250,32 @@ impl Opened {
             look(window, cx)
         })
         .unwrap()
+    }
+
+    /// Presses keys as the window gets them from the system. The kit's own way draws before anybody has heard what a key
+    /// did, and then the focus can be on something that is gone already.
+    pub fn press(&self, keys: &str, cx: &mut TestAppContext) {
+        self.look(cx, |_, _| ());
+        let os = cx.read(|cx| cx.platform_info().os);
+        let mut window = VisualTestContext::from_window(self.window, cx);
+        for key in keys.split(' ') {
+            let keystroke = Keystroke::parse_with_os(key, os).unwrap();
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            // A button acts when its key goes up again.
+            window.simulate_event(KeyUpEvent { keystroke });
+        }
+        self.settle(cx);
+    }
+
+    /// Clicks on the middle of an element, in the same way.
+    pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+        let at = self.look(cx, |window, _| window.find(id).bounds().center());
+        VisualTestContext::from_window(self.window, cx).simulate_click(at, Modifiers::none());
+        self.settle(cx);
     }
 
     /// A command of the human that has no button yet.

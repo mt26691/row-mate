@@ -16,8 +16,11 @@
 //! | `find` | what the filter of the list finds |
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
+//! | `cover` | the question that covers what is on top |
+//! | `unstored` | says that the keychain did not take a password |
 
 mod bar;
+mod cover;
 mod find;
 mod fit;
 mod list;
@@ -28,6 +31,9 @@ mod news;
 mod nothing;
 mod pane;
 mod rename;
+#[cfg(test)]
+mod tests;
+mod unstored;
 
 use crate::{
     commands::tabs as commands,
@@ -37,6 +43,7 @@ use crate::{
     strings::tabs as text,
 };
 use bar::{Bar, BarEvent};
+use cover::Covers;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, ParentElement, Render, StyleRefinement, Styled, Subscription, Window,
@@ -57,6 +64,7 @@ use tandem_core::{
     Command, Event, Reply, Run, Side, SourceId, TabId, TabText, Timestamp, Workspace,
 };
 use tandem_runtime::FoundSource;
+use unstored::Unstored;
 
 /// What can be on top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -81,6 +89,10 @@ pub struct Tabs {
     /// Only of tabs that were seen or have run since the start. An editor is not free, and there can be sixty tabs.
     panes: BTreeMap<TabId, Entity<Pane>>,
     form: Option<OpenForm>,
+    covers: Covers,
+    unstored: Unstored,
+    /// Around what is on top, without the question that can cover it.
+    below: FocusHandle,
     list: Option<OpenList>,
     menu: Option<OpenMenu>,
     names: HashMap<TabId, Name>,
@@ -89,7 +101,7 @@ pub struct Tabs {
     last_on: BTreeMap<SourceId, TabId>,
     /// The source that was worked with last.
     last: Option<SourceId>,
-    _events: [Subscription; 4],
+    _events: [Subscription; 5],
 }
 
 struct OpenForm {
@@ -113,6 +125,7 @@ impl Tabs {
         let nothing = cx.new(|cx| Nothing::new(desk.clone(), this, cx));
         let tabs = cx.entity();
         let bar = cx.new(|cx| Bar::new(&tabs, cx));
+        let below = cx.focus_handle();
         let events = [
             cx.subscribe_in(&desk, window, |tabs, _, event, window, cx| {
                 tabs.on_event(event, window, cx);
@@ -128,6 +141,7 @@ impl Tabs {
             cx.subscribe_in(&bar, window, |tabs, _, event, window, cx| {
                 tabs.on_bar(event, window, cx);
             }),
+            cx.on_focus_in(&below, window, Self::entered),
         ];
         let mut tabs = Self {
             desk,
@@ -138,6 +152,9 @@ impl Tabs {
             news: cx.new(|_| News::default()),
             panes: BTreeMap::new(),
             form: None,
+            covers: Covers::default(),
+            unstored: Unstored::default(),
+            below,
             list: None,
             menu: None,
             names: HashMap::new(),
@@ -243,6 +260,8 @@ impl Tabs {
             workspace.tab(*tab).is_some()
         });
         self.look_at_top(window, cx);
+        self.follow_questions(window, cx);
+        self.follow_unstored(window, cx);
         if out_of_sight {
             self.take_focus(window, cx);
         }
@@ -713,6 +732,9 @@ impl Tabs {
 
 impl Focusable for Tabs {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if let Some(question) = self.question_at(self.top(cx)) {
+            return question.focus_handle(cx);
+        }
         match (self.top(cx), &self.form) {
             (Place::Tab(top), _) => match self.panes.get(&top) {
                 Some(pane) => pane.focus_handle(cx),
@@ -728,7 +750,8 @@ impl Focusable for Tabs {
 
 impl Render for Tabs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let below: AnyElement = match (self.top(cx), &self.form) {
+        let top = self.top(cx);
+        let below: AnyElement = match (top, &self.form) {
             (Place::Tab(top), _) => {
                 let pane = self.panes.get(&top).cloned();
                 let pane = v_flex().flex_1().min_h_0().children(pane);
@@ -763,7 +786,7 @@ impl Render for Tabs {
             .min_w_0()
             .min_h_0()
             .child(Self::handle_menu_key(div().flex_none(), cx).child(bar))
-            .child(below)
+            .child(self.covered(top, below, cx))
             .child(self.news.clone())
             .children(list)
             .children(self.menu.as_ref().map(OpenMenu::draw))
@@ -776,6 +799,11 @@ fn how(mark: Mark, run: &Run) -> String {
         Mark::Done => text::done(run.tally.rows),
         Mark::Running | Mark::NoAnswer | Mark::Failed => mark.word().to_owned(),
     }
+}
+
+/// What a tab is called in the words of another one.
+pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
+    Some(names::of(workspace.tab(tab)?, workspace))
 }
 
 fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&std::sync::Arc<Run>> {

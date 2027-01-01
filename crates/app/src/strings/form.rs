@@ -177,12 +177,16 @@ pub fn production_because(field: &str) -> Words {
 pub const BY_LABEL: &str = "label";
 pub const BY_HOST: &str = "host";
 
-pub const ENVIRONMENTS: [Environment; 4] = [
-    Environment::Local,
-    Environment::Development,
-    Environment::Staging,
-    Environment::Production,
+pub const ENVIRONMENTS: &[(Environment, &str)] = &[
+    named(Environment::Local),
+    named(Environment::Development),
+    named(Environment::Staging),
+    named(Environment::Production),
 ];
+
+const fn named(environment: Environment) -> (Environment, &'static str) {
+    (environment, sources::environment(environment))
+}
 
 // TLS.
 

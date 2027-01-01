@@ -113,7 +113,24 @@ fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
 pub fn assert_focus(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
     let id = id.into();
     opened.look(cx, |window, _| {
-        assert!(has_focus(window, id.clone()), "{id:?} has the focus");
+        let known = [
+            "editor",
+            "password",
+            "password-connect",
+            "run",
+            "run-password",
+            "results",
+            "grid",
+        ];
+        let mut known = known.into_iter();
+        let focused = known.find(|known| {
+            let element = window.try_find(*known);
+            element.is_some_and(|element| element.focused() == Some(true))
+        });
+        assert!(
+            has_focus(window, id.clone()),
+            "{id:?} has the focus, and not {focused:?}"
+        );
     });
 }
 

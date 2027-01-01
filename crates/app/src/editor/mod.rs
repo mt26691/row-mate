@@ -23,7 +23,7 @@ mod tests;
 mod text;
 
 pub(crate) use place::Place;
-pub(crate) use progress::Progress;
+pub(crate) use progress::{Asked, Progress};
 
 use crate::{
     commands::{self, editor as actions},

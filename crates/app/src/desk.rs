@@ -21,7 +21,8 @@
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Stored, Workspace,
+    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Side, Stored, TabId,
+    Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -112,6 +113,23 @@ impl Desk {
         }
     }
 
+    /// Brings a tab to the top of its side, and the person is there from now on.
+    pub fn show_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(side) = self.workspace.tab(tab).map(|tab| tab.side) else {
+            return;
+        };
+        self.change_layout(
+            |layout| {
+                layout.focused = side;
+                match side {
+                    Side::Left => layout.left = Some(tab),
+                    Side::Right => layout.right = Some(tab),
+                }
+            },
+            cx,
+        );
+    }
+
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
     }
@@ -119,6 +137,16 @@ impl Desk {
     /// For rows, and for everything that changes no state and so needs no command.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// As if the runtime had said it.
+    #[cfg(test)]
+    pub(crate) fn hear(
+        &mut self,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Result<Reply, Rejection> {
+        self.apply(self.ids.envelope(Actor::System, command), cx)
     }
 
     fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {

@@ -3,16 +3,18 @@
 use super::{Address, SourceForm, Test, strictness};
 use crate::{
     parts::{self, Said, Tone, note, quiet, said},
-    sources::field::{Field, Problem},
-    strings::{form as text, sources::environment},
+    sources::{
+        field::{Field, Problem},
+        rows::{Choices, FIELD, beside, column, row, wrong},
+    },
+    strings::form as text,
     theme::{self, tokens},
 };
 use gpui_kit::{
-    App, Axis, Context, Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, TestSupportExt, Window,
+    App, Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, StyledText,
+    TestSupportExt, Window,
     assets::IconName,
-    base::{Radio, RadioGroup},
     component::{
         ActiveTheme, Disableable,
         button::ButtonVariants,
@@ -33,7 +35,6 @@ use tokens::{Color, Palette};
 
 /// As wide as the column is in the design's window of 1440 px.
 const COLUMN: f32 = 592.;
-const FIELD: f32 = 26.;
 
 impl SourceForm {
     /// What a screen reader says by itself when it changes, wherever the focus is.
@@ -221,71 +222,28 @@ impl SourceForm {
         let missing = self
             .problem(Field::Environment)
             .filter(|_| chosen.is_none());
-        let count = text::ENVIRONMENTS.len();
-        let choices = text::ENVIRONMENTS.into_iter().enumerate().map(|(at, one)| {
-            let on = chosen == Some(one);
-            Radio::new(("form-environment", at))
-                .checked(on)
-                .disabled(!open)
-                .accessibility_label(environment(one))
-                .set_position(at + 1, count)
-                .h_full()
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .border_2()
-                .border_color(gpui_kit::transparent_black())
-                // While none is chosen yet, the line around all of them does not say which one the keyboard is at.
-                .when(!on, |choice| {
-                    choice.focus_visible(|style| style.border_color(palette.human))
-                })
-                .map(|choice| match (on, open) {
-                    (true, true) => choice.bg(palette.human).text_color(palette.on_human),
-                    (true, false) => choice.bg(palette.human_tint),
-                    (false, true) => choice
-                        .bg(palette.raised)
-                        .hover(|style| style.bg(palette.hover)),
-                    (false, false) => choice.bg(palette.canvas).text_color(palette.text_3),
-                })
-                .when(on, |choice| choice.font_weight(FontWeight::SEMIBOLD))
-                .child(environment(one))
-                // The kit tells only of changes. Whoever presses the one that we proposed has chosen it too.
-                .when(on && open, |choice| {
-                    choice.on_click(
-                        cx.listener(move |form, _, _, cx| form.choose_environment(one, cx)),
-                    )
-                })
-                .on_change({
-                    let form = cx.weak_entity();
-                    move |_, _, _, cx| {
-                        let _ = form.update(cx, |form, cx| form.choose_environment(one, cx));
-                    }
-                })
-        });
-        let focused = window.last_input_was_keyboard()
-            && self.buttons.environment.contains_focused(window, cx);
-        // The lines between the choices are the ground that shows through.
-        let group = RadioGroup::new("form-environments")
-            .axis(Axis::Horizontal)
-            .aria_label(match missing {
-                Some(problem) => text::wrong(text::ENVIRONMENT, &problem.words),
-                None => text::ENVIRONMENT.to_owned(),
-            })
-            .flex()
-            .h(px(FIELD))
-            .gap(px(1.))
-            .border_1()
-            .border_color(match missing {
-                _ if focused => palette.human,
-                Some(_) => palette.error,
-                None if open => palette.line_strong,
-                None => palette.line,
-            })
-            .rounded(tokens::radius::CONTROL)
-            .overflow_hidden()
-            .bg(palette.line)
-            .line_height(relative(1.5))
-            .children(choices);
+        let name = match missing {
+            Some(problem) => text::wrong(text::ENVIRONMENT, &problem.words),
+            None => text::ENVIRONMENT.to_owned(),
+        };
+        let form = cx.weak_entity();
+        let choices = Choices {
+            id: Field::Environment.id(),
+            name,
+            all: text::ENVIRONMENTS,
+            on: chosen,
+            open,
+            wrong: missing.is_some(),
+        }
+        .draw(
+            &self.buttons.environment,
+            move |one, _, cx| {
+                let _ = form.update(cx, |form, cx| form.choose_environment(one, cx));
+            },
+            palette,
+            window,
+            cx,
+        );
         let id = Field::Environment.note_id();
         let about = match (missing, because) {
             (Some(problem), _) => Some(wrong(id, problem, palette, cx)),
@@ -300,19 +258,7 @@ impl SourceForm {
         row(
             text::ENVIRONMENT,
             palette,
-            column()
-                .child(
-                    h_flex().child(
-                        div()
-                            .id(Field::Environment.id())
-                            .test_support()
-                            .track_focus(&self.buttons.environment)
-                            .relative()
-                            .child(group)
-                            .when(focused, |place| place.child(ring(palette))),
-                    ),
-                )
-                .children(about),
+            column().child(choices).children(about),
         )
     }
 
@@ -615,60 +561,6 @@ impl Render for SourceForm {
             )
             .child(div().size_full().child(fields).overflow_y_scrollbar())
     }
-}
-
-/// Around a control, as the kit draws it around its own.
-fn ring(palette: &Palette) -> Div {
-    div()
-        .absolute()
-        .inset(px(-2.))
-        .border_2()
-        .rounded(tokens::radius::CONTROL + px(2.))
-        .border_color(Hsla::from(palette.human).opacity(0.5))
-}
-
-/// The label on the left, and everything about the field on its right.
-fn row(label: &'static str, palette: &Palette, field: Div) -> Div {
-    h_flex()
-        .items_start()
-        .gap(px(10.))
-        .text_size(tokens::size::BODY)
-        .child(
-            div()
-                .flex_none()
-                .w(px(96.))
-                .line_height(px(FIELD))
-                .text_color(palette.text_2)
-                .child(label),
-        )
-        .child(field)
-}
-
-fn column() -> Div {
-    v_flex().flex_1().min_w_0().gap(px(5.))
-}
-
-/// A field that leaves room for something on its right.
-fn beside(input: Input) -> Div {
-    h_flex()
-        .gap(px(8.))
-        .child(div().flex_1().min_w_0().child(input))
-}
-
-/// What is wrong, with the words of the server below ours.
-fn wrong(id: impl Into<ElementId>, problem: &Problem, palette: &Palette, cx: &App) -> Said {
-    let mono = cx.theme().mono_font_family.clone();
-    note(id, Tone::Error, &problem.words, palette).children(problem.said.clone().map(
-        |said_there| {
-            // On its own, so that it can be told from our words, also by ear.
-            said("form-server", Role::Label, said_there.clone())
-                .mt(px(6.))
-                .font_family(mono)
-                .text_size(tokens::size::META)
-                .text_color(palette.text_3)
-                .child(said_there)
-        },
-    ))
 }
 
 /// A line of the outcome.
