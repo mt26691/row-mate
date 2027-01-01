@@ -132,6 +132,15 @@ impl Opened {
         look: impl FnOnce(&mut Window, &mut App) -> R,
     ) -> R {
         self.settle(cx);
+        self.look_at_once(cx, look)
+    }
+
+    /// The same while the runtime stands still, for what has to be there before any answer.
+    pub fn look_at_once<R>(
+        &self,
+        cx: &mut TestAppContext,
+        look: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> R {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
             look(window, cx)

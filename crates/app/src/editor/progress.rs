@@ -11,11 +11,14 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    TestSupportExt, Window, component::v_flex, div, prelude::FluentBuilder, px, relative,
+    Context, Entity, FocusHandle, FontFeatures, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, TestSupportExt, Window, component::v_flex, div, prelude::FluentBuilder, px, relative,
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tandem_core::{Event, Run, RunId, RunState, TabId};
 use words::Said;
 
@@ -116,6 +119,10 @@ fn offers_cancel(state: &RunState) -> bool {
     can_cancel(state) && !matches!(state, RunState::Paused { .. })
 }
 
+fn tabular() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
+
 impl Render for Progress {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
@@ -147,6 +154,8 @@ impl Render for Progress {
         let offers = run.is_some_and(|run| offers_cancel(&run.state));
         v_flex()
             .id("run")
+            .role(Role::Region)
+            .aria_label(words::RESULTS)
             .test_support()
             .track_focus(&self.focus)
             .size_full()
@@ -170,6 +179,8 @@ impl Render for Progress {
                             .role(role)
                             .aria_label(title.clone())
                             .test_support()
+                            // Digits of one width, or the line would tremble while the time counts.
+                            .font_features(tabular())
                             .text_size(tokens::size::UI)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),

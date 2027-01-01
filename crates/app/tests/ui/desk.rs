@@ -5,15 +5,16 @@ use gpui_kit::TestAppContext;
 use std::{cell::RefCell, rc::Rc};
 use tandem_app::desk::{AT_ONCE, PAUSE};
 use tandem_core::{
-    Command, Event, Rejection, Reply, Revision, RunEnd, RunError, RunLimits, RunState, RunTarget,
+    Command, Event, Extent, Rejection, Reply, Revision, RunEnd, RunLimits, RunState, RunTarget,
     SourceId, TabId,
 };
+use tandem_testkit::script;
 
-fn open_tab(opened: &Opened, cx: &mut TestAppContext) -> TabId {
+fn open_tab(opened: &Opened, text: &str, cx: &mut TestAppContext) -> TabId {
     let command = Command::OpenTab {
         source: SourceId::new(1),
         title: None,
-        text: "SELECT 1".into(),
+        text: text.into(),
     };
     match opened.send(cx, command) {
         Ok(Reply::TabOpened { tab, .. }) => tab,
@@ -41,11 +42,11 @@ fn a_refusal_comes_back_at_once_and_tells_nobody(cx: &mut TestAppContext) {
     assert!(events.borrow().is_empty());
 }
 
-/// Runs are built in T107. Until then each of them ends with a fault, and that comes back as any other end does.
 #[gpui_kit::test]
 fn what_comes_of_a_command_is_applied_and_told(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
-    let tab = open_tab(&opened, cx);
+    opened.connector.on("SELECT 1", script().rows(3));
+    let tab = open_tab(&opened, "SELECT 1", cx);
     let events = heard(&opened, cx);
     let Ok(Reply::RunStarted(run)) = opened.send(cx, run(tab)) else {
         panic!("the run was refused");
@@ -54,11 +55,9 @@ fn what_comes_of_a_command_is_applied_and_told(cx: &mut TestAppContext) {
     opened.settle(cx);
     assert!(events.borrow().len() > 1, "nobody heard of the end");
     opened.desk.read_with(cx, |desk, _| {
-        let state = &desk.workspace().run(run).unwrap().state;
-        assert!(matches!(
-            state,
-            RunState::Finished(RunEnd::Failed(RunError::Broken))
-        ));
+        let run = desk.workspace().run(run).unwrap();
+        let all = RunState::Finished(RunEnd::Succeeded(Extent::All));
+        assert_eq!((&run.state, run.tally.rows), (&all, 3));
     });
 }
 
@@ -67,7 +66,8 @@ fn many_answers_leave_room_for_a_key_press(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
     let count = AT_ONCE * 2 + 10;
     for _ in 0..count {
-        let tab = open_tab(&opened, cx);
+        // Without a statement, all that comes back from a run is its end.
+        let tab = open_tab(&opened, "", cx);
         opened.send(cx, run(tab)).unwrap();
     }
     opened.settle(cx);

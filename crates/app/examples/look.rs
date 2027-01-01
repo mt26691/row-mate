@@ -6,19 +6,27 @@
 //! ```
 //!
 //! Then start `target/debug/examples/look` on a display, with `GPUI_KIT_DRIVER` to press buttons from outside. Without
-//! an argument there is no source, with `sources` there are four. Runs answer as the fake connector is told to below.
+//! an argument there is no source, with `sources` there are four. What a run does depends on the word in its statement:
+//!
+//! | In the statement | |
+//! | --- | --- |
+//! | `pg_sleep` | nothing comes until Cancel |
+//! | `generate_series` | 500 rows, twice a second |
+//! | `lost` | the connection is lost after 3,500 rows |
+//! | `wrong` | the server answers with an error |
+//! | anything else | two rows |
 
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
-use std::{env, error::Error, sync::Arc};
+use std::{env, error::Error, sync::Arc, time::Duration};
 use store::MemoryStore;
 use tandem_app::desk::Wiring;
 use tandem_core::{
     Environment, PasswordState, PostgresConfig, Source, SourceConfig, SourceId, TlsMode,
 };
 use tandem_runtime::{Ids, Parts, Runtime, Workers};
-use tandem_testkit::{FakeConnector, script};
+use tandem_testkit::{FakeConnector, database_error, script};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let sources = match env::args().nth(1).as_deref() {
@@ -31,9 +39,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => Vec::new(),
     };
     let connector = FakeConnector::new();
-    connector.on_any(|_| {
+    connector.on_any(|statement| {
+        let pause = Duration::from_millis(500);
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
-        Some(script().text(["id", "full_name"], &rows))
+        let has = |word| statement.contains(word);
+        Some(match () {
+            () if has("pg_sleep") => script().hang(),
+            () if has("generate_series") => {
+                (0..100).fold(script(), |script, _| script.rows(500).wait(pause))
+            }
+            () if has("lost") => script().rows(3_500).wait(pause).lose_connection(),
+            () if has("wrong") => {
+                script().fail(database_error("42703", "column \"wrong\" does not exist"))
+            }
+            () => script().text(["id", "full_name"], &rows),
+        })
     });
 
     let workers = Workers::start()?;

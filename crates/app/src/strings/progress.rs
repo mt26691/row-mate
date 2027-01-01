@@ -4,6 +4,9 @@ use super::numbers;
 use std::time::Duration;
 use tandem_core::{ConnectError, Extent, Refusal, Run, RunEnd, RunError, RunState};
 
+/// What a screen reader calls the lower half of a tab.
+pub const RESULTS: &str = "Results";
+
 pub const NOTHING_YET: &str = "Nothing has run here yet";
 pub const HOW_TO_RUN: &str =
     "Put the cursor in a statement. The bracket beside the line numbers shows what will run.";
@@ -67,7 +70,10 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
         }
         RunEnd::Cancelled(_) => said(
             format!("Cancelled after {}", took(run)),
-            format!("{rows} had arrived."),
+            match run.tally.rows {
+                0 => "No rows had arrived.".to_owned(),
+                _ => format!("{rows} had arrived."),
+            },
         ),
         RunEnd::Failed(RunError::ConnectionLost) if run.tally.rows == 0 => said(
             "The run failed",

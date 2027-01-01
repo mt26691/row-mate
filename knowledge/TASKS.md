@@ -285,9 +285,17 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Done when:** each of the six failures marks its field. Saving works without a test. A pasted URL fills the form and the password is not visible.
 - **Careful:** show nothing about agents yet.
 
-**T110 · A tab runs the bracketed statement** · `todo` · **UI**
+**T110 · A tab runs the bracketed statement** · `review` · **UI**
 `app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
 - **Done when:** the bracket follows the cursor. `⌘↩` runs that statement and `⌘.` cancels, also right after a composition. A run with an old revision says "The text just changed. Press again."
+- **How it works** is in the header of each file in `app/src/editor/` and in `ARCHITECTURE.md`, section 5.
+- **Decided:** with a selection, the bracket marks the one statement in it, and none or several have no bracket and are not sent. Lines do not wrap. The kit's own find bar and folding are off. Results are 10,000 rows at most, as `RunLimits` says.
+- **For T111:** `editor::Progress` stands in the lower half while there are no rows. It says each state of a run in words from `strings/progress.rs`, which the bar above the rows can use. Numbers and times are written by `strings/numbers.rs`. Remove `grid-not-built` with the first rows. Whoever draws something beside the counting time uses `cached`, as `tabs/pane.rs` does, and then notifies itself for everything it shows. Focus goes to the element `run` when its Cancel button goes; the grid can take that over. Commands for the whole tab have the context `SqlTab`.
+- **For T117:** a failed run is two lines in `strings/progress.rs`, `why`. The place of an error in the text is to be drawn like the bracket, see `editor/bracket.rs`.
+- **For T112:** `Editor::new` takes over whatever text the workspace has.
+- **For S4:** `Agreed` in `editor/text.rs` takes over edits of others, keeps the cursor in its statement and waits for the end of a composition. Until `SetComposing` exists, letters typed over such an edit undo it. The kit scrolls to the cursor after an edit of somebody else; `DESIGN.md` wants the view to stand still.
+- **For T1107:** `EditorState` is built in `Editor::new`, with `searchable(false)`.
+- **Measured:** MEASURED
 
 **T111 · The grid shows rows truthfully** · `todo` · **UI**
 `app`, module `grid` · GRID-1, RUN-2 · after T116
