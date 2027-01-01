@@ -2,6 +2,7 @@
 
 mod look;
 mod parser;
+pub(crate) mod plan;
 mod scan;
 mod split;
 #[cfg(test)]

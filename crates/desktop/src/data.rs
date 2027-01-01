@@ -1,32 +1,52 @@
-//! Where the app keeps its files.
+//! Where the app keeps its files, and how to keep quiet about it.
 
 use std::{
+    borrow::Cow,
     env,
     ffi::OsString,
-    fs::DirBuilder,
-    io,
-    os::unix::fs::DirBuilderExt,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 /// Another place for everything the app writes, so that a proof run never touches the files of the person.
 const OVERRIDE: &str = "TANDEM_DATA_DIR";
 
-/// The data folder, created on first use and readable only by its owner.
-pub fn folder() -> io::Result<PathBuf> {
-    let folder = place(|name| env::var_os(name), cfg!(target_os = "macos")).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "HOME is not set, so there is no data folder",
-        )
-    })?;
-    create(&folder)?;
-    Ok(folder)
+/// Where the data is. Nothing is read or created here: `store` creates the folder, and closes it to others also if it
+/// was there before. Only a missing `HOME` leaves us without one.
+pub fn folder() -> Option<PathBuf> {
+    place(|name| env::var_os(name), cfg!(target_os = "macos"))
 }
 
-/// A folder that exists keeps its permissions, since the override may name one that is shared on purpose.
-fn create(folder: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(folder)
+/// For everything that leaves the program as text. The path of the home folder holds the name of a person, and the
+/// place of a panic in an outside crate is below it if they built the app themselves.
+pub fn without_home(text: &[u8]) -> Cow<'_, [u8]> {
+    static HOME: LazyLock<Option<PathBuf>> = LazyLock::new(env::home_dir);
+    match &*HOME {
+        Some(home) => hide(home, text),
+        None => text.into(),
+    }
+}
+
+fn hide<'a>(home: &Path, text: &'a [u8]) -> Cow<'a, [u8]> {
+    let home = home.as_os_str().as_bytes();
+    let home = home.strip_suffix(b"/").unwrap_or(home);
+    // Somebody whose home is `/` has no name in it, and every path would match.
+    if home.is_empty() {
+        return text.into();
+    }
+    let mut hidden = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.windows(home.len()).position(|part| part == home) {
+        hidden.extend_from_slice(&rest[..at]);
+        hidden.push(b'~');
+        rest = &rest[at + home.len()..];
+    }
+    if rest.len() == text.len() {
+        return text.into();
+    }
+    hidden.extend_from_slice(rest);
+    hidden.into()
 }
 
 fn place(variable: impl Fn(&str) -> Option<OsString>, mac: bool) -> Option<PathBuf> {
@@ -52,7 +72,6 @@ fn place(variable: impl Fn(&str) -> Option<OsString>, mac: bool) -> Option<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt};
 
     type Variables<'a> = &'a [(&'a str, &'a str)];
 
@@ -102,13 +121,21 @@ mod tests {
     }
 
     #[test]
-    fn a_new_folder_is_readable_only_by_its_owner() {
-        let base = env::temp_dir().join(format!("tandem-data-{}", std::process::id()));
-        let folder = base.join("deeper");
-        create(&folder).unwrap();
-        create(&folder).unwrap();
-        let mode = fs::metadata(&folder).unwrap().permissions().mode();
-        fs::remove_dir_all(&base).unwrap();
-        assert_eq!(mode & 0o777, 0o700);
+    fn the_home_folder_is_not_in_what_leaves_the_program() {
+        let cases = [
+            (
+                "/home/linh",
+                "at /home/linh/.cargo/x.rs:1, /home/linh",
+                "at ~/.cargo/x.rs:1, ~",
+            ),
+            ("/home/linh/", "/home/linh/x", "~/x"),
+            ("/home/linh", "nothing of it", "nothing of it"),
+            ("/", "/usr/lib", "/usr/lib"),
+            ("", "/usr/lib", "/usr/lib"),
+        ];
+        for (home, text, expected) in cases {
+            let hidden = hide(Path::new(home), text.as_bytes());
+            assert_eq!(String::from_utf8_lossy(&hidden), expected, "{home}");
+        }
     }
 }

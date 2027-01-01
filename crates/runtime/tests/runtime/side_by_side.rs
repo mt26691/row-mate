@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::Instant;
 
-use tandem_core::{Command, RunEnd, RunId, RunLimits, RunState, RunTarget};
+use tandem_core::{Command, Extent, RunEnd, RunId, RunLimits, RunState, RunTarget};
 use tandem_runtime::{Cell, Workers};
 use tandem_testkit::{FakeConnector, database_error, script};
 
@@ -94,4 +95,53 @@ fn quitting_stops_the_servers_and_returns() {
         app.heard.last(),
         Some((_, Command::RunFinished { .. }))
     ));
+}
+
+/// Every tab has a grid that holds what it shows, as in the app, and lets go of it when it hears that the rows are gone.
+#[test]
+fn many_grids_under_a_small_cap() {
+    const CAP: usize = 700_000;
+    let workers = Workers::start().unwrap();
+    let fake = FakeConnector::new();
+    fake.on("SELECT 1", script().rows(3_000));
+    fake.on("SELECT 2", script().rows(1_000_000));
+    fake.on("SELECT 3", script().rows(9_000).panic());
+    let mut app = App::on(workers.handle(), Arc::new(fake.clone()), Arc::default());
+    app.runtime().keep_results_within(CAP);
+    let tabs = [1, 2, 3, 1, 2, 1].map(|number| app.tab(&format!("SELECT {number}")));
+    let listener = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let (mut evicted, mut full) = (0, 0);
+    for round in 0..40 {
+        app.heard.clear();
+        let runs = tabs.map(|tab| app.run_this(tab, RunTarget::All, RunLimits::rows(1_000_000)));
+        let mut grids = tabs.map(|_| None);
+        listener.block_on(async {
+            while runs.iter().any(|run| app.end(*run).is_none()) {
+                assert!(app.hear().await.is_some());
+                for (grid, run) in grids.iter_mut().zip(runs) {
+                    *grid = app.runtime().results().rows(run);
+                }
+                app.runtime().results().viewed(runs[round % runs.len()]);
+                assert!(app.runtime().results().memory() <= CAP);
+            }
+        });
+        for run in runs {
+            assert_eq!(app.times_finished(run), 1);
+            let memory = Some(RunEnd::Succeeded(Extent::Memory));
+            full += usize::from(app.end(run) == memory);
+            evicted += usize::from(app.workspace.run(run).unwrap().evicted);
+        }
+    }
+    assert!(full > 40 && evicted > 40, "{full} full, {evicted} evicted");
+
+    // Everything that was ever counted is given back, by a thread of its own.
+    listener.block_on(app.runtime().closer().close());
+    let start = Instant::now();
+    while app.runtime().results().memory() > 0 {
+        assert!(start.elapsed().as_secs() < 10);
+        std::thread::yield_now();
+    }
 }

@@ -12,6 +12,8 @@
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved.
+//! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
+//!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
 //! The form understands the address `postgres://linh_ro:secret@replica-2.db.example.com:5432/billing`.
 //!
@@ -32,9 +34,9 @@
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
-use std::{env, error::Error, sync::Arc, time::Duration};
+use std::{env, error::Error, future::pending, sync::Arc, time::Duration};
 use store::MemoryStore;
-use tandem_app::desk::Wiring;
+use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
     ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, PasswordState,
     PostgresConfig, Secret, Source, SourceConfig, SourceId, TlsMode,
@@ -84,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             password: Some(Secret::new("secret")),
         },
     );
-    connector.on_connect(connecting(asked));
+    connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,
         server: "PostgreSQL 16.4".into(),
@@ -118,8 +120,37 @@ fn main() -> Result<(), Box<dyn Error>> {
         answers,
         ids,
     };
-    tandem_app::run_with(wiring, move || workers.finish(&closer))?;
+    let (slow, trouble) = (asked("slow"), trouble(&asked));
+    let opening = async move {
+        if slow {
+            pending::<()>().await;
+        }
+        match trouble {
+            Some(trouble) => Err(NoWiring {
+                trouble,
+                folder: Some("/home/linh/.local/share/tandem".into()),
+            }),
+            None => Ok(wiring),
+        }
+    };
+    tandem_app::run_with(opening, pending(), move || workers.finish(&closer))?;
     Ok(())
+}
+
+fn trouble(asked: &impl Fn(&str) -> bool) -> Option<Trouble> {
+    let all = [
+        ("in-use", Trouble::InUse),
+        ("newer", Trouble::Newer),
+        ("damaged", Trouble::Damaged),
+        ("not-upgraded", Trouble::NotUpgraded),
+        ("not-private", Trouble::NotPrivate),
+        ("not-readable", Trouble::NotReadable),
+        ("not-writable", Trouble::NotWritable),
+        ("no-folder", Trouble::NoFolder),
+        ("broken", Trouble::Broken),
+    ];
+    let found = all.into_iter().find(|(name, _)| asked(name));
+    found.map(|(_, trouble)| trouble)
 }
 
 fn source(id: u64, name: &str, environment: Environment) -> Source {
@@ -244,7 +275,7 @@ fn refusing(statement: &str) -> Option<DatabaseError> {
 }
 
 /// The words are those of PostgreSQL and of the systems, as far as they have any.
-fn connecting(asked: impl Fn(&str) -> bool) -> Script {
+fn connecting(asked: &impl Fn(&str) -> bool) -> Script {
     let failures = [
         (
             "no-host",

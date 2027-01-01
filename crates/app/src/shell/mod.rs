@@ -1,24 +1,33 @@
 //! The window: title bar, sidebar, tabs and status bar. Each of them has a folder of its own and draws itself.
+//!
+//! The window is there before the data is. `opening` has what stands in it until then, and if the data never comes.
+
+mod opening;
 
 use crate::{
-    desk::Desk,
+    desk::{Desk, NoWiring, Wiring},
     sidebar::Sidebar,
-    sources,
     status::Status,
-    strings::{start, window as text},
+    strings::window as text,
     tabs::Tabs,
     theme,
 };
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, Size, Styled, Subscription, TestSupportExt, Window,
-    WindowBounds, WindowDecorations, WindowOptions,
+    IntoElement, ParentElement, Pixels, Render, Size, Styled, Subscription, Task, TestSupportExt,
+    Window, WindowBounds, WindowDecorations, WindowOptions,
     component::{TitleBar, h_flex, v_flex},
     div, point,
     prelude::FluentBuilder,
     px, relative, size,
 };
+use std::{
+    pin::Pin,
+    task::{self, Poll, Waker},
+};
 use theme::tokens;
+
+pub use opening::SAYS_SO_AFTER;
 
 /// Everything still fits at this size, see `design/DESIGN.md`.
 pub const SMALLEST: Size<Pixels> = size(px(1240.), px(680.));
@@ -43,44 +52,127 @@ pub fn window_options(cx: &App) -> WindowOptions {
 /// The content of the one window.
 pub struct Shell {
     focus: FocusHandle,
-    parts: Option<Parts>,
+    inside: Inside,
     _appearance: Subscription,
 }
 
 /// What stands below the title bar.
+enum Inside {
+    Waiting {
+        slow: bool,
+        _for: Option<[Task<()>; 2]>,
+    },
+    Refused {
+        why: NoWiring,
+        /// Of the button that has the focus.
+        quit: FocusHandle,
+    },
+    Work(Parts),
+}
+
 struct Parts {
+    desk: Entity<Desk>,
     sidebar: Entity<Sidebar>,
     tabs: Entity<Tabs>,
     status: Entity<Status>,
 }
 
 impl Shell {
-    /// Without a desk there is nothing to work with, and the window says so. T112 always has one.
-    pub fn open(desk: Option<Entity<Desk>>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    /// The window can be seen at once, and its content follows when `wiring` is there.
+    pub fn open(
+        wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let appearance = theme::follow_system(window, cx);
-        let parts = desk.map(|desk| {
-            let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
-            Parts {
-                sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), cx)),
-                status: cx.new(|cx| Status::new(desk, tabs.clone(), cx)),
-                tabs,
-            }
-        });
         let shell = cx.new(|cx| Self {
             focus: cx.focus_handle(),
-            parts,
+            inside: Inside::Waiting {
+                slow: false,
+                _for: None,
+            },
             _appearance: appearance,
         });
         shell.focus_handle(cx).focus(window, cx);
+        shell.update(cx, |shell, cx| shell.wait(Box::pin(wiring), window, cx));
         shell
+    }
+
+    /// `None` while the data is not there.
+    pub fn desk(&self) -> Option<&Entity<Desk>> {
+        match &self.inside {
+            Inside::Work(parts) => Some(&parts.desk),
+            Inside::Waiting { .. } | Inside::Refused { .. } => None,
+        }
+    }
+
+    fn wait(
+        &mut self,
+        mut wiring: Pin<Box<dyn Future<Output = Result<Wiring, NoWiring>>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Usually it is there by now, and then nobody sees an empty window first.
+        let now = wiring
+            .as_mut()
+            .poll(&mut task::Context::from_waker(Waker::noop()));
+        if let Poll::Ready(wiring) = now {
+            return self.fill(wiring, window, cx);
+        }
+        let waiting = cx.spawn_in(window, async move |shell, cx| {
+            let wiring = wiring.await;
+            // Otherwise the window is gone.
+            let _ = shell.update_in(cx, |shell, window, cx| shell.fill(wiring, window, cx));
+        });
+        let patience = cx.background_executor().timer(SAYS_SO_AFTER);
+        let clock = cx.spawn(async move |shell, cx| {
+            patience.await;
+            let _ = shell.update(cx, |shell, cx| {
+                if let Inside::Waiting { slow, .. } = &mut shell.inside {
+                    *slow = true;
+                    cx.notify();
+                }
+            });
+        });
+        self.inside = Inside::Waiting {
+            slow: false,
+            _for: Some([waiting, clock]),
+        };
+    }
+
+    fn fill(
+        &mut self,
+        wiring: Result<Wiring, NoWiring>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.inside = match wiring {
+            Ok(wiring) => {
+                let desk = Desk::new(wiring, cx);
+                let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
+                Inside::Work(Parts {
+                    sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), cx)),
+                    status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
+                    tabs,
+                    desk,
+                })
+            }
+            Err(why) => Inside::Refused {
+                why,
+                quit: cx.focus_handle(),
+            },
+        };
+        self.focus_handle(cx).focus(window, cx);
+        cx.notify();
     }
 }
 
 impl Focusable for Shell {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match &self.parts {
-            Some(parts) => parts.tabs.focus_handle(cx),
-            None => self.focus.clone(),
+        match &self.inside {
+            Inside::Waiting { .. } => self.focus.clone(),
+            Inside::Refused { quit, .. } => quit.clone(),
+            Inside::Work(parts) => parts.tabs.focus_handle(cx),
         }
     }
 }
@@ -102,8 +194,14 @@ impl Render for Shell {
                     .bg(palette.chrome)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(text::TITLE)),
             )
-            .map(|shell| match &self.parts {
-                Some(parts) => Tabs::handle_commands(&parts.tabs, shell)
+            .map(|shell| match &self.inside {
+                Inside::Waiting { slow, .. } => {
+                    shell.child(opening::waiting(*slow, &self.focus, palette))
+                }
+                Inside::Refused { why, quit } => {
+                    shell.child(opening::refused(why, &self.focus, quit, palette, cx))
+                }
+                Inside::Work(parts) => Tabs::handle_commands(&parts.tabs, shell)
                     .child(
                         h_flex()
                             .flex_1()
@@ -113,13 +211,6 @@ impl Render for Shell {
                             .child(parts.tabs.clone()),
                     )
                     .child(parts.status.clone()),
-                None => shell.child(sources::start_screen(
-                    start::NO_SOURCE,
-                    start::CANNOT_ADD_YET.into(),
-                    Vec::new(),
-                    &self.focus,
-                    palette,
-                )),
             })
     }
 }

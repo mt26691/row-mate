@@ -58,9 +58,11 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 - **A view under `cached` is drawn again only when it notifies itself.** A state that it shows is not enough, so observe that and call `cx.notify()`. The kit's editor then costs nothing while something beside it changes. (source, tested)
 - `TitleBar` has a gradient and 34 px unless `.bg` and `.h` say otherwise. On Linux it draws buttons for the window only if the desktop lets the app do that; on X11 without a compositor it does not. (source, second half tested)
 - On Linux, light or dark comes from the desktop portal over D-Bus, just after the window opens. Without a portal it is light. (tested with a stand-in for the portal, at the start and on a change)
-- **Without a display, GPUI opens a window nobody can see and runs forever.** `app::run` looks at `cx.displays()` first. A display that does not answer ends the program with a readable panic. (tested)
+- **Without a display, GPUI opens a window nobody can see and runs forever.** `app::open` looks at `cx.displays()` first. A display that does not answer ends the program with a readable panic. (tested)
 - `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux)
 - On macOS an app stays open without windows unless it asks for `QuitMode::LastWindowClosed`, and nothing after `run` is reached. (source)
+- **`App::shutdown`** calls the observers of `on_app_quit`, then closes the windows, then waits 200 ms for the futures that the observers returned. Work that blocks belongs into that future: inside the observer it would hold the window on the screen. It is not cut off, because the limit only counts between two polls. (source; the window was gone after 31 ms and the process after 2 s)
+- On Linux, dragging a link over the window writes its whole address into `log`, at error level, from `gpui_platform_linux::linux::x11::client` and `…::wayland::client`. An address can hold a password. (source)
 
 ## Fields, buttons and menus
 

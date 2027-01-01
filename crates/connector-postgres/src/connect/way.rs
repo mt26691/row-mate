@@ -17,6 +17,7 @@ use tokio::time::timeout;
 use tokio_postgres::tls::{ChannelBinding, TlsConnect, TlsStream};
 
 use super::doorman::Doorman;
+use super::listener::Listener;
 use super::tls::{Encrypted, Tls};
 use super::{Deadline, failure, other};
 
@@ -29,6 +30,12 @@ const KEEPALIVE: TcpKeepalive = TcpKeepalive::new()
     .with_time(Duration::from_secs(30))
     .with_interval(Duration::from_secs(10))
     .with_retries(3);
+
+/// Keepalive only asks while nothing is on its way. What was sent into a dead network is sent again for up to a quarter
+/// of an hour, and this ends it. It counts only what nobody has taken, so a long query is safe. With both set, this also
+/// decides how long keepalive tries, and so it is the same minute.
+#[cfg(target_os = "linux")]
+const UNTAKEN: Duration = Duration::from_secs(60);
 
 /// Where one server is, and what its TLS has to fulfil.
 ///
@@ -124,7 +131,12 @@ impl Address {
             Self::Tcp(address) => {
                 let stream = TcpStream::connect(address).await?;
                 stream.set_nodelay(true)?;
-                SockRef::from(&stream).set_tcp_keepalive(&KEEPALIVE)?;
+                let socket = SockRef::from(&stream);
+                socket.set_tcp_keepalive(&KEEPALIVE)?;
+                // macOS has an option of its own for this, which neither `socket2` nor `libc` know. Setting it would
+                // take `unsafe`.
+                #[cfg(target_os = "linux")]
+                socket.set_tcp_user_timeout(Some(UNTAKEN))?;
                 Ok(Stream::Tcp(stream))
             }
             Self::Socket(path) => UnixStream::connect(path).await.map(Stream::Socket),
@@ -228,7 +240,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> ReadWrite for T {}
 pub(crate) struct Line {
     stream: Stream,
     pub tls: Option<TlsReport>,
-    pub(super) doorman: Option<Doorman>,
+    /// A cancel has no login, and nothing is heard in it.
+    pub(super) watched: Option<(Doorman, Listener)>,
 }
 
 impl Line {
@@ -236,7 +249,7 @@ impl Line {
         Self {
             stream,
             tls,
-            doorman: None,
+            watched: None,
         }
     }
 
@@ -264,11 +277,12 @@ impl AsyncRead for Line {
     ) -> Poll<io::Result<()>> {
         let before = buffer.filled().len();
         ready!(self.stream().poll_read(context, buffer))?;
-        if let Some(doorman) = &mut self.doorman {
+        if let Some((doorman, listener)) = &mut self.watched {
             // If he says no, the driver gets this error and never sees what was read.
-            doorman
-                .look(&buffer.filled()[before..])
+            let after = doorman
+                .look(&mut buffer.filled_mut()[before..])
                 .map_err(io::Error::other)?;
+            listener.listen(after);
         }
         Poll::Ready(Ok(()))
     }
@@ -319,5 +333,24 @@ impl<S: TlsStream + Unpin> TlsConnect<S> for Ready {
 
     fn connect(self, line: S) -> Self::Future {
         std::future::ready(Ok(line))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// That this ends a session was tried by hand, because it takes a network that goes away.
+    #[tokio::test]
+    async fn what_nobody_takes_is_given_up() {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = Address::Tcp(server.local_addr().unwrap());
+        let Stream::Tcp(stream) = address.connect().await.unwrap() else {
+            panic!("another kind of connection");
+        };
+        let untaken = SockRef::from(&stream).tcp_user_timeout().unwrap();
+        assert_eq!(untaken, Some(UNTAKEN));
     }
 }

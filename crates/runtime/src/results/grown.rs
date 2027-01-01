@@ -2,11 +2,13 @@ use std::array;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::memory::block;
+
 /// A list that only ever grows. Reading it takes no lock, so it never waits for whoever adds to it.
 ///
 /// Nothing in it moves: the list is made of pieces, each twice as long as the one before, and a new piece is made when
 /// the last one is full.
-pub(super) struct Grown<T> {
+pub(crate) struct Grown<T> {
     pieces: [OnceLock<Box<[OnceLock<T>]>>; usize::BITS as usize],
     /// Raised after the entry is in its place, so whoever sees the number finds the entry.
     len: AtomicUsize,
@@ -20,6 +22,14 @@ impl<T> Grown<T> {
     pub fn get(&self, at: usize) -> Option<&T> {
         let (piece, place) = position(at)?;
         self.pieces[piece].get()?.get(place)?.get()
+    }
+
+    /// The bytes that the next entry needs for the list itself. Mostly none, because there is a place for it already.
+    pub fn next_piece(&self) -> usize {
+        match position(self.len.load(Ordering::Relaxed)) {
+            Some((piece, 0)) => block(size_of::<OnceLock<T>>() << piece),
+            _ => 0,
+        }
     }
 
     /// For one caller at a time. Of two at once, one entry would be lost.

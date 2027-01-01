@@ -17,9 +17,9 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
     Window, test::TestWindowExt,
 };
-use std::{cell::Cell, sync::Arc, time::Duration};
+use std::{cell::Cell, future::ready, sync::Arc, time::Duration};
 use tandem_app::{
-    desk::{Desk, Wiring},
+    desk::{Desk, NoWiring, Wiring},
     shell::{Shell, window_options},
 };
 use tandem_core::{
@@ -61,17 +61,8 @@ impl Given {
         self
     }
 
-    /// Opens the window as after a start.
-    pub fn open(self, cx: &mut TestAppContext) -> Opened {
-        self.open_with(cx, |desk, window, cx| Shell::open(Some(desk), window, cx))
-    }
-
-    /// Opens a window with something else in it, such as a single view.
-    pub fn open_with<V: 'static + Render>(
-        self,
-        cx: &mut TestAppContext,
-        view: impl FnOnce(Entity<Desk>, &mut Window, &mut App) -> Entity<V> + 'static,
-    ) -> Opened {
+    /// What `desktop` hands over, and the tokio in which its runtime works.
+    pub fn wiring(&self) -> (Wiring, tokio::runtime::Runtime) {
         // Stopped, so that its time only passes when a test says so.
         let tokio = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -86,19 +77,44 @@ impl Given {
         };
         let (runtime, answers) = Runtime::start(tokio.handle(), parts);
         let wiring = Wiring {
-            sources: self.sources,
+            sources: self.sources.clone(),
             runtime,
             answers,
             ids,
         };
+        (wiring, tokio)
+    }
+
+    /// Opens the window as after a start.
+    pub fn open(self, cx: &mut TestAppContext) -> Opened {
+        let (wiring, tokio) = self.wiring();
+        let (window, shell) = open_window(ready(Ok(wiring)), cx);
+        let desk = shell.read_with(cx, |shell, _| shell.desk().unwrap().clone());
+        self.opened(window, desk, tokio, cx)
+    }
+
+    /// Opens a window with something else in it, such as a single view.
+    #[allow(dead_code, reason = "only the tests inside of the crate need it")]
+    pub fn open_with<V: 'static + Render>(
+        self,
+        cx: &mut TestAppContext,
+        view: impl FnOnce(Entity<Desk>, &mut Window, &mut App) -> Entity<V> + 'static,
+    ) -> Opened {
+        let (wiring, tokio) = self.wiring();
         cx.update(tandem_app::init).unwrap();
         let desk = cx.update(|cx| Desk::new(wiring, cx));
         let shown = desk.clone();
-        let window = cx.update(|cx| {
-            gpui_kit::open_window(window_options(cx), cx, |window, cx| view(shown, window, cx))
-        });
-        cx.run_until_parked();
-        let (window, _) = cx.foreground_executor().block_test(window).unwrap();
+        let (window, _) = place(cx, |window, cx| view(shown, window, cx));
+        self.opened(window, desk, tokio, cx)
+    }
+
+    fn opened(
+        self,
+        window: AnyWindowHandle,
+        desk: Entity<Desk>,
+        tokio: tokio::runtime::Runtime,
+        cx: &mut TestAppContext,
+    ) -> Opened {
         cx.update_window(window, |_, window, _| window.activate_window())
             .unwrap();
         Opened {
@@ -110,6 +126,24 @@ impl Given {
             stuck: Cell::new(false),
         }
     }
+}
+
+/// The app's own window, as `tandem_app::run_with` opens it.
+pub fn open_window(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    cx.update(tandem_app::init).unwrap();
+    place(cx, |window, cx| Shell::open(wiring, window, cx))
+}
+
+fn place<V: 'static + Render>(
+    cx: &mut TestAppContext,
+    view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> (AnyWindowHandle, Entity<V>) {
+    let window = cx.update(|cx| gpui_kit::open_window(window_options(cx), cx, view));
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(window).unwrap()
 }
 
 /// The app's own window, and what is behind it.

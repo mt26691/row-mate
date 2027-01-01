@@ -13,7 +13,7 @@ use crate::answers::Reply;
 use crate::connectors::Connectors;
 use crate::guard::blocking;
 use crate::passwords::Passwords;
-use crate::results::Rows;
+use crate::results::{Memory, Rows, Store, report};
 use crate::run::{Job, Order};
 use crate::sessions::Seat;
 
@@ -28,31 +28,37 @@ pub(crate) struct Effects {
     connectors: Arc<Connectors>,
     passwords: Arc<Passwords>,
     sources: UnboundedSender<Arc<Source>>,
-    /// They write sources and passwords, and end when nobody can send them any more.
-    savers: [JoinHandle<()>; 2],
+    /// They write sources and passwords and report evictions, and end when nobody can send them any more.
+    helpers: [JoinHandle<()>; 3],
     /// One for each tab that ever ran something.
     seats: HashMap<TabId, Seat>,
     runs: HashMap<RunId, UnboundedSender<Order>>,
     at_work: JoinSet<RunId>,
-    /// Keeps the rows in memory. T116 decides here which ones have to go.
-    results: HashMap<RunId, Arc<Rows>>,
+    results: Arc<Store>,
 }
 
 impl Effects {
-    pub fn new(reply: Reply, connectors: Arc<Connectors>, store: Arc<dyn SourceStore>) -> Self {
+    pub fn new(
+        reply: Reply,
+        connectors: Arc<Connectors>,
+        store: Arc<dyn SourceStore>,
+        memory: Arc<Memory>,
+    ) -> Self {
         let (sources, waiting) = mpsc::unbounded_channel();
         let save_sources = tokio::spawn(save_sources(store.clone(), waiting, reply.clone()));
         let (passwords, save_passwords) = Passwords::new(store, reply.clone());
+        let (evicted, heard) = mpsc::unbounded_channel();
+        let report_evictions = tokio::spawn(report(heard, reply.clone()));
         Self {
             reply,
             connectors,
             passwords: Arc::new(passwords),
             sources,
-            savers: [save_sources, save_passwords],
+            helpers: [save_sources, save_passwords, report_evictions],
             seats: HashMap::new(),
             runs: HashMap::new(),
             at_work: JoinSet::new(),
-            results: HashMap::new(),
+            results: Arc::new(Store::new(memory, evicted)),
         }
     }
 
@@ -81,14 +87,16 @@ impl Effects {
 
     fn start(&mut self, Work { effect, rows }: Work) {
         match effect {
-            // Both savers listen for as long as this exists.
+            // The helpers listen for as long as this exists.
             Effect::SaveSource(source) => drop(self.sources.send(source)),
             Effect::SavePassword { source, password } => self.passwords.save(source, password),
             Effect::StartRun { run, source } => {
-                let (id, rows) = (run.id, rows.unwrap_or_default());
+                let (id, Some(rows)) = (run.id, rows) else {
+                    return tracing::error!(run = %run.id, "a run came without a place for its rows");
+                };
                 let (orders, waiting) = mpsc::unbounded_channel();
                 self.runs.insert(id, orders);
-                self.results.insert(id, rows.clone());
+                self.results.keep(rows.clone());
                 let job = Job {
                     connector: self.connectors.of(&source.config).connector.clone(),
                     passwords: self.passwords.clone(),
@@ -98,6 +106,7 @@ impl Effects {
                     run,
                     source,
                     rows,
+                    results: self.results.clone(),
                 };
                 self.at_work.spawn(async move {
                     job.carry_out().await;
@@ -107,7 +116,7 @@ impl Effects {
             Effect::ContinueRun { run } => self.order(run, Order::GoOn),
             Effect::EndPause { run } => self.order(run, Order::EndPause),
             Effect::CancelRun { run, reason } => self.order(run, Order::Cancel(reason)),
-            Effect::DropResult { run } => drop(self.results.remove(&run)),
+            Effect::DropResult { run } => self.results.drop_result(run),
         }
     }
 
@@ -123,10 +132,10 @@ impl Effects {
             let _ = orders.send(Order::Cancel(CancelReason::TabClosed));
         }
         while self.at_work.join_next().await.is_some() {}
-        // The sessions close, and the savers hear that nothing more will come.
-        drop((self.seats, self.sources, self.passwords));
-        for saver in self.savers {
-            let _ = saver.await;
+        // The sessions close, and the helpers hear that nothing more will come.
+        drop((self.seats, self.sources, self.passwords, self.results));
+        for helper in self.helpers {
+            let _ = helper.await;
         }
     }
 }

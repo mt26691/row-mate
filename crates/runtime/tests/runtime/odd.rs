@@ -2,16 +2,18 @@ use std::future::poll_fn;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::Poll;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Capabilities, ColumnKind, ConnectError, Connector, Extent, FoundSources,
+    AddressError, Capabilities, ColumnKind, ConnectError, Connector, Extent, Flow, FoundSources,
     Language, QuickLook, RowSink, RunError, RunLimits, RunSummary, Secret, Session, SourceConfig,
     SourceDraft, SourceReport, Statement, StatementSpan, TextRange,
 };
 use tandem_testkit::arrow::array::{ArrayRef, Float64Array, Int64Array};
 use tandem_testkit::{FakeConnector, FakeLanguage, column, records};
 use tokio::sync::Semaphore;
+use tokio::time::sleep;
 
 use crate::support::{Lock, MARKER};
 
@@ -45,6 +47,15 @@ pub enum Way {
     SaysThatItIsBroken,
     /// Hands two rows over and does not wait for the answer. That is allowed.
     LeavesItsRows,
+    /// Hands 1,000 rows over and then 1,000 more, without waiting for an answer, and ends a second later. Only for
+    /// `SELECT 2`. That is allowed.
+    HurriesOn,
+    /// Sends the batches that this makes of a statement and a number, until it makes none or there is no room. That is
+    /// allowed.
+    Makes(fn(&str, usize) -> Option<Vec<ArrayRef>>),
+    /// Sends 1,000 rows, then 10 more whatever it was told, and says that these were all.
+    IgnoresStop,
+    HangsAfterStop,
     /// Sends two rows and remembers them, but does not keep them in memory. That is allowed too.
     RemembersItsRows(Arc<Mutex<Vec<Weak<Int64Array>>>>),
 }
@@ -171,9 +182,37 @@ impl Session for OddSession {
             Way::SaysThatItIsBroken => return Err(RunError::Broken),
             Way::LeavesItsRows => {
                 rows.columns(vec![id()]);
-                let mut handing_over = rows.rows(records(vec![numbers()]).into());
-                poll_fn(|context| Poll::Ready(handing_over.as_mut().poll(context).is_ready()))
-                    .await;
+                hand_over(rows, numbers()).await;
+            }
+            Way::HurriesOn if &*statement.text == "SELECT 2" => {
+                rows.columns(vec![id()]);
+                for number in [1, 2] {
+                    hand_over(rows, Arc::new(Int64Array::from(vec![number; 1_000]))).await;
+                    sleep(Duration::from_millis(100)).await;
+                }
+                sleep(Duration::from_secs(1)).await;
+            }
+            Way::Makes(make) => {
+                for (number, batch) in (0..).map_while(|n| make(&statement.text, n)).enumerate() {
+                    if number == 0 {
+                        rows.columns(batch.iter().map(|_| id()).collect());
+                    }
+                    if rows.rows(records(batch).into()).await == Flow::Stop {
+                        return Ok(RunSummary {
+                            extent: Extent::Memory,
+                        });
+                    }
+                }
+            }
+            Way::IgnoresStop | Way::HangsAfterStop => {
+                rows.columns(vec![id()]);
+                for count in [1_000, 10] {
+                    let numbers = Arc::new(Int64Array::from(vec![count; count as usize]));
+                    let flow = rows.rows(records(vec![numbers]).into()).await;
+                    if flow == Flow::Stop && matches!(self.way, Way::HangsAfterStop) {
+                        std::future::pending().await
+                    }
+                }
             }
             Way::RemembersItsRows(all) => {
                 rows.columns(vec![id()]);
@@ -199,6 +238,12 @@ impl Session for OddSession {
             _ => self.inner.cancel().await,
         }
     }
+}
+
+/// Does not wait for the answer.
+async fn hand_over(rows: &mut dyn RowSink, values: ArrayRef) {
+    let mut handing_over = rows.rows(records(vec![values]).into());
+    poll_fn(|context| Poll::Ready(handing_over.as_mut().poll(context).is_ready())).await;
 }
 
 impl Drop for OddSession {

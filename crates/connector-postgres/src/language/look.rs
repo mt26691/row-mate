@@ -58,6 +58,11 @@ fn look_at(statement: &NodeEnum) -> QuickLook {
     }
 }
 
+/// Of a statement that was parsed already.
+pub(super) fn class_alone(statement: &NodeEnum) -> StatementClass {
+    look_at(statement).class
+}
+
 /// Follows what `log_statement` in PostgreSQL counts as `ddl` and as `mod`.
 fn class_of(statement: &NodeEnum, seen: &Seen) -> StatementClass {
     use NodeEnum as N;
