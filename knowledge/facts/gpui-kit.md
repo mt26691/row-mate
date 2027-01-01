@@ -16,7 +16,8 @@ Checked on 2027-01-01 against `gpui-kit` 1.2.0 and `gpui` 0.3.0. **tested** mean
 - `replace_ranges` applies several edits as one undo step, but it **ends a composition in progress**. Check `is_composing()` first. (source)
 - It ignores an empty batch or one with overlapping ranges, and then sends no event. Validate before calling. (source)
 - Undo is one linear stack. There is no way to undo an older edit on its own. (source)
-- Decorations exist for text, ranges, whole lines, gutter and overview ruler. No public API was found for interface elements between lines. (source)
+- Decorations exist for text, ranges, whole lines, gutter and overview ruler. (source)
+- **A box between two lines works.** `set_spacer_provider` reserves empty rows below a line (`Spacer::below(line, rows)`). An element of ours, a sibling after the editor inside a `relative` container, reads `row_bounds(line)` in its own `prepaint` and draws the box there. The editor sets its layout in `prepaint` too, so both move in the same frame. Scrolling, typing above it and clicking its buttons were tried. The provider counts in line numbers, so call `refresh_spacers` when lines above change. (tested)
 - Stated limit: about 50,000 lines. (source)
 
 ## Table
@@ -37,7 +38,8 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 ## Testing the interface
 
 - `#[gpui_kit::test]` with `TestAppContext` runs interface tests without a window. Elements are found by role, label or id. (source)
-- The feature `driver` with `GPUI_KIT_DRIVER=stdin` or `socket:<path>` runs the real app from a script: `click label:Run`, `type …`, `key secondary-s`, `find role:status`, `screenshot /tmp/a.png`. Windows must be opened with `gpui_kit::open_window`. The guide is `website/docs/driver.md` in the kit's repository. (source)
+- The feature `driver` with `GPUI_KIT_DRIVER=stdin` or `socket:<path>` runs the real app from a script: `click label:Run`, `type …`, `key secondary-s`, `find role:status`, `screenshot /tmp/a.png`. Windows must be opened with `gpui_kit::open_window`. The guide is `website/docs/driver.md` in the kit's repository. (tested)
+- On Linux its `screenshot` fails with "not implemented for this platform". Photograph the virtual display instead: `import -window root`. (tested)
 - Any program of the same user can control an app that has the driver, **including its approval buttons**. It works only in debug builds unless `driver-in-release` is on. Never turn that on. (source)
 - It enables `test-support`, which slows drawing. Do not measure speed with it. (source)
 

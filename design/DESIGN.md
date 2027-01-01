@@ -151,7 +151,7 @@ Writing rules: buttons name the action. Errors say what happened, then what to d
 | Large grid, pinned and movable columns | `DataTable` virtualises rows and columns and sets table roles |
 | Agent edit as one undo step | `replace_ranges` does this |
 | Agent edit during Telex or VNI composition | **Unsafe.** `replace_ranges` ends the composition in progress. Check `is_composing()` first and hold the edit back. |
-| Proposal box between lines | **No public API found** for interface elements between lines. If the spike confirms it, dock the same box to the bottom edge of the editor. Never lay it over text. |
+| Proposal box between lines | The editor reserves empty rows, and the box is drawn on them. Tried in a real window, see `facts/gpui-kit.md`. The box has a fixed number of text rows as its height. Never lay it over text. |
 | Undo of an agent edit after you typed more | Not built in. The undo stack is linear. |
 
 ## Open questions
