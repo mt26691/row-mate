@@ -21,9 +21,9 @@ export const off = b => b.replace('<button', '<button disabled');
 export const sep = '<span class="sep"></span>';
 export const close = (label = 'Close') => `<button class="btn bare icon" title="${label}" aria-label="${label}">${ic('close')}</button>`;
 export const tick = on => `<span class="tick ${on ? 'on' : ''}">${on ? ic('ok') : ''}</span>`;
-// A line of text with actions, across a tab or the window. c: '', 'w' for a warning, 'e' for an error.
 // "Load more" with the numbers behind its arrow.
 export const moreBtn = (label, open) => `<span class="t-split">${btn(label)}<button class="btn icon" aria-label="Rows at a time, for this tab" aria-expanded="${!!open}">${ic('down')}</button></span>`;
+// A line of text with actions, across a tab or the window. c: '', 'w' for a warning, 'e' for an error.
 export const bar = (text, acts = '', c = '') => `<div class="strip ${c}" role="status"><span class="grow">${text}</span>${acts}</div>`;
 // One parameter under the editor. Its name, field and type, and the button that is not empty text.
 export const paramRow = (id, name, v, type, more = btn('Use NULL', { c: 'bare' })) => `<div class="params"><label class="mono" for="${id}">:${name}</label><input id="${id}" class="field mono" value="${v}"><span class="dim">${type}</span>${more}</div>`;
@@ -108,11 +108,11 @@ export const feedItem = (who, text, time, more = '', cls = '') => `<li class="${
 export const panel = (on, body, n = 0) => `<aside class="panel"><div class="ptabs">${['Activity', 'Approvals', 'Notes'].map(t =>
   `<span class="${t === on ? 'on' : ''}">${t}${t === 'Approvals' && n ? ` (${n})` : ''}</span>`).join('')}</div>${body}</aside>`;
 
-// solo: Phase 1, with nothing about agents or workspaces in the title bar. top: a strip below the title bar. cover: a question over the whole window.
-export function shell({ solo, doing = 'idle', paused, follow = true, side = sidebar(), main, right = '', status, top = '', cover = '', over = '' }) {
+// solo: Phase 1, with nothing about agents or workspaces in the title bar. agent: the same window with the first agent, its state stands at the right. top: a strip below the title bar. cover: a question over the whole window.
+export function shell({ solo, agent, doing = 'idle', paused, follow = true, side = sidebar(), main, right = '', status, top = '', cover = '', over = '' }) {
   return `<header class="title"><span class="lights"><i></i><i></i><i></i></span>${solo ? '<b>Tandem</b>' : `<button class="btn bare"><b>Checkout incident</b>${ic('down')}</button>`}
   <span class="field find"><span class="r">${ic('search')}Search tables, tabs and commands</span><kbd>⌘K</kbd></span>
-  ${solo ? '<span style="width:114px"></span></header>' : `<span class="presence">${paused ? `<b>Agents paused</b>` : doing ? `${A}<span><b>Claude Code</b> <span class="mid">${doing}</span></span>` : '<span class="dim">No agent connected</span>'}</span>
+  ${agent ? `<span class="presence">${agent}</span></header>` : solo ? '<span style="width:114px"></span></header>' : `<span class="presence">${paused ? `<b>Agents paused</b>` : doing ? `${A}<span><b>Claude Code</b> <span class="mid">${doing}</span></span>` : '<span class="dim">No agent connected</span>'}</span>
   ${doing || paused ? `<span class="toggle ${follow && !paused ? 'on' : ''}" title="Move to the tab the agent is using"><i></i>Follow</span>${paused ? btn('Resume agents', { c: 'main', k: '⌘⇧.' }) : btn('Pause agents', { i: 'pause', k: '⌘⇧.' })}` : ''}</header>`}${top}
   <div class="body">${side}<div class="centre">${main}</div>${right}${cover}</div><footer class="status">${status}</footer>${over}`;
 }

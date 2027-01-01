@@ -19,19 +19,19 @@ Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0
 
 ## Find a screen
 
-Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states` and `schema-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
+Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states`, `schema-states` and `first-agent-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
 | SRC-1 Add and test a PostgreSQL source | 1 | `source-form` Tested · Found on this Mac · Test failed · Keychain refused<br>`first-use` No source<br>`source-states` Unknown host · Closed port · Untrusted certificate · Unknown database · No free slot · URL pasted with a password |
-| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Tab whose source is gone · Changed while tabs are connected · A copy<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
+| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
 | SRC-3 Keep sessions usable | 1 | `source-form` Tested<br>`source-states` New session, settings lost · Lost during a transaction · Session limit reached |
 | SRC-4 Mark environments | 1 | `source-form` Tested<br>`source-states` Write refused by “Read-only for me” · Label chosen from the name |
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
 | SRC-6 Give the agent its own role | 2 | `source-form` With agents and logs<br>`write-endings` Privilege missing · Masked read, privilege taken away<br>`agent-setup` Script for Read · Script for Write with approval · Test passed · Test finds masked columns it can read |
 | SRC-7 SSH tunnel | 4 | `connect-extras` Entered by hand · Alias from the SSH config · First time, unknown host key · Host key has changed · SSH failed · SSH works, PostgreSQL failed |
 | SRC-8 Sources in groups | 1 | `solo` Sources in groups<br>`schema-states` All folded · One open, down to a table · A folded group needs something · Filter · Sources this version cannot use · From the menu of a source, ⌘G · Dragged onto a group · Dragged out, all others have a group · Menu of a group · Renamed to one that exists · Ungrouped · Put together<br>`source-form` Tested<br>`source-states` Choosing a group in the form · Typing a new name · In the form, chosen · The list of sources above a tab<br>Words, keys: [Sources in groups](#sources-in-groups) |
-| SCH-1 Browse the schema | 1 | `solo` Ready<br>`schema-states` all<br>Words, keys: [Schema tree](#schema-tree) |
+| SCH-1 Browse the schema | 1 | `solo` Ready<br>`schema-states` all, with Read again after an error · Read again, and it is in another schema · Read again, the server gave no place<br>Words, keys: [Schema tree](#schema-tree) |
 | SCH-2 Object details and definition | 1 | `object` Details · Definition<br>`schema-states` Short card, F1 on a name |
 | SCH-3 Open a table's rows | 1 | `schema-states` Menu of a table<br>`object` Details<br>`export` Choose |
 | EDIT-1 Write SQL | 1 | `solo` Ready<br>`editor-states` Find and replace · Text that cannot be formatted |
@@ -70,18 +70,18 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | LIB-2 Saved queries | 1 | `solo` Ready<br>`editor-states` Saved query with unsaved changes · Its source is gone · Renaming, deleting and undoing |
 | LIB-3 Starter queries | 1 | `editor-states` Starter queries · Who blocks whom · Extension missing |
 | LIB-4 Open and save .sql files | 1 | `editor-states` File refused, not UTF-8 · File refused, too large |
-| AGT-1 Connect an agent | 2 | `first-use` Connect an agent<br>`agent-setup` First call arrived · No call after 2 minutes · Token no longer shown |
-| AGT-2 Manage connected agents | 2 | `agents` List · Revoke · New token<br>`write-endings` Agent revoked<br>`agent-setup` Token no longer shown · Two agents with the same initial |
-| AGT-3 MCP server state | 2 | `agents` List · Wrong tokens · Port taken<br>`agent-setup` Server switched off · Port changed |
-| AGT-4 Agent modes | 2 | `source-form` With agents and logs<br>`write-endings` Mode lowered<br>`agent-setup` Mode menu · Mode menu on production · Switch for writes on production<br>`working-together` Refused by mode |
-| AGT-5 Pause agents | 2 | `workspace` Agents paused<br>`requests` Agents paused<br>`states` Agents paused<br>`write-endings` Paused while it ran |
+| AGT-1 Connect an agent | 2 | **S3:** `first-agent` Connect an agent<br>`first-agent-states` Another client, by address · Another client, by program · Copied, waiting · Connected, with nothing to see yet · A call came, with another token · A second one of the same kind · Statements stay in the server’s log<br>**From S5:** `first-use` Connect an agent<br>**Both:** `agent-setup` First call arrived · No call after 2 minutes · Token no longer shown |
+| AGT-2 Manage connected agents | 2 | **S3:** `first-agent` Agents and their last calls<br>`first-agent-states` Wrong tokens · Revoking · A new token<br>**Later:** `agents` List · Revoke · New token<br>`write-endings` Agent revoked<br>`agent-setup` Token no longer shown · Two agents with the same initial |
+| AGT-3 MCP server state | 2 | `first-agent-states` The title bar, in every state<br>`agents` List · Wrong tokens · Port taken<br>`agent-setup` Server switched off · Port changed |
+| AGT-4 Agent modes | 2 | **S3, Off and Draft:** `first-agent-states` Menu of a source, off · Menu of a source on production · Question on production · Off again<br>**Later:** `source-form` With agents and logs<br>`write-endings` Mode lowered<br>`agent-setup` Mode menu · Mode menu on production · Switch for writes on production<br>`working-together` Refused by mode |
+| AGT-5 Pause agents | 2 | **S3:** `first-agent` Agents paused<br>**Later:** `workspace` Agents paused<br>`requests` Agents paused<br>`states` Agents paused<br>`write-endings` Paused while it ran |
 | AGT-6 Follow and reveal | 2 | `agent-edit` Edit applied · You are typing<br>`workspace` Agent working |
 | AGT-7 See who did what | 2 | `workspace` Agent working<br>`agent-edit` Edit applied<br>`foundations`<br>`agent-setup` Two agents with the same initial |
 | AGT-8 Agent edits and proposals | 2 | `agent-edit` Edit applied · You are typing<br>`working-together` Two suggestions in one tab · Suggestion that no longer fits · Undo refused |
 | AGT-9 Agent runs | 2 | `workspace` Agent working<br>`allow-function` Refused<br>`masked-read` Refused<br>`working-together` Queued · Refused by mode · Stopped at the time limit · Refused, seen in Activity |
 | AGT-10 The agent arranges a result | 2 | `working-together` The agent offers a view · The agent’s view is showing · Refused, seen in Activity |
 | AGT-11 Send to agent | 2 | `workspace` Agent working<br>`working-together` Handed over · Not handed over |
-| AGT-12 What the agent can read | 2 | `masked-read` Refused<br>`source-form` With agents and logs<br>`agent-setup` What masking does not cover |
+| AGT-12 What the agent can read | 2 | **S3:** `first-agent` Beside your work · What agents get<br>`first-agent-states` What masking does not cover · Only the schema is left · the group “What agents get from a result of yours”<br>**Later:** `masked-read` Refused<br>`source-form` With agents and logs<br>`agent-setup` What masking does not cover |
 | AGT-13 Activity | 2 | `workspace` Agent working<br>`states` Agent panel, no client yet · Agent panel, client went quiet<br>`activity-notes` Failed and refused calls · Since you last looked · Filter open · Its tab is closed |
 | APR-1 Approve, edit or reject a write | 2 | `approval` Waiting for approval<br>`states` Waiting for approval<br>`approval-cards` With parameter values · Copies a masked column · No estimate · Other tables change too<br>`write-endings` Edited: a line, not a card |
 | APR-2 Several requests and expiry | 2 | `requests` One transaction open · Agents paused<br>`write-endings` Expired · Mode lowered · Agent revoked · Edited: a line, not a card · Tab closed: only in the panel |
@@ -89,9 +89,9 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | APR-4 Statements that cannot be rolled back | 2 | `approval` Cannot be rolled back<br>`write-endings` Cancelled, no rollback |
 | APR-5 Approve a masked read | 2 | `masked-read` Waiting for approval · Values sent · Refused<br>`write-endings` Masked read, privilege taken away<br>`working-together` Refused, seen in Activity |
 | APR-6 How an approved write ends | 2 | `write-endings` Committed · Rolled back by you · Rolled back by the timer · Connection lost before commit · Commit with unknown outcome · Lost when Tandem quit · Failed · Lock not free · Privilege missing · Paused while it ran · Rejected |
-| SAFE-1 Masking rules | 2 | `masking` Rules · Unmask a false hit · Add a column<br>`approval-cards` Copies a masked column<br>`working-together` Summary of a masked column |
-| SAFE-2 Untrusted content | 2 | `approval-cards` Other tables change too |
-| SAFE-3 Audit log and daily review | 2 | `audit-log` A day · Export · Cannot be recorded<br>`activity-notes` Delete old audit entries |
+| SAFE-1 Masking rules | 2 | **S3:** `first-agent` Masked columns<br>`first-agent-states` A new table · The columns were not read yet · Unmasking a copy · Unmasking a column that has copies<br>**From S5:** `masking` Rules · Unmask a false hit · Add a column<br>`approval-cards` Copies a masked column<br>`working-together` Summary of a masked column |
+| SAFE-2 Untrusted content | 2 | `first-agent-states` Its last calls: every reason<br>`approval-cards` Other tables change too |
+| SAFE-3 Audit log and daily review | 2 | **S3:** `first-agent` Cannot be recorded · Agents and their last calls<br>**S10:** `audit-log` A day · Export · Cannot be recorded<br>`activity-notes` Delete old audit entries |
 | SAFE-4 Allow a function for agents | 2 | `allow-function` Refused · The question · The question, it writes · In the source settings |
 | NOTE-1 Notes | 2 | `workspace` Notes<br>`activity-notes` Only for this run · Its row is not here · Edit your own note · Deleted, with the way back |
 | NOTE-2 Incident summary | 3 | `incident` Summary · Summary with values |
@@ -175,7 +175,7 @@ Two people ride this window. At any moment you can tell who did what without rea
 
 An error says what happened, then what to do. Sentence case except environment labels. No exclamation marks, no apologies.
 
-**Phase 1 window.** The same window without who-marks, workspace menu, Follow, Pause and agent panel. The title is "Tandem". In the mockups `shell({ solo: 1 })`.
+**Phase 1 window.** The same window without who-marks, workspace menu, Follow, Pause and agent panel. The title is "Tandem". In the mockups `shell({ solo: 1 })`. With the first agent (S3) its state and Pause join at the right of the title bar, `shell({ solo: 1, agent })`. See [The first agent](#the-first-agent-s3).
 
 ## Agent presence
 
@@ -218,7 +218,7 @@ An error says what happened, then what to do. Sentence case except environment l
 | The port of the MCP server changes | Agents set up with the address get "Copy new address". Tokens stay valid, because only their hash is kept and no new command can be shown. |
 | You pause agents while an approved write runs | The run is cancelled: "You paused agents", nothing changed. A write that waits for commit stays, and its countdown goes on. |
 | A write copies a masked column | The card says so: "Copies customers.email into notes.body. notes.body will be masked too." |
-| Tandem is still checking what a result of yours contains | The agent gets no values of it until the check ends. Silent, no screen. |
+| Tandem is still checking what a result of yours contains | The agent gets no values of it until the check ends. Your rows never wait. The results bar says “Agents: checking”, nothing else. If the check fails, nothing is shared. |
 | You allow a function for agents | For the exact signature, on one source, for every agent there. It ends when the definition changes. Nothing runs by itself. On a source with masked columns agents receive `[masked]` instead of its result. |
 | A transaction of yours stays open | Its line is neutral at first and amber after 5 minutes. After an error it is red and only Roll back works. |
 | Lost write with automatic commit | No number of rows, because no answer came. |
@@ -267,7 +267,13 @@ The results panel is drawn on `states`. The other panels use these words.
 | Another tab asks already | **Waiting for the password of prod-primary** The question is in “check order 8841”. | Go to the question |
 | Cannot be read by this version | 2 sources cannot be used · This version cannot use reports-archive | Remove… / Close · Choose a source |
 | Removing | Remove staging-primary? | Roll back and remove, without a transaction Remove the source / Keep the source |
-| Edited while connected | Saved. New connections use it. 2 tabs are still connected the old way. | Close both connections |
+| Edited while connected | **Saved.** 2 tabs still have a connection from before. Their next run opens a new one by itself. | Close both connections |
+| Being removed | removing, in its row · macOS may ask you now whether Tandem may use its password. Nothing runs on this source meanwhile. | |
+| Keychain keeps the password | **staging-primary was not removed** macOS did not let Tandem delete the password. Nothing was removed, and the source works as before. | Try again / Remove all but the password / Keep it |
+| Removed without it | **staging-primary is removed.** Its password is still in the keychain. Delete it in Keychain Access: entry “Tandem”, account 3f…c9/source_7. | Copy the account |
+| A name does not exist | **Tandem has read the schema again.** Neither public nor billing has an order_notes now. | Go to the error / Search every source |
+| It is in another schema | There is a settlements in billing. Write billing.settlements to use it. | Go to the error |
+| The server gave no place | The server did not say where in your statement the error is. The name may stand inside a function or a view that it uses. | Search every source |
 | Schema not read | The schema could not be read · billing could not be read · The functions could not be read, then the server’s text | Try again |
 | Filter finds nothing | **Nothing is called “paymet”** Tandem looked at the tables, views, functions and types of public, read 2 h ago. billing is not read yet. | Clear the filter / Read billing too |
 | Group | No group · New group “kho hàng” · A group only sorts the list. The environment decides what Tandem asks before it runs. | |
@@ -371,11 +377,20 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown function | Tandem does not know what price_with_tax(numeric) does, so it cannot tell that this is only a read. | Run it yourself / Allow on staging-primary… |
 | Allowing it | Allow price_with_tax(numeric) for agents? Claude Code can then use it in reads without asking you. | Allow price_with_tax(numeric) / Do not allow |
 | Allowed functions | Ended on 30 December, its definition changed | Take back · Allow again… |
-| Unmasking | Show the real values of customers.email_verified to agents? | Unmask email_verified / Keep it masked |
+| Unmasking | Show the real values of customers.email_verified to agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
+| Mode, S3 | Off: They do not know this source · Draft: See what you see, run nothing · Hide my tabs and results | |
+| Draft on production | **Let agents see prod-replica?** Every agent, from now on. They run nothing. They see: | Let agents see it / Masked columns… / Keep it off |
+| Off again | **Agents no longer see prod-replica.** What they have received cannot be taken back. | |
+| Above the rows | Agents: 1 column masked · every column masked · checking · not shared · paused · stopped | |
+| Not shared | Loaded before agents could see prod-replica · This result could not be checked · You hide your tabs and results here | Run again · Check again · Share tabs and results |
+| Not known | Tandem does not know what price_with_tax(numeric) reads · Tandem cannot follow this statement | |
+| New table | **New: refund_contacts** Its column phone is masked because of its name. Agents can see the other 4. | Look at its columns, then Mask recipient too / Leave them visible |
+| Columns not read | The list of columns of prod-replica could not be read. Until it is, agents get nothing from this source. | Read the schema again |
+| Last calls | **Nothing.** Then the reason: You loaded it before agents could see prod-replica. · Tandem was still checking it. · It was told that there is none. · You had paused agents. | |
 | Writes on production | Write requests on prod-primary | Allow on prod-primary / Keep it at Read |
-| Connecting | No call from Claude Code yet · Claude Code is connected · The token cannot be shown again | Copy command · Go to your tabs · Make a new token |
-| Revoking | Revoke Claude Code? | Revoke and end its query / Keep it connected |
-| Server | Port 7433 is used by another program, so agents cannot connect. · The MCP server is off · Wrong token, 10 times | Use this port · Turn on · Dismiss |
+| Connecting | No call from Claude Code yet · A program called with a token that Tandem does not know. · Claude Code is connected · The full token cannot be copied again | Copy command, once · Go to your tabs · Make a new token |
+| Revoking | Revoke Claude Code? Its next call is refused like one from a stranger. | Revoke Claude Code, from S5 on Revoke and end its query / Keep it connected |
+| Server | Port 7433 is used by another program, so agents cannot connect. · The MCP server is off · Wrong token, 10 times. Further ones are slowed down. Agents with a valid token are not. | Use this port · Turn on · Dismiss |
 | Audit log | Agent activity cannot be recorded, so agents are stopped. | Show the file / Try again |
 | Deleting entries | Delete audit entries up to a date | Delete 318 entries / Keep them |
 | View | Claude Code suggests a view · Claude Code’s view | Show its view / Dismiss · Back to your view |
@@ -519,6 +534,7 @@ Screen `schema-states`, at the real width of the sidebar.
 - **Reading.** A ring takes the place of the icon. Rows can be used as they arrive, and so can every other schema.
 - **Failing.** The message stands where the missing part would be, with the server's own text and "Try again". What was read stays.
 - **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. A lost connection also puts the red `!` in the place of the source's icon. The right end of a source row stays free for the agent mode of Phase 2.
+- **After "does not exist".** The schema is read again by itself. PostgreSQL names the missing thing in no field of its own, so Tandem takes the word at the error's position in the statement, with its schema if one is written. It names the schemas it looked in, or the one that has it. Without a position it names nothing and offers no "Go to the error". It never takes the name out of the server's message and never changes your text.
 - **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. It reads nothing by itself.
 - **5,000 tables.** The rows of the source and the schema stay at the top while you scroll.
 - **After a restart** every source is folded, because nothing connects by itself.
@@ -587,9 +603,47 @@ Screen `source-states`, and `solo` Password needed.
 - A wrong password is not stored. After a refusal the question stays, with the field selected.
 - The password is never read aloud, and never stands in an error or a log.
 - **A copy** of a source has no password. Otherwise changing the host would send it to another server.
-- **Editing** closes no connection. The line offers to, and a transaction asks first.
+- **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
+- **Removing** takes the password out of the keychain first, then the source. Meanwhile its row says "removing", and nothing covers the window, because the keychain has its own question. If the keychain refuses, nothing is removed. The question then says what would stay behind and where to delete it. "Remove all but the password" appears only after such a refusal. If the disk refuses, the same question says so, with Try again and Keep it alone.
+- The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
 - **Sources this version cannot read** are one row at the end of the list. The card names them with their environment, because both are stored apart from the rest. Nothing about them is changed unless you remove one. Their tabs keep the text and ask for another source.
 - **Screen reader.** The question is announced with its title and text. A refusal at once. The row says "Warning, 2 sources cannot be used".
+
+## The first agent, S3
+
+Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you look at. It writes nothing and runs nothing.
+
+**What is not there.** No later mode, also not greyed or locked. No agent role, no allowed function, no "Send to agent", Follow, Activity panel, who-marks on tabs, or view of the audit log. The screens `agents`, `agent-setup` and `masking` show those and are for S5 and later. Taken from them as they are: No call after 2 minutes, Server switched off, Port taken, Port changed, Unmask a false hit, Add a column.
+
+**Off and Draft.**
+
+- **Every source starts at Off,** also a new one, a copy, and all that existed before the first agent. Connecting an agent shows it nothing.
+- Draft says what it does now: "See what you see, run nothing". With S4 it becomes "Writes SQL in tabs. You press Run."
+- On production Draft asks, once for each source. Elsewhere it holds at once. If a source is relabelled as production, its mode goes back to Off.
+- Going to Off never asks and holds from the next call. "masked for agents" and the word above the rows go too.
+- "Hide my tabs and results" leaves only the schema. It gets the name "Agents see only what I send them" when sending exists (S10).
+- The question says what the server's log keeps, if the role may not switch that off. `first-agent-states` Statements stay in the server’s log has the way out.
+
+**Above the rows** one word says what agents get of this result, and its card says why. With Off it is not there. It is green while something can leave, grey when nothing does.
+
+- A result from before the mode was set is not shared until you run it again.
+- What Tandem cannot follow is masked. If that is a part, only the columns made from it.
+- The card lists at most 8 columns, masked ones first.
+
+**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
+
+**Connecting.**
+
+- An agent exists once its command was copied. Leaving the page before that leaves nothing behind.
+- The full token is copied once, by you. Afterwards the button is "Make a new token", also after 2 minutes without a call.
+- A revoked token, an old one and a wrong one are the same to Tandem. It says "a token that Tandem does not know" and never guesses whose it was.
+- Two terminals with one token cannot be told apart. The page says so and does not pretend to notice.
+
+**Stopping.** Pause is in the title bar from the first connected agent on and stays on after a restart. Off, Revoke and the switch of the server work as well. None of them touches your own work.
+
+**Last calls** on the page of an agent are the last 50 entries of its audit log, in plain words: what it asked, and what it got or why not. Never a value. Several equal calls are one line. They follow you into Activity with S4.
+
+**Keys and screen reader.** The state in the title bar, the word above the rows and every row of the menu are reached with Tab and arrow keys. Esc closes the card and returns to the rows. The card is read as "What agents get: 34 rows, 1 of 8 columns masked". "Agents stopped" is announced at once, calls are not announced.
 
 ## Type
 
