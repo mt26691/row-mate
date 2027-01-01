@@ -427,8 +427,8 @@ impl Live {
         tracing::warn!(run = %self.id, "a session did not stop its run and is given up");
         self.clock.stop();
         match (self.stopped.take(), self.reason) {
-            (Some(stopped), _) => stopped,
-            (None, Some(reason)) => RunEnd::Cancelled(reason),
+            (Some(stopped), None) => stopped,
+            (_, Some(reason)) => RunEnd::Abandoned(reason),
             (None, None) => RunEnd::Succeeded(Extent::Limit),
         }
     }

@@ -233,7 +233,8 @@ pub fn status(desk: &Desk, tab: TabId) -> Vec<SharedString> {
     };
     match &run.state {
         RunState::Queued | RunState::Running | RunState::Cancelling(_) => Vec::new(),
-        RunState::Streaming | RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Failed(_)) => {
+        RunState::Streaming
+        | RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Abandoned(_) | RunEnd::Failed(_)) => {
             vec![title().into()]
         }
         RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) => {

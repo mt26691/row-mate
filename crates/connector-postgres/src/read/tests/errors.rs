@@ -202,6 +202,7 @@ async fn rows_in_another_encoding_are_an_error() {
         ] {
             let error = error(&session, text).await;
             assert_eq!((error.code.as_str(), error.ran), ("22021", true), "{text}");
+            assert_eq!(error.hint, None, "the server gave none");
             still_works(&session, text).await;
         }
         for (text, expected) in [

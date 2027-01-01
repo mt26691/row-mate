@@ -516,6 +516,23 @@ fn a_person_loads_all_rows_step_by_step(cx: &mut TestAppContext) {
     assert_eq!(opened.connector.statements().len(), 1);
 }
 
+/// As in the time that stands there at the end, or it would jump.
+#[gpui_kit::test]
+fn the_time_of_a_run_goes_on_after_load_more_without_the_pause(cx: &mut TestAppContext) {
+    let (first, more) = (Gate::new(), Gate::new());
+    let slow = script().hold(&first).rows(10_500).hold(&more).rows(500);
+    let opened = run(slow, cx);
+    opened.pass(cx, SECOND * 4);
+    first.open();
+    arrive(&opened, cx);
+    opened.pass(cx, SECOND * 8);
+    opened.look(cx, |window, cx| window.click("load-more", cx));
+    opened.pass(cx, SECOND * 2);
+    let time = says(&opened, "run-more", cx);
+    let time = time.as_deref().unwrap_or_default();
+    assert!(time.starts_with("Running for 6."), "{time}");
+}
+
 #[gpui_kit::test]
 fn loading_more_needs_no_mouse_and_gives_the_keys_back_to_the_rows(cx: &mut TestAppContext) {
     let opened = run(script().rows(15_000), cx);
@@ -853,6 +870,38 @@ fn a_result_that_reaches_the_cap_stops_and_says_so(cx: &mut TestAppContext) {
     let more = says(&opened, "run-more", cx).unwrap();
     assert!(more.contains("memory"), "{more}");
     assert!(there(&opened, cell(0, 1), cx));
+}
+
+/// Nobody knows what the statement found, or whether it has stopped.
+#[gpui_kit::test]
+fn a_cancel_without_an_answer_does_not_say_that_no_rows_match(cx: &mut TestAppContext) {
+    let none: &[[Option<&str>; 1]] = &[];
+    for silent in [script(), script().text(["note"], none)] {
+        let opened = run(silent.deaf().hang(), cx);
+        opened.pass(cx, SECOND);
+        press(&opened, &["secondary-."], cx);
+        opened.pass(cx, SECOND * 6);
+        bar_says(
+            &opened,
+            "Cancel got no answer",
+            "orders-dev did not react for 5 s, so Tandem closed the connection. The statement may still run there. \
+             No rows had arrived.",
+            cx,
+        );
+        assert!(!there(&opened, "rows-empty", cx));
+    }
+
+    // With rows there is a button, and it needs the statement to stand there still.
+    let opened = run(script().rows(500).deaf().hang(), cx);
+    opened.pass(cx, SECOND);
+    press(&opened, &["secondary-."], cx);
+    opened.pass(cx, SECOND * 6);
+    assert!(there(&opened, "run-again", cx));
+    opened.look(cx, |window, cx| window.click("editor", cx));
+    press(&opened, &["secondary-end"], cx);
+    opened.look(cx, |window, cx| window.input("2", cx));
+    opened.pass(cx, SECOND);
+    assert!(!there(&opened, "run-again", cx));
 }
 
 /// There were rows, and not one of them had room. "No rows match" would be wrong.

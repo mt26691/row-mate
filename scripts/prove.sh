@@ -20,7 +20,7 @@ case $option in
   --no-release) tests=("$name::" life::) ;;
   *) echo "Unknown option: $option"; exit 2 ;;
 esac
-for tool in Xvfb openbox xdotool import convert; do
+for tool in Xvfb openbox xdotool xclip import convert ibus-daemon dbus-daemon; do
   command -v "$tool" >/dev/null || { echo "STOPPED: $tool is missing. Run scripts/dev-env.sh ui"; exit 1; }
 done
 
@@ -38,6 +38,17 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 proof=(cargo test --locked -p tandem-desktop --features driver --test proof)
+typing=$CARGO_TARGET_DIR/proof/tandem-typing
+if grep -q 'typing::' "crates/desktop/tests/proof/$name.rs"; then
+  # On X11 a library loses letters of Vietnamese, and we do not ship the correction (question 8 in knowledge/README.md).
+  # So whatever an input method writes is tried with this build. First, because the next one puts the real app in place.
+  corrected=${TANDEM_DEV:-/opt/tandem-dev}/xim-ctext
+  [ -d "$corrected" ] || { echo "STOPPED: $corrected is missing. Run scripts/dev-env.sh ui"; exit 1; }
+  mkdir -p "$CARGO_TARGET_DIR/proof"
+  cargo build --locked --config "paths=[\"$corrected\"]" -p tandem-desktop --features driver &&
+    cp "$CARGO_TARGET_DIR/debug/tandem-desktop" "$typing" ||
+    { echo "STOPPED: the app with the corrected library does not build."; exit 1; }
+fi
 "${proof[@]}" --no-run || { echo "STOPPED: the app or its proof does not build."; exit 1; }
 # A file that main.rs does not name has no tests, and nothing would fail. Not through a pipe: `grep -q` leaves at the
 # first hit, and then the program that still lists would count as failed.
@@ -71,7 +82,7 @@ openbox --sm-disable --config-file "$work/openbox.xml" >"$work/openbox.log" 2>&1
 started+=($!)
 
 TANDEM_PROOF_WORK=$work TANDEM_PROOF_PICTURES=$work/pictures \
-  TANDEM_PROOF_RELEASE=$CARGO_TARGET_DIR/release/tandem-desktop \
+  TANDEM_PROOF_RELEASE=$CARGO_TARGET_DIR/release/tandem-desktop TANDEM_PROOF_TYPING=$typing \
   "${proof[@]}" -- --ignored --nocapture --test-threads=1 "${tests[@]}"
 result=$?
 

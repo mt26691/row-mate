@@ -83,7 +83,7 @@ struct Told {
 }
 
 /// Since when the run is in its state, and until when it waits at the limit, on the clock that the timers follow. The
-/// workspace's clock can be set back.
+/// workspace's clock can be set back. What it worked before a pause counts as if there had been none.
 struct Clock {
     run: RunId,
     what: Counts,
@@ -224,10 +224,17 @@ impl Bar {
             }
             (None, _) => None,
         };
+        let before = match what {
+            Counts::Work => run.tally.took,
+            Counts::Cancelling | Counts::Wait => Duration::ZERO,
+        };
         Some(Clock {
             run: run.id,
             what,
-            since: known.map_or(now, |clock| clock.since),
+            since: known.map_or_else(
+                || now.checked_sub(before).unwrap_or(now),
+                |clock| clock.since,
+            ),
             until,
         })
     }
@@ -279,7 +286,7 @@ fn offer(run: &Run, can_run_again: bool) -> Option<Offer> {
         RunState::Finished(RunEnd::Succeeded(Extent::Memory)) if loaded == 0 => again,
         // The same statement would stop at the same place.
         RunState::Finished(RunEnd::Succeeded(_)) => None,
-        RunState::Finished(RunEnd::Cancelled(_)) => again,
+        RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Abandoned(_)) => again,
         _ => None,
     }
 }
@@ -351,7 +358,10 @@ impl Render for Bar {
             let strong = matches!(
                 run.state,
                 RunState::Finished(
-                    RunEnd::Succeeded(Extent::Memory) | RunEnd::Cancelled(_) | RunEnd::Failed(_)
+                    RunEnd::Succeeded(Extent::Memory)
+                        | RunEnd::Cancelled(_)
+                        | RunEnd::Abandoned(_)
+                        | RunEnd::Failed(_)
                 )
             );
             (self.said(run, since, left, cx), strong)

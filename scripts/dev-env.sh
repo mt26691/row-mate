@@ -29,7 +29,7 @@ if [ "$WHAT" != pg ]; then
   dpkg -s $P >/dev/null 2>&1 || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $P >/dev/null; }
   # X11 input methods lose letters after characters like "ế" (knowledge/facts/gpui-kit.md). Fixed here for our own
   # tests only, in a copy outside the repository. Use it with:
-  #   cargo ... --config 'patch.crates-io.zed-xim-ctext.path="/opt/tandem-dev/xim-ctext"'
+  #   cargo ... --config 'paths=["/opt/tandem-dev/xim-ctext"]'
   if [ ! -d "$D/xim-ctext" ]; then
     curl -fsSL https://static.crates.io/crates/zed-xim-ctext/zed-xim-ctext-0.3.0.crate | tar -xz -C "$D"
     sed -i 's/(Some(0x25), Some(0x40)) => {}/(Some(0x25), Some(0x40)) => result.push_str(\&encoding_rs::mem::decode_latin1(iter.as_slice())),/' "$D/zed-xim-ctext-0.3.0/src/lib.rs"

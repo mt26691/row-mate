@@ -117,13 +117,14 @@ What is lost there can be collected: a `canvas` before the table with its own li
 
 - `scripts/dev-env.sh ui` installs what is needed. The kit's examples then build in about 5 minutes on 4 cores the first time. Look at cargo's own exit code. (tested)
 - With `Xvfb`, `openbox` and the software renderer (llvmpipe) a window opens, takes keys and mouse from `xdotool`, and can be photographed with `import`. Good for behaviour and looks, useless for measuring frame times. (tested)
+- **`xdotool type` loses letters that the keyboard has no key for,** such as `ế`. It gives a key that letter for a moment and takes it away again, and GPUI reads the keyboard as it is when it comes to the event, which is then empty. With 15 ms between keys nearly all were lost, with 80 ms none on a quiet machine. Give the display those keys first with `xkbcomp`, then none is lost at any speed: `learn_letters` in `desktop/tests/proof/typing.rs`. It also needs a UTF-8 locale. (tested; source)
 - `openbox` keeps a border of 1 px around windows without decoration, so they are 2 px too small, unless its theme says `<keepBorder>no</keepBorder>`. (tested)
 
 ## Input methods and accessibility
 
 - **Linux, X11:** with Unikey through IBus, letters after ế, ệ, ấ, ờ and similar were lost: `Tiếng Việt có dấu` became `TiếViệcó dấ`, at any typing speed. The cause is `zed-xim-ctext` 0.3.0, function `compound_text_to_utf8`: text after the end mark of a UTF-8 section is dropped. Adding that text in the branch `(0x25, 0x40)` made the sentence exact. macOS and Wayland do not use this code. (tested)
 - **Linux, X11:** a click while Unikey composes writes the syllable twice, `một` becomes `mộtmột`, also in a window with nothing but the kit's editor. GPUI resets the input method there, and IBus answers that by sending what it has. Seen with the corrected copy below. (tested)
-- `scripts/dev-env.sh ui` keeps a corrected copy outside this repository, for our own tests. Build with `--config 'patch.crates-io.zed-xim-ctext.path="/opt/tandem-dev/xim-ctext"'`. Shipping the fix needs the user's decision, see question 8 in `../README.md`.
+- `scripts/dev-env.sh ui` keeps a corrected copy outside this repository, for our own tests. Build with `--config 'paths=["/opt/tandem-dev/xim-ctext"]'`, which goes with `--locked` and leaves `Cargo.lock` alone, unlike `patch`. `scripts/prove.sh` does it for a slice that types. Shipping the fix needs the user's decision, see question 8 in `../README.md`.
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)
 - GPUI builds an AccessKit tree, used by VoiceOver, Narrator and Orca. Not tried here. (source)

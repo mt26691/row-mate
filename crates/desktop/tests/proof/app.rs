@@ -45,11 +45,16 @@ impl App {
 
     /// The build that has the driver, with a connection to it. What an app before has left in this home is there.
     pub fn start_in(home: &Path, change: impl FnOnce(&mut Command)) -> Self {
-        let mut app = Self::spawn(
+        Self::start_binary(
             home,
             Path::new(env!("CARGO_BIN_EXE_tandem-desktop")),
             change,
-        );
+        )
+    }
+
+    /// Another build that has the driver.
+    pub fn start_binary(home: &Path, binary: &Path, change: impl FnOnce(&mut Command)) -> Self {
+        let mut app = Self::spawn(home, binary, change);
         let socket = app.driver();
         let stream = app.wait("the driver", || UnixStream::connect(&socket).ok());
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
@@ -109,19 +114,101 @@ impl App {
         self.until("id:form-added");
     }
 
+    /// Adds a source and opens a tab on it.
+    pub fn open_source(&mut self, name: &str, address: &str) {
+        self.add_source(name, address);
+        self.drive("click id:form-open");
+        self.until("id:editor");
+    }
+
     pub fn fill_form(&mut self, name: &str, address: &str) {
         self.until("id:sidebar-add");
         self.drive("click id:sidebar-add");
         self.until("id:form-address");
-        self.drive("click id:form-address");
-        self.drive(&format!("type {address}"));
-        self.drive("key enter");
-        // Reading it can need the disk.
-        self.until("id:form-address-note");
+        self.fill_address(address);
         self.drive("click id:form-label");
         self.drive("key secondary-a");
         self.drive(&format!("type {name}"));
         self.drive("click id:form-environment-0");
+    }
+
+    /// Into the form that is open, over the address that is in it.
+    pub fn fill_address(&mut self, address: &str) {
+        self.drive("click id:form-address");
+        self.drive("key secondary-a");
+        self.drive(&format!("type {address}"));
+        self.drive("key enter");
+        // Reading it can need the disk.
+        self.until("id:form-address-note");
+    }
+
+    /// Replaces the text of the tab. The cursor is at its end.
+    pub fn write(&mut self, text: &str) {
+        self.drive("click id:editor");
+        self.drive("key secondary-a");
+        self.paste(text);
+    }
+
+    /// Runs this alone, as a person does who writes it and presses the keys.
+    pub fn run(&mut self, text: &str) {
+        self.write(text);
+        self.drive("key secondary-enter");
+    }
+
+    /// Through the clipboard of the display, because the driver types one line at most, and the editor closes quotes and
+    /// indents what is typed.
+    pub fn paste(&mut self, text: &str) {
+        // It stays until somebody has read the text once. With its output in our hands we would wait for that here.
+        let mut clipboard = Command::new("xclip")
+            .args(["-selection", "clipboard", "-loops", "1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut input = clipboard.stdin.take().unwrap();
+        input.write_all(text.as_bytes()).unwrap();
+        drop(input);
+        assert!(clipboard.wait().unwrap().success());
+        self.drive("key secondary-v");
+    }
+
+    /// What a screen reader says for it, if it is there.
+    pub fn says(&mut self, selector: &str) -> Option<String> {
+        let found = self.drive(&format!("find {selector}"));
+        found["elements"][0]["label"].as_str().map(String::from)
+    }
+
+    /// Waits until it says something with this in it, and returns all that it says.
+    pub fn until_says(&mut self, selector: &str, part: &str) -> String {
+        let started = Instant::now();
+        loop {
+            let said = self.says(selector);
+            match &said {
+                Some(said) if said.contains(part) => return said.clone(),
+                _ if started.elapsed() < PATIENCE => thread::sleep(Duration::from_millis(5)),
+                _ => panic!("{selector} says {said:?} and not {part:?}"),
+            }
+        }
+    }
+
+    /// What the grid says for a value. Both count from 0.
+    pub fn cell(&mut self, row: u64, column: u64) -> Option<String> {
+        // The numbers of the rows are its first column.
+        self.says(&format!("id:table-cell-{}", row << 32 | (column + 1)))
+    }
+
+    /// Waits until the first value of the newest run is this one.
+    pub fn wait_for_cell(&mut self, value: &str) {
+        let started = Instant::now();
+        loop {
+            let said = self.cell(0, 0);
+            if said.as_deref() == Some(value) {
+                return;
+            }
+            assert!(started.elapsed() < PATIENCE, "{said:?} and not {value:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Waits for something to appear in the window.
@@ -181,9 +268,14 @@ impl App {
 
     /// Presses a key through the display, the way a keyboard does, and not through the driver.
     pub fn press(&mut self, key: &str) {
+        self.take_keyboard();
+        run("xdotool", &["key", "--clearmodifiers", key]);
+    }
+
+    /// What is pressed on the display from now on goes to this app.
+    pub fn take_keyboard(&mut self) {
         let window = self.window();
         run("xdotool", &["windowfocus", "--sync", &window]);
-        run("xdotool", &["key", "--clearmodifiers", key]);
     }
 
     /// The id of the window on the display, which has to be called "Tandem" there.
