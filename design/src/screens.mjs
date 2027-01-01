@@ -1,5 +1,6 @@
-import { esc, ic, H, A, env, btn, sql, editor, val, grid, tab, tabs, source, tools, paramRow, rowTools, notice, send, rtabs, sidebar, feedItem, panel, shell, stat, zone, budget } from './lib.mjs';
+import { esc, ic, H, A, env, btn, bar, sql, editor, val, grid, tab, tabs, source, tools, paramRow, rowTools, notice, send, rtabs, sidebar, feedItem, panel, shell, stat, zone, budget } from './lib.mjs';
 
+// For numbers of our own, such as a sum. A cell shows what the server sent, without groups.
 const vnd = n => n.toLocaleString('en-US');
 const names = ['Nguyễn Thị Hằng', 'Đỗ Quốc Bảo', 'Trần Ngọc Ánh', 'Lê Hữu Phước', 'Phạm Thùy Dương', 'Vũ Đình Khuê', 'Hoàng Mỹ Lệ', 'Bùi Tuấn Kiệt', 'Đặng Thu Uyên', 'Ngô Bảo Ngọc', 'Dương Khánh Vy', 'Lý Gia Hưng'];
 const mails = ['hang.nt', 'bao.dq', 'anh.tn', 'phuoc.lh', 'duong.pt', 'khue.vd', 'le.hm', 'kiet.bt', 'uyen.dt', 'ngoc.nb', 'vy.dk', 'hung.lg'];
@@ -8,10 +9,10 @@ const pad = n => String(n).padStart(2, '0');
 const orders = Array.from({ length: 34 }, (_, i) => {
   // Order 8841 is row 11, created at 10:11:57, ten seconds before the log entry that started this.
   const at = 717 + (10 - i) * 31 + (i * 7) % 11 - 4, total = [1290000, 458000, 2150000, 89000, 730000, 1045000, 319000][i % 7] + (i * 1000);
-  return [String(8871 - i * 3 - (i % 2)), `2027-01-01 10:${pad(Math.floor(at / 60))}:${pad(at % 60)}+07`, 'capturing', names[i % 12], `${mails[i % 12]}@example.com`, vnd(total), i % 3 ? 'card_gateway' : 'qr_gateway', errs[i % 8]];
+  return [String(8871 - i * 3 - (i % 2)), `2027-01-01 10:${pad(Math.floor(at / 60))}:${pad(at % 60)}+07`, 'capturing', names[i % 12], `${mails[i % 12]}@example.com`, String(total), i % 3 ? 'card_gateway' : 'qr_gateway', errs[i % 8]];
 });
 const orderCols = [['id', 'int8', { num: 1 }], ['created_at', 'timestamptz'], ['status', 'order_status'], ['full_name', 'text'], ['email', 'text', { masked: 1 }], ['total_vnd', 'numeric', { num: 1 }], ['provider', 'text'], ['last_error', 'text']];
-const sel = [3, 4, 5, 6], selSum = sel.reduce((s, y) => s + +orders[y][5].replaceAll(',', ''), 0);
+const sel = [3, 4, 5, 6], selSum = sel.reduce((s, y) => s + +orders[y][5], 0);
 
 const ordersSql = [
   ['-- Đơn hàng kẹt ở "capturing", kèm lỗi thanh toán gần nhất', { in: 0 }],
@@ -183,7 +184,7 @@ const logPane = `<section class="pane back" style="flex:1.12">${tabs(tab('h', 'c
   ${editor([['resource.type="cloud_run_revision"', { in: 1 }], ['resource.labels.service_name=("checkout-api" OR "payment-worker")', { in: 1, by: 'h' }]], { hl: lql })}
   ${hist}<div class="logs">${logs.map(([t, s, sv, m, o]) => `<div class="log ${o ? 'open' : ''}">${ic(o ? 'down' : 'right')}<span class="dim">${t}</span><span class="sv ${s}">${sevName[s]}</span><span class="mid cut">${sv}</span><span class="cut">${esc(m)}</span></div>${o ? json : ''}`).join('')}</div></div></section>`;
 const payCols = [['id', 'int8', { num: 1 }], ['status', 'payment_status'], ['provider_ref', 'text'], ['amount_vnd', 'numeric', { num: 1 }], ['captured_at', 'timestamptz']];
-const pays = [['9127', 'captured', 'cap_3QkV8841b', '99,000', '2027-01-01 10:12:07+07'], ['9128', 'captured', 'cap_3QkV8841c', '99,000', '2027-01-01 10:12:09+07']];
+const pays = [['9127', 'captured', 'cap_3QkV8841b', '99000', '2027-01-01 10:12:07+07'], ['9128', 'captured', 'cap_3QkV8841c', '99000', '2027-01-01 10:12:09+07']];
 const sqlPane = `<section class="pane">${tabs(tab('h', 'payments by order', { on: 1 }), tab('a', 'attempts for 8841'))}<div class="work production">${tools()}
   <div class="from"><span class="dim">Opened from</span><a href="#logs">log entry 10:12:07.412</a><span class="mono dim">jsonPayload.order_id</span></div>
   ${editor([['SELECT id, status, provider_ref, amount_vnd, captured_at', { in: 1 }], ['FROM payments', { in: 1 }], ['WHERE order_id = :order_id', { in: 1 }], ['ORDER BY captured_at;', { in: 1 }]])}
@@ -224,10 +225,10 @@ const states = { id: 'states', name: 'States', sheet: 1, states: { Default: `<di
   ${tile('First use', mid('Run a statement to see rows here', 'Put the cursor in a statement. The bracket beside the line numbers shows what will run.', btn('Run', { c: 'main', k: '⌘↩' })), 'EDIT-3')}
   ${tile('Empty', mid('No rows match', 'The statement ran in 31 ms and returned 0 rows.'), 'GRID-1')}
   ${tile('Loading', `<div class="prog"></div>${mid('Running for 4.2 s', 'Waiting for the first row from prod-replica.', btn('Cancel', { k: '⌘.' }))}`, 'RUN-1')}
-  ${tile('Streaming', `<div class="prog"></div>${mini}<div class="bar"><span class="grow">3,500 rows so far</span>${btn('Cancel', { k: '⌘.' })}</div>`, 'RUN-1')}
-  ${tile('Partial', `${mini}<div class="bar"><span class="grow">10,000 rows, more available</span>${btn('Load more')}</div>`, 'RUN-2')}
+  ${tile('Streaming', `<div class="prog"></div>${bar('3,500 rows so far', btn('Cancel', { k: '⌘.' }))}${mini}`, 'RUN-1')}
+  ${tile('Partial', `${bar('10,000 rows, more available', btn('Load more'))}${mini}`, 'RUN-2')}
   ${tile('Error', `<div style="padding:12px;display:grid;gap:10px;font-size:12px"><div class="note e"><b>42703</b><span>column o.total does not exist</span></div><pre>${sql('SELECT o.id, ⟪o.total⟫ FROM orders o').replace('⟪', '')}</pre><p>Hint from PostgreSQL: perhaps you meant <span class="mono">o.total_vnd</span>.</p><div class="r">${btn('Go to the error', { c: 'main' })}${btn('Send to agent', { k: '⌘⇧A' })}</div></div>`, 'EDIT-5')}
-  ${tile('Disconnected', `${mini}<div class="bar"><span class="grow"><b>Connection lost.</b> Rows are from 10:31. Run connects again.</span>${btn('Connect again')}</div>`, 'RUN-1')}
+  ${tile('Disconnected', `${bar('<b>Connection lost.</b> Rows are from 10:31. Run connects again.', btn('Connect again'))}${mini}`, 'RUN-1')}
   ${tile('Waiting for approval', mid('Claude Code is waiting for you', 'It wants to update about 37 rows on staging-primary. Nothing has run.', btn('Review the statement', { c: 'main' })), 'APR-1')}
   ${tile('Agents paused', mid('This run was cancelled when you paused agents', 'It had run for 1.9 s and loaded no rows. Your own runs are not affected.', btn('Resume agents', { c: 'main', k: '⌘⇧.' }) + btn('Run it yourself')), 'AGT-5')}</div>
   <div><h2>Agent panel and sources</h2><div class="tiles">
@@ -238,10 +239,10 @@ const states = { id: 'states', name: 'States', sheet: 1, states: { Default: `<di
 /* ---- foundations ---- */
 export const foundations = (T, ratio) => {
   const swatch = (k) => { const c = T.color[k]; const bg = k.startsWith('on-') ? k.slice(3) : /^series|-mark$/.test(k) ? 'canvas' : 'chrome'; const r = m => ratio(c[m], T.color[bg][m]).toFixed(1);
-    return `<div><i style="background:var(--${k})"></i><span><b>${k}</b> <span class="dim mono sm">${c.light} ${c.dark}</span><br><span class="mid">${c.use}</span>${/tint|canvas|chrome|raised|hover|^line$/.test(k) ? '' : ` <span class="dim sm nowrap">${r('light')} light, ${r('dark')} dark</span>`}</span></div>`; };
+    return `<div><i style="background:var(--${k})"></i><span><b>${k}</b> <span class="dim mono sm">${c.light} ${c.dark}</span><br><span class="mid">${c.use}</span>${/tint|canvas|chrome|raised|hover|veil|^line$/.test(k) ? '' : ` <span class="dim sm nowrap">${r('light')} light, ${r('dark')} dark</span>`}</span></div>`; };
   const K = Object.keys(T.color), g = (t, ks) => `<div><h2>${t}</h2><div class="sw">${ks.map(swatch).join('')}</div></div>`;
   return { id: 'foundations', name: 'Foundations', sheet: 1, states: { Default: `<div><h1>Foundations</h1><p class="mid">Saturated colour means one of three things: who did it, production, or severity. Everything else is neutral. Numbers are contrast ratios: text on chrome, bars on canvas.</p></div>
-  ${g('Neutral', K.slice(0, 9))}${g('People and production', K.slice(9, 17))}${g('Severity', K.slice(17, 24))}${g('Chart', K.slice(24, 28))}${g('Syntax', K.slice(28))}
+  ${g('Neutral', K.slice(0, 10))}${g('People and production', K.slice(10, 18))}${g('Severity', K.slice(18, 25))}${g('Chart', K.slice(25, 29))}${g('Syntax', K.slice(29))}
   <div class="two"><div><h2>Who did it</h2><div class="demo"><div class="line">${H}<b>You</b><span class="mid">Round, human accent, always named</span></div><div class="line">${A}<b>Claude Code</b><span class="mid">Square, agent accent, always named</span></div>
     <div class="line mono">WHERE id = 8841<span class="caret a"><span class="flag">Claude Code</span></span><span style="width:96px"></span>AND status<span class="caret h"></span></div><div class="line"><i style="width:5px;height:5px;border-radius:50%;background:var(--human)"></i>Line you changed last<i style="width:5px;height:5px;background:var(--agent);margin-left:12px"></i>Line the agent changed last</div><div class="line">${env('production')}${env('staging')}${env('development')}</div></div></div>
   <div><h2>Values that look alike</h2><div class="demo">${[['NULL', null], ['Empty string', ''], ['Three spaces', '   '], ['The word NULL', 'NULL'], ['Long text', 'capture failed: lock timeout on payments while waiting for …']].map(([l, v]) => `<div class="line"><span class="mid" style="width:110px;flex:none">${l}</span><span class="mono cut">${val(v)}</span></div>`).join('')}</div></div>

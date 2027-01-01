@@ -199,7 +199,7 @@ const ruleForm = ({ name, fieldPath, lines, bad, err = '', back, backText, trial
   ${rrow('Statement', `<div class="l-stack">${edBox(lines, bad ? 'l-bad' : '')}${err || '<span class="dim">One read with one parameter. The value is always bound, never pasted into the text.</span>'}</div>`)}
   ${rrow('Way back', `<div class="l-stack">${back}<span class="dim">${backText}</span></div>`)}</div>
   ${trial}<div class="bar l-footer">${foot}</div>`;
-const payRow = [['9128', '8841', 'captured', 'cap_3QkV8841c', '99,000', '2027-01-01 10:12:09+07']];
+const payRow = [['9128', '8841', 'captured', 'cap_3QkV8841c', '99000', '2027-01-01 10:12:09+07']];
 const payCols = [['id', 'int8', { num: 1 }], ['order_id', 'int8', { num: 1, fk: 1 }], ['status', 'payment_status'], ['provider_ref', 'text'], ['amount_vnd', 'numeric', { num: 1 }], ['captured_at', 'timestamptz']];
 const refSql = ['SELECT id, order_id, status, provider_ref,', '       amount_vnd, captured_at', 'FROM payments', 'WHERE provider_ref = :capture_id;‸'];
 const ruleAct = btn('Duplicate') + btn('Delete');
@@ -341,12 +341,12 @@ const edCols = [['id', 'int8, key', { num: 1 }], ['customer_id', 'int8', { num: 
 const was = (a, b) => ({ html: `<span class="old">${a}</span> → <span class="new">${b}</span>` });
 const nul = '<span class="null">NULL</span>', emp = '<span class="empty">empty</span>';
 const edRows = ({ editing } = {}) => [
-  [{ html: '<span class="dim">default</span>' }, '20411', 'new', '99,000', { html: emp }, { html: '<span class="dim">default</span>' }, { html: '<span class="dim">default</span>' }],
-  ['8847', '20398', 'paid', '466,000', null, '2027-01-01 10:12:56+07', '2027-01-01 10:13:20+07'], ['8843', '20377', 'paid', '2,159,000', '', '2027-01-01 10:12:32+07', '2027-01-01 10:12:51+07'],
-  ['8841', '20411', was('capturing', 'paid'), '99,000', editing ? { html: '<span class="l-cell"><input aria-label="note of order 8841" value="Đã hoàn tiền lần hai"></span>' } : was(nul, 'Đã hoàn tiền lần hai'), '2027-01-01 10:11:57+07', '2027-01-01 10:12:10+07'],
-  ['8837', '20405', 'payment_failed', '741,000', was('kiểm tra lại', nul), '2027-01-01 10:11:22+07', '2027-01-01 10:41:22+07'], ['8835', '20398', 'payment_failed', '1,057,000', null, '2027-01-01 10:10:58+07', '2027-01-01 10:41:22+07'],
-  ['8831', '20377', 'payment_failed', '332,000', '', '2027-01-01 10:10:23+07', '2027-01-01 10:41:22+07'], ['8829', '20364', 'payment_failed', '1,304,000', 'đơn thử', '2027-01-01 10:09:59+07', '2027-01-01 10:41:22+07'],
-  ['8825', '20352', 'payment_failed', '2,166,000', null, '2027-01-01 10:09:24+07', '2027-01-01 10:41:22+07'], ['8823', '20349', 'payment_failed', '107,000', null, '2027-01-01 10:08:49+07', '2027-01-01 10:41:22+07'],
+  [{ html: '<span class="dim">default</span>' }, '20411', 'new', '99000', { html: emp }, { html: '<span class="dim">default</span>' }, { html: '<span class="dim">default</span>' }],
+  ['8847', '20398', 'paid', '466000', null, '2027-01-01 10:12:56+07', '2027-01-01 10:13:20+07'], ['8843', '20377', 'paid', '2159000', '', '2027-01-01 10:12:32+07', '2027-01-01 10:12:51+07'],
+  ['8841', '20411', was('capturing', 'paid'), '99000', editing ? { html: '<span class="l-cell"><input aria-label="note of order 8841" value="Đã hoàn tiền lần hai"></span>' } : was(nul, 'Đã hoàn tiền lần hai'), '2027-01-01 10:11:57+07', '2027-01-01 10:12:10+07'],
+  ['8837', '20405', 'payment_failed', '741000', was('kiểm tra lại', nul), '2027-01-01 10:11:22+07', '2027-01-01 10:41:22+07'], ['8835', '20398', 'payment_failed', '1057000', null, '2027-01-01 10:10:58+07', '2027-01-01 10:41:22+07'],
+  ['8831', '20377', 'payment_failed', '332000', '', '2027-01-01 10:10:23+07', '2027-01-01 10:41:22+07'], ['8829', '20364', 'payment_failed', '1304000', 'đơn thử', '2027-01-01 10:09:59+07', '2027-01-01 10:41:22+07'],
+  ['8825', '20352', 'payment_failed', '2166000', null, '2027-01-01 10:09:24+07', '2027-01-01 10:41:22+07'], ['8823', '20349', 'payment_failed', '107000', null, '2027-01-01 10:08:49+07', '2027-01-01 10:41:22+07'],
 ];
 const edClass = (y, x) => y === 0 && x > 0 && x < 5 || y === 3 && (x === 2 || x === 4) || y === 4 && x === 4 ? 'l-edit' : y === 7 ? 'l-gone' : '';
 // The row number makes room for a word, so a changed row is not told apart by tint alone.
