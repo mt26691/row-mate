@@ -15,6 +15,12 @@ Checked on 2027-01-01 against `gpui-kit` 1.2.0 and `gpui` 0.3.0. **tested** mean
 - While an input method is composing, **no edit event is emitted**. When it ends, one arrives that replaces the **whole document**, whatever changed. A cancelled composition sends none. Until then the editor's text differs from ours. (source)
 - `replace_ranges` applies several edits as one undo step, but it **ends a composition in progress**. Check `is_composing()` first. (source)
 - It ignores an empty batch or one with overlapping ranges, and then sends no event. Validate before calling. (source)
+- It also puts the cursor behind what it has replaced, **drops the selection** and scrolls there. Set the selection again, or the next Run sends another statement. (tested)
+- `state.text()` holds the letters that are being composed, and every one of them notifies, also when a composition is cancelled. So an observer, `cx.observe_in(&state, …)`, sees everything that the events leave out. (tested)
+- **An app cannot reset the input method.** `unmark_text` ends the composition in the editor only, and the input method would send its letters once more. A key such as `⌘↩` may come while letters are still composed: take `text()` as it is and leave the composition alone. (source; tested with Unikey through IBus, where nothing was lost or doubled)
+- The defaults of `EditorState::new` are soft wrap, folding, closing brackets and quotes, and a find bar of its own on `⌘F`. (source)
+- Its line height is 1.5 and its font that of the theme, unless the style on `Editor` says otherwise. The padding around the text cannot be set: 10 px stay free at the right, also behind the line of the cursor. (source, seen)
+- `FontFeatures::disable_ligatures` turns off `calt` only. (source)
 - Undo is one linear stack. There is no way to undo an older edit on its own. (source)
 - Decorations exist for text, ranges, whole lines, gutter and overview ruler. (source)
 - **A box between two lines works.** `set_spacer_provider` reserves empty rows below a line (`Spacer::below(line, rows)`). An element of ours, a sibling after the editor inside a `relative` container, reads `row_bounds(line)` in its own `prepaint` and draws the box there. The editor sets its layout in `prepaint` too, so both move in the same frame. Scrolling, typing above it and clicking its buttons were tried. The provider counts in line numbers, so call `refresh_spacers` when lines above change. (tested)
@@ -22,6 +28,8 @@ Checked on 2027-01-01 against `gpui-kit` 1.2.0 and `gpui` 0.3.0. **tested** mean
 - **Its keys hide ours.** The deeper context wins, and a text field binds `ctrl-.`, `cmd-.`, `ctrl-k` and many more in `Input`. `app/src/commands` therefore binds a command of the window a second time in `Root > Input`. `Root` is around everything in a window, dialogs too. (tested)
 - Without the kit's feature `tree-sitter`, as we build it, the colours for errors and warnings in the text are compiled out and **transparent**, so a marked error cannot be seen. (source, `highlighter/wasm_stub.rs`)
 - The Markdown and HTML view writes text it cannot show into the log as a warning. Our log leaves `gpui_base::text` out. (source)
+
+**What a key press costs** the kit's editor in 50,000 lines, 2.6 MB, without colours and wrapping: 0.4 ms, 95 of 100 under 0.6 ms. In 100 lines it is 0.3 ms. The frame after it is built in 1.5 ms. (tested, release build, 4 cores, without a GPU)
 
 ## Table
 
@@ -44,16 +52,30 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 - `Theme::light_theme` and `dark_theme` are ours, so `Theme::change`, the system and the driver's `appearance` all switch between our two. (tested)
 - `font.size` is the unit of all controls, not our text size. At 16, buttons are 24 and 32 px high. Controls set their own text size: 14 px in inputs and small buttons, 16 px in list items. The design has 12 and 13, so a control needs its own text size. (tested)
 - Only the default and the primary button have an edge. (tested)
+- **A view under `cached` is drawn again only when it notifies itself.** A state that it shows is not enough, so observe that and call `cx.notify()`. The kit's editor then costs nothing while something beside it changes. (source, tested)
 - `TitleBar` has a gradient and 34 px unless `.bg` and `.h` say otherwise. On Linux it draws buttons for the window only if the desktop lets the app do that; on X11 without a compositor it does not. (source, second half tested)
 - On Linux, light or dark comes from the desktop portal over D-Bus, just after the window opens. Without a portal it is light. (tested with a stand-in for the portal, at the start and on a change)
 - **Without a display, GPUI opens a window nobody can see and runs forever.** `app::run` looks at `cx.displays()` first. A display that does not answer ends the program with a readable panic. (tested)
 - `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux)
 - On macOS an app stays open without windows unless it asks for `QuitMode::LastWindowClosed`, and nothing after `run` is reached. (source)
 
+## Fields, buttons and menus
+
+- **A mouse press on a kit `Button` does not focus it,** so the focus stays in the last field and that field never hears that it was left. Look at what a button needs when it is pressed. (source and tested)
+- Text that appears when a field is left can move a button away between press and release, and the click is lost. A field keeps the release for itself, so a container needs `capture_any_mouse_up`. (tested)
+- `InputState::set_value` empties the undo history and sends no `Change`. Text that is still being composed sends none either, and losing the focus commits it. (tested)
+- `Blur` is also sent when another application comes to the front and when the field is no longer drawn. Only if its focus handle is not focused any more, the human has left it. (tested)
+- Every way of pasting into a field goes through `Input::on_paste`, before the text is in the field. A masked field can be neither copied nor cut from. A pasted line break becomes a space. (source and tested)
+- `Radio::on_change` is not called for the one that is already chosen. (source and tested)
+- A menu gives the focus back to what had it before, which after a click is the last field and not the button. With a checked item the arrow keys start there, otherwise the first `down` takes the first item. (tested)
+- `base::Button` and `base::Tab` have a line height of 1, which cuts the marks of `ỵ` and `Ấ`. Set `.line_height(relative(1.5))`. (tested)
+- `StyledText::with_font_family_overrides` changes only whole runs and does nothing otherwise, **without a word**. Give the same range to `with_highlights` too, even with an empty style. (tested)
+
 ## Testing the interface
 
 - `#[gpui_kit::test]` with `TestAppContext` runs interface tests without a window. Elements are found by role, label or id. (source)
 - The feature `driver` with `GPUI_KIT_DRIVER=stdin` or `socket:<path>` runs the real app from a script: `click label:Run`, `type …`, `key secondary-s`, `find role:status`, `screenshot /tmp/a.png`. Windows must be opened with `gpui_kit::open_window`. The guide is `website/docs/driver.md` in the kit's repository. (tested)
+- Views and observers hear of a change when the outermost `update` ends. Two keys inside one `update_window` are therefore not what a person does: press each in an update of its own. (tested)
 - On Linux its `screenshot` fails with "not implemented for this platform". Photograph the virtual display instead: `import -window root`. (tested)
 - Any program of the same user can control an app that has the driver, **including its approval buttons**. It works only in debug builds unless `driver-in-release` is on. Never turn that on. (source)
 - Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
@@ -69,6 +91,7 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 ## Input methods and accessibility
 
 - **Linux, X11:** with Unikey through IBus, letters after ế, ệ, ấ, ờ and similar were lost: `Tiếng Việt có dấu` became `TiếViệcó dấ`, at any typing speed. The cause is `zed-xim-ctext` 0.3.0, function `compound_text_to_utf8`: text after the end mark of a UTF-8 section is dropped. Adding that text in the branch `(0x25, 0x40)` made the sentence exact. macOS and Wayland do not use this code. (tested)
+- **Linux, X11:** a click while Unikey composes writes the syllable twice, `một` becomes `mộtmột`, also in a window with nothing but the kit's editor. GPUI resets the input method there, and IBus answers that by sending what it has. Seen with the corrected copy below. (tested)
 - `scripts/dev-env.sh ui` keeps a corrected copy outside this repository, for our own tests. Build with `--config 'patch.crates-io.zed-xim-ctext.path="/opt/tandem-dev/xim-ctext"'`. Shipping the fix needs the user's decision, see question 8 in `../README.md`.
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)

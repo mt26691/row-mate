@@ -8,6 +8,7 @@ mod desk;
 mod editor;
 mod grid;
 mod sidebar;
+mod sources;
 mod start;
 mod status;
 mod support;

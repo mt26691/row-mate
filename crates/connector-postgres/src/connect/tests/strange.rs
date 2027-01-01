@@ -67,12 +67,6 @@ async fn refusal_of(server: &Server, tls: TlsMode) -> ConnectError {
     refusal(&trusting(made.file("authority.crt"), server.port, tls)).await
 }
 
-fn untrusted(issuer: Option<&str>) -> ConnectCause {
-    ConnectCause::UntrustedCertificate {
-        issuer: issuer.map(Into::into),
-    }
-}
-
 /// Whoever only watches the network knows nothing about the source.
 fn assert_nothing_leaked(server: &Server) {
     for secret in [PASSWORD, ROLE, DATABASE, "Tandem"] {
@@ -438,58 +432,58 @@ async fn open_to_all(made: &Certificates, certificate: &str, version: Version) -
 #[tokio::test]
 async fn a_certificate_that_does_not_pass_gets_nothing() {
     let made = made();
-    let authority = Some(AUTHORITY);
-    for (certificate, tls, issuer, said) in [
+    use ConnectCause::{BadCertificate, UntrustedCertificate};
+    for (certificate, tls, cause, said) in [
         (
             "alone",
             TlsMode::VerifyAuthority,
-            Some("Nobody"),
+            UntrustedCertificate,
             "The certificate file of this source does not vouch for the certificate of the server. It was issued by \
              “Nobody”.",
         ),
         (
             "alone-old",
             TlsMode::VerifyAuthority,
-            Some("Nobody"),
+            UntrustedCertificate,
             "The certificate file of this source does not vouch for the certificate of the server. It was issued by \
              “Nobody”.",
         ),
         (
             "expired",
             TlsMode::VerifyAuthority,
-            authority,
+            BadCertificate,
             "The certificate of the server expired on 2021-02-03.",
         ),
         (
             "early",
             TlsMode::VerifyFull,
-            authority,
+            BadCertificate,
             "The certificate of the server is only valid from 2098-01-01 on. The clock of this computer may be wrong.",
         ),
         (
             "elsewhere",
             TlsMode::VerifyFull,
-            authority,
+            BadCertificate,
             "The certificate of the server is for db.example.com, 192.0.2.7, and not for localhost.",
         ),
         (
             "nameless",
             TlsMode::VerifyFull,
-            authority,
+            BadCertificate,
             "The certificate of the server is not for localhost: it names no host in its alternative names. Give the \
              server one that does, or check only the authority.",
         ),
         (
             "for-authorities",
             TlsMode::VerifyAuthority,
-            authority,
+            UntrustedCertificate,
             "The certificate of the server is one for an authority and not for a server. Name this very certificate \
              in the source, or give the server a new one.",
         ),
         (
             "old",
             TlsMode::VerifyAuthority,
-            authority,
+            UntrustedCertificate,
             "The certificate of the server has an old format, X.509 version 1. Name this very certificate in the \
              source, or give the server a new one.",
         ),
@@ -497,7 +491,7 @@ async fn a_certificate_that_does_not_pass_gets_nothing() {
         for version in [&TLS12, &TLS13] {
             let server = open_to_all(&made, certificate, version).await;
             let error = refusal_of(&server, tls).await;
-            assert_eq!(error.cause, untrusted(issuer), "{certificate}");
+            assert_eq!(error.cause, cause, "{certificate}");
             assert_eq!(error.message, format!("{said} Your password was not sent."));
             assert_nothing_leaked(&server);
             assert_eq!(server.inside.bytes(), b"", "{certificate}");
@@ -510,11 +504,13 @@ async fn a_certificate_that_does_not_pass_gets_nothing() {
 async fn the_system_does_not_trust_an_authority_of_somebody() {
     let server = open_to_all(&made(), "good", &TLS13).await;
     let error = refusal(&config(server.port, TlsMode::VerifyAuthority)).await;
-    assert_eq!(error.cause, untrusted(Some(AUTHORITY)));
-    assert!(
-        error.message.starts_with("This computer does not trust"),
-        "{}",
-        error.message
+    assert_eq!(error.cause, ConnectCause::UntrustedCertificate);
+    assert_eq!(
+        error.message,
+        format!(
+            "The certificate of the server was issued by “{AUTHORITY}”, and this computer does not know that authority. \
+             If you do, name its certificate file in the source. Your password was not sent."
+        )
     );
     assert_eq!(server.inside.bytes(), b"");
 }
@@ -531,7 +527,7 @@ async fn a_copied_certificate_is_not_enough() {
         )
         .await;
         let error = refusal_of(&server, tls).await;
-        assert_eq!(error.cause, untrusted(Some(AUTHORITY)));
+        assert_eq!(error.cause, ConnectCause::BadCertificate);
         assert!(
             error.message.contains("could not prove"),
             "{}",
@@ -627,7 +623,7 @@ async fn a_certificate_that_is_in_the_file_itself_can_still_be_wrong() {
         let server = open_to_all(&made, certificate, &TLS13).await;
         let file = made.file(&format!("{certificate}.crt"));
         let error = refusal(&trusting(file, server.port, tls)).await;
-        assert_eq!(error.cause, untrusted(Some("Nobody")));
+        assert_eq!(error.cause, ConnectCause::BadCertificate);
         assert!(error.message.contains(said), "{}", error.message);
         assert_eq!(server.inside.bytes(), b"");
     }
@@ -645,7 +641,7 @@ async fn a_certificate_file_that_can_not_be_used_is_named() {
     ] {
         let file = made.file(name);
         let error = refusal(&trusting(file.clone(), server.port, TlsMode::VerifyFull)).await;
-        assert_eq!(error.cause, untrusted(None));
+        assert_eq!(error.cause, ConnectCause::UntrustedCertificate);
         assert!(error.message.contains(said), "{}", error.message);
         assert!(error.message.contains(file.to_str().unwrap()));
     }

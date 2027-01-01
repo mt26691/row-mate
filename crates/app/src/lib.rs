@@ -20,6 +20,14 @@
 //! | `parts` | small pieces that several screens share |
 //! | `theme` | colours, sizes and type from `design/tokens.json` |
 
+// The tests in `tests/ui` and the few in here share what they stand on.
+#[cfg(test)]
+extern crate self as tandem_app;
+#[cfg(test)]
+#[path = "../tests/ui/support/mod.rs"]
+#[expect(dead_code, reason = "the tests in here need only a part of it")]
+mod support;
+
 mod assets;
 pub mod commands;
 pub mod desk;
@@ -28,6 +36,7 @@ pub mod grid;
 pub mod parts;
 pub mod shell;
 pub mod sidebar;
+pub mod sources;
 pub mod status;
 pub mod strings;
 pub mod tabs;

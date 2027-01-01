@@ -19,9 +19,7 @@ use rustls::server::ParsedCertificate;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
-use tandem_connector_api::{
-    ConnectCause, ConnectError, Hidden, PostgresConfig, TlsMode, TlsReport,
-};
+use tandem_connector_api::{ConnectCause, ConnectError, PostgresConfig, TlsMode, TlsReport};
 use tokio::net::TcpStream;
 use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -143,8 +141,8 @@ impl Trusted {
         let mut roots = RootCertStore::empty();
         let (usable, _) = roots.add_parsable_certificates(certificates.iter().cloned());
         if usable == 0 {
-            return Err(untrusted(
-                None,
+            return Err(refused(
+                ConnectCause::UntrustedCertificate,
                 match file {
                     Some(file) => format!(
                         "{} holds no certificate that can be used. It must be in the PEM format.",
@@ -177,15 +175,11 @@ fn read_authorities(file: &Path) -> Result<Vec<CertificateDer<'static>>, Connect
         "The certificate file of this source {why}: {}.",
         file.display()
     );
-    Err(untrusted(None, message))
+    Err(refused(ConnectCause::UntrustedCertificate, message))
 }
 
-fn untrusted(issuer: Option<String>, message: String) -> ConnectError {
-    let issuer = issuer.map(Hidden::from);
-    failure(
-        ConnectCause::UntrustedCertificate { issuer },
-        format!("{message} Your password was not sent."),
-    )
+fn refused(cause: ConnectCause, message: String) -> ConnectError {
+    failure(cause, format!("{message} Your password was not sent."))
 }
 
 /// Checks the certificate of one connection, and remembers what rustls would keep to itself or only tell as a text.
@@ -358,8 +352,8 @@ impl Tls {
             .map(|issuer| format!(" It was issued by “{issuer}”."))
             .unwrap_or_default();
         let Some(shown) = certificate else {
-            return untrusted(
-                issuer,
+            return refused(
+                ConnectCause::BadCertificate,
                 "The certificate of the server cannot be read.".into(),
             );
         };
@@ -368,16 +362,19 @@ impl Tls {
             _ => CertificateError::ApplicationVerificationFailure,
         };
         let host = &self.host;
+        let mut cause = ConnectCause::BadCertificate;
         let message = match reason {
             CertificateError::UnknownIssuer => {
+                cause = ConnectCause::UntrustedCertificate;
                 if self.trusted.as_ref().is_some_and(|t| t.of_the_source) {
                     format!(
                         "The certificate file of this source does not vouch for the certificate of the server.{by}"
                     )
                 } else {
+                    let issuer = issuer.map_or("somebody".into(), |issuer| format!("“{issuer}”"));
                     format!(
-                        "This computer does not trust the certificate of the server.{by} If that is right, name the \
-                         certificate of this authority in the source."
+                        "The certificate of the server was issued by {issuer}, and this computer does not know that \
+                         authority. If you do, name its certificate file in the source."
                     )
                 }
             }
@@ -406,15 +403,21 @@ impl Tls {
                 format!("The server could not prove that the certificate is its own.{by}")
             }
             // Rustls is stricter than OpenSSL here, so people come with certificates that work elsewhere.
-            _ if shown.version != Version::V3 => format!(
-                "The certificate of the server has an old format, X.509 version 1. {ANOTHER_ONE}"
-            ),
-            _ if is_for_authorities(&shown) => format!(
-                "The certificate of the server is one for an authority and not for a server. {ANOTHER_ONE}"
-            ),
+            _ if shown.version != Version::V3 => {
+                cause = ConnectCause::UntrustedCertificate;
+                format!(
+                    "The certificate of the server has an old format, X.509 version 1. {ANOTHER_ONE}"
+                )
+            }
+            _ if is_for_authorities(&shown) => {
+                cause = ConnectCause::UntrustedCertificate;
+                format!(
+                    "The certificate of the server is one for an authority and not for a server. {ANOTHER_ONE}"
+                )
+            }
             _ => format!("The certificate of the server cannot be used: {error}.{by}"),
         };
-        untrusted(issuer, message)
+        refused(cause, message)
     }
 }
 

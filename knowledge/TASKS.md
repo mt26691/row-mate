@@ -220,7 +220,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `connector-postgres`, module `connect` · SRC-1 · after T101, T108
 - **Done when:** unknown host, closed port, wrong password, untrusted certificate, unknown database and no free slot give six different errors. The report names time, version, TLS and what the role can read and write.
 - **Limits:** 15 s† from the name to the end of the login, and 15 s† more for the test to look around. So a resolver that tries twice for 5 s still ends as an unknown host; one that takes longer, a silent host and a silent server become `Other`, each with its own sentence. A cancel has 10 s†. A network that dropped is noticed after 60 s† if nothing was sent since. Otherwise it takes minutes, so what sends needs a limit of its own.
-- **Causes** come from codes and from how far the login got. `Other` with a sentence of ours: another program on the port, a server that hangs up, no TLS although the source demands it, a rule in `pg_hba.conf`, a pooler that refuses the settings. `UntrustedCertificate`: also expired, not valid yet, for another host, or a certificate file that cannot be used.
+- **Causes** come from codes and from how far the login got. `Other` with a sentence of ours: another program on the port, a server that hangs up, no TLS although the source demands it, a rule in `pg_hba.conf`, a pooler that refuses the settings. `UntrustedCertificate` means that the right certificate file in the source helps. `BadCertificate` means that none does: expired, not valid yet, for another host, or not the server's own. Both messages are whole explanations, so show them as they are.
 - **Clear text:** a server that wants the password in clear text gets it only if the certificate passed `VerifyFull`, or `VerifyAuthority` with the source's own file. Otherwise the human reads that it was not sent and what to change. An MD5 or SCRAM answer goes everywhere, as with `psql`. In `Encrypt`, SCRAM finds out somebody in the middle, if the server supports channel binding.
 - **Stricter than `psql`:** a certificate must name the host in its alternative names, and one of X.509 version 1 or for an authority does not pass as a server's. Two ways out, and the message names them: the certificate itself in the source's file, or only the authority checked.
 - **What counts as a table:** tables, partitioned tables once, views, materialized views and foreign tables outside the system schemas, if the role may use the schema. One right on one column is enough. On a replica nothing is writable. With 50,000 tables it takes less than 0.5 s.
@@ -290,14 +290,28 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Difficult server,** on port 5520: `let server = DifficultServer::take().await`, then `server.login()`, `.wrong_password()`, `.unknown_host()` and so on. `let full = server.no_free_slot().await` uses up the connections until `full` is dropped. One test at a time has it.
 - **Notes:** `cargo test` now needs the servers, and fails with the name of the script if they are not running. `testkit` switches on `test-util` of tokio, so a build without `testkit` compiles tokio and 11 outside crates a second time, once for each target folder (about 20 s).
 
-**T109 · A source is added, tested and chosen** · `todo` · **UI**
+**T109 · A source is added, tested and chosen** · `review` · **UI**
 `app`, module `sources` · SRC-1 · after T101, T114
 - **Done when:** each of the six failures marks its field. Saving works without a test. A pasted URL fills the form and the password is not visible.
 - **Careful:** show nothing about agents yet.
+- **Every screen** gets a `Desk`: `send` a command and have the reply at once, subscribe for what changed, read `workspace()`. Words go into `strings`. `parts` has the buttons, and `note`, `quiet` and `said` for text that a screen reader must find. They keep Vietnamese marks whole, the kit's own button does not.
+- **To look at a screen,** `examples/look.rs` runs the whole window on a fake connector. Its first lines say how, with arguments such as `sources`, `found`, `no-trust` and `no-disk`.
+- **Tests:** `Given::new().source("orders").open(cx)`, then `look` to press and read, `pass` to let time go by, and `without_runtime` for the moment between a command and its answer.
+- **For T112:** call `run_with(Wiring { … })` and remove `run`, the window without a desk and `CANNOT_ADD_YET`. The proof of S0 looks for `start-title` and `start-note` in that window.
+- **For T113:** ids are `start-enter`, `sidebar-add`, `form-address`, `form-label`, `form-environment-0` to `-3`, `form-host` and so on, `form-test`, `form-connected`, `form-save`, `form-open`. Press `enter` after typing an address.
+- **Not there:** a source cannot be changed or removed after it was saved. There is one form at a time.
 
-**T110 · A tab runs the bracketed statement** · `todo` · **UI**
+**T110 · A tab runs the bracketed statement** · `review` · **UI**
 `app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
 - **Done when:** the bracket follows the cursor. `⌘↩` runs that statement and `⌘.` cancels, also right after a composition. A run with an old revision says "The text just changed. Press again."
+- **How it works** is in the header of each file in `app/src/editor/` and in `ARCHITECTURE.md`, section 5.
+- **Decided:** with a selection, the bracket marks the one statement in it, and none or several have no bracket and are not sent. Lines do not wrap. The kit's own find bar and folding are off. Results are 10,000 rows at most, as `RunLimits` says.
+- **For T111:** `editor::Progress` stands in the lower half while there are no rows. It says each state of a run in words from `strings/progress.rs`, which the bar above the rows can use. Numbers and times are written by `strings/numbers.rs`. Remove `grid-not-built` with the first rows. Whoever draws something beside the counting time uses `cached`, as `tabs/pane.rs` does, and then notifies itself for everything it shows. Focus goes to the element `run` when its Cancel button goes; the grid can take that over. Commands for the whole tab have the context `SqlTab`.
+- **For T117:** a failed run is two lines in `strings/progress.rs`, `why`. The place of an error in the text is to be drawn like the bracket, see `editor/bracket.rs`.
+- **For T112:** `Editor::new` takes over whatever text the workspace has.
+- **For S4:** `Agreed` in `editor/text.rs` takes over edits of others, keeps the cursor in its statement and waits for the end of a composition. Until `SetComposing` exists, letters typed over such an edit undo it. The kit scrolls to the cursor after an edit of somebody else; `DESIGN.md` wants the view to stand still.
+- **For T1107:** `EditorState` is built in `Editor::new`, with `searchable(false)`.
+- **Measured** in a release build with 50,000 lines: a key takes 0.7 ms, 95 of 100 under 1.1 ms; 0.4 ms of that is the kit's editor alone. Our part grows with the text only by the comparison, 0.25 ms. The frame after it is built in 2 ms. While all 4 cores were busy with other work, 5 of 100 keys took more than 7 ms, most likely because they waited for a core.
 
 **T111 · The grid shows rows truthfully** · `todo` · **UI**
 `app`, module `grid` · GRID-1, RUN-2 · after T116
@@ -326,9 +340,15 @@ thrown away · removes a risk of AGT-8 · before T401
 `connector-postgres`, module `values` · GRID-1 · after T105
 - **Done when:** a table with every type, `infinity`, `1.50`, years before Christ and an unknown type equals `psql`'s text on 15 to 19. Reading 1,000,000 integers takes less memory than their text.
 
-**T116 · Results stay under the memory cap** · `todo`
+**T116 · Results stay under the memory cap** · `review`
 `runtime`, module `results` · RUN-2, GRID-1 · after T107
 - **Done when:** a result that reaches the cap stops and says so. The least recently viewed one is evicted first. A cell of row 999,999 is read without touching the rows before it.
+- **Who has to go** is in `ARCHITECTURE.md`, section 10.
+- **For T111:** call `results().viewed(run)` whenever a grid is painted, and never for a hidden one. Without it the runtime does not know which result is on the screen and may evict it. After `ResultEvicted`, `rows(run)` is `None`: let go of the old `ResultRows` then, also in hidden tabs. Until that happens the run that needs the room waits, for 2 s at most, and then stops early. A cell can hold 300 MB, so cut the text before it is shaped.
+- **For T112 and S12:** `Runtime::keep_results_within(bytes)` changes the cap of 512 MB at any time. A lower one counts for the next rows that arrive and frees nothing by itself. `results().memory()` is the number now.
+- **For T105 and T115:** the cap is checked when a batch has arrived, so each run can be over it by one batch: keep to 4 MB, and hand every array on without a second `Arc`, or its unused space cannot be given back. A buffer over `bytes::Bytes` counts only what it shows and not the network buffer behind it, so copy values out of that.
+- **For T902:** a pin is one more flag in `Kept` and one more condition in `Store::make_room`, both in `results/store.rs`.
+- **Measured** in `runtime/tests/resident.rs`, on Linux: the count is 0 to 2.4 % below the resident memory. After 15 results have come and gone, the process had held 592 to 594 MB at most for the cap of 512 MB, and up to 159 MB for a cap of 100 MB, because the allocator keeps pages that are partly used. Without `malloc_trim`, which needs `unsafe` in `results/memory.rs`, it was two to three times the cap. Nobody has measured macOS.
 
 **T117 · Errors appear where they happened** · `todo` · **UI**
 `app`, module `errors` · EDIT-5 · after T110

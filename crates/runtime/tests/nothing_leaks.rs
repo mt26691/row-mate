@@ -76,9 +76,7 @@ fn rows() -> Script {
 fn refused() -> ConnectError {
     ConnectError {
         message: MARKER.into(),
-        ..connect_error(ConnectCause::UntrustedCertificate {
-            issuer: Some(MARKER.into()),
-        })
+        ..connect_error(ConnectCause::UntrustedCertificate)
     }
 }
 

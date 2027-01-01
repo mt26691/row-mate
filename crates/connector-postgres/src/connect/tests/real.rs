@@ -74,9 +74,7 @@ async fn six_causes_are_six_errors() {
     assert_eq!(cause(&server.closed_port()).await, ConnectCause::ClosedPort);
     assert_eq!(
         cause(&server.untrusted_certificate()).await,
-        ConnectCause::UntrustedCertificate {
-            issuer: Some("Tandem test authority".into())
-        }
+        ConnectCause::UntrustedCertificate
     );
     assert_eq!(
         cause(&server.wrong_password()).await,
@@ -106,10 +104,7 @@ async fn a_certificate_for_another_host_is_told_from_an_unknown_authority() {
         .test(&login.config, login.password.as_ref())
         .await
         .unwrap_err();
-    assert!(matches!(
-        error.cause,
-        ConnectCause::UntrustedCertificate { .. }
-    ));
+    assert_eq!(error.cause, ConnectCause::BadCertificate);
     assert_eq!(
         error.message,
         "The certificate of the server is for localhost, and not for 127.0.0.1. Your password was not sent."

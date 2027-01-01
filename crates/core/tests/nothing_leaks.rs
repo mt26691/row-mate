@@ -33,9 +33,7 @@ fn config() -> SourceConfig {
 
 fn connect_error() -> ConnectError {
     ConnectError {
-        cause: ConnectCause::UntrustedCertificate {
-            issuer: Some(MARKER.into()),
-        },
+        cause: ConnectCause::UntrustedCertificate,
         code: Some("28P01".into()),
         message: MARKER.into(),
     }

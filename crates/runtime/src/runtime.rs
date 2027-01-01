@@ -4,7 +4,9 @@ use std::time::Duration;
 use tandem_connector_api::{
     AddressError, Capabilities, Connector, FoundSources, SourceDraft, SourceReport, StatementSpan,
 };
-use tandem_core::{ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, TabText};
+use tandem_core::{
+    Actor, ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, TabText,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::timeout;
@@ -12,6 +14,7 @@ use tokio::time::timeout;
 use crate::connectors::{Connectors, Kind};
 use crate::effects::{Effects, Work};
 use crate::guard::{Broke, blocking, guard};
+use crate::results::{MEMORY_CAP, Memory, sweep};
 use crate::{Answers, HumanResults, Ids, Pending, answers};
 
 /// A form waits this long for a connector that does not know when to stop. Connectors have limits of their own, which
@@ -56,9 +59,12 @@ impl Runtime {
         let connectors = Arc::new(Connectors {
             postgres: Kind::of(parts.postgres),
         });
+        let (memory, garbage) = Memory::new(MEMORY_CAP);
+        on.spawn(sweep(garbage));
         let (all, store, end) = (connectors.clone(), parts.store, closer.clone());
+        let results = HumanResults::new(memory.clone());
         on.spawn(async move {
-            let effects = Effects::new(reply, all, store);
+            let effects = Effects::new(reply, all, store, memory);
             effects.carry_out(waiting, end.closing.subscribe()).await;
             end.closed.send_replace(true);
         });
@@ -66,7 +72,7 @@ impl Runtime {
             on: on.clone(),
             connectors,
             work,
-            results: HumanResults::default(),
+            results,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -79,7 +85,14 @@ impl Runtime {
     pub fn carry_out(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             let rows = match &effect {
-                Effect::StartRun { run, .. } => Some(self.results.expect(run.id)),
+                Effect::StartRun { run, .. } => {
+                    let rows = self.results.expect(run.id);
+                    // Where the human starts a run, there they look.
+                    if run.actor == Actor::Human {
+                        self.results.viewed(run.id);
+                    }
+                    Some(rows)
+                }
                 Effect::DropResult { run } => {
                     self.results.forget(*run);
                     None
@@ -94,6 +107,12 @@ impl Runtime {
     /// The rows of all runs, for the human's eyes.
     pub fn results(&self) -> &HumanResults {
         &self.results
+    }
+
+    /// Sets how many bytes all results together may take, instead of [`MEMORY_CAP`]. A lower number frees nothing by
+    /// itself: it counts for the next rows that arrive.
+    pub fn keep_results_within(&self, bytes: usize) {
+        self.results.keep_within(bytes);
     }
 
     /// What the app shows or hides for this kind of source.

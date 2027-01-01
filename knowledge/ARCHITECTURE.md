@@ -120,13 +120,17 @@ The editor component owns what is on screen, and `Workspace` owns what counts. S
 
 **One rule for both directions:** whenever the editor reports a change, `app` compares its text with the workspace's. Equal means it was our own edit coming back, and nothing happens. Different means the human typed: `app` takes the smallest difference and sends it as `EditTab { actor: Human }` in the same frame. GPUI delivers the report before any other update runs, so no agent edit can land in between. The texts are compared again at every run, also in release builds.
 
-Comparing is fast enough, a few hundred microseconds for 50,000 lines, and it is needed: after a composition the editor reports one edit that replaces the whole document, which would otherwise conflict with everything.
+The comparison is needed: after a composition the editor reports one edit that replaces the whole document, which would otherwise conflict with everything. After a key, `app` compares the editor's text with what it was when both were equal last. Those two share their memory, so only about a kilobyte around the change is read and of the rest only the addresses are compared. In 50,000 lines that takes 0.25 ms. Byte by byte with the workspace's text is compared at every run, and in debug builds after every change.
 
 **Agent edit.** `apply` decides, then `app` calls `replace_ranges`.
 
+**The revision of a run** is that of the newest text the human has seen or typed. An agent edit that arrived after the last frame therefore stops the run, and fast typing never does.
+
+**What Run would send** is shown by the bracket, from `Runtime::statements`, and takes a moment. Until the answer is there, the old bracket moves along with the edit and leaves when the cursor leaves it, or after half a second. Run waits for none of this: the runtime finds the statement in the revision it was given. Only if it is already known that there is none, or that several are selected, `app` says so and sends nothing, because a run drops the result of the one before.
+
 **Several edits in one command** all refer to the text before any of them and are applied in the order of `replace_ranges`. If one does not fit or two overlap, all are refused.
 
-**Composition.** While Telex or VNI composition is open, the editor reports nothing, and an outside edit would break it. `app` watches `is_composing()` on every notification from the editor, not only on edits, because a cancelled composition produces none. It sends `SetComposing`, and `core` turns every agent edit for that tab into a proposal until composition ends.
+**Composition.** While Telex or VNI composition is open, the editor reports nothing, and an outside edit would break it. `app` watches `is_composing()` on every notification from the editor, not only on edits, because a cancelled composition produces none. Composed letters go to the workspace like all others, so what it holds is always what is on the screen. Run and Cancel do not end a composition. Run sends the text with the letters that are still composed: the editor could end it, but not tell the input method, which would then send its letters once more. From S4 on `app` also sends `SetComposing`, and `core` turns every agent edit for that tab into a proposal until composition ends.
 
 How an agent edit is decided, in order:
 
@@ -344,6 +348,9 @@ What differs is who decides. An agent write always waits for approval and then f
 ## 10. Results, and the agent's door
 
 - `runtime` owns the store: Arrow batches, 512 MB, least recently viewed evicted first, pinned results kept.
+- Only a result whose run is over can be evicted, and never the one on the screen. If that is not enough for the next batch, nothing is evicted and the run that asked stops with what it has, as `Extent::Memory`. This also holds for a run on the screen.
+- Several runs that fill the memory together usually all stop in the same moment, and each keeps its share. Only if one of them is over before another one asks, it can be evicted for that one. Paused runs are not over and keep their rows, so many of them can leave no room for a new run.
+- What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
 - **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
