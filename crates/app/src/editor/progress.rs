@@ -1,5 +1,4 @@
-//! How far the newest run of a tab has come, in the middle of the lower half. T111 puts the rows there, and keeps this
-//! for the time without any.
+//! How far the newest run of a tab has come, in the middle of the lower half. `grid` shows it while there are no rows.
 //!
 //! For a run that failed, the error stands here, below the rows if some had arrived.
 //!

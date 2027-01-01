@@ -129,7 +129,7 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
     });
     let (window, shell) = window.await?;
     let mut hand = Hand {
-        window: window.into(),
+        window,
         desk: desk(&shell, cx).await?,
         cx: cx.clone(),
     };

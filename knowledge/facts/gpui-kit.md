@@ -47,6 +47,8 @@ The time to build a frame does not depend on the number of rows. 50 columns, win
 
 That leaves about 10 ms of a 60 fps frame for our cells and for drawing. What the GPU adds is not measured.
 
+With our cells and the whole window, 100,000 rows of 50 columns take 4 to 7 / 5 to 13 ms in either direction, and 1.1 to 1.3 / 1.3 to 2.0 ms when nothing moves, because the grid is `cached`. (tested with `crates/app/examples/measure.rs`, while others used the same 4 cores)
+
 The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 at 26 pixels a row, it moves in steps of 2 pixels, so slow trackpad movement can be swallowed there. Row positions themselves are computed in `f64`. (source)
 
 What is lost there can be collected: a `canvas` before the table with its own listener for `ScrollEvent` in the capture phase gets the event first, adds up what is less than a step and moves the `ScrollHandle` itself. Half a pixel is lost from row 150,000 at 28 pixels a row. `app/src/grid/scroll.rs` does it. (tested: 40 movements of 0.3 px at row 1,000,000 move 12 px)
@@ -56,6 +58,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - `render_th` leaves 8 px free on the right for the arrow of a sorted column, also if nothing can be sorted. (source, seen)
 - `row_label` joins the labels of all cells unless you answer it yourself. With 1,600 columns or long texts that is done for every row that can be seen. (source)
 - The right mouse button marks the row that its menu is for, also if the menu is empty and does not open. (source)
+- **A `TableEvent` comes after the kit has asked for the new frame.** Whoever keeps the active cell or the widths for drawing and changes them in the handler has to call `notify` itself, or the border stays on the cell before. (source, seen in a picture)
 - **Tests do not see a missing `notify`.** `render_frame` calls `refresh`, which draws views in `cached` too. Only the app on a display shows that something stands still. (source)
 
 ## Theme and window
