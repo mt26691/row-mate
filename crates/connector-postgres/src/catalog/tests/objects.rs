@@ -461,6 +461,15 @@ async fn an_extension_is_known_by_its_things() {
              CREATE TYPE span AS RANGE (subtype = float8); CREATE TYPE own AS RANGE (subtype = float8);
              CREATE TABLE t (a int); CREATE TABLE ours (a int); ALTER EXTENSION lo ADD TYPE span;
              ALTER EXTENSION lo ADD TABLE t;
+             -- None of these counts as a table, so none may be taken from the number of ours.
+             CREATE TABLE many (a int) PARTITION BY LIST (a); CREATE TABLE one PARTITION OF many DEFAULT;
+             CREATE VIEW v AS SELECT 1 AS a; CREATE SEQUENCE s; ALTER EXTENSION lo ADD TABLE one;
+             ALTER EXTENSION lo ADD VIEW v; ALTER EXTENSION lo ADD SEQUENCE s;
+             -- It has an element and is no array, like `point`.
+             CREATE TYPE pair; CREATE FUNCTION pair_in(cstring) RETURNS pair STRICT IMMUTABLE LANGUAGE internal AS 'textin';
+             CREATE FUNCTION pair_out(pair) RETURNS cstring STRICT IMMUTABLE LANGUAGE internal AS 'textout';
+             CREATE TYPE pair (INPUT = pair_in, OUTPUT = pair_out, INTERNALLENGTH = 16, ELEMENT = float8,
+                 SUBSCRIPT = raw_array_subscript_handler);
              -- Everything has its own numbers, so something else can have that of a table.
              INSERT INTO pg_depend VALUES ('pg_cast'::regclass, 'ours'::regclass, 0, 'pg_extension'::regclass,
                  (SELECT oid FROM pg_extension WHERE extname = 'lo'), 0, 'e')",
@@ -468,7 +477,7 @@ async fn an_extension_is_known_by_its_things() {
         .await;
         let session = session(&db.login()).await;
         let list = schemas(&session).await;
-        assert_eq!(info(&list, "public").unwrap().tables, 1, "{}", db.version());
+        assert_eq!(info(&list, "public").unwrap().tables, 2, "{}", db.version());
         assert_eq!(info(&list, "other").unwrap().tables, 0);
         let whole = read(&session, "public").await;
         let of = |name: &str| whole.relation(name).extension.as_deref();
@@ -481,6 +490,7 @@ async fn an_extension_is_known_by_its_things() {
                 ("citext", Some("citext")),
                 ("own", None),
                 ("own_multirange", None),
+                ("pair", None),
                 ("span", Some("lo")),
                 // 15 and 16 do not write that down.
                 ("span_multirange", Some("lo")),
