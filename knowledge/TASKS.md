@@ -80,7 +80,7 @@ Then the `reviewer` runs. The slice goes to `main` when it says merge.
 
 | # | What is open | Until it is settled | Due |
 | --- | --- | --- | --- |
-| G8 | System notifications (APP-8). GPUI and the kit have none. | The card in the app and a hint at the dock or taskbar. T1209 adds D-Bus on Linux. macOS needs the app bundle and comes with APP-9. | S12, S19 |
+| G8 | System notifications (APP-8). GPUI has them for Linux and macOS (`App::show_system_notification`). On macOS they need the app bundle of APP-9; outside one the call does nothing (source). | The card in the app and a hint at the dock or taskbar | S12, S19 |
 
 ## Carried checks
 
@@ -227,7 +227,8 @@ thrown away · removes a risk of AGT-8 · before T401
 
 **T112 · The app starts as one program** · `todo`
 `desktop` · all of S1 · after T105, T106, T107, T109
-- **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it.
+- **Done when:** the window appears before any connection is tried. The log holds ids and timings, and a marker used as password, host, statement and cell is not in it, at the most talkative log level too.
+- **Careful:** `tokio-postgres` writes statements and parameter values to `log` at debug level. Keep outside crates out of our log by name, not by level.
 
 **T113 · Proof of S1** · `todo` · **UI** · **part needs the user**
 - **Also:** connect to one real source of the user, when they are there.
@@ -834,7 +835,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1209 · A waiting request notifies the user** · `todo` · **UI**
 `app`, module `platform` · APP-8 · after T1207
-- **Done when:** on Linux a D-Bus notification arrives only in the background, has no statement in it and no button that approves. Without D-Bus, and on macOS outside a bundle, the count at the dock or taskbar is all, and nothing fails. No shell command is used.
+- **Done when:** on Linux a notification through `App::show_system_notification` arrives only in the background, has no statement in it and no button that approves. Without D-Bus, and on macOS outside a bundle, the count at the dock or taskbar is all, and nothing fails. No shell command is used.
 
 **T1210 · The Mac is checked** · `todo` · **needs the user**
 report, then tasks · APP-7, APP-1, SRC-1 · after T910

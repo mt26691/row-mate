@@ -55,3 +55,4 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)
 - GPUI builds an AccessKit tree, used by VoiceOver, Narrator and Orca. Not tried here. (source)
+- `App::show_system_notification` and `on_system_notification_response` exist, with code for Linux and macOS. A notification has a tag that replaces an older one, a title, a body and buttons. On macOS it does nothing outside an app bundle. (source, `gpui` 0.3.0; never shown yet)

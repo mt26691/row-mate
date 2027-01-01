@@ -34,6 +34,8 @@ The last column was run as an ordinary role outside a read-only transaction, on 
 The basis of ADR 3. Proof in `../proof/`.
 
 - With `SET LOCAL client_min_messages = log, debug_pretty_print = off, debug_print_rewritten = on`, a `Parse` message returns the analysed and rewritten tree as the detail of a `LOG` notice titled "rewritten parse tree:". Nothing is planned or run. An ordinary role may do this, in a read-only transaction and on a read replica. (tested, all; replica on 18)
+- `tokio-postgres` writes the text of statements and the values of parameters to `log` at debug level. A filter by level is not enough to keep them out of a log file. (source, 0.7.19, `prepare.rs`, `query.rs`, `simple_query.rs`)
+- The build script of `pg_query` writes its own `src/protobuf.rs` in Cargo's registry anew if `protoc` is installed. Debug builds switch on PostgreSQL's assertions. (source, 18.1.0)
 - `tokio-postgres` delivers it through `Connection::poll_message` as `AsyncMessage::Notice`. It arrives before `prepare` returns. (tested, all)
 - Size is 1 to 16 KB for ordinary statements and about 50 KB for system views. A `Parse` took 0.3 ms longer. (tested, all)
 - The tree also goes to the server's own log unless `log_min_messages = fatal`. That needs a privilege, which `GRANT SET ON PARAMETER` gives from 15 on. Set it **before** the debug setting, or that statement itself is logged. (tested, all)
