@@ -56,7 +56,7 @@ impl Batch {
         self.rows >= MOST_ROWS || self.bytes >= MOST_BYTES
     }
 
-    /// Fails if the row does not have the columns that were announced, or is no text at all.
+    /// Fails if the row does not have the columns that were announced, or is no text at all. The rows before it stay.
     pub fn push(&mut self, row: &Row) -> Result<(), Fault> {
         match row {
             Row::Values(row) if row.len() == self.columns.len() => {
@@ -81,14 +81,16 @@ impl Batch {
         if self.rows == 0 {
             return Ok(None);
         }
-        let columns: Vec<_> = self.columns.iter_mut().map(Column::take).collect();
+        let rows = usize::try_from(self.rows).map_err(|_| Fault::Lost)?;
+        let columns = self.columns.iter_mut();
+        let columns: Vec<_> = columns.map(|column| column.take(rows)).collect();
         // By number, because a name can be anything and there twice.
         let fields = columns.iter().enumerate();
         let fields =
             fields.map(|(at, values)| Field::new(at.to_string(), values.data_type().clone(), true));
         let schema = Arc::new(Schema::new(fields.collect::<Vec<_>>()));
         // A row can have no column at all, so the number of rows is said aloud.
-        let options = RecordBatchOptions::new().with_row_count(usize::try_from(self.rows).ok());
+        let options = RecordBatchOptions::new().with_row_count(Some(rows));
         let records = RecordBatch::try_new_with_options(schema, columns, &options);
         (self.rows, self.bytes) = (0, 0);
         // Cannot happen: all columns have as many values.
@@ -99,8 +101,12 @@ impl Batch {
 }
 
 impl Column {
-    fn take(&mut self) -> ArrayRef {
-        let texts = self.texts.finish();
+    fn take(&mut self, rows: usize) -> ArrayRef {
+        let mut texts = self.texts.finish();
+        // Of a row that failed, the first values can be here.
+        if texts.len() > rows {
+            texts = texts.slice(0, rows);
+        }
         let mut values = match self.native {
             Some(native) => native.read(texts),
             None => Arc::new(texts),

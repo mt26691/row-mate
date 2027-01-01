@@ -4,12 +4,20 @@
 //!
 //! 1. `BEGIN READ ONLY`, and one query of ours. From then on the server takes `READ WRITE` from nobody. It does not
 //!    matter which settings an earlier statement left behind, because `BEGIN` names the mode itself.
-//! 2. The statement is prepared before it runs, and the server prepares only one. So no text can end the transaction
-//!    and go on behind it. Inside of a transaction, no function, procedure or `DO` can end it either.
-//! 3. `ROLLBACK` is sent together with the statement and takes back what came through anyway. On 15 that is possible:
+//! 2. The statement is prepared before it runs, and the server prepares only one. Inside of a transaction, no function,
+//!    procedure or `DO` can end it either.
+//! 3. To run it, the server reads the text a second time. Preparing can run functions of anybody, and one could change
+//!    how a text is read, so that a second statement appears in what was the inside of a string. So [`READING`] goes
+//!    before each of the two, and nothing that runs foreign code comes between it and the text. Then both readings are
+//!    the same, and no text can end the transaction and go on behind it. `COPY` is read only once.
+//! 4. `ROLLBACK` is sent together with the statement and takes back what came through anyway. On 15 that is possible:
 //!    there a function can use `RESET transaction_read_only`, and large objects can be written in every transaction.
 //!    Only `SET`, `RESET` and `DISCARD` end with `COMMIT`. They change the session and can run nothing else.
-//! 4. The next run starts only if the server said that no transaction is open.
+//! 5. The next run starts only if the server said that no transaction is open.
+//!
+//! Why it is read twice: the driver runs a prepared statement only with binary values. SQL's own `EXECUTE` would answer
+//! with text, but PgBouncer gives prepared statements names of its own and does not change the one in there, and
+//! `pg_stat_activity` would hide the statement from everybody who wants to know what runs.
 //!
 //! That is a good default and no sandbox. What reaches out of the transaction stays: a function that connects to
 //! another server, writes a file, or takes an advisory lock.
@@ -65,12 +73,15 @@ const STOP_LIMIT: Duration = Duration::from_secs(10);
 /// a row can be taken.
 const NAMES: usize = 20;
 
-/// The encoding is a matter between the driver and the server. And with the other setting off, the server would read a
-/// text in another way than we do.
+/// All that decides how the server reads a text, see "How a text is read" in `facts/postgres.md`. It goes **directly**
+/// before every text that is not ours. Itself it is read in the same way under any setting.
+const READING: &str = "\
+SET LOCAL client_encoding = 'UTF8';
+SET LOCAL standard_conforming_strings = on";
+
+/// Goes out with [`READING`] in front of the text.
 const OPEN: &str = "\
 BEGIN READ ONLY;
-SET LOCAL client_encoding = 'UTF8';
-SET LOCAL standard_conforming_strings = on;
 SELECT pg_catalog.current_setting('transaction_read_only'),
        pg_catalog.current_setting('statement_timeout'),
        pg_catalog.current_setting('transaction_timeout', true),
@@ -150,19 +161,18 @@ impl Run<'_> {
         let client = &self.session.client;
         let types = self.session.heard.take_types();
         let columns = columns::described(prepared.columns(), &types);
-        let names = match columns::ask_for_names(&columns) {
-            Some(question) => Some(client.simple_query_raw(&question).await.map_err(lost)?),
-            None => None,
-        };
+        let names = columns::ask_for_names(&columns);
+        let before = names.map_or_else(
+            || READING.to_owned(),
+            |names| format!("{names};\n{READING}"),
+        );
+        let before = client.simple_query_raw(&before).await.map_err(lost)?;
         self.sent = Instant::now();
         let (answer, ending) = self.send(prepared).await?;
 
         let read = async {
+            let names = read_all(before).await?;
             let mut answer = answer?;
-            let names = match names {
-                Some(names) => read_all(names).await?,
-                None => Vec::new(),
-            };
             let (columns, batch) = if self.plan.copies {
                 (vec![columns::of_lines()], Batch::new([None]))
             } else {
@@ -170,7 +180,11 @@ impl Run<'_> {
                 (columns::named(columns, names), batch)
             };
             rows.columns(columns);
-            self.read(&mut answer, batch, limits.max_rows(), rows).await
+            let read = self.read(&mut answer, batch, limits.max_rows(), rows).await;
+            if matches!(read, Err(Fault::Unreadable)) {
+                self.stop(&mut answer).await?;
+            }
+            read
             // Here the answer goes, and what is left of it. The end of the transaction comes behind it.
         };
         let read = read.await;
@@ -190,17 +204,29 @@ impl Run<'_> {
         let extent = read?;
         if self.plan.keeps {
             ended?;
+        } else if self.session.heard.take_other_encoding() {
+            return Err(errors::another_encoding().into());
         }
         Ok(extent)
     }
 
-    /// Opens the transaction and lets the server look at the statement. Nothing of it has run then.
+    /// Opens the transaction and lets the server look at the statement. Nothing of it has run then, except for functions
+    /// that the server needs for the look itself, such as the check of a domain.
     async fn prepare(&mut self) -> Result<tokio_postgres::Statement, RunError> {
         self.began = Instant::now();
         self.sent = self.began;
         let client = &self.session.client;
-        let opening = client.simple_query_raw(OPEN).await.map_err(lost)?;
-        let (opening, prepared) = join!(read_all(opening), client.prepare(self.text));
+        // What a `SET` of the human did, and we took back.
+        self.session.heard.take_other_encoding();
+        let opening = format!("{OPEN};\n{READING}");
+        let opening = client.simple_query_raw(&opening).await.map_err(lost)?;
+        let (opening, prepared, looked) = join!(
+            // They are sent in this order.
+            biased;
+            read_all(opening),
+            client.prepare(self.text),
+            async { read_all(client.simple_query_raw(READING).await?).await },
+        );
         let opening = match opening {
             Ok(opening) => opening,
             Err(fault) => return Err(self.explain(fault, false)?.into()),
@@ -217,6 +243,13 @@ impl Run<'_> {
             Ok(prepared) => prepared,
             Err(error) => return Err(self.explain(error.into(), false)?.into()),
         };
+        if let Err(fault) = looked {
+            return Err(self.explain(fault, false)?.into());
+        }
+        // Then the names of the columns are in doubt already.
+        if self.session.heard.take_other_encoding() {
+            return Err(errors::another_encoding().into());
+        }
         // Somebody between us and the server did something else with it.
         if is_read_only.as_deref() != Some("on") || !self.session.heard.is_in_transaction() {
             return Err(RunError::ConnectionLost);
@@ -237,7 +270,8 @@ impl Run<'_> {
     ) -> Result<(Result<Answer, Fault>, SimpleQueryStream), RunError> {
         let client = &self.session.client;
         let end = if self.plan.keeps {
-            "COMMIT"
+            // Between two runs it is always this one, so that we notice when a statement changes it.
+            "SET client_encoding = 'UTF8'; COMMIT"
         } else {
             "ROLLBACK"
         };
@@ -359,6 +393,7 @@ impl Run<'_> {
         let (said, text) = match fault {
             Fault::Said(said) => (said, Some(self.text)),
             Fault::SaidToUs(said) => (said, None),
+            Fault::Unreadable => return Ok(errors::another_encoding()),
             Fault::Lost => return Err(RunError::ConnectionLost),
         };
         let cause = errors::cause(

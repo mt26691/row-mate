@@ -1,21 +1,27 @@
-//! Hears what the server says after the login and the driver keeps to itself: whether a transaction is open, and the
-//! types of a result.
+//! Hears what the server says after the login and the driver keeps to itself: whether a transaction is open, the types
+//! of a result, and that it no longer speaks UTF-8.
 //!
 //! The driver looks up every type that it does not know itself: one request after the other, up to four for one enum,
 //! and with statements that a `DEALLOCATE ALL` of the human takes away for good. All of that is for values that it
 //! decodes, and we read text. So it is told `text` for every type, and the real ones are kept here.
 
 use std::mem;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const TEXT: [u8; 4] = 25_u32.to_be_bytes();
+
+const ENCODING: &[u8] = b"client_encoding\0";
+
+/// Longer than that is no setting that we want to know.
+const SETTING: usize = 64;
 
 /// What was heard until now.
 #[derive(Default)]
 pub(crate) struct Heard {
     status: AtomicU8,
     types: Mutex<Vec<u32>>,
+    other_encoding: AtomicBool,
 }
 
 impl Heard {
@@ -33,6 +39,12 @@ impl Heard {
     /// The types of the columns of the statement that was prepared last. A domain counts as what it is made of.
     pub fn take_types(&self) -> Vec<u32> {
         mem::take(&mut *self.types.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Whether the server has said since the last call that it writes another encoding than UTF-8. It says so only at the
+    /// end of a request, and not if the setting is back by then. Like [`Self::is_idle`], ask when every answer was read.
+    pub fn take_other_encoding(&self) -> bool {
+        self.other_encoding.swap(false, Ordering::Relaxed)
     }
 }
 
@@ -54,6 +66,7 @@ enum Part {
     Nothing,
     Status,
     Types(Types),
+    Setting(Vec<u8>),
 }
 
 impl Listener {
@@ -91,6 +104,16 @@ impl Listener {
                     let mut heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
                     new.iter_mut().for_each(|byte| types.take(byte, &mut heard));
                 }
+                Part::Setting(setting) => {
+                    setting.extend_from_slice(new);
+                    if self.rest == 0
+                        && setting
+                            .strip_prefix(ENCODING)
+                            .is_some_and(|encoding| encoding != b"UTF8\0")
+                    {
+                        self.heard.other_encoding.store(true, Ordering::Relaxed);
+                    }
+                }
             }
         }
     }
@@ -107,6 +130,7 @@ impl Listener {
                 Part::Types(Types::of_parameters())
             }
             b'T' if self.is_described => Part::Types(Types::of_columns()),
+            b'S' if self.rest <= SETTING => Part::Setting(Vec::new()),
             _ => Part::Nothing,
         };
         // A notice or a changed setting can come between any two messages.
@@ -250,6 +274,42 @@ mod tests {
         let (_, heard) = listen(&said, 7);
         assert!(heard.take_types().is_empty());
         assert!(heard.is_idle() && !heard.is_in_transaction());
+    }
+
+    #[test]
+    fn another_encoding_is_heard_once() {
+        let setting = |text: &str| message(b'S', text.as_bytes());
+        for (said, expected) in [
+            (setting("client_encoding\0UTF8\0"), false),
+            (setting("client_encoding\0LATIN1\0"), true),
+            (setting("server_encoding\0LATIN1\0"), false),
+            (
+                setting(&format!("application_name\0{}\0", "a".repeat(100))),
+                false,
+            ),
+            // It is back, but what came before was not UTF-8.
+            (
+                [
+                    setting("client_encoding\0GBK\0"),
+                    message(b'Z', b"T"),
+                    setting("client_encoding\0UTF8\0"),
+                ]
+                .concat(),
+                true,
+            ),
+            (message(b'D', &setting("client_encoding\0GBK\0")), false),
+        ] {
+            for pieces in [1, 7, said.len()] {
+                let (driver, heard) = listen(&said, pieces);
+                assert_eq!(driver, said);
+                assert_eq!(
+                    heard.take_other_encoding(),
+                    expected,
+                    "in pieces of {pieces}"
+                );
+                assert!(!heard.take_other_encoding());
+            }
+        }
     }
 
     /// Rows can hold anything, also what looks like a message.

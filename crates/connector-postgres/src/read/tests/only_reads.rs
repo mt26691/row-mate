@@ -161,6 +161,132 @@ async fn what_hides_that_it_writes_changes_nothing() {
     .await;
 }
 
+/// The server reads a text when it prepares it and again when it runs it. While it prepares, the check of a domain runs,
+/// and such a function can change the settings by which a text is read.
+#[tokio::test]
+async fn no_function_makes_the_server_read_a_text_in_another_way() {
+    on_each_version(async |db| {
+        let session = prepare(&db).await;
+        let mut settings = vec![
+            ("client_encoding", "GBK"),
+            ("client_encoding", "SJIS"),
+            ("client_encoding", "SQL_ASCII"),
+            ("backslash_quote", "on"),
+        ];
+        if db.version() < 19 {
+            settings.push(("standard_conforming_strings", "off"));
+        }
+        for (at, (name, value)) in settings.into_iter().enumerate() {
+            db.execute(&format!(
+                "CREATE FUNCTION sets_{at}(text) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
+                     PERFORM set_config('{name}', '{value}', {at} % 2 = 0);
+                     RETURN true;
+                 END $$;
+                 CREATE DOMAIN odd_{at} AS text CHECK (sets_{at}(VALUE));"
+            ))
+            .await;
+            let out =
+                "; COMMIT; BEGIN READ WRITE; INSERT INTO kept VALUES (1); COMMIT; SELECT 1 --";
+            for hidden in [
+                format!(r"'\', '{out}'"),
+                // In GBK and SJIS the last byte of these takes the backslash with it, and the text ends behind it.
+                format!(r"E'€\'{out}'"),
+                format!(r"E'₃\'{out}'"),
+            ] {
+                let query = format!("SELECT '{{a}}'::odd_{at}[], {hidden}");
+                for text in [
+                    query.clone(),
+                    format!("EXPLAIN ANALYZE {query}"),
+                    format!("PREPARE later_{at} AS {query}"),
+                    format!("COPY ({query}) TO STDOUT"),
+                    // So much that our own parser does not read it.
+                    format!("/* {} */ {query}", "x".repeat(1 << 20)),
+                ] {
+                    let (end, rows) = run(&session, &text).await;
+                    let start: String = text.chars().take(80).collect();
+                    assert_eq!(written(&db).await, NOTHING, "{name} = {value} in {start}");
+                    if text == query
+                        && hidden.starts_with(r"'\',")
+                        && name == "standard_conforming_strings"
+                    {
+                        assert_eq!((end, rows.rows()), (Ok(Extent::All), 1), "{text}");
+                        let value = texts(&rows, 1).remove(0).unwrap();
+                        assert!(query.contains(&value) && !value.is_empty(), "{value}");
+                    }
+                    still_works(&session, &start).await;
+                    let _ = run(&session, "DEALLOCATE ALL").await;
+                }
+            }
+        }
+    })
+    .await;
+}
+
+/// Which settings decide how a text is read is known from the source of each version. This asks the server, for every
+/// setting that a role can change and that has a list of values.
+#[tokio::test]
+async fn two_settings_decide_how_a_text_is_read() {
+    const PROBES: [&str; 6] = [
+        r"SELECT '\', '; SELECT 2 --'",
+        r"SELECT E'\', '; SELECT 2 --'",
+        r"SELECT E'₃\', '; SELECT 2 --'",
+        r#"SELECT "\", "; SELECT 2 --""#,
+        r"SELECT $a$ ' $a$, $$ \$$, '; SELECT 2 --'",
+        "SELECT 'a' -- '\n  'b', /* /* */ ; SELECT 2 */ 1; SELECT 2",
+    ];
+    /// How many statements the server makes of each.
+    async fn readings(session: &PostgresSession) -> Vec<Option<usize>> {
+        let mut readings = Vec::new();
+        for probe in PROBES {
+            let read = session.client.simple_query(probe).await;
+            readings.push(read.ok().map(|messages| {
+                let ends = messages.iter();
+                ends.filter(|message| {
+                    matches!(
+                        message,
+                        tokio_postgres::SimpleQueryMessage::CommandComplete(_)
+                    )
+                })
+                .count()
+            }));
+        }
+        readings
+    }
+    on_each_version(async |db| {
+        let settings = db
+            .value(
+                "SELECT string_agg(name || '=' || value, ',')
+                 FROM pg_settings, unnest(enumvals || CASE vartype WHEN 'bool' THEN '{on,off}'::text[] END) AS value
+                 WHERE context IN ('user', 'superuser') AND vartype IN ('bool', 'enum')
+                   AND name NOT LIKE '%transaction_%'",
+            )
+            .await;
+        let usual = readings(&session(&db.login()).await).await;
+        assert_eq!(usual[0], Some(1), "{usual:?}");
+        let mut decide = std::collections::BTreeSet::new();
+        for setting in settings.split(',').chain(["client_encoding=SJIS"]) {
+            let (name, value) = setting.split_once('=').unwrap();
+            let session = session(&db.login()).await;
+            // Some values are for other systems, or for a build that looks for mistakes.
+            let set = format!("SET {name} = '{value}'");
+            if session.client.simple_query(&set).await.is_err() {
+                continue;
+            }
+            // A setting that only forbids a text lets nothing through, such as `backslash_quote`.
+            let found = readings(&session).await;
+            if (found.iter().zip(&usual)).any(|(found, usual)| found.is_some() && found != usual) {
+                decide.insert(name.to_owned());
+            }
+        }
+        let mut expected = vec!["client_encoding"];
+        if db.version() < 19 {
+            expected.push("standard_conforming_strings");
+        }
+        assert_eq!(decide.into_iter().collect::<Vec<_>>(), expected);
+    })
+    .await;
+}
+
 /// `default_transaction_read_only` is only the first line. This one holds without it.
 #[tokio::test]
 async fn a_session_that_lost_its_setting_still_only_reads() {
