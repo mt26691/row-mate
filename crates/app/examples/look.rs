@@ -24,11 +24,15 @@
 //! | `pg_sleep` | nothing comes until Cancel |
 //! | `generate_series` | 500 rows, twice a second |
 //! | `lost` | the connection is lost after 3,500 rows |
-//! | `wrong` | the server answers with an error |
+//! | `amont` | there is no such column, and the server says where |
+//! | `vacuumed`, `payouts`, `slow`, `busy`, `aborted` | the five common causes, `vacuumed` after 300 rows |
+//! | `partition` | a message of 20 lines, a detail of 5,000 characters in one |
+//! | `wrong` | an error without a place and a cause |
+//! | `broken` | Tandem itself has a fault |
 //! | `orders` | 34 rows of several types |
 //! | `difficult` | values that a careless grid shows alike |
 //! | `events` | 25,000 rows, so the run stops at the limit |
-//! | `slowly` | the same, and after the first 10,000 they come twice a second |
+//! | `steadily` | the same, and after the first 10,000 they come twice a second |
 //! | `division` | an error after 300 rows |
 //! | `nobody` | no rows |
 //! | `wide` | 100,000 rows of 50 columns |
@@ -45,8 +49,8 @@ use std::{env, error::Error, future::pending, sync::Arc, time::Duration};
 use store::MemoryStore;
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
-    ConnectCause, ConnectError, Environment, PasswordState, PostgresConfig, Secret, Source,
-    SourceConfig, SourceId, TlsMode,
+    ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, PasswordState,
+    PostgresConfig, Secret, Source, SourceConfig, SourceId, TlsMode,
 };
 use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
@@ -71,19 +75,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         let pause = Duration::from_millis(500);
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
         let has = |word| statement.contains(word);
+        if let Some(error) = refusing(statement) {
+            let rows = if has("vacuumed") { 300 } else { 0 };
+            return Some(script().wait(pause).rows(rows).fail(error));
+        }
         Some(match () {
             () if has("pg_sleep") => script().hang(),
             () if has("generate_series") => {
                 (0..100).fold(script(), |script, _| script.rows(500).wait(pause))
             }
             () if has("lost") => script().rows(3_500).wait(pause).lose_connection(),
-            () if has("wrong") => {
-                script().fail(database_error("42703", "column \"wrong\" does not exist"))
-            }
+            () if has("broken") => script().panic(),
             () if has("orders") => orders(),
             () if has("difficult") => difficult(),
             () if has("events") => script().rows(25_000),
-            () if has("slowly") => {
+            () if has("steadily") => {
                 let more = |script: Script, _| script.rows(500).wait(pause);
                 (0..30).fold(script().rows(10_001), more)
             }
@@ -322,6 +328,71 @@ fn found() -> FoundSources {
             why: IgnoredWhy::OthersCanRead,
         }],
     }
+}
+
+/// As PostgreSQL 16 words it.
+fn refusing(statement: &str) -> Option<DatabaseError> {
+    let because = |cause, code, message| DatabaseError {
+        cause: Some(cause),
+        ..database_error(code, message)
+    };
+    if let Some(position) = statement.find("amont") {
+        return Some(DatabaseError {
+            hint: Some("Perhaps you meant to reference the column \"orders.amount\".".into()),
+            position: Some(position),
+            ..database_error("42703", "column \"amont\" does not exist")
+        });
+    }
+    let has = |word| statement.contains(word);
+    Some(match () {
+        () if has("vacuumed") => DatabaseError {
+            detail: Some(
+                "User query might have needed to see row versions that must be removed.".into(),
+            ),
+            ..because(
+                DatabaseCause::StoppedByReplica,
+                "40001",
+                "canceling statement due to conflict with recovery",
+            )
+        },
+        () if has("payouts") => DatabaseError {
+            table: Some("payouts".into()),
+            ..because(
+                DatabaseCause::MissingPrivilege,
+                "42501",
+                "permission denied for table payouts",
+            )
+        },
+        () if has("slow") => because(
+            DatabaseCause::TimeLimit {
+                after: Some(Duration::from_secs(30)),
+            },
+            "57014",
+            "canceling statement due to statement timeout",
+        ),
+        () if has("busy") => because(
+            DatabaseCause::NoFreeConnection,
+            "53300",
+            "remaining connection slots are reserved for roles with the SUPERUSER attribute",
+        ),
+        () if has("aborted") => because(
+            DatabaseCause::AbortedTransaction,
+            "25P02",
+            "current transaction is aborted, commands ignored until end of transaction block",
+        ),
+        () if has("partition") => {
+            let lines = (1..20).map(|n| format!("  partition orders_2026_{n:02} đã bị khoá"));
+            DatabaseError {
+                detail: Some("0123456789 ".repeat(5_000 / 11)),
+                ..database_error(
+                    "P0001",
+                    &format!("không đọc được:\n{}", lines.collect::<Vec<_>>().join("\n")),
+                )
+            }
+        }
+        () if has("wrong") => database_error("XX000", "could not open relation with OID 24601"),
+        () => return None,
+    })
 }
 
 /// The words are those of PostgreSQL and of the systems, as far as they have any.

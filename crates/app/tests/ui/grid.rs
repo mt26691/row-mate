@@ -4,7 +4,10 @@
 //! How each difficult value looks is tested in `src/grid/value.rs`. Here it has to arrive in its cell.
 
 use crate::support::{Given, Opened, has_focus};
-use arrow::array::{ArrayRef, Int32Array, StringArray, TimestampMicrosecondArray};
+use arrow::array::{
+    ArrayRef, BooleanArray, Date32Array, Int32Array, Int64Array, StringArray,
+    TimestampMicrosecondArray,
+};
 use gpui_kit::{
     ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px, test::TestWindowExt,
 };
@@ -104,6 +107,88 @@ fn width(opened: &Opened, column: usize, cx: &mut TestAppContext) -> Pixels {
 
 fn texts(name: &str) -> ColumnMeta {
     column(name, "text", ColumnKind::Text)
+}
+
+/// One column with this text in every row.
+fn texts_of(rows: u64, text: String) -> Script {
+    script().made(vec![texts("note")], rows, move |rows| {
+        records(vec![Arc::new(StringArray::from_iter_values(
+            rows.map(|_| &text),
+        ))])
+    })
+}
+
+/// The runtime may keep a column as numbers, and the next batch of it as the text of the server.
+#[gpui_kit::test]
+fn a_value_looks_the_same_in_whichever_form_it_arrives(cx: &mut TestAppContext) {
+    let columns = || {
+        vec![
+            column("id", "bigint", ColumnKind::Integer),
+            column("paid", "boolean", ColumnKind::Boolean),
+            column("due", "date", ColumnKind::Date),
+            column(
+                "local",
+                "timestamp without time zone",
+                ColumnKind::Timestamp,
+            ),
+            column("at", "timestamp with time zone", ColumnKind::TimestampTz),
+        ]
+    };
+    const MOMENT: i64 = 1_798_773_423_500_000;
+    let native: [ArrayRef; 5] = [
+        Arc::new(Int64Array::from(vec![Some(1_234_567), None])),
+        Arc::new(BooleanArray::from(vec![Some(true), None])),
+        Arc::new(Date32Array::from(vec![Some(20_819), None])),
+        Arc::new(TimestampMicrosecondArray::from(vec![Some(MOMENT), None])),
+        Arc::new(TimestampMicrosecondArray::from(vec![Some(MOMENT), None]).with_timezone("UTC")),
+    ];
+    let texts = [
+        "1234567",
+        "t",
+        "2027-01-01",
+        "2027-01-01 03:17:03.5",
+        // As a server writes it whose time zone is another one.
+        "2027-01-01 10:17:03.5+07",
+    ];
+    let texts = texts.map(|text| Arc::new(StringArray::from(vec![Some(text), None])) as ArrayRef);
+    let batch = |columns: [ArrayRef; 5]| move |_| records(columns.to_vec());
+    let made = script()
+        .made(columns(), 2, batch(native.clone()))
+        .made(columns(), 2, batch(texts))
+        .made(columns(), 2, batch(native));
+    let opened = run(made, cx);
+    let row = |row| [1, 2, 3, 4, 5].map(|column| (row, column));
+    let said = |at: [(u64, u64); 5], cx: &mut TestAppContext| {
+        at.map(|(row, column)| says(&opened, cell(row, column), cx).unwrap())
+    };
+    let expected = [
+        "1234567",
+        "true",
+        "2027-01-01",
+        "2027-01-01 03:17:03.5",
+        "2027-01-01 03:17:03.5+00",
+    ];
+    for filled in [0, 2, 4] {
+        assert_eq!(said(row(filled), cx), expected, "row {filled}");
+        assert_eq!(said(row(filled + 1), cx), ["no value, NULL"; 5]);
+    }
+}
+
+/// Nobody else says it to a person who does not see the screen. Once, and not each time the tab is shown again.
+#[gpui_kit::test]
+fn a_screen_reader_hears_how_a_run_has_ended(cx: &mut TestAppContext) {
+    let opened = run(script().rows(25_000), cx);
+    let said = |cx: &mut TestAppContext| says(&opened, "rows-announced", cx);
+    let first = "10,000 rows, more available";
+    assert_eq!(said(cx).as_deref(), Some(first));
+    opened.pass(cx, SECOND * 4);
+    assert_eq!(said(cx), None);
+    press(&opened, &["secondary-t", "ctrl-shift-tab"], cx);
+    assert_eq!(said(cx), None);
+    opened.look(cx, |window, cx| window.click("load-more", cx));
+    arrive(&opened, cx);
+    let second = "20,000 rows, more available";
+    assert_eq!(said(cx).as_deref(), Some(second));
 }
 
 #[gpui_kit::test]
@@ -574,31 +659,25 @@ fn a_statement_without_a_result_says_that_it_ran(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn rows_that_had_arrived_stay_when_a_run_ends_early(cx: &mut TestAppContext) {
-    let wrong = || database_error("22012", "division by zero");
-    let ends = [
-        (
-            script().rows(300).wait(SECOND).fail(wrong()),
-            "Failed after 300 rows",
-            "Run again",
-        ),
-        (
-            script().rows(300).wait(SECOND).lose_connection(),
-            "Connection lost after 300 rows",
-            "Connect and run again",
-        ),
-    ];
-    for (script, title, button) in ends {
+    let wrong = script()
+        .rows(300)
+        .fail(database_error("22012", "division by zero"));
+    let lost = script().rows(300).lose_connection();
+    for (script, button) in [(wrong, None), (lost, Some("Connect and run again"))] {
         let opened = run(script, cx);
-        opened.pass(cx, SECOND);
-        assert_eq!(says(&opened, "run-state", cx).as_deref(), Some(title));
+        bar_says(&opened, "Failed after 300 rows", "", cx);
         assert!(there(&opened, cell(0, 1), cx));
-        assert_eq!(says(&opened, "run-again", cx).as_deref(), Some(button));
+        // What it was and what can be done stands below the rows, and only there.
+        assert!(there(&opened, "error", cx));
+        assert!(!there(&opened, "run-again", cx));
+        assert_eq!(says(&opened, "error-again", cx).as_deref(), button);
     }
     let opened = run(script().rows(300).wait(SECOND * 60), cx);
     press(&opened, &["secondary-."], cx);
     opened.pass(cx, SECOND * 6);
     let title = says(&opened, "run-state", cx).unwrap();
     assert!(title.starts_with("Cancelled after"), "{title}");
+    assert!(there(&opened, "run-again", cx));
     assert!(there(&opened, cell(0, 1), cx));
 }
 
@@ -608,12 +687,7 @@ fn a_result_that_reaches_the_cap_stops_and_says_so(cx: &mut TestAppContext) {
     opened
         .desk
         .update(cx, |desk, _| desk.runtime().keep_results_within(1 << 20));
-    let wide = script().made(vec![texts("note")], 8_000, |rows| {
-        let text = "x".repeat(1_000);
-        records(vec![Arc::new(StringArray::from_iter_values(
-            rows.map(|_| &text),
-        ))])
-    });
+    let wide = texts_of(8_000, "x".repeat(1_000));
     opened.connector.on("SELECT 1", wide);
     press(&opened, &["secondary-enter"], cx);
     opened.pass(cx, SECOND * 3);
@@ -624,17 +698,32 @@ fn a_result_that_reaches_the_cap_stops_and_says_so(cx: &mut TestAppContext) {
     assert!(there(&opened, cell(0, 1), cx));
 }
 
+#[gpui_kit::test]
+fn an_error_stays_when_its_rows_have_to_go(cx: &mut TestAppContext) {
+    let many = || texts_of(700, "x".repeat(1_000));
+    let failed = many().fail(database_error("22012", "division by zero"));
+    let opened = a_tab_with("SELECT 1", cx);
+    opened
+        .desk
+        .update(cx, |desk, _| desk.runtime().keep_results_within(1 << 20));
+    opened.connector.on("SELECT 1", failed);
+    opened.connector.on("SELECT 2", many());
+    press(&opened, &["secondary-enter"], cx);
+    press(&opened, &["secondary-t"], cx);
+    paste(&opened, "SELECT 2", cx);
+    press(&opened, &["secondary-enter"], cx);
+    opened.pass(cx, SECOND * 3);
+    press(&opened, &["ctrl-shift-tab"], cx);
+    let gone = "It had 700 rows. Newer results needed the space.";
+    bar_says(&opened, "No longer in memory", gone, cx);
+    assert!(there(&opened, "error-said", cx));
+    assert!(!there(&opened, "run-again", cx), "it would fail again");
+}
+
 /// A tab that is not on top gives its rows away when another one needs the room, and says so when it is back.
 #[gpui_kit::test]
 fn a_hidden_result_makes_room_and_runs_again(cx: &mut TestAppContext) {
-    let wide = || {
-        script().made(vec![texts("note")], 700, |rows| {
-            let text = "x".repeat(1_000);
-            records(vec![Arc::new(StringArray::from_iter_values(
-                rows.map(|_| &text),
-            ))])
-        })
-    };
+    let wide = || texts_of(700, "x".repeat(1_000));
     let opened = a_tab_with("SELECT 1", cx);
     opened
         .desk

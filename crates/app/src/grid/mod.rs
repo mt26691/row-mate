@@ -13,6 +13,9 @@
 //!
 //! **Rows never stand beside the words of another run.** [`Grid::follow`] is the only one that listens to the desk. It
 //! takes the run and its rows in one go and gives both to the bar and the table, before anything is drawn.
+//!
+//! An error stands below the rows that had arrived. It takes as much room as it needs, but leaves them a third of the
+//! pane. `Progress` draws it.
 
 mod again;
 mod bar;
@@ -25,8 +28,8 @@ mod widths;
 
 use crate::{
     desk::Desk,
-    editor::Progress,
-    parts,
+    editor::{Editor, Progress},
+    errors, parts,
     strings::{
         grid as words,
         progress::{self, Said},
@@ -55,7 +58,7 @@ pub struct Grid {
     desk: Entity<Desk>,
     tab: TabId,
     shown: Shown,
-    /// Stands here while there are no rows.
+    /// Stands here while there are no rows, and below them if the run has failed.
     progress: Entity<Progress>,
     bar: Entity<Bar>,
     table: Entity<Table>,
@@ -89,6 +92,7 @@ impl Shown {
 impl Grid {
     pub fn new(
         desk: Entity<Desk>,
+        editor: Entity<Editor>,
         tab: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -104,7 +108,7 @@ impl Grid {
         });
         let mut grid = Self {
             shown: Shown::Progress,
-            progress: cx.new(|cx| Progress::new(desk.clone(), tab, window, cx)),
+            progress: cx.new(|cx| Progress::new(desk.clone(), editor, tab, window, cx)),
             bar: cx.new(|cx| Bar::new(desk.clone(), tab, cx)),
             table: cx.new(|cx| Table::new(window, cx)),
             around: cx.focus_handle(),
@@ -262,11 +266,23 @@ impl Render for Grid {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Shown::Words(said) => message(EMPTY, said, palette).into_any_element(),
-            Shown::Nothing(_) => return half.child(self.bar.clone()),
+            Shown::Nothing(_) => self.bar.clone().into_any_element(),
         };
+        let above = (!matches!(self.shown, Shown::Nothing(_))).then(|| self.bar.clone());
+        let failed = run.is_some_and(|run| errors::has_rows_above(run));
+        let error = failed.then(|| {
+            v_flex()
+                .flex_none()
+                .min_h_0()
+                .max_h(relative(2. / 3.))
+                .border_t_1()
+                .border_color(palette.line)
+                .child(self.progress.clone())
+        });
         half.relative()
-            .child(self.bar.clone())
+            .children(above)
             .child(div().flex_1().min_h_0().child(below))
+            .children(error)
             .when(works, |half| {
                 let line = div().absolute().top_0().left_0().h(px(2.)).w_full();
                 let done = div().h_full().w(relative(0.38)).bg(palette.human);

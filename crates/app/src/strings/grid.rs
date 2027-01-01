@@ -3,7 +3,7 @@
 use super::{numbers, progress};
 use progress::Said;
 use std::time::Duration;
-use tandem_core::{Extent, Revision, Run, RunEnd, RunError, RunLimits, RunState};
+use tandem_core::{Extent, Revision, Run, RunEnd, RunLimits, RunState};
 
 /// What a screen reader calls the table.
 pub const ROWS: &str = "Rows";
@@ -31,10 +31,6 @@ pub fn spaces(count: usize) -> String {
         1 => "[1 space]".to_owned(),
         _ => format!("[{} spaces]", numbers::count(count as u64)),
     }
-}
-
-pub fn hidden(code: &str) -> String {
-    format!("[{code}]")
 }
 
 pub fn apart(code: &str) -> String {
@@ -67,8 +63,6 @@ pub fn column(name: &str, type_name: &str) -> String {
 
 pub const LOAD_MORE: &str = "Load more";
 pub const RERUN: &str = "Rerun to load more";
-pub const RUN_AGAIN: &str = "Run again";
-pub const CONNECT_AND_RUN_AGAIN: &str = "Connect and run again";
 
 /// It stands beside the button for the few moments until the bar knows that the time is over.
 pub const TOO_LATE_TO_LOAD: &str = "The time to load more is over.";
@@ -98,8 +92,12 @@ pub fn bar(run: &Run, source: &str, since: Duration, left: Duration, can_rerun: 
             said.more = "Rows may differ after a rerun.".to_owned();
         }
         RunState::Finished(RunEnd::Succeeded(_)) => {}
-        RunState::Finished(RunEnd::Failed(error)) if !matches!(error, RunError::ConnectionLost) => {
-            said.title = format!("Failed after {rows}");
+        // The rest stands below the rows.
+        RunState::Finished(RunEnd::Failed(_)) => {
+            said = Said {
+                title: format!("Failed after {rows}"),
+                more: String::new(),
+            };
         }
         _ => {}
     }

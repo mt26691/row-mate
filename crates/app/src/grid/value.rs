@@ -8,7 +8,10 @@
 //! letters for which this machine has no font.
 
 use super::time;
-use crate::strings::{grid as words, numbers};
+use crate::{
+    parts::hidden::{is_hidden, number},
+    strings::{errors, grid as words, numbers},
+};
 use std::{fmt::Write, ops::Range};
 use tandem_runtime::{Cell, ColumnKind};
 use unicode_normalization::{
@@ -115,7 +118,7 @@ pub fn visible(text: &str, room: usize) -> Text {
             Piece::Hidden('\n') => write!(look.shown, "↵"),
             Piece::Hidden('\r') => write!(look.shown, "CR"),
             Piece::Hidden('\u{a0}') => write!(look.shown, "␣"),
-            Piece::Hidden(character) => write!(look.shown, "{}", code(character)),
+            Piece::Hidden(character) => write!(look.shown, "{}", number(character)),
             Piece::Apart(mark) => write!(look.shown, "◌{mark}"),
         };
         look.marks.push(from..look.shown.len());
@@ -138,18 +141,14 @@ fn spoken_text(text: &str) -> String {
             Piece::Hidden('\n') => said.push_str(words::LINE_BREAK),
             Piece::Hidden('\r') => said.push_str(words::CARRIAGE_RETURN),
             Piece::Hidden('\u{a0}') => said.push_str(words::FIXED_SPACE),
-            Piece::Hidden(character) => said.push_str(&words::hidden(&code(character))),
-            Piece::Apart(mark) => said.push_str(&words::apart(&code(mark))),
+            Piece::Hidden(character) => said.push_str(&errors::number(character)),
+            Piece::Apart(mark) => said.push_str(&words::apart(&number(mark))),
         }
     }
     if !pieces.rest.is_empty() {
         said.push_str(&words::cut(&numbers::size(text.len())));
     }
     said
-}
-
-fn code(character: char) -> String {
-    format!("U+{:04X}", u32::from(character))
 }
 
 enum Piece<'a> {
@@ -269,37 +268,6 @@ fn is_accent(character: char) -> bool {
         && !is_hidden(character)
         && (canonical_combining_class(character) != 0
             || matches!(character.general_category(), NonspacingMark | EnclosingMark))
-}
-
-/// Whether nobody would see this character, or only as a box: controls, marks without a width, every space but the
-/// usual one, and what is not assigned.
-fn is_hidden(character: char) -> bool {
-    use GeneralCategory::{
-        Control, Format, LineSeparator, ParagraphSeparator, PrivateUse, SpaceSeparator, Unassigned,
-    };
-    match character {
-        ' '..='~' => false,
-        // Letters, signs and accents by their category, and blank all the same.
-        '\u{34f}'
-        | '\u{115f}'..='\u{1160}'
-        | '\u{17b4}'..='\u{17b5}'
-        | '\u{180b}'..='\u{180f}'
-        | '\u{2800}'
-        | '\u{3164}'
-        | '\u{fe00}'..='\u{fe0f}'
-        | '\u{ffa0}'
-        | '\u{e0100}'..='\u{e01ef}' => true,
-        _ => matches!(
-            character.general_category(),
-            Control
-                | Format
-                | LineSeparator
-                | ParagraphSeparator
-                | PrivateUse
-                | SpaceSeparator
-                | Unassigned
-        ),
-    }
 }
 
 #[cfg(test)]

@@ -5,26 +5,32 @@
 //! | `text` | keeps the workspace's text equal to the one on the screen |
 //! | `statements` | what Run would send now |
 //! | `bracket` | shows it beside the line numbers |
+//! | `place` | where the error of the newest run is in the text |
+//! | `mark` | underlines it |
 //! | `progress` | how far the newest run has come. Stands in the lower half. |
 
 mod bracket;
+mod mark;
+mod place;
 mod progress;
 mod statements;
 #[cfg(test)]
 mod tests;
 mod text;
 
+pub(crate) use place::Place;
 pub(crate) use progress::Progress;
 
 use crate::{
     commands::{self, editor as actions},
     desk::Desk,
+    errors::foreign,
     parts,
-    strings::{editor as words, sources},
+    strings::{editor as words, errors, sources},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontFeatures,
+    App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures,
     InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     assets::IconName,
@@ -37,10 +43,11 @@ use gpui_kit::{
     },
     div, px, relative,
 };
+use place::Trail;
 use statements::{Found, Statements};
-use std::{sync::Arc, time::Duration};
+use std::{mem, sync::Arc, time::Duration};
 use tandem_core::{
-    Command, Event, Rejection, Revision, Run, RunLimits, RunState, RunTarget, TabId, TabText,
+    Command, Event, Rejection, Revision, Rope, Run, RunLimits, RunState, RunTarget, TabId, TabText,
     TextRange, Workspace,
 };
 use tandem_runtime::StatementSpan;
@@ -50,6 +57,9 @@ use text::{Agreed, Change};
 /// milliseconds, so this is over only when something is stuck.
 const PATIENCE: Duration = Duration::from_millis(500);
 
+/// Of the word with the error, a screen reader says this much.
+const WORD: usize = 40;
+
 pub struct Editor {
     desk: Entity<Desk>,
     tab: TabId,
@@ -57,6 +67,9 @@ pub struct Editor {
     state: Entity<EditorState>,
     agreed: Agreed,
     statements: Statements,
+    trail: Trail,
+    /// The next frame scrolls to the error. Where it is on the screen is known only then.
+    reveal: bool,
     asking: Asking,
     /// Why the last Run or Cancel did nothing.
     refused: Option<SharedString>,
@@ -65,6 +78,11 @@ pub struct Editor {
     around: FocusHandle,
     _watching: [Subscription; 2],
 }
+
+/// "Go to the error" or "Run again" can do something else than before.
+pub(crate) struct PlaceChanged;
+
+impl EventEmitter<PlaceChanged> for Editor {}
 
 /// Questions to the runtime. Dropping one gives it up.
 #[derive(Default)]
@@ -115,6 +133,8 @@ impl Editor {
         let mut editor = Self {
             agreed: Agreed::new(desk.clone(), tab, revision, state.read(cx).text()),
             statements: Statements::new(target(state.read(cx))),
+            trail: Trail::default(),
+            reveal: false,
             desk,
             tab,
             state,
@@ -124,19 +144,23 @@ impl Editor {
             around: cx.focus_handle(),
             _watching: watching,
         };
+        editor.follow_run(cx);
         editor.ask_text(cx);
         editor
     }
 
-    /// Run and Cancel work wherever the focus is in the tab, so `tab` is the element around its editor and its results.
+    /// These work wherever the focus is in the tab, so `tab` is the element around its editor and its results.
     pub(crate) fn handle_commands(editor: &Entity<Self>, tab: Div) -> Div {
-        let (run, cancel) = (editor.clone(), editor.clone());
+        let (run, cancel, go) = (editor.clone(), editor.clone(), editor.clone());
         tab.key_context(actions::CONTEXT)
             .on_action(move |_: &actions::Run, window, cx| {
                 run.update(cx, |editor, cx| editor.run(window, cx));
             })
             .on_action(move |_: &actions::Cancel, _, cx| {
                 cancel.update(cx, |editor, cx| editor.cancel(cx));
+            })
+            .on_action(move |_: &actions::GoToError, window, cx| {
+                go.update(cx, |editor, cx| editor.go_to_error(window, cx));
             })
     }
 
@@ -150,6 +174,7 @@ impl Editor {
         match event {
             Event::TabEdited { tab, .. } if *tab == self.tab => self.follow(window, cx),
             Event::RunChanged { tab, .. } if *tab == self.tab => {
+                self.follow_run(cx);
                 let able = Able::now(self.desk.read(cx).workspace(), self.tab);
                 // Rows arrive many times a second, and nothing in this half changes with them.
                 if able != self.able {
@@ -211,10 +236,30 @@ impl Editor {
     fn ask_about(&mut self, change: Option<Change>, target: RunTarget, cx: &mut Context<Self>) {
         if let Some(change) = change {
             self.statements.edited(change);
+            self.lead(cx, |trail, text| trail.edited(change, text));
             self.ask_text(cx);
         }
         self.statements.aim(target);
         self.ask_selection(cx);
+    }
+
+    fn follow_run(&mut self, cx: &mut Context<Self>) {
+        let run = newest_run(self.desk.read(cx).workspace(), self.tab).cloned();
+        self.lead(cx, |trail, text| trail.follow(run.as_deref(), text));
+    }
+
+    fn lead(&mut self, cx: &mut Context<Self>, step: impl FnOnce(&mut Trail, &Rope)) {
+        let before = (self.trail.place(), self.trail.again().is_some());
+        step(&mut self.trail, self.agreed.text());
+        let after = (self.trail.place(), self.trail.again().is_some());
+        if before == after {
+            return;
+        }
+        cx.notify();
+        // With every line above it the place moves, and nobody but the mark has to know that.
+        if mem::discriminant(&before.0) != mem::discriminant(&after.0) || before.1 != after.1 {
+            cx.emit(PlaceChanged);
+        }
     }
 
     fn ask_text(&mut self, cx: &mut Context<Self>) {
@@ -290,22 +335,71 @@ impl Editor {
                 self.statements.target(),
             )),
             Some(Found::Several) => Err(words::SEVERAL_SELECTED),
-            Some(Found::One(_)) | None => self.send_run(cx).map_err(words::run_refused),
+            Some(Found::One(_)) | None => self
+                .send_run(self.statements.target(), cx)
+                .map_err(words::run_refused),
         };
         self.refused = sent.err().map(Into::into);
         cx.notify();
     }
 
-    fn send_run(&mut self, cx: &mut Context<Self>) -> Result<(), Rejection> {
+    fn send_run(&mut self, target: RunTarget, cx: &mut Context<Self>) -> Result<(), Rejection> {
         let command = Command::RunTab {
             tab: self.tab,
             revision: self.agreed.seen(),
-            target: self.statements.target(),
+            target,
             limits: RunLimits::default(),
             reason: None,
         };
         self.desk.update(cx, |desk, cx| desk.send(command, cx))?;
         Ok(())
+    }
+
+    /// What was run stays what it was, wherever the cursor is now.
+    pub(crate) fn run_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look(window, cx);
+        let sent = match self.trail.again() {
+            Some(target) => self.send_run(target, cx).map_err(words::run_refused),
+            None => Err(errors::STATEMENT_CHANGED),
+        };
+        self.refused = sent.err().map(Into::into);
+        cx.notify();
+    }
+
+    pub(crate) fn can_run_again(&self) -> bool {
+        self.trail.again().is_some()
+    }
+
+    pub(crate) fn place(&self) -> Place {
+        self.trail.place()
+    }
+
+    /// Where the error is, in words.
+    pub(crate) fn error_says(&self) -> Option<String> {
+        let Place::Here { word, .. } = self.trail.place() else {
+            return None;
+        };
+        let text = self.agreed.text();
+        let line = text.offset_to_point(word.start()).row + 1;
+        let word = foreign::short(&text.slice(word).to_string(), WORD);
+        Some(errors::marked(line, &word))
+    }
+
+    pub(crate) fn go_to_error(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.trail.place() {
+            Place::Here { at, .. } => {
+                window.focus(&self.state.focus_handle(cx), cx);
+                self.state
+                    .update(cx, |state, cx| state.set_selected_range(at..at, cx));
+                self.reveal = true;
+                cx.notify();
+            }
+            Place::Changed => {
+                self.refused = Some(errors::LINE_CHANGED.into());
+                cx.notify();
+            }
+            Place::Unknown => {}
+        }
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -389,6 +483,21 @@ impl Editor {
             lines,
             says.into(),
             theme::palette(cx).human.into(),
+        ))
+    }
+
+    fn mark(&mut self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let reveal = mem::take(&mut self.reveal);
+        let Place::Here { word, .. } = self.trail.place() else {
+            return None;
+        };
+        let (says, color) = (self.error_says()?, theme::palette(cx).error);
+        Some(mark::mark(
+            self.state.clone(),
+            word,
+            says.into(),
+            color.into(),
+            reveal,
         ))
     }
 }
@@ -477,7 +586,8 @@ impl Render for Editor {
                         .line_height(relative(tokens::line::EDITOR))
                         .font_features(plain()),
                 )
-                .children(self.bracket(cx)),
+                .children(self.bracket(cx))
+                .children(self.mark(cx)),
         )
     }
 }

@@ -23,9 +23,10 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let editor = cx.new(|cx| Editor::new(desk.clone(), tab, window, cx));
         Self {
-            editor: cx.new(|cx| Editor::new(desk.clone(), tab, window, cx)),
-            grid: cx.new(|cx| Grid::new(desk.clone(), tab, window, cx)),
+            grid: cx.new(|cx| Grid::new(desk.clone(), editor.clone(), tab, window, cx)),
+            editor,
             desk,
             tab,
         }

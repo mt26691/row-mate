@@ -6,6 +6,7 @@
 
 mod desk;
 mod editor;
+mod errors;
 mod grid;
 mod opening;
 mod sidebar;
