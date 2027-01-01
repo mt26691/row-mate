@@ -5,7 +5,7 @@ Tested with `bq` 2.1.42 of Google Cloud SDK 594.0.0 on Linux on 2027-01-01, agai
 ## In short
 
 - Everything we need goes through `bq`, without a token in Tandem: check, start with our own job id, limit, state, cancel, pages, lists.
-- **The slowest point is the start of `bq`: 1.5 s on a quiet machine here, 2 to 3 s on a busy one,** for each command. One process of `bq shell` answers the same requests in 10 to 110 ms.
+- **The slowest point is the start of `bq`: 1.5 s at best here, 2 to 3 s while others build on this machine,** for each command. The processor time is the same 1.4 s, so a Mac may be quicker. One process of `bq shell` answers the same requests in 10 to 110 ms.
 - `bq` prints rows without fractions of a second. Its log of the API's answers has them, with the order of the columns and the number of rows.
 - The state of a job lives at BigQuery. What we lose, we find again by the job's id.
 
@@ -106,7 +106,7 @@ What the formats do to the values: (all tested)
 | `STRUCT`, `ARRAY` | objects and lists | **refused** | JSON as text |
 | Order of the columns | **by name** | as in the result | as in the result |
 
-- The fraction of a second is cut in every format, also inside `ARRAY`, `STRUCT` and `RANGE`. A `TIMESTAMP` outside the years that Python knows becomes `<date out of range for display>`. No flag changes that: the switch is a constant in the code. (tested, source)
+- The fraction of a second is cut in every format, also inside `ARRAY`, `STRUCT` and `RANGE`. A `TIMESTAMP` outside the years that Python knows becomes `<date out of range for display>`. No flag changes that in this version. (tested) The code has a switch ready, `use_full_timestamp`, "full precision ISO8601 string", but no command offers it yet: `--use_full_timestamp=true` is an unknown flag. (tested) A later SDK may bring it, so look for it after each update.
 - `json` has no schema and no number of rows. Two fields with the same name become one. (tested)
 
 **The answer of the API as it is:** `--format=none --apilog=stderr` prints nothing on standard output and each answer of the API as one line on standard error. (tested)
@@ -143,8 +143,8 @@ I0101 23:11:02.512345 139873 model.py:196] b'{"kind": "bigquery#getQueryResultsR
 
 | | Here |
 | --- | --- |
-| One `bq` command, quiet machine | 1.45 s, and 1.4 s of processor time |
-| The same, machine busy with builds | 2.2 to 3.2 s |
+| One `bq` command, best run | 1.45 s, of which 1.4 s are processor time |
+| The same at a load of 14 to 19 on four cores | 2.2 to 3.2 s |
 | Of it, asking gcloud for the login | 0.55 s |
 | `bq shell`: start to first question | 1.6 s, once |
 | `bq shell`: one `head`, `show`, `ls`, `cancel` | 10 to 110 ms |
@@ -157,7 +157,7 @@ I0101 23:11:02.512345 139873 model.py:196] b'{"kind": "bigquery#getQueryResultsR
   - Flags before the command, such as `--job_id` and `--location`, hold for the whole life of the shell. The place goes into the name instead: `PROJECT:PLACE.JOB`. That works for `show`, `head` and `cancel`. (tested)
   - One command is one line, so a statement with line breaks cannot go in. **Check and start need a process of their own.** (tested)
   - It takes about 100 MB of memory in two processes. So one for each source, not one for each tab. (tested)
-- A script of our own over the modules of `bq` would be as fast and could run statements too. Against it: the modules are not made for others and change with each release, and **the token would live in a process that runs our code**.
+- A script of our own over the modules of `bq`: five lines that replace one function and start `bq` as usual printed the `TIMESTAMP` with all digits. (tested) So it is possible, and Tandem itself would still hold no token. Against it: the modules are not made for others and change with each release, we would ship a script for Google's Python, and **the token would live in a process that runs our code**. The log gives the same values without that.
 - `--use_gcloud_config_cache=true` saves the half second of gcloud, but writes the token into `~/.bigquery/`. Not for us. (tested)
 - Calling the API from Rust would need the token in Tandem. Ruled out.
 
@@ -224,7 +224,7 @@ With the raw answers the reason is a field and needs no guessing from text.
 
 | Question | Command |
 | --- | --- |
-| How long does one command take? | `time BQ ls --max_results=1` |
+| How long does one command take? It was never measured on an idle machine. | `time BQ ls --max_results=1` |
 | Does the login work as it is, also with `--use_google_auth=true`? | The same |
 | What does a check of a plain, a clustered and a wildcard table say, and how sure is it? | ``echo 'SELECT * FROM `P.D.T`' \| BQ query --dry_run=true --use_legacy_sql=false`` and the same with `T_*` |
 | A view, `INFORMATION_SCHEMA.COLUMNS`, two statements, `CREATE TEMP FUNCTION` above a query, a first line `#legacySQL` | The same command |
