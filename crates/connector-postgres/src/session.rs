@@ -93,6 +93,12 @@ impl PostgresSession {
         let _ = driver.await;
     }
 
+    /// Closes the connection without waiting for anything. The only thing that stops a server while it sends, which
+    /// neither a cancel nor its own limits do. Nobody can use the session after that.
+    pub fn hang_up(&self) {
+        self.driver.abort();
+    }
+
     /// For a run. Until the answer is dropped, a cancel means this run.
     pub async fn turn(&self) -> Turn<'_> {
         // One for the run before may still be on its way, and would hit this one.

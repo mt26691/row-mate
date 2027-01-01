@@ -38,15 +38,16 @@ mod tests;
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::pin::pin;
+use std::time::Duration;
 
-use tokio::join;
+use tokio::{join, select};
 use tokio_postgres::error::{DbError, Severity};
 use tokio_postgres::{Error, SimpleQueryMessage};
 
 use crate::session::PostgresSession;
 pub(crate) use nodes::{Kind, Label};
 pub(crate) use notices::Notices;
-use notices::Printed;
 pub(crate) use reader::{NOTHING, Node, Value, read};
 
 /// As much as our own parser reads.
@@ -70,8 +71,21 @@ SET LOCAL client_encoding = 'UTF8';
 SET LOCAL standard_conforming_strings = on;
 SET LOCAL debug_print_rewritten = on";
 
+/// How long an agent waits for the rest of a tree that is too long anyway. About what a new session costs, so that it
+/// never waits for much more than twice the shorter of the two.
+const WORTH: Duration = Duration::from_secs(1);
+
 /// How many statements of [`SWITCH_ON`] the server prints itself, if the session had the printing on before.
 const PRINTED_BEFORE: usize = 2;
+
+/// Who the session belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Whose {
+    /// It has nothing that a new one would not have.
+    Agent,
+    /// It can have temporary tables, settings and an open transaction. Nobody ends it but the human.
+    Human,
+}
 
 /// The tree of one statement, as text.
 pub(crate) struct Tree {
@@ -90,7 +104,7 @@ impl fmt::Debug for Tree {
 /// Why nobody can say what a statement does. It names nothing of the statement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Doubt {
-    /// The text, or its tree.
+    /// The text, or its tree. That one was thrown away while it arrived, so the session goes on.
     TooLong,
     /// In the text.
     ZeroByte,
@@ -116,6 +130,9 @@ pub(crate) enum NoTree {
     /// The server did not accept the text, or something ended the look, such as a cancel. The transaction is over, and
     /// only a `ROLLBACK` helps. The message can quote a literal of the statement, or whatever a function raised.
     Refused(Box<DbError>),
+    /// The tree was so long that we hung up, which happens only to an agent. Nobody may take the statement for a read,
+    /// and the session is gone.
+    HungUp,
     /// No transaction is open, so nothing was sent.
     NoTransaction,
     /// The connection is gone, or in a state that nobody knows.
@@ -127,6 +144,7 @@ impl fmt::Debug for NoTree {
         match self {
             Self::NotKnown(doubt) => write!(f, "NotKnown({doubt:?})"),
             Self::Refused(said) => write!(f, "Refused({})", said.code().code()),
+            Self::HungUp => f.write_str("HungUp"),
             Self::NoTransaction => f.write_str("NoTransaction"),
             Self::Lost => f.write_str("Lost"),
         }
@@ -165,7 +183,15 @@ impl From<Error> for NoTree {
 /// The look can take any time, for example while somebody else holds a lock. Cancel the session to end it, which works
 /// inside of a `turn`. Whoever drops the future instead has to roll back before anything else, because then the settings
 /// are still changed.
-pub(crate) async fn fetch(session: &PostgresSession, text: &str) -> Result<Tree, NoTree> {
+///
+/// A cancel does not help while the server writes a tree: it ends only when all of it is sent, and so do the server's own
+/// limits. Three kilobytes of text can have a tree of a hundred million bytes. Our side throws it away, see
+/// `connect/listener.rs`, but it still has to come over the network. So with an agent we hang up.
+pub(crate) async fn fetch(
+    session: &PostgresSession,
+    text: &str,
+    whose: Whose,
+) -> Result<Tree, NoTree> {
     if text.len() > LONGEST {
         return Err(Doubt::TooLong.into());
     }
@@ -178,12 +204,25 @@ pub(crate) async fn fetch(session: &PostgresSession, text: &str) -> Result<Tree,
     }
     let client = &session.client;
     let listening = session.notices.listen();
-    let (before, prepared) = join!(
-        // They are sent in this order.
+    session.heard.take_left_out();
+    let mut look = pin!(async {
+        join!(
+            // They are sent in this order.
+            biased;
+            client.simple_query(SWITCH_ON),
+            client.prepare(text),
+        )
+    });
+    let (before, prepared) = select! {
         biased;
-        client.simple_query(SWITCH_ON),
-        client.prepare(text),
-    );
+        answers = &mut look => answers,
+        () = session.heard.leaves_out_for(WORTH), if whose == Whose::Agent => {
+            session.hang_up();
+            // Ends as soon as the connection is closed.
+            let _ = look.await;
+            return Err(NoTree::HungUp);
+        }
+    };
     let printed = listening.end();
     let before = Before::of(&before?).ok_or(NoTree::Lost)?;
     let has_columns = match prepared {
@@ -205,10 +244,11 @@ pub(crate) async fn fetch(session: &PostgresSession, text: &str) -> Result<Tree,
     if !has_columns || !values(&after).starts_with(&[Some("off"), Some("UTF8")]) {
         return Err(Doubt::Changed.into());
     }
-    Ok(Tree {
-        text: before.only(printed)?,
-        types,
-    })
+    match before.only(printed) {
+        Ok(text) => Ok(Tree { text, types }),
+        Err(Doubt::NoTree) if session.heard.take_left_out() => Err(Doubt::TooLong.into()),
+        Err(doubt) => Err(doubt.into()),
+    }
 }
 
 /// What the session had set.
@@ -258,7 +298,7 @@ SET LOCAL standard_conforming_strings = on"
     }
 
     /// The tree of the statement, out of everything that the server printed for the requests of this session.
-    fn only(&self, mut printed: Vec<Printed>) -> Result<String, Doubt> {
+    fn only(&self, mut printed: Vec<String>) -> Result<String, Doubt> {
         let is_heard = self.to_us == "log" || self.to_us.starts_with("debug");
         let ours = if self.printing == "on" && is_heard {
             PRINTED_BEFORE
@@ -268,10 +308,7 @@ SET LOCAL standard_conforming_strings = on"
         match printed.len().cmp(&(ours + 1)) {
             Ordering::Less => Err(Doubt::NoTree),
             Ordering::Greater => Err(Doubt::SeveralTrees),
-            Ordering::Equal => match printed.pop() {
-                Some(Printed::Tree(tree)) => Ok(tree),
-                _ => Err(Doubt::TooLong),
-            },
+            Ordering::Equal => printed.pop().ok_or(Doubt::NoTree),
         }
     }
 }

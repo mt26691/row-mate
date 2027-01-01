@@ -33,7 +33,7 @@ async fn ask(session: &PostgresSession, sql: &str) -> Vec<String> {
 /// In a transaction of its own, which changes nothing.
 async fn look(session: &PostgresSession, text: &str) -> Result<Tree, NoTree> {
     ask(session, "BEGIN READ ONLY").await;
-    let tree = fetch(session, text).await;
+    let tree = fetch(session, text, Whose::Agent).await;
     if !session.client.is_closed() {
         ask(session, "ROLLBACK").await;
     }

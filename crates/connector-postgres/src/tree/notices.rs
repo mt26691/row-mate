@@ -12,23 +12,12 @@ const TITLE: &str = "rewritten parse tree:";
 /// says that it was not the server. Today such a notice has a context as well, and would not count for that alone.
 const ROUTINE: &str = "elog_node_display";
 
-/// A short statement that names large views often enough has a tree of a hundred million bytes. The driver has all of it
-/// in memory by now, so this only keeps the rest of us from working on it.
-const LONGEST: usize = 16 << 20;
-
 /// More than one statement of ours and two of the session can have. What comes behind that only has to be counted.
 const MOST: usize = 4;
 
 /// Belongs to a session. Nothing is kept unless somebody listens.
 #[derive(Default)]
-pub(crate) struct Notices(pub(super) Mutex<Option<Vec<Printed>>>);
-
-/// What the server printed for a statement that the session sent itself.
-#[derive(PartialEq, Eq)]
-pub(super) enum Printed {
-    Tree(String),
-    TooLong,
-}
+pub(crate) struct Notices(pub(super) Mutex<Option<Vec<String>>>);
 
 impl Notices {
     /// Takes every notice of the session, in the order of the server. Whatever it prints for a request has passed here
@@ -47,19 +36,17 @@ impl Notices {
         {
             return;
         }
-        heard.push(match notice.detail() {
-            Some(tree) if tree.len() <= LONGEST => Printed::Tree(tree.to_owned()),
-            _ => Printed::TooLong,
-        });
+        // It always has one. Without it, this is no tree, and is counted all the same.
+        heard.push(notice.detail().unwrap_or_default().to_owned());
     }
 
-    /// Ends when the answer is dropped.
+    /// What was printed for the statements that the session sends itself. Ends when the answer is dropped.
     pub(super) fn listen(&self) -> Listening<'_> {
         *self.lock() = Some(Vec::new());
         Listening(self)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Vec<Printed>>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<String>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -67,7 +54,7 @@ impl Notices {
 pub(super) struct Listening<'a>(&'a Notices);
 
 impl Listening<'_> {
-    pub fn end(self) -> Vec<Printed> {
+    pub fn end(self) -> Vec<String> {
         mem::take(&mut *self.0.lock()).unwrap_or_default()
     }
 }

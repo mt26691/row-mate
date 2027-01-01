@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tandem_connector_api::Session;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
 use tokio_postgres::error::SqlState;
 
@@ -113,7 +115,7 @@ async fn without_a_transaction_nothing_goes_out() {
     let session = session(&db.login()).await;
     let pid = ask(&session, "SELECT pg_backend_pid()").await.remove(0);
     let last = format!("SELECT query FROM pg_stat_activity WHERE pid = {pid}");
-    let tree = fetch(&session, "SELECT 'marker'").await;
+    let tree = fetch(&session, "SELECT 'marker'", Whose::Agent).await;
     assert!(matches!(tree, Err(NoTree::NoTransaction)), "{tree:?}");
     assert_eq!(db.value(&last).await, "SELECT pg_backend_pid()");
 
@@ -122,7 +124,7 @@ async fn without_a_transaction_nothing_goes_out() {
     assert!(session.client.simple_query("SELECT 1/0").await.is_err());
     // The driver passes an error on before the end of its answer, which says what has become of the transaction.
     ask(&session, "").await;
-    let tree = fetch(&session, "SELECT 'marker'").await;
+    let tree = fetch(&session, "SELECT 'marker'", Whose::Agent).await;
     assert!(matches!(tree, Err(NoTree::NoTransaction)), "{tree:?}");
     assert_eq!(db.value(&last).await, "");
     ask(&session, "ROLLBACK").await;
@@ -228,7 +230,7 @@ async fn no_setting_stays_changed() {
                     "",
                 ] {
                     ask(&session, "BEGIN").await;
-                    let tree = fetch(&session, text).await;
+                    let tree = fetch(&session, text, Whose::Agent).await;
                     if text.ends_with("own") {
                         let tree = tree.as_ref().unwrap();
                         assert!(has_column(tree, "own"), "{login:?}");
@@ -258,7 +260,7 @@ async fn a_setting_of_the_transaction_survives() {
     // In 19 this one is a list.
     let set = "SET LOCAL client_min_messages = 'error'; SET LOCAL log_min_messages = 'warning, walwriter:debug1'";
     ask(&session, &format!("BEGIN; {set}")).await;
-    fetch(&session, "SELECT 1").await.unwrap();
+    fetch(&session, "SELECT 1", Whose::Agent).await.unwrap();
     let after = settings(&session).await;
     assert_eq!(after["client_min_messages"].0, "error");
     assert_eq!(after["log_min_messages"].0, "warning, walwriter:debug1");
@@ -307,7 +309,7 @@ async fn what_was_looked_at_cannot_change_until_the_end() {
             "CREATE OR REPLACE VIEW v AS SELECT id + 1 AS id FROM a",
         ];
         ask(&ours, "BEGIN READ ONLY").await;
-        fetch(&ours, "SELECT * FROM v").await.unwrap();
+        fetch(&ours, "SELECT * FROM v", Whose::Agent).await.unwrap();
         for change in changes {
             let end = other.client.simple_query(change).await.unwrap_err();
             assert_eq!(end.code(), Some(&SqlState::LOCK_NOT_AVAILABLE), "{change}");
@@ -374,24 +376,121 @@ async fn whoever_may_prevent_it_leaves_no_tree_in_the_log_of_the_server() {
     .await;
 }
 
-/// Less than a megabyte of text. The server has no limit for the tree.
+/// Two ways to get a hundred million bytes out of a short text. The server has no limit for the tree.
+const WIDE: &str = "
+    CREATE FUNCTION wide() RETURNS text LANGUAGE sql AS
+        'SELECT string_agg(format(''column_number_%s int'', n), '','') FROM generate_series(0, 1499) AS n';
+    DO $$ BEGIN EXECUTE format('CREATE TABLE wide (%s)', wide()); END $$;
+    CREATE VIEW wide_view AS SELECT * FROM wide";
+
+fn huge() -> [String; 2] {
+    let views: Vec<_> = (0..200).map(|n| format!("wide_view v{n}")).collect();
+    [
+        format!("SELECT 1 FROM {}", views.join(",")),
+        format!("SELECT 1 IN ({}1)", "1,".repeat(500_000)),
+    ]
+}
+
 #[tokio::test]
-async fn a_tree_of_fifty_megabytes_is_not_known() {
+async fn a_tree_that_is_too_long_is_not_known_and_the_transaction_goes_on() {
     on_each_version(async |db| {
+        db.execute(WIDE).await;
         let session = session(&db.login()).await;
         // Long, but still something that a person may have pasted.
         let text = format!("SELECT 1 IN ({}1)", "1,".repeat(100_000));
         let tree = look(&session, &text).await.unwrap();
-        let start = Instant::now();
+        assert!(tree.text.len() > 15_000_000);
         assert_eq!(read(&tree.text).unwrap().len(), 1);
-        println!("{} bytes read in {:?}", tree.text.len(), start.elapsed());
 
-        let text = format!("SELECT 1 IN ({}1)", "1,".repeat(500_000));
-        assert!(text.len() < LONGEST);
-        let start = Instant::now();
-        assert_eq!(doubt(look(&session, &text).await), Doubt::TooLong);
-        println!("PostgreSQL {}: {:?}", db.version(), start.elapsed());
+        let mark = "BEGIN; SELECT pg_advisory_xact_lock(1); SELECT txid_current()";
+        let transaction = ask(&session, mark).await.pop();
+        for text in huge() {
+            assert!(text.len() < LONGEST);
+            for whose in [Whose::Agent, Whose::Human] {
+                let start = Instant::now();
+                assert_eq!(doubt(fetch(&session, &text, whose).await), Doubt::TooLong);
+                println!("PostgreSQL {}: {:?}", db.version(), start.elapsed());
+            }
+            let still = ask(&session, "SELECT txid_current()").await.pop();
+            assert_eq!(still, transaction);
+        }
+        ask(&session, "ROLLBACK").await;
         still_works(&session).await;
+    })
+    .await;
+}
+
+/// A server that is far away. Everything from it comes at this pace.
+async fn slowly(login: &Login, bytes: usize, every: Duration) -> Login {
+    let mut login = login.clone();
+    let SourceConfig::Postgres(config) = &mut login.config;
+    let server = (config.host.clone(), config.port);
+    let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    config.port = gate.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((ours, _)) = gate.accept().await {
+            let theirs = TcpStream::connect(&server).await.unwrap();
+            let (mut from_us, mut to_us) = ours.into_split();
+            let (mut from_server, mut to_server) = theirs.into_split();
+            tokio::spawn(async move { tokio::io::copy(&mut from_us, &mut to_server).await });
+            tokio::spawn(async move {
+                let mut piece = vec![0; bytes];
+                while let Ok(read @ 1..) = from_server.read(&mut piece).await {
+                    if to_us.write_all(&piece[..read]).await.is_err() {
+                        return;
+                    }
+                    if read > 1_000 {
+                        sleep(every).await;
+                    }
+                }
+            });
+        }
+    });
+    login
+}
+
+#[tokio::test]
+async fn an_agent_hangs_up_where_waiting_costs_more_and_a_human_never_does() {
+    on_each_version(async |db| {
+        db.execute(WIDE).await;
+        // About 60 MB in a second at most.
+        let login = slowly(&db.login(), 64 << 10, Duration::from_millis(1)).await;
+        let [text, _] = huge();
+        let (agent, human) = (session(&login).await, session(&login).await);
+        let pid = ask(&agent, "SELECT pg_backend_pid()").await.remove(0);
+        ask(&agent, "BEGIN READ ONLY").await;
+        let start = Instant::now();
+        let tree = fetch(&agent, &text, Whose::Agent).await;
+        println!(
+            "PostgreSQL {}: {:?} for the agent",
+            db.version(),
+            start.elapsed()
+        );
+        assert!(matches!(tree, Err(NoTree::HungUp)), "{tree:?}");
+        assert!(agent.client.is_closed() && !agent.is_ready());
+        // The server notices at once.
+        let pids = format!("SELECT count(*) FROM pg_stat_activity WHERE pid = {pid}");
+        let hung_up = Instant::now();
+        while db.value(&pids).await != "0" {
+            assert!(hung_up.elapsed() < Duration::from_secs(2));
+        }
+
+        let start = Instant::now();
+        assert_eq!(
+            doubt({
+                ask(&human, "BEGIN READ ONLY").await;
+                fetch(&human, &text, Whose::Human).await
+            }),
+            Doubt::TooLong
+        );
+        assert!(start.elapsed() > WORTH);
+        println!(
+            "PostgreSQL {}: {:?} for the human",
+            db.version(),
+            start.elapsed()
+        );
+        ask(&human, "ROLLBACK").await;
+        still_works(&human).await;
     })
     .await;
 }
@@ -405,7 +504,7 @@ async fn a_cancel_ends_a_look_that_waits() {
         ask(&other, "BEGIN; LOCK a").await;
         ask(&ours, "BEGIN READ ONLY").await;
         let turn = ours.turn().await;
-        let (tree, ()) = tokio::join!(fetch(&ours, "SELECT * FROM a"), async {
+        let (tree, ()) = tokio::join!(fetch(&ours, "SELECT * FROM a", Whose::Agent), async {
             sleep(Duration::from_millis(200)).await;
             ours.cancel().await;
         });
@@ -427,7 +526,7 @@ async fn nobody_waits_for_a_session_that_is_gone() {
     let pid = ask(&ours, "SELECT pg_backend_pid()").await.remove(0);
     ask(&other, "BEGIN; LOCK a").await;
     ask(&ours, "BEGIN").await;
-    let (tree, _) = tokio::join!(fetch(&ours, "SELECT * FROM a"), async {
+    let (tree, _) = tokio::join!(fetch(&ours, "SELECT * FROM a", Whose::Agent), async {
         sleep(Duration::from_millis(200)).await;
         ask(&other, &format!("SELECT pg_terminate_backend({pid})")).await
     });
@@ -443,7 +542,7 @@ async fn a_look_that_was_given_up_leaves_nothing_to_the_next() {
     let before = settings(&ours).await;
     ask(&other, "BEGIN; LOCK a").await;
     ask(&ours, "BEGIN").await;
-    let look = fetch(&ours, "SELECT * FROM a");
+    let look = fetch(&ours, "SELECT * FROM a", Whose::Agent);
     assert!(timeout(Duration::from_millis(200), look).await.is_err());
     ask(&other, "ROLLBACK").await;
     ask(&ours, "ROLLBACK").await;
