@@ -474,6 +474,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T207 · The schema tree opens a table** · `todo` · **UI**
 `app`, module `schema` · SCH-1, SCH-3 · after T205
 - **Done when:** typing filters, and Enter opens and runs the table. An unchanged tab comes forward instead of a second one. Loading, empty, partial and failed schemas look different.
+- **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
 
 **T208 · Panels, split and window return as they were** · `todo` · **UI**
 `app`, module `shell` · APP-1, APP-5 · after T203, T206
