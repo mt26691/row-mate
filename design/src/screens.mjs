@@ -93,7 +93,7 @@ const applied = editor([
   ["⟦  AND pa.status <> 'voided'⟧⁁", { in: 1, by: 'a' }],
   ['ORDER BY pa.created_at;', { in: 1, by: 'a' }],
 ]);
-const proposal = `<div class="pwrap"><div class="prop"><header>${A}<span class="grow cut"><b>Claude Code suggests 1 change.</b> <span class="mid">Held back because you are typing here.</span></span>${btn('Accept', { k: '⌘⇧Y' })}${btn('Reject', { c: 'bare', k: '⌘⇧N' })}</header>
+const proposal = `<div class="pwrap"><div class="prop"><header>${A}<span class="grow cut"><b>Claude Code suggests 1 change.</b> <span class="mid">Held back because you are typing here.</span></span>${btn('Accept', { k: '⌃⌘Y' })}${btn('Reject', { c: 'bare', k: '⌃⌘N' })}</header>
   <span class="del">       <s>pa.provider_ref, pa.created_at, pa.error_code</s></span><span class="add">       pa.provider_ref, pa.created_at, pa.error_code,
        <b>pa.idempotency_key</b></span></div></div>`;
 const typing = editor([
@@ -130,7 +130,7 @@ const apPanel = (title, sub) => panel('Approvals', `<ul class="feed"><li class="
   ${feedItem(A, 'Delete 12 test orders on staging-primary', '09:20', `<span class="more">${H} You rejected it</span><span class="more q">“Keep them, QA is using them.”</span>`)}
   ${feedItem(A, 'Update 1 row in <b>feature_flags</b> on staging-primary', '09:04', `<span class="more">${H} You committed it, 1 row</span>`)}</ul>`, 1);
 const facts = rows => `<dl class="facts">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
-const reject = `<input id="why" class="field grow" placeholder="Note to Claude Code, optional" aria-label="Note to Claude Code">${btn('Reject', { c: 'big', k: '⌘⇧N' })}`;
+const reject = `<input id="why" class="field grow" placeholder="Note to Claude Code, optional" aria-label="Note to Claude Code">${btn('Reject', { c: 'big', k: '⌃⌘N' })}`;
 const before = [['8790', 'capturing', 'payment_failed', '2027-01-01 10:02:51+07'], ['8787', 'capturing', 'payment_failed', '2027-01-01 10:02:08+07'], ['8783', 'capturing', 'payment_failed', '2027-01-01 10:01:25+07'], ['8780', 'capturing', 'payment_failed', '2027-01-01 10:00:42+07'], ['8776', 'capturing', 'payment_failed', '2027-01-01 10:00:11+07']];
 const apStatus = stat('Connected', 'PostgreSQL 16.4', 'Waiting for you', 'Revision 3, by Claude Code') + budget;
 const approval = {
@@ -139,17 +139,17 @@ const approval = {
       main: apPane('release stuck orders', 'needs approval', `<div class="card"><header>${A}<h3 class="grow">Claude Code wants to change data</h3>${env('staging')}</header><div class="in">
       <pre>${sql(upd.join('\n'))}</pre>${facts([['Changes', 'About <b>37 rows</b> in <span class="mono">public.orders</span>, estimated by the planner'], ['Source', 'staging-primary, as role <span class="mono">tandem_agent</span>'], ['Statement', 'UPDATE with a WHERE clause'], ['Reason given', '“These orders will never capture. Marking them failed lets the retry job pick them up.”']])}
       <p class="mid">It runs in a transaction. You see the changed rows first, then commit or roll back.</p></div>
-      <footer>${btn('Run, then ask to commit', { c: 'main big', k: '⌘⇧R' })}${btn('Edit first', { c: 'big' })}<span class="sep" style="margin:0 4px"></span>${reject}</footer></div>`) }),
+      <footer>${btn('Run, then ask to commit', { c: 'main big', k: '⌃⌘R' })}${btn('Edit first', { c: 'big' })}<span class="sep" style="margin:0 4px"></span>${reject}</footer></div>`) }),
     'Waiting for commit': shell({ doing: 'waiting for you to commit', side: sidebar('staging-primary'), status: stat('Connected', 'Transaction open', '37 rows changed, not committed', '96 ms') + budget, right: apPanel('Commit 37 rows on staging-primary?', 'Rolls back on its own in 1:34.'),
       main: apPane('release stuck orders', 'not committed', `<div class="card"><header>${A}<h3 class="grow">37 rows changed, not committed yet</h3>${env('staging')}</header><div class="in">
       <div class="r" style="gap:16px"><span class="clock">1:34</span><div class="grow"><div class="meter"><i style="width:78%"></i></div><p class="mid" style="margin-top:6px">Rolls back at zero. Until then, other sessions cannot update these 37 rows.</p></div></div><pre>${sql(upd.join('\n'))}</pre></div>
       <div style="border-top:1px solid var(--line);overflow:auto">${grid([['id', 'int8', { num: 1 }], ['status', 'before → after'], ['updated_at', 'before → after'], ['created_at', 'timestamptz']], before.map(([id, a, b, t]) => [id, { html: `<span class="old">${a}</span> → <span class="new">${b}</span>` }, { html: `<span class="old">${t.slice(11, 19)}</span> → <span class="new">10:41:22</span>` }, t]))}</div>
-      <footer>${btn('Commit 37 rows', { c: 'main big', k: '⌘⇧K' })}${btn('Roll back', { c: 'big', k: '⌘⇧N' })}<span class="grow"></span><span class="dim sm">Showing 5 of 37</span></footer></div>`, 'Transaction open on staging-primary') }),
+      <footer>${btn('Commit 37 rows', { c: 'main big', k: '⌃⌘K' })}${btn('Roll back', { c: 'big', k: '⌃⌘N' })}<span class="grow"></span><span class="dim sm">Showing 5 of 37</span></footer></div>`, 'Transaction open on staging-primary') }),
     'Cannot be rolled back': shell({ doing: 'waiting for your approval', side: sidebar('staging-primary'), status: apStatus, right: apPanel('Create an index on staging-primary', 'Cannot be rolled back. Waiting 0:08.'),
       main: apPane('index for stuck orders', 'needs approval', `<div class="card"><header>${A}<h3 class="grow">Claude Code wants to create an index</h3>${env('staging')}</header><div class="in">
       <div class="note"><b>Cannot be rolled back</b><span>PostgreSQL does not allow this statement inside a transaction. It takes effect as it runs. If it fails partway, it leaves an invalid index that you have to drop.</span></div>
       <pre>${sql(idx.join('\n'))}</pre>${facts([['Affects', '<span class="mono">public.orders</span>, about 8.4M rows to scan'], ['Source', 'staging-primary, as role <span class="mono">tandem_agent</span>'], ['Reason given', '“The stuck-order query scans the whole table.”']])}</div>
-      <footer>${btn('Run without rollback', { c: 'main big', k: '⌘⇧R' })}${btn('Edit first', { c: 'big' })}<span class="sep" style="margin:0 4px"></span>${reject}</footer></div>`) }),
+      <footer>${btn('Run without rollback', { c: 'main big', k: '⌃⌘R' })}${btn('Edit first', { c: 'big' })}<span class="sep" style="margin:0 4px"></span>${reject}</footer></div>`) }),
   },
 };
 
@@ -264,4 +264,6 @@ export const foundations = (T, ratio) => {
   <div><h2>Row density</h2><div class="demo">${Object.entries(T.row).map(([n, h]) => `<div style="height:${h}px;display:flex;align-items:center;gap:12px;padding:0 12px;box-shadow:0 1px var(--line)" class="mono"><span class="mid" style="width:90px">${n}, ${h}</span>8841 capturing Đỗ Quốc Bảo</div>`).join('')}</div></div></div>` } };
 };
 
+// Building blocks reused by data.mjs, agents.mjs and logs.mjs.
+export { orders, orderCols, ordersSql, feed, activity, attempts, attemptCols, apPane, apPanel, apStatus, facts, reject, upd, logs as logRows, hist, lql, sevName, f as field, modes, mini, mid, tile, pad, vnd };
 export const screens = [workspace, agentEdit, approval, logView, connect, first, states];

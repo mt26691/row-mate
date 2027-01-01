@@ -66,7 +66,7 @@ Consequences worth knowing:
 2. Order of content: what it wants, environment, statement, effect, source and role, statement type, the agent's reason in quotation marks.
 3. The button says what happens next: "Run, then ask to commit", "Commit 37 rows", "Run without rollback". Never "OK" or "Approve".
 4. The card never takes focus and has no default button. Enter does nothing.
-5. Run is `⌘⇧R` and commit is `⌘⇧K`. They differ so that a double press cannot approve and commit in one go. Commit also ignores input for 600 ms after the rows appear.
+5. Run is `⌃⌘R` and commit is `⌃⌘K`. They differ so that a double press cannot approve and commit in one go. Commit also ignores input for 600 ms after the rows appear.
 6. The countdown says what is being held: "other sessions cannot update these 37 rows". At 15 seconds left it is announced to screen readers and the tab badge shows the time.
 7. A statement that cannot be rolled back says so first, in a warning block, and the button repeats it.
 
@@ -108,14 +108,14 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 
 From the brief: `⌘K` palette, `⌘↩` run, `⌘.` cancel, `⌘P` search, `⌘⇧A` send to agent, `⌘⇧.` pause agents.
 
-Added here, to be checked against the DataGrip keymap:
+Added here. The approval keys use `⌃⌘` because `⌘⇧R`, `⌘⇧K` and `⌘⇧N` have other meanings in the DataGrip keymap (from memory, jetbrains.com could not be reached), and habit must never run or commit a write:
 
 | Action | macOS |
 | --- | --- |
-| Accept a proposal | `⌘⇧Y` |
-| Reject a proposal or approval, roll back | `⌘⇧N` |
-| Run an approved write | `⌘⇧R` |
-| Commit | `⌘⇧K` |
+| Accept a proposal | `⌃⌘Y` |
+| Reject a proposal or approval, roll back | `⌃⌘N` |
+| Run an approved write | `⌃⌘R` |
+| Commit | `⌃⌘K` |
 | Explain | `⌘⇧E` |
 
 ## States and copy
