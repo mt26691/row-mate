@@ -22,6 +22,52 @@ pub fn moment(micros: i64) -> String {
     written(micros, "+00")
 }
 
+/// Reads a moment that the server has written itself, in the zone of its session, so that one column has one zone.
+/// `None` for everything that is not exactly in this form, such as `infinity`.
+pub fn read_moment(text: &str) -> Option<i64> {
+    let (text, before_christ) = match text.strip_suffix(" BC") {
+        Some(text) => (text, true),
+        None => (text, false),
+    };
+    let (date, time) = text.split_once(' ')?;
+    let [year, month, day] = parts(date, '-')?;
+    let year = if before_christ { 1 - year } else { year };
+    let (time, east, offset) = match time.split_once('+') {
+        Some((time, offset)) => (time, 1, offset),
+        None => time
+            .split_once('-')
+            .map(|(time, offset)| (time, -1, offset))?,
+    };
+    let mut offset = offset.split(':').map(number);
+    let mut next = || offset.next().unwrap_or(Some(0));
+    let offset = next()? * 3600 + next()? * 60 + next()?;
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let [hour, minute, second] = parts(time, ':')?;
+    let fraction = match fraction.len() {
+        1..=6 => number(fraction)? * 10_i64.pow(6 - fraction.len() as u32),
+        _ => return None,
+    };
+    let asked = Day { year, month, day };
+    let days = asked.since_1970();
+    let seconds = days * 24 * 3600 + hour * 3600 + minute * 60 + second - east * offset;
+    let micros = seconds.checked_mul(SECOND)?.checked_add(fraction)?;
+    // The last years that PostgreSQL knows do not fit, and a day such as February 30 would become another one.
+    let day = Day::of(days);
+    (day == asked).then_some(micros)
+}
+
+fn parts(text: &str, between: char) -> Option<[i64; 3]> {
+    let mut parts = text.split(between).map(number);
+    let all = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(all)
+}
+
+/// Only digits, and not more than a year has.
+fn number(digits: &str) -> Option<i64> {
+    let fits = (1..=7).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit());
+    fits.then(|| digits.parse().ok()).flatten()
+}
+
 fn written(micros: i64, offset: &str) -> String {
     let day = Day::of(micros.div_euclid(DAY));
     let rest = micros.rem_euclid(DAY);
@@ -39,6 +85,7 @@ fn written(micros: i64, offset: &str) -> String {
 }
 
 /// A day of the Gregorian calendar, which PostgreSQL uses for all years.
+#[derive(PartialEq)]
 struct Day {
     /// 0 is the year 1 BC.
     year: i64,
@@ -66,6 +113,16 @@ impl Day {
             month,
             day: in_year - (153 * from_march + 2) / 5 + 1,
         }
+    }
+
+    fn since_1970(&self) -> i64 {
+        // January and February belong to the year before, see `of`.
+        let year = self.year - i64::from(self.month <= 2);
+        let from_march = (self.month + 9) % 12;
+        let in_year = (153 * from_march + 2) / 5 + self.day - 1;
+        let in_era = year.rem_euclid(400);
+        let in_era = in_era * 365 + in_era / 4 - in_era / 100 + in_year;
+        year.div_euclid(400) * 146_097 + in_era - 719_468
     }
 
     fn era(&self) -> &'static str {
@@ -132,5 +189,53 @@ mod tests {
         assert_eq!(at(500_000), "1970-01-02 00:00:00.5");
         assert_eq!(at(120_000), "1970-01-02 00:00:00.12");
         assert_eq!(timestamp(-1), "1969-12-31 23:59:59.999999");
+    }
+
+    #[test]
+    fn a_moment_of_the_server_is_read_in_any_zone() {
+        let same = [
+            "2027-01-01 03:17:03.5+00",
+            "2027-01-01 10:17:03.5+07",
+            "2026-12-31 22:17:03.5-05",
+            "2027-01-01 08:47:03.5+05:30",
+            "2026-12-31 23:47:03.5-03:30",
+        ];
+        for text in same {
+            let written = read_moment(text).map(moment);
+            assert_eq!(written.as_deref(), Some(same[0]), "{text}");
+        }
+        for text in [
+            "0044-03-15 00:00:00+00 BC",
+            "0001-12-31 23:59:59.999999+00 BC",
+            "1890-06-01 07:06:30+00",
+            "2000-02-29 12:00:00+00",
+            "19999-02-28 12:00:00.000001+00",
+        ] {
+            assert_eq!(read_moment(text).map(moment).as_deref(), Some(text));
+        }
+        // Zones had seconds once.
+        let old = read_moment("1890-06-01 14:13:00+07:06:30").map(moment);
+        assert_eq!(old.as_deref(), Some("1890-06-01 07:06:30+00"));
+    }
+
+    #[test]
+    fn what_is_no_such_moment_stays_as_it_is() {
+        for text in [
+            "",
+            "infinity",
+            "-infinity",
+            "2027-01-01",
+            "2027-01-01 03:17:03",
+            "2027-02-30 03:17:03+00",
+            "2027-01-01 03:17:03.1234567+00",
+            "Fri Jan 01 03:17:03 2027 UTC",
+            "01/01/2027 03:17:03 +07",
+            "294276-12-31 23:59:59.999999+00",
+            "2027-01-01 03:17:03+00 ",
+            "2027-01-01  03:17:03+00",
+            "٢٠٢٧-01-01 03:17:03+00",
+        ] {
+            assert_eq!(read_moment(text), None, "{text}");
+        }
     }
 }

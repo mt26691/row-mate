@@ -51,7 +51,7 @@ impl Text {
 
 /// How to draw a value. Looks at no more than `room` characters, because a value can have 300 MB.
 pub fn look(cell: Cell<'_>, kind: ColumnKind, room: usize) -> Look {
-    match cell {
+    match one_form(cell, kind) {
         Cell::Null => Look::Null,
         Cell::Text("") => Look::Empty,
         Cell::Text(text) => Look::Text(visible(text, room)),
@@ -61,11 +61,24 @@ pub fn look(cell: Cell<'_>, kind: ColumnKind, room: usize) -> Look {
 
 /// For a cell of a screen reader. Here too, what is different is said differently.
 pub fn spoken(cell: Cell<'_>, kind: ColumnKind) -> String {
-    match cell {
+    match one_form(cell, kind) {
         Cell::Null => words::NO_VALUE.to_owned(),
         Cell::Text("") => words::EMPTY_TEXT.to_owned(),
         Cell::Text(text) => spoken_text(text),
         other => written(other, kind),
+    }
+}
+
+/// A column can arrive as numbers in one batch and as the server's text in the next. The same value has to look the same
+/// in both. Dates, integers and times without a zone do already.
+fn one_form(cell: Cell<'_>, kind: ColumnKind) -> Cell<'_> {
+    match (kind, cell) {
+        (ColumnKind::Boolean, Cell::Text("t")) => Cell::Boolean(true),
+        (ColumnKind::Boolean, Cell::Text("f")) => Cell::Boolean(false),
+        (ColumnKind::TimestampTz, Cell::Text(text)) => {
+            time::read_moment(text).map_or(cell, Cell::Timestamp)
+        }
+        _ => cell,
     }
 }
 
@@ -506,18 +519,52 @@ mod tests {
         assert_eq!(plain(Cell::Boolean(true), ColumnKind::Boolean), "true");
     }
 
+    /// The texts are what PostgreSQL 18 sends for the same value.
     #[test]
-    fn only_a_time_with_a_zone_has_an_offset() {
-        let at = Cell::Timestamp(1_798_773_423_500_000);
-        assert_eq!(spoken(at, ColumnKind::Timestamp), "2027-01-01 03:17:03.5");
-        assert_eq!(
-            spoken(at, ColumnKind::TimestampTz),
-            "2027-01-01 03:17:03.5+00"
-        );
-        assert_eq!(spoken(Cell::Date(20_819), ColumnKind::Date), "2027-01-01");
-        // In another zone than ours, because the server wrote it.
-        let text = "2027-01-01 10:17:03+07";
-        assert_eq!(spoken(Cell::Text(text), ColumnKind::TimestampTz), text);
-        assert_eq!(spoken(Cell::Text("infinity"), ColumnKind::Date), "infinity");
+    fn a_value_looks_the_same_as_a_number_and_as_text() {
+        let micros = 1_798_773_423_500_000;
+        let both = [
+            (ColumnKind::Boolean, Cell::Boolean(true), "t", "true"),
+            (ColumnKind::Boolean, Cell::Boolean(false), "f", "false"),
+            (ColumnKind::Integer, Cell::Integer(-42), "-42", "-42"),
+            (
+                ColumnKind::Date,
+                Cell::Date(20_819),
+                "2027-01-01",
+                "2027-01-01",
+            ),
+            (
+                ColumnKind::Timestamp,
+                Cell::Timestamp(micros),
+                "2027-01-01 03:17:03.5",
+                "2027-01-01 03:17:03.5",
+            ),
+            (
+                ColumnKind::TimestampTz,
+                Cell::Timestamp(micros),
+                "2027-01-01 10:17:03.5+07",
+                "2027-01-01 03:17:03.5+00",
+            ),
+        ];
+        for (kind, native, text, expected) in both {
+            for cell in [native, Cell::Text(text)] {
+                assert_eq!(spoken(cell, kind), expected);
+                assert_eq!(look(cell, kind, 200), Look::Text(Text::plain(expected)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_changed_only_where_its_kind_says_what_it_means() {
+        let same = [
+            (ColumnKind::Text, "t"),
+            (ColumnKind::Text, "2027-01-01 10:17:03+07"),
+            (ColumnKind::Date, "infinity"),
+            (ColumnKind::TimestampTz, "-infinity"),
+            (ColumnKind::Integer, "0042"),
+        ];
+        for (kind, text) in same {
+            assert_eq!(spoken(Cell::Text(text), kind), text);
+        }
     }
 }

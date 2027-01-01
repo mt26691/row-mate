@@ -17,8 +17,6 @@ const WIDEST_AT_FIRST: Pixels = px(330.);
 pub const NARROWEST: Pixels = px(40.);
 /// As far as a person can widen a column. Wider than most windows, and a value that is longer would not fit anyway.
 pub const WIDEST: Pixels = px(2_000.);
-/// For a whole number, so that an id of two digits leaves room for those that follow.
-const LEAST_DIGITS: f32 = 8.;
 /// What the first look may cost, in values, however many columns there are.
 const VALUES: usize = 20_000;
 /// The same for one value, in characters.
@@ -39,9 +37,7 @@ pub fn decide(
     let widest = |(at, column): (usize, &Column)| {
         let mut width = names.measure(&column.name.shown, window);
         width = width.max(types.measure(&column.type_name.shown, window));
-        if column.kind == ColumnKind::Integer {
-            width = width.max(values.measure("0", window) * LEAST_DIGITS);
-        }
+        width = width.max(values.measure("0", window) * least(column.kind));
         let (rows, count) = match rows {
             Some((rows, count)) => (Some(rows), count.min(sample)),
             None => (None, 0),
@@ -67,6 +63,20 @@ pub fn decide(
     columns.iter().enumerate().map(widest).collect()
 }
 
+/// For how many letters there is always room. The first ids have two digits and the last ones five, and a text that is
+/// short in the first rows is often a little longer further down.
+fn least(kind: ColumnKind) -> f32 {
+    match kind {
+        ColumnKind::Integer | ColumnKind::Number => 8.,
+        ColumnKind::Text | ColumnKind::Json | ColumnKind::Binary | ColumnKind::Other => 12.,
+        // As long in every row.
+        ColumnKind::Boolean
+        | ColumnKind::Date
+        | ColumnKind::Timestamp
+        | ColumnKind::TimestampTz => 0.,
+    }
+}
+
 /// Adds up the letters of a text. Shaping every line of a first look would take longer than a frame.
 struct Ruler {
     font: Font,
@@ -90,6 +100,8 @@ impl Ruler {
             letters,
         } = self;
         let width = |letter: char| {
+            // All digits are drawn as wide as this one, and alone some are narrower.
+            let letter = if letter.is_ascii_digit() { '0' } else { letter };
             *letters.entry(letter).or_insert_with(|| {
                 let system = window.text_system();
                 let font = system.resolve_font(font);

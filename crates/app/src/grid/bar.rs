@@ -246,6 +246,10 @@ impl Render for Bar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         if let Some(said) = &self.alone {
+            let said = match self.offer {
+                Some(_) => &words::run_again_to_load(said),
+                None => said,
+            };
             return super::message(("run-state", "run-more"), said, palette)
                 .children(self.button(cx))
                 .children(self.refused(palette))

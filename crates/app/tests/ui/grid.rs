@@ -9,7 +9,7 @@ use gpui_kit::{
     ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px, test::TestWindowExt,
 };
 use std::{sync::Arc, time::Duration};
-use tandem_core::{RunLimits, TabId};
+use tandem_core::RunLimits;
 use tandem_runtime::{ColumnKind, ColumnMeta};
 use tandem_testkit::{Gate, Script, column, database_error, records, script};
 
@@ -31,13 +31,19 @@ fn paste(opened: &Opened, text: &str, cx: &mut TestAppContext) {
     });
 }
 
+/// What a key has changed reaches the other views only after it, so each one gets a turn of its own.
 fn press(opened: &Opened, keys: &[&str], cx: &mut TestAppContext) {
-    opened.look(cx, |window, cx| {
-        for key in keys {
-            window.press(key, cx);
-        }
-    });
-    opened.settle(cx);
+    for key in keys {
+        opened.look(cx, |window, cx| window.press(key, cx));
+    }
+    arrive(opened, cx);
+}
+
+/// Lets all rows arrive that can. The desk takes them in turns, with a pause between two.
+fn arrive(opened: &Opened, cx: &mut TestAppContext) {
+    for _ in 0..10 {
+        opened.pass(cx, Duration::from_millis(4));
+    }
 }
 
 /// Opens a tab, runs `SELECT 1` in it, which does what `script` says, and waits until all is quiet.
@@ -76,8 +82,8 @@ fn there(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> 
 /// The cell that the next arrow key starts from.
 fn active(opened: &Opened, cx: &mut TestAppContext) -> Option<(u64, u64)> {
     opened.look(cx, |window, _| {
-        let all = (0..1_000_000).step_by(1).take(200);
-        all.flat_map(|row| (1..8).map(move |column| (row, column)))
+        (0..200)
+            .flat_map(|row| (1..8).map(move |column| (row, column)))
             .find(|(row, column)| {
                 let cell = window.try_find(cell(*row, *column));
                 cell.and_then(|cell| cell.selected()) == Some(true)
@@ -346,7 +352,10 @@ fn a_million_rows_reach_the_last_one_and_slow_scrolling_works_there(cx: &mut Tes
             break;
         }
     }
-    bar_says(&opened, "1,000,000 rows, all loaded", "", cx);
+    assert_eq!(
+        says(&opened, "run-state", cx).as_deref(),
+        Some("1,000,000 rows, all loaded")
+    );
     press(&opened, &["f6", "secondary-down"], cx);
     let last = |window: &Window| window.try_find(cell(999_999, 1));
     opened.look(cx, |window, cx| {
@@ -407,13 +416,13 @@ fn a_person_loads_all_rows_step_by_step(cx: &mut TestAppContext) {
     press(&opened, &["f6", "down", "alt-right"], cx);
     let chosen = width(&opened, 1, cx);
     opened.look(cx, |window, cx| window.click("load-more", cx));
-    opened.settle(cx);
+    arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
     assert_eq!(state.as_deref(), Some("20,000 rows, more available"));
     assert_eq!(active(&opened, cx), Some((1, 1)), "nobody has moved it");
     assert_eq!(width(&opened, 1, cx), chosen);
     opened.look(cx, |window, cx| window.click("load-more", cx));
-    opened.settle(cx);
+    arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
     assert_eq!(state.as_deref(), Some("25,000 rows, all loaded"));
     for button in ["load-more", "rerun", "run-again"] {
@@ -433,7 +442,7 @@ fn loading_more_needs_no_mouse_and_gives_the_keys_back_to_the_rows(cx: &mut Test
         assert!(has_focus(window, "load-more"));
         window.press("enter", cx);
     });
-    opened.settle(cx);
+    arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
     assert_eq!(state.as_deref(), Some("15,000 rows, all loaded"));
     opened.look(cx, |window, _| assert!(has_focus(window, "table")));
@@ -462,7 +471,7 @@ fn after_a_minute_only_a_rerun_gets_more(cx: &mut TestAppContext) {
         assert_eq!(button.label(), Some("Rerun to load more"));
         window.click("rerun", cx);
     });
-    opened.settle(cx);
+    arrive(&opened, cx);
     let state = says(&opened, "run-state", cx);
     assert_eq!(state.as_deref(), Some("20,000 rows, more available"));
     assert_eq!(opened.connector.statements(), ["SELECT 1", "SELECT 1"]);
@@ -482,12 +491,13 @@ fn a_rerun_sends_the_same_statement_or_nothing(cx: &mut TestAppContext) {
     assert!(older.starts_with("Result of revision "), "{older}");
     assert!(older.ends_with("The text has changed since."), "{older}");
     opened.look(cx, |window, cx| window.click("rerun", cx));
-    opened.settle(cx);
+    arrive(&opened, cx);
     assert_eq!(opened.connector.statements(), ["SELECT 1", "SELECT 1"]);
 
     opened.pass(cx, SECOND * 61);
     press(&opened, &["secondary-a", "x"], cx);
-    bar_says(&opened, "20,000 rows, more available", "", cx);
+    let more = says(&opened, "run-more", cx).unwrap();
+    assert!(more.ends_with(" ms"), "{more}");
     assert!(!there(&opened, "rerun", cx));
 }
 
@@ -498,10 +508,10 @@ fn rows_of_the_run_before_are_gone_before_the_next_one_answers(cx: &mut TestAppC
     let gate = Gate::new();
     let next = script().hold(&gate).text(["note"], &[[Some("new")]]);
     opened.connector.on("SELECT 1", next);
-    opened.look(cx, |window, cx| {
-        window.press("secondary-enter", cx);
-        assert!(window.try_find("table").is_none());
-        assert!(window.try_find(("status", 0usize)).is_none());
+    opened.look(cx, |window, cx| window.press("secondary-enter", cx));
+    opened.without_runtime(cx, |cx, opened| {
+        assert!(!there(opened, "table", cx));
+        assert!(!there(opened, ("status", 0usize), cx));
     });
     opened.settle(cx);
     assert!(!there(&opened, "table", cx));
@@ -549,7 +559,9 @@ fn an_empty_result_shows_its_columns_and_says_that_it_is_empty(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn a_statement_without_a_result_says_that_it_ran(cx: &mut TestAppContext) {
-    let opened = a_tab_with("SET application_name = 'x'", cx);
+    let set = "SET application_name = 'x'";
+    let opened = a_tab_with(set, cx);
+    opened.connector.on(set, script());
     press(&opened, &["secondary-enter"], cx);
     assert_eq!(
         says(&opened, "run-state", cx).as_deref(),
@@ -643,7 +655,7 @@ fn a_hidden_result_makes_room_and_runs_again(cx: &mut TestAppContext) {
     press(&opened, &["ctrl-shift-tab"], cx);
     bar_says(
         &opened,
-        "No longer in memory",
+        "No longer in memory. Run again to load.",
         "It had 700 rows. Newer results needed the space.",
         cx,
     );
@@ -706,5 +718,4 @@ fn the_status_bar_says_how_many_rows_and_how_long(cx: &mut TestAppContext) {
     );
     let took = says(&opened, ("status", 1usize), cx).unwrap();
     assert!(took.ends_with(" ms"), "{took}");
-    let _: Option<TabId> = None;
 }

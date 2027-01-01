@@ -90,7 +90,10 @@ pub fn bar(run: &Run, source: &str, since: Duration, left: Duration, can_rerun: 
         RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) if most => {
             said.more = "One tab holds no more than this.".to_owned();
         }
-        RunState::Paused { .. } => said.more = format!("Waiting for {} s.", left.as_secs()),
+        RunState::Paused { .. } => {
+            let left = left.as_millis().div_ceil(1_000);
+            said.more = format!("More can be loaded for {left} s.");
+        }
         RunState::Finished(RunEnd::Succeeded(Extent::Limit)) if can_rerun => {
             said.more = "Rows may differ after a rerun.".to_owned();
         }
@@ -150,6 +153,14 @@ pub fn no_columns() -> Said {
     Said {
         title: "The rows have no columns".to_owned(),
         more: "The statement names none, so there is nothing to show of them.".to_owned(),
+    }
+}
+
+/// Beside the button that does it.
+pub fn run_again_to_load(said: &Said) -> Said {
+    Said {
+        title: format!("{}. Run again to load.", said.title),
+        more: said.more.clone(),
     }
 }
 
