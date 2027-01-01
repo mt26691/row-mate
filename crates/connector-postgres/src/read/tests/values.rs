@@ -211,7 +211,7 @@ const TYPES: &[(&str, &[&str])] = &[
     ("datemultirange", &["{[2026-02-01,infinity)}"]),
     ("tsmultirange", &["{[2026-02-01 10:12:07.10,infinity]}"]),
     ("tstzmultirange", &["{[2026-02-01 10:12:07+00,)}"]),
-    // These can be read from no text. What `CATALOG` asks for has some of them.
+    // Most servers take no text for these. What `CATALOG` asks for has some of them.
     ("pg_node_tree", &[]),
     ("pg_ndistinct", &[]),
     ("pg_dependencies", &[]),

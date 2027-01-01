@@ -22,6 +22,19 @@ Checked with `read/tests/`, and by hand with programs of our own:
 - `generate_series` behind `FROM` writes all its rows to disk before the first one is sent, and in the list of `SELECT` it does not. (tested, 18)
 - The server describes a domain as the type behind it. Its name is in `pg_attribute`, through the origin of the column, and for an expression nowhere. (tested, all)
 
+### The text of values
+
+Checked with `read/tests/values.rs`, which compares every type in `pg_type` with the `psql` of the same version:
+
+- Only the ISO style of `DateStyle` writes a date that begins with the year and dashes. `SQL` and `German` write `01/02/2026` and `01.02.2026`, where the first two numbers change places with `DMY` and `MDY`. (tested, all)
+- A year has at least four digits, more from 10000 on, and ` BC` stands at the very end: `0001-12-31 00:00:00+07:06:30 BC`. (tested, all)
+- `timestamp` and `timestamptz` drop zeros at the end of the fraction: `.120` is written `.12`, and `.000` not at all. (tested, all)
+- In the ISO style, `timestamptz` has an offset, with seconds for old dates: `+07:06:30` in Asia/Ho_Chi_Minh before 1911-05-01. In the other styles it has the name of the zone instead, such as `LMT`, `PLMT` or `+07`, and nobody can safely read the moment back. (tested, all)
+- A function that calls `set_config('DateStyle', …, false)` changes the text of the values behind it in the same row and in all rows after it. (tested, all)
+- `oid8` and `regdatabase` exist only in 19. `interval 'infinity'` works from 17 on. (tested, all)
+- `pg_node_tree`, `pg_ndistinct`, `pg_dependencies`, `pg_mcv_list`, `gtsvector`, `ghstore` and the two `pg_brin_…_summary` types take no text as input. 19 does for `pg_ndistinct` and `pg_dependencies`. (tested, all)
+- `psql --no-align --record-separator=…` ends the last row with a line break and not with the separator. (tested, all)
+
 ## Read-only transactions are not a sandbox
 
 Inside `READ ONLY`, after one query has run. The superuser column is **tested, all**.
