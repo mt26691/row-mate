@@ -33,7 +33,7 @@ fn widths(opened: &Opened, cx: &mut TestAppContext) -> (Option<f32>, f32) {
         let sidebar = window.try_find("sidebar");
         (
             sidebar.map(|sidebar| f32::from(sidebar.bounds().size.width)),
-            f32::from(window.find("tab-bar").bounds().left()),
+            f32::from(window.find("side-left").bounds().left()),
         )
     })
 }
@@ -254,7 +254,12 @@ fn called_back_the_sidebar_lies_over_the_left_side(cx: &mut TestAppContext) {
     gone(&opened, "a source was opened", cx);
     called(&opened, cx);
     opened.look(cx, |window, cx| {
-        let text = window.find("editor").bounds().top_right() + point(px(-40.), px(40.));
+        let text = window
+            .within("side-left")
+            .find("editor")
+            .bounds()
+            .top_right()
+            + point(px(-40.), px(40.));
         window.drag(text, text, cx);
     });
     gone(&opened, "a press into the text", cx);

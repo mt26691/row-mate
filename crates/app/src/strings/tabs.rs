@@ -6,9 +6,8 @@ use super::{
     sources,
 };
 use std::time::Duration;
-use tandem_core::{Environment, Extent, NoRun, Run, RunEnd, RunState};
+use tandem_core::{Environment, Extent, NoRun, Run, RunEnd, RunState, Side};
 
-pub const TABS: &str = "Tabs";
 pub const NEW: &str = "New tab";
 pub const NEXT: &str = "Next tab";
 pub const PREVIOUS: &str = "Previous tab";
@@ -23,6 +22,8 @@ pub mod command {
     pub const CHANGE_SOURCE: &str = "Change source of the tab…";
     pub const MOVE_LEFT: &str = "Move tab left";
     pub const MOVE_RIGHT: &str = "Move tab right";
+    pub const TO_OTHER_SIDE: &str = "Move tab to the other side";
+    pub const OTHER_SIDE: &str = "Go to the other side";
     pub const LIST: &str = "All tabs";
     pub const MENU: &str = "Menu of the tab";
 }
@@ -33,8 +34,18 @@ pub const DUPLICATE: &str = "Duplicate";
 pub const CHANGE_SOURCE: &str = "Change source…";
 pub const MOVE_LEFT: &str = "Move left";
 pub const MOVE_RIGHT: &str = "Move right";
+pub const OTHER_SIDE: &str = "Move to the other side";
 pub const CLOSE: &str = "Close";
 pub const REOPEN: &str = "Reopen";
+
+/// What a screen reader calls a bar. `side` is for a split window, which has two.
+pub const fn tabs(side: Option<Side>) -> &'static str {
+    match side {
+        None => "Tabs",
+        Some(Side::Left) => "Tabs on the left",
+        Some(Side::Right) => "Tabs on the right",
+    }
+}
 
 /// What a screen reader calls the field in a tab.
 pub const NAME: &str = "Name of the tab";

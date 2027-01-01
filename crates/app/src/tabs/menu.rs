@@ -31,6 +31,7 @@ impl Tabs {
         let reopens = workspace.closed_tabs().first().map(|closed| closed.tab.id);
         let reopen = reopen_says(workspace.closed_tabs().first(), workspace);
         let can_change = workspace.sources().next().is_some();
+        let can_leave = workspace.tabs().len() > 1 || self.beside(tab, cx).is_some();
 
         let this = cx.weak_entity();
         let item = |label: SharedString,
@@ -75,6 +76,11 @@ impl Tabs {
                 tabs.shift(Place::Tab(tab), 1, cx);
             },
         );
+        let other = item(
+            text::OTHER_SIDE.into(),
+            &actions::TO_OTHER_SIDE,
+            |tabs, tab, window, cx| tabs.move_over(tab, window, cx),
+        );
         let new = item(text::NEW.into(), &actions::NEW, |tabs, _, window, cx| {
             tabs.new_tab(window, cx);
         });
@@ -106,6 +112,7 @@ impl Tabs {
                     .item(PopupMenuItem::separator())
                     .item(left.disabled(first))
                     .item(right.disabled(last))
+                    .item(other.disabled(!can_leave))
                     .item(PopupMenuItem::separator())
                     .item(new)
                     .item(close)

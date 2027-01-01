@@ -7,6 +7,7 @@ mod marks;
 mod rename;
 mod restored;
 mod source;
+mod split;
 
 use crate::support::{Given, Opened, has_focus};
 use gpui_kit::{
@@ -25,7 +26,15 @@ fn bar(opened: &Opened, cx: &mut TestAppContext) -> (Vec<String>, Option<usize>)
 }
 
 fn bar_of(window: &Window) -> (Vec<String>, Option<usize>) {
-    let tabs = window.find_all_by_role(Role::Tab);
+    bar_within(window, |_| true)
+}
+
+fn bar_within(
+    window: &Window,
+    here: impl Fn(Point<Pixels>) -> bool,
+) -> (Vec<String>, Option<usize>) {
+    let mut tabs = window.find_all_by_role(Role::Tab);
+    tabs.retain(|tab| here(tab.bounds().center()));
     let names = tabs.iter().map(|tab| {
         let parts: Vec<_> = tab.label().unwrap().split(", ").collect();
         let environments = ["Development", "Staging", "Production"];
@@ -127,6 +136,30 @@ pub fn says(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) 
 pub fn there(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
     let id = id.into();
     opened.look(cx, |window, _| window.try_find(id).is_some())
+}
+
+/// A tab shows its × while it has the focus and somebody uses the keys.
+fn in_bar(opened: &Opened, at: u64, cx: &mut TestAppContext) -> bool {
+    opened.look(cx, |window, _| {
+        window.find(("tab-close", 1001 + at)).visible()
+    })
+}
+
+/// Goes with the Tab key until it is there.
+#[track_caller]
+fn walk_to(
+    opened: &Opened,
+    there: impl Fn(&Opened, &mut TestAppContext) -> bool,
+    cx: &mut TestAppContext,
+) {
+    // In the text, the Tab key writes one. From the rows it goes through the window.
+    press(opened, &["f6"], cx);
+    let mut steps = 0;
+    while !there(opened, cx) {
+        press(opened, &["tab"], cx);
+        steps += 1;
+        assert!(steps < 40, "it is not on the way");
+    }
 }
 
 /// The text field that has the focus, as an input method sees it.

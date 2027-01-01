@@ -4,6 +4,7 @@ mod address;
 mod field;
 mod form;
 mod found;
+mod set_aside;
 mod start;
 
 pub use form::{FormEvent, READING_ENDS_AFTER, SourceForm, TEST_ENDS_AFTER};

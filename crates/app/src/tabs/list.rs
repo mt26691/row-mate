@@ -38,7 +38,7 @@ use gpui_kit::{
     px, relative, uniform_list,
 };
 use std::{ops::Range, time::Duration};
-use tandem_core::{Environment, Tab, TabId, Timestamp};
+use tandem_core::{Environment, Side, Tab, TabId, Timestamp};
 
 const WIDTH: Pixels = px(440.);
 const ROW: f32 = 26.;
@@ -101,7 +101,7 @@ impl State {
 }
 
 impl Tabs {
-    /// The open tabs in the order of the bar, then the closed ones, the last one first.
+    /// The open tabs in the order of the bars, then the closed ones, the last one first.
     pub(super) fn entries(&self, cx: &App) -> Vec<Entry> {
         let workspace = self.desk.read(cx).workspace();
         let top = self.on_top(cx);
@@ -117,7 +117,8 @@ impl Tabs {
                 state,
             }
         };
-        let open = workspace.tabs().iter().map(|tab| {
+        let side = |side| workspace.tabs().iter().filter(move |tab| tab.side == side);
+        let open = side(Side::Left).chain(side(Side::Right)).map(|tab| {
             let name = self.names.get(&tab.id).map(|name| name.text.clone());
             let run = newest_run(workspace, tab.id);
             let state = match (self.unseen.mark(tab.id), run) {

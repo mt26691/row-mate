@@ -168,7 +168,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             sources: sources.into(),
             workspace: earlier(&asked),
             set_aside: asked("set-aside").then(|| SetAside {
-                path: "/home/linh/.local/share/tandem/tandem-damaged-1.db".into(),
+                path: "/home/user/.local/share/tandem/tandem-damaged-1.db".into(),
                 last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
             }),
         },
@@ -184,7 +184,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         match trouble {
             Some(trouble) => Err(NoWiring {
                 trouble,
-                folder: Some("/home/linh/.local/share/tandem".into()),
+                folder: Some("/home/user/.local/share/tandem".into()),
             }),
             None => Ok(wiring),
         }

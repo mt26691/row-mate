@@ -68,10 +68,18 @@ impl Fit {
         }
     }
 
-    /// The share of the left side if the divider goes here, as far as both sides allow it.
-    pub fn divider_at(&self, left: f32) -> Within<200, 800> {
+    /// The share of the left side if the divider goes here, as far as both sides allow it. `None` if there is nothing to
+    /// choose, because there is not enough for both.
+    pub fn divider_at(&self, left: f32) -> Option<Within<200, 800>> {
         let room = self.room();
-        Within::new((held(left, room) / room * 1000.).round() as i32)
+        let share = held(left, room) / room * 1000.;
+        (room > 2. * SIDE).then(|| Within::new(share.round() as i32))
+    }
+
+    /// How narrow and how wide the left side can be.
+    pub fn divider_within(&self) -> (f32, f32) {
+        let room = self.room();
+        (held(0., room), held(room, room))
     }
 
     /// The sidebar if its edge goes here.
@@ -188,12 +196,14 @@ mod tests {
         let fit = Fit::of(2000., &now);
         for (x, left) in [(700., 700.), (0., 570.), (5000., 2000. - 256. - 570.)] {
             let moved = Layout {
-                divider: fit.divider_at(x),
+                divider: fit.divider_at(x).unwrap(),
                 ..now.clone()
             };
             let there = Fit::of(2000., &moved).side(Side::Left);
             assert!((there - left).abs() <= 1., "{x}: {there}");
         }
+        let narrow = Fit::of(1024., &now);
+        assert_eq!(narrow.divider_at(600.), None, "the share is kept");
     }
 
     #[test]
