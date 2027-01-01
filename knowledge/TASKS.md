@@ -228,6 +228,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
 - **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
+- **Cancelling:** wait until the server has closed the connection that carried the cancel, or it hits the next statement (`facts/postgres.md`, tested). The driver's `cancel_query` does not wait. A paused read whose rows are all sent gets no error, so end it with `Extent::Limit` yourself. `contract::check` tests both.
 
 **T106 · Sources are stored, passwords go to the keychain** · `review`
 `store` · SRC-1 · after T101
