@@ -114,7 +114,7 @@ struct OpenList {
 impl Tabs {
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let found = cx.new(|cx| Found::new(desk.clone(), cx));
-        let start = cx.new(|cx| Start::new(found.clone(), cx));
+        let start = cx.new(|cx| Start::new(desk.clone(), found.clone(), cx));
         let this = cx.weak_entity();
         let nothing = cx.new(|cx| Nothing::new(desk.clone(), this, cx));
         let halves = [Side::Left, Side::Right].map(|side| Half::new(side, window, cx));
@@ -804,6 +804,6 @@ fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&std::sync::Arc<Run>>
 }
 
 /// How long ago that was. Zero if the clock was set back since.
-fn ago(then: Timestamp) -> std::time::Duration {
+pub(crate) fn ago(then: Timestamp) -> std::time::Duration {
     Timestamp::from(SystemTime::now()).since(then)
 }

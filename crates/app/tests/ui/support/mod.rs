@@ -29,8 +29,8 @@ use tandem_app::{
 };
 use tandem_core::{
     ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, Side, Source, SourceConfig, SourceId, Stored, StoredWorkspace, Tab,
-    TabId, TlsMode, WindowPlace,
+    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored,
+    StoredWorkspace, Tab, TabId, TlsMode, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -41,6 +41,7 @@ pub struct Given {
     pub store: MemoryStore,
     sources: Vec<Source>,
     stored: StoredWorkspace,
+    set_aside: Option<SetAside>,
 }
 
 impl Given {
@@ -50,6 +51,7 @@ impl Given {
             store: MemoryStore::default(),
             sources: Vec::new(),
             stored: StoredWorkspace::default(),
+            set_aside: None,
         }
     }
 
@@ -98,6 +100,12 @@ impl Given {
         self
     }
 
+    /// The file of the last session was damaged.
+    pub fn set_aside(mut self, file: SetAside) -> Self {
+        self.set_aside = Some(file);
+        self
+    }
+
     /// How the window was left.
     pub fn layout(mut self, change: impl FnOnce(&mut Layout)) -> Self {
         change(&mut self.stored.layout);
@@ -139,7 +147,7 @@ impl Given {
             stored: Stored {
                 sources: self.sources.clone().into(),
                 workspace: self.stored.clone(),
-                set_aside: None,
+                set_aside: self.set_aside.clone(),
             },
             runtime,
             answers,
