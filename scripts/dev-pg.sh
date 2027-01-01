@@ -49,6 +49,8 @@ up() {
 }
 
 chown pgtest "$D/data" "$D/run"
+# Every tree that a test asks for lands in the log too. In half a day that was 30 GB. The servers append, so this is safe.
+find "$D/run" -name '*.log' -size +200M -exec truncate -s 0 {} +
 if [ "$ACTION" = down ]; then
   for s; do server "$s"; pgtest "$B/pg_ctl" -D "$DATA" -m fast -w stop >/dev/null 2>&1 & done; wait
 else
