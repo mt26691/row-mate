@@ -30,7 +30,7 @@ fn a_source_unfolds_down_to_its_columns_with_the_arrows(cx: &mut TestAppContext)
         [
             "v orders-dev",
             "v public, schema, 2 tables",
-            "> orders, table, about 8.4 million rows, 2 partitions",
+            "> orders, table, about 8.4 million rows",
             "> payments, table, about 640 rows",
             "> Views, 1",
             "> Functions, 1",
@@ -42,7 +42,7 @@ fn a_source_unfolds_down_to_its_columns_with_the_arrows(cx: &mut TestAppContext)
     assert_eq!(
         rows(&opened, cx)[2..9],
         [
-            "v orders, table, about 8.4 million rows, 2 partitions",
+            "v orders, table, about 8.4 million rows",
             "id, column, int8, key",
             "payment_id, column, int8, leads to payments",
             "note, column, text",
@@ -84,8 +84,8 @@ fn left_goes_to_what_a_row_stands_in_and_then_folds_that(cx: &mut TestAppContext
     press(&opened, &["right"], cx);
     let all = rows(&opened, cx);
     assert!(
-        all.contains(&"v public, schema, 2 tables".to_owned()),
-        "{all:?}"
+        all.contains(&"> public, schema, 2 tables".to_owned()),
+        "as it was left: {all:?}"
     );
 }
 
@@ -123,7 +123,7 @@ fn the_arrow_folds_with_the_mouse_and_the_row_only_selects(cx: &mut TestAppConte
 fn a_folder_unfolds_with_enter_and_a_double_click(cx: &mut TestAppContext) {
     let opened = shop().open(cx);
     unfold_public(&opened, cx);
-    opened.look(cx, |window, cx| window.double_click("1/public/views", cx));
+    double_click(&opened, "1/public/views", cx);
     assert!(there(&opened, "1/public/table/open_orders", cx));
     assert_on(&opened, "1/public/views", cx);
     press(&opened, &["enter"], cx);
@@ -169,20 +169,20 @@ fn a_row_knows_its_level_and_its_place(cx: &mut TestAppContext) {
     let tree = opened.for_screen_reader(cx);
     let nodes = tree["nodes"].as_object().unwrap();
     let of = |label: &str| {
-        let node = nodes.values().find(|node| node["label"] == label);
+        let node = nodes.values().find(|node| node["aria"]["label"] == label);
         let node = node.unwrap_or_else(|| panic!("{label} is not there"));
-        ["level", "position_in_set", "size_of_set"].map(|what| node[what].as_u64())
+        ["level", "position_in_set", "size_of_set"].map(|what| node["aria"][what].as_u64())
     };
     assert_eq!(of("orders-dev"), [Some(1), Some(1), Some(1)]);
     assert_eq!(of("billing, schema, 1 table"), [Some(2), Some(2), Some(3)]);
     assert_eq!(
         of("payments, table, about 640 rows"),
-        [Some(3), Some(2), Some(6)]
+        [Some(3), Some(2), Some(2)]
     );
-    assert_eq!(of("note, column, text"), [Some(4), Some(3), Some(5)]);
+    assert_eq!(of("note, column, text"), [Some(4), Some(3), Some(3)]);
     let on = tree["active_descendant_focus"].as_str().unwrap();
     assert_eq!(
-        nodes[on]["label"],
-        "orders, table, about 8.4 million rows, 2 partitions"
+        nodes[on]["aria"]["label"],
+        "orders, table, about 8.4 million rows"
     );
 }

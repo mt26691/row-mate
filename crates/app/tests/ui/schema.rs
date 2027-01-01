@@ -9,11 +9,15 @@ mod tables;
 
 use crate::{
     support::{Given, Opened, has_focus, is_on},
-    tabs::{click, press, says, there},
+    tabs,
 };
-use gpui_kit::{ElementId, Role, TestAppContext, test::TestWindowExt};
-use std::sync::Arc;
-use tandem_core::{ConnectCause, RelationRef, RunError};
+use gpui_kit::{
+    ElementId, Role, TestAppContext,
+    component::WindowExt,
+    test::{ElementSnapshot, TestQueryExt, TestWindowExt},
+};
+use std::{sync::Arc, time::Duration};
+use tandem_core::{ConnectCause, RelationRef};
 use tandem_runtime::{
     CatalogScope, Function, Index, Key, KeyKind, KeyPart, NoAccess, Partition, Partitions,
     Relation, RelationKind, Schema, SchemaInfo, SchemaList, TypeKind, UserType,
@@ -23,6 +27,39 @@ use tandem_testkit::{Gate, connect_error, database_error, schema_list, script, t
 const SOURCE: (&str, u64) = ("source", 1);
 const PUBLIC: &str = "1/public";
 const ORDERS: &str = "1/public/table/orders";
+
+/// The catalog is told at most 30 times a second, so nothing is seen at once.
+const TOLD: Duration = Duration::from_millis(50);
+
+fn click(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+    opened.pass(cx, TOLD);
+    opened.click(id, cx);
+    opened.pass(cx, TOLD);
+}
+
+fn press(opened: &Opened, keys: &[&str], cx: &mut TestAppContext) {
+    for key in keys {
+        opened.pass(cx, TOLD);
+        opened.press(key, cx);
+    }
+    opened.pass(cx, TOLD);
+}
+
+fn says(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Option<String> {
+    opened.pass(cx, TOLD);
+    tabs::says(opened, id, cx)
+}
+
+fn there(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
+    opened.pass(cx, TOLD);
+    tabs::there(opened, id, cx)
+}
+
+fn double_click(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+    opened.pass(cx, TOLD);
+    opened.look(cx, |window, cx| window.double_click(id, cx));
+    opened.pass(cx, TOLD);
+}
 
 fn relations(all: impl IntoIterator<Item = Relation>) -> Vec<Arc<Relation>> {
     all.into_iter().map(Arc::new).collect()
@@ -129,9 +166,7 @@ fn public() -> Schema {
         ]),
         types: Ok(vec![UserType {
             name: "order_state".into(),
-            kind: TypeKind::Enum {
-                labels: vec!["new".into(), "paid".into()],
-            },
+            kind: TypeKind::Enum,
             comment: None,
             extension: None,
         }]),
@@ -188,9 +223,15 @@ fn unfold_public(opened: &Opened, cx: &mut TestAppContext) {
 
 /// What a screen reader says for each row, with its level and whether it is unfolded.
 fn rows(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
+    opened.pass(cx, TOLD);
+    drawn(opened, cx)
+}
+
+/// The same, without time for anything to happen.
+fn drawn(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
     opened.look(cx, |window, _| {
         let rows = window.find_all_by_role(Role::TreeItem);
-        let line = |row: &gpui_kit::base::ElementSnapshot| {
+        let line = |row: &ElementSnapshot| {
             let arrow = match row.expanded() {
                 None => "",
                 Some(true) => "v ",
@@ -205,6 +246,7 @@ fn rows(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
 #[track_caller]
 fn assert_on(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
     let id = id.into();
+    opened.pass(cx, TOLD);
     let is = opened.look(cx, |window, _| {
         let all = window.find_all_by_role(Role::TreeItem);
         let on = all.iter().find(|row| row.selected() == Some(true));

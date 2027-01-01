@@ -1,7 +1,8 @@
 //! The sidebar, the place of the window and the line about our own storage.
 
 use crate::{
-    support::{Given, Opened, has_focus, is_on},
+    sidebar::assert_on,
+    support::{Given, Opened, has_focus},
     tabs::{FIRST, SECOND, assert_focus, click, press, says, there, three},
 };
 use gpui_kit::{
@@ -27,18 +28,13 @@ fn split() -> Given {
     three().on_the_right()
 }
 
-/// The sidebar has the focus, and the next key is for this source.
-fn assert_on(opened: &Opened, source: (&'static str, u64), cx: &mut TestAppContext) {
-    opened.look(cx, |window, _| assert!(is_on(window, source), "{source:?}"));
-}
-
 /// How wide the sidebar is, and where the tabs begin.
 fn widths(opened: &Opened, cx: &mut TestAppContext) -> (Option<f32>, f32) {
     opened.look(cx, |window, _| {
         let sidebar = window.try_find("sidebar");
         (
             sidebar.map(|sidebar| f32::from(sidebar.bounds().size.width)),
-            f32::from(window.find("tab-bar").bounds().left()),
+            f32::from(window.find("side-left").bounds().left()),
         )
     })
 }
@@ -259,7 +255,12 @@ fn called_back_the_sidebar_lies_over_the_left_side(cx: &mut TestAppContext) {
     gone(&opened, "a source was opened", cx);
     called(&opened, cx);
     opened.look(cx, |window, cx| {
-        let text = window.find("editor").bounds().top_right() + point(px(-40.), px(40.));
+        let text = window
+            .within("side-left")
+            .find("editor")
+            .bounds()
+            .top_right()
+            + point(px(-40.), px(40.));
         window.drag(text, text, cx);
     });
     gone(&opened, "a press into the text", cx);

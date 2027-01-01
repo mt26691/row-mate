@@ -1,11 +1,11 @@
 //! A table opens in a tab. Its name can be copied, and a row has its menu.
 
 use super::*;
-use crate::tabs::{choose, text_of};
+use crate::tabs::text_of;
 use gpui_kit::{ClipboardItem, MouseButton, test::ClickOptions};
 use tandem_core::RunTarget;
 
-fn tabs(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
+fn texts(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
     opened.desk.read_with(cx, |desk, _| {
         let tabs = desk.workspace().tabs().iter();
         tabs.map(|tab| tab.text.to_string()).collect()
@@ -23,7 +23,7 @@ fn enter_opens_a_table_and_runs_it_and_then_its_tab_comes_forward(cx: &mut TestA
     press(&opened, &["ctrl-1", "right", "right", "right", "right"], cx);
     assert_on(&opened, ORDERS, cx);
     press(&opened, &["enter"], cx);
-    assert_eq!(tabs(&opened, cx), [text]);
+    assert_eq!(texts(&opened, cx), [text]);
     assert_eq!(opened.connector.statements(), [text.trim_end_matches(';')]);
     opened.look(cx, |window, cx| {
         assert!(window.has_focused_input(cx), "the person is in the tab");
@@ -32,9 +32,9 @@ fn enter_opens_a_table_and_runs_it_and_then_its_tab_comes_forward(cx: &mut TestA
     press(&opened, &["ctrl-1"], cx);
     assert_on(&opened, ORDERS, cx);
     press(&opened, &["down", "enter"], cx);
-    assert_eq!(tabs(&opened, cx).len(), 2);
+    assert_eq!(texts(&opened, cx).len(), 2);
     press(&opened, &["ctrl-1", "up", "enter"], cx);
-    assert_eq!(tabs(&opened, cx).len(), 2, "no second one");
+    assert_eq!(texts(&opened, cx).len(), 2, "no second one");
     assert_eq!(
         opened.connector.statements().len(),
         2,
@@ -51,16 +51,16 @@ fn a_double_click_opens_a_view_and_a_partition(cx: &mut TestAppContext) {
     let opened = shop().open(cx);
     unfold_public(&opened, cx);
     click(&opened, arrow("1/public/views"), cx);
-    opened.look(cx, |window, cx| {
-        window.double_click("1/public/table/open_orders", cx);
-    });
+    double_click(&opened, "1/public/table/open_orders", cx);
     click(&opened, arrow(ORDERS), cx);
     click(&opened, arrow("1/public/table/orders/partitions"), cx);
-    opened.look(cx, |window, cx| {
-        window.double_click("1/public/table/orders/partition/public/orders_2026_02", cx);
-    });
+    double_click(
+        &opened,
+        "1/public/table/orders/partition/public/orders_2026_02",
+        cx,
+    );
     assert_eq!(
-        tabs(&opened, cx),
+        texts(&opened, cx),
         [
             "SELECT * FROM public.open_orders;",
             "SELECT * FROM public.orders_2026_02;"
@@ -75,10 +75,10 @@ fn a_tab_that_was_changed_stays_and_a_new_one_opens(cx: &mut TestAppContext) {
     let (given, text) = in_public();
     let opened = given.open(cx);
     unfold_public(&opened, cx);
-    opened.look(cx, |window, cx| window.double_click(ORDERS, cx));
+    double_click(&opened, ORDERS, cx);
     opened.look(cx, |window, cx| window.input(" ", cx));
     press(&opened, &["ctrl-1", "enter"], cx);
-    let tabs = tabs(&opened, cx);
+    let tabs = texts(&opened, cx);
     assert_eq!(tabs.len(), 2);
     assert_ne!(tabs[0], text);
     assert_eq!(tabs[1], text);
@@ -90,8 +90,8 @@ fn an_unchanged_tab_that_lost_its_rows_runs_again(cx: &mut TestAppContext) {
     let opened = given.tab(1, "", text).tab(1, "other", "SELECT 1").open(cx);
     assert!(opened.connector.statements().is_empty());
     unfold_public(&opened, cx);
-    opened.look(cx, |window, cx| window.double_click(ORDERS, cx));
-    assert_eq!(tabs(&opened, cx).len(), 2);
+    double_click(&opened, ORDERS, cx);
+    assert_eq!(texts(&opened, cx).len(), 2);
     assert_eq!(opened.connector.statements(), [text.trim_end_matches(';')]);
 }
 
@@ -101,14 +101,12 @@ fn the_same_table_of_another_source_has_its_own_tab(cx: &mut TestAppContext) {
     let (given, text) = in_public();
     let opened = given.source("billing-dev").open(cx);
     unfold_public(&opened, cx);
-    opened.look(cx, |window, cx| window.double_click(ORDERS, cx));
+    double_click(&opened, ORDERS, cx);
     click(&opened, arrow("1"), cx);
     click(&opened, arrow("2"), cx);
     click(&opened, arrow("2/public"), cx);
-    opened.look(cx, |window, cx| {
-        window.double_click("2/public/table/orders", cx);
-    });
-    assert_eq!(tabs(&opened, cx), [text, text]);
+    double_click(&opened, "2/public/table/orders", cx);
+    assert_eq!(texts(&opened, cx), [text, text]);
     assert_eq!(text_of(&opened, 1, cx), text);
 }
 
@@ -116,7 +114,7 @@ fn the_same_table_of_another_source_has_its_own_tab(cx: &mut TestAppContext) {
 fn the_limit_of_rows_is_the_usual_one(cx: &mut TestAppContext) {
     let opened = shop().open(cx);
     unfold_public(&opened, cx);
-    opened.look(cx, |window, cx| window.double_click(ORDERS, cx));
+    double_click(&opened, ORDERS, cx);
     opened.desk.read_with(cx, |desk, _| {
         let workspace = desk.workspace();
         let run = workspace.run(workspace.tabs()[0].run.unwrap()).unwrap();
@@ -156,6 +154,11 @@ fn menu(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
             .map(|item| item.label().unwrap().to_owned())
             .collect()
     })
+}
+
+fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
+    tabs::choose(opened, entry, cx);
+    opened.pass(cx, TOLD);
 }
 
 #[gpui_kit::test]
@@ -223,6 +226,11 @@ fn a_menu_offers_only_what_can_be_done(cx: &mut TestAppContext) {
     press(&opened, &["home", "shift-f10"], cx);
     assert_eq!(
         menu(&opened, cx),
-        ["Copy its name", "Read the schema again, just now"]
+        [
+            "New tab here",
+            "Read the schema again, just now",
+            "Close idle sessions"
+        ],
+        "what `sidebar` has for a source"
     );
 }

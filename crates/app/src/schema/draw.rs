@@ -10,7 +10,8 @@ use super::{
 };
 use crate::{
     parts,
-    sidebar::source,
+    sidebar::mark,
+    strings::sources,
     theme::{
         self,
         tokens::{self, Palette},
@@ -27,6 +28,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative, svg,
 };
+use tandem_core::Environment;
 
 /// How far in a row begins. Deeper than that nothing moves in any further, because a name needs the room.
 const STEPS: [f32; 6] = [12., 28., 44., 62., 82., 102.];
@@ -110,7 +112,7 @@ impl Tree {
                 .children(self.arrow(at, row, cx))
                 .children(icon(row, palette))
                 .child(name(row, cx))
-                .children(source::after_name(row, palette))
+                .children(production(row, palette))
                 .children(end(says::at_end(row, look.filtering), look.narrow, palette)),
         };
         let tree = cx.entity();
@@ -255,13 +257,11 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
         Some(icon.into_any_element())
     };
     let marked = |mark: Mark, icon: IconName| match mark {
-        Mark::None => small(icon),
-        Mark::Reading => Some(parts::ring("reading").into_any_element()),
-        Mark::Waiting => Some(
-            parts::small(IconName::KeyRound)
-                .text_color(palette.text)
-                .into_any_element(),
-        ),
+        Mark::None | Mark::Waiting | Mark::Removing => small(icon),
+        Mark::Reading => {
+            let ring = div().id("reading").test_support().flex_none();
+            Some(ring.child(parts::ring("ring")).into_any_element())
+        }
         Mark::Bad => Some(
             parts::small(IconName::CircleAlert)
                 .text_color(palette.error)
@@ -273,7 +273,16 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
         Some(sign.text_color(palette.text_3).into_any_element())
     };
     match &row.what {
-        What::Source(_, mark) => marked(*mark, IconName::Database),
+        What::Source(source, mark) => {
+            let up = match mark {
+                Mark::Reading | Mark::Bad => return marked(*mark, IconName::Database),
+                Mark::None => None,
+                Mark::Waiting => Some(mark::Mark::Waits),
+                Mark::Removing => Some(mark::Mark::Removing),
+            };
+            let icon = mark::icon(source.id, &row.name(), up, palette);
+            Some(icon.into_any_element())
+        }
         What::Schema(schema) => marked(schema.mark, IconName::Folder),
         What::Folder(_, _, super::rows::Count::NotRead) => marked(Mark::Bad, IconName::Folder),
         What::Folder(_, which, _) => match which {
@@ -316,6 +325,22 @@ fn name(row: &Row, cx: &App) -> Div {
             .text_size(tokens::size::META)
     })
     .child(words)
+}
+
+/// Behind the name of a source.
+fn production(row: &Row, palette: &Palette) -> Option<AnyElement> {
+    let What::Source(source, _) = &row.what else {
+        return None;
+    };
+    (source.environment == Environment::Production).then(|| {
+        parts::environment(
+            ("source-environment", source.id.number()).into(),
+            source.environment,
+            sources::PROD,
+            palette,
+        )
+        .into_any_element()
+    })
 }
 
 /// The marks count in the name, and what is drawn has its hidden characters written out.

@@ -7,6 +7,7 @@ use super::{
     key::{Folder, InSchema, Key, Part, Thing, Turned, Words},
     message::{self, Message},
 };
+use crate::sidebar::mark;
 use crate::{parts::hidden::written_out, strings::schema as text};
 use gpui_kit::SharedString;
 use std::{collections::BTreeMap, sync::Arc};
@@ -21,8 +22,8 @@ use tandem_runtime::{
 pub(crate) struct Branch {
     pub source: Arc<Source>,
     pub view: Arc<CatalogView>,
-    /// Nothing goes on before somebody has given the password.
-    pub waits: bool,
+    /// What is up with it besides its schema.
+    pub up: Option<mark::Mark>,
 }
 
 impl Branch {
@@ -36,10 +37,18 @@ impl Branch {
         view.schemas.known.is_some() && all.any(|lost| lost)
     }
 
+    /// Nothing goes on before somebody has given the password.
+    fn waits(&self) -> bool {
+        self.up == Some(mark::Mark::Waits)
+    }
+
     pub fn mark(&self) -> Mark {
-        let list = &self.view.schemas.reading;
-        match list {
-            Reading::UnderWay { .. } if self.waits => Mark::Waiting,
+        match self.up {
+            Some(mark::Mark::Removing) => return Mark::Removing,
+            Some(mark::Mark::Waits) => return Mark::Waiting,
+            None => {}
+        }
+        match &self.view.schemas.reading {
             Reading::UnderWay { .. } => Mark::Reading,
             Reading::Failed(_) => Mark::Bad,
             Reading::Idle if self.is_lost() => Mark::Bad,
@@ -73,6 +82,7 @@ pub(crate) enum Mark {
     None,
     Reading,
     Waiting,
+    Removing,
     Bad,
 }
 
@@ -532,7 +542,7 @@ impl<'a> List<'a> {
         let (about, list) = (Key::Source(id), &branch.view.schemas);
         match (&list.known, &list.reading) {
             (None, Reading::UnderWay { .. }) => {
-                let words = match branch.waits {
+                let words = match branch.waits() {
                     true => text::WAITING,
                     false => text::READING_SCHEMAS,
                 };
@@ -620,7 +630,7 @@ impl<'a> List<'a> {
                 return tables;
             }
             Some(Reading::UnderWay { .. }) if known.is_none() && so_far.is_none() => {
-                let words = match branch.waits {
+                let words = match branch.waits() {
                     true => text::WAITING.to_owned(),
                     false => text::reading(&written_out(&info.name)),
                 };

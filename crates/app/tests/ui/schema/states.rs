@@ -1,7 +1,6 @@
 //! Loading, empty, partial, failed, no access, not connected, waiting for a password and lost: each looks different.
 
 use super::*;
-use std::time::Duration;
 use tandem_core::{Command, PasswordAnswer, SourceId};
 
 const TRY_AGAIN: &str = "1/message/0";
@@ -60,7 +59,7 @@ fn while_it_is_read_it_says_what_it_reads_and_then_what_came(cx: &mut TestAppCon
         rows(&opened, cx)[1..4],
         [
             "v public, schema, 1 so far",
-            "> orders, table, about 8.4 million rows, 2 partitions",
+            "> orders, table, about 8.4 million rows",
             "> billing, schema, 1 table",
         ],
         "what is there can be used"
@@ -163,7 +162,7 @@ fn enter_on_a_message_does_what_its_button_does(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn functions_that_could_not_be_read_do_not_take_the_tables_away(cx: &mut TestAppContext) {
     let given = shop();
-    let error = RunError::from(database_error("XX000", "cache lookup failed"));
+    let error = database_error("XX000", "cache lookup failed");
     let broken = Schema {
         functions: Err(error.into()),
         ..public()
@@ -174,11 +173,9 @@ fn functions_that_could_not_be_read_do_not_take_the_tables_away(cx: &mut TestApp
     let opened = given.open(cx);
     unfold_public(&opened, cx);
     let all = rows(&opened, cx);
-    assert!(all.contains(&"> Functions, not read".to_owned()), "{all:?}");
+    assert!(all.contains(&"v Functions, not read".to_owned()), "{all:?}");
     assert!(all.iter().any(|row| row.starts_with("> orders, table")));
     assert!(all.iter().any(|row| row.starts_with("> Types")));
-    click(&opened, arrow("1/public/functions"), cx);
-    let all = rows(&opened, cx);
     let says = all.iter().find(|row| row.contains("cache lookup failed"));
     assert!(says.unwrap().starts_with("The functions could not be read"));
 }
@@ -219,7 +216,7 @@ fn a_question_for_a_password_waits_in_its_row(cx: &mut TestAppContext) {
     assert_eq!(
         rows(&opened, cx),
         [
-            "v orders-dev, waiting for the password",
+            "v orders-dev, waits for its password",
             "Waiting for the password…"
         ]
     );
@@ -229,10 +226,7 @@ fn a_question_for_a_password_waits_in_its_row(cx: &mut TestAppContext) {
     assert!(all[1].starts_with("Not connected"), "{all:?}");
 
     press(&opened, &["ctrl-1", "end", "enter"], cx);
-    assert_eq!(
-        rows(&opened, cx)[0],
-        "v orders-dev, waiting for the password"
-    );
+    assert_eq!(rows(&opened, cx)[0], "v orders-dev, waits for its password");
 }
 
 #[gpui_kit::test]
@@ -242,7 +236,7 @@ fn what_was_read_stays_when_the_connection_is_gone(cx: &mut TestAppContext) {
     opened.connector.lose_connections();
     opened
         .connector
-        .on_connect(script().fail(connect_error(ConnectCause::Refused)));
+        .on_connect(script().fail(connect_error(ConnectCause::ClosedPort)));
     click(&opened, PUBLIC, cx);
     press(&opened, &["shift-f10", "up", "enter"], cx);
     let all = rows(&opened, cx);

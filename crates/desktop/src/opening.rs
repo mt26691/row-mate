@@ -47,12 +47,13 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
     let started = Instant::now();
     let folder = folder.ok_or(Trouble::NoFolder)?;
     // Before anything else in there, because its lock keeps a second Tandem out also where `single` cannot tell.
-    let store = Store::open(folder).map_err(trouble)?;
+    let store = Store::open_leniently(folder).map_err(trouble)?;
     let stored = store.stored().map_err(|_| Trouble::NotReadable)?;
-    let ids = Ids::open(folder, &stored).map_err(|error| {
+    // The window says by itself that nothing is saved, as soon as the runtime has tried it.
+    let ids = Ids::open(folder, &stored).unwrap_or_else(|error| {
         tracing::warn!(kind = ?error.kind(), "this start cannot be counted");
-        Trouble::NotWritable
-    })?;
+        Ids::unsaved()
+    });
     let parts = Parts {
         postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
         store: Arc::new(store),
@@ -65,6 +66,7 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         sources = stored.sources.readable.len(),
         unreadable = stored.sources.unreadable.len(),
         tabs = stored.workspace.tabs.len(),
+        set_aside = stored.set_aside.is_some(),
         took = ?started.elapsed(),
         "data open"
     );
@@ -98,6 +100,8 @@ mod tests {
     use std::fs;
     use tandem_runtime::Workers;
 
+    const DAMAGED: [u8; 8192] = [b'x'; 8192];
+
     fn open(folder: Option<&Path>) -> (Result<Wiring, NoWiring>, LateCloser, Workers) {
         let workers = Workers::start().unwrap();
         let (wiring, closer) = start(workers.handle(), folder.map(Path::to_owned), false);
@@ -117,17 +121,47 @@ mod tests {
     fn without_the_data_there_is_no_empty_list_but_a_reason() {
         assert_eq!(refused(None), Trouble::NoFolder);
 
+        // Nothing is there yet, and nothing would be kept.
+        let first = Folder::new("first");
+        fs::write(&*first, "a file in the place of the folder").unwrap();
+        assert_eq!(refused(Some(&first)), Trouble::NotWritable);
+        fs::remove_file(&*first).unwrap();
+
+        // It cannot be moved away, because nobody can count further than this.
         let damaged = Folder::new("damaged");
         fs::create_dir(&*damaged).unwrap();
-        fs::write(damaged.join("tandem.db"), [b'x'; 8192]).unwrap();
+        fs::write(damaged.join("tandem.db"), DAMAGED).unwrap();
+        let last = damaged.join(format!("tandem-damaged-{}.db", u32::MAX));
+        fs::write(last, DAMAGED).unwrap();
         assert_eq!(refused(Some(&damaged)), Trouble::Damaged);
         let kept = fs::read(damaged.join("tandem.db")).unwrap();
-        assert_eq!(kept, [b'x'; 8192], "the file is as it was");
+        assert_eq!(kept, DAMAGED, "the file is as it was");
+    }
 
-        // The store is fine here, and the count of the starts is not.
-        let uncounted = Folder::new("uncounted");
-        fs::create_dir_all(uncounted.join("starts")).unwrap();
-        assert_eq!(refused(Some(&uncounted)), Trouble::NotWritable);
+    #[test]
+    fn a_damaged_file_is_set_aside_and_named() {
+        let folder = Folder::new("set-aside");
+        fs::create_dir(&*folder).unwrap();
+        fs::write(folder.join("tandem.db"), DAMAGED).unwrap();
+        let (wiring, closer, workers) = open(Some(&folder));
+        let wiring = wiring.expect("it goes on with an empty one");
+        assert!(wiring.stored.sources.readable.is_empty());
+        let set_aside = wiring.stored.set_aside.clone().unwrap();
+        assert_eq!(fs::read(set_aside.path).unwrap(), DAMAGED);
+        drop(wiring);
+        workers.finish(closer.get().unwrap());
+    }
+
+    /// The store is fine here, and the count of the starts is not.
+    #[test]
+    fn a_start_that_cannot_be_counted_is_still_one() {
+        let folder = Folder::new("uncounted");
+        fs::create_dir_all(folder.join("starts")).unwrap();
+        let (wiring, closer, workers) = open(Some(&folder));
+        let wiring = wiring.expect("only the count is missing");
+        assert!(wiring.stored.set_aside.is_none());
+        drop(wiring);
+        workers.finish(closer.get().unwrap());
     }
 
     #[test]

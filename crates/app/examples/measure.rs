@@ -1,10 +1,12 @@
 //! How long the grid takes: a frame while somebody scrolls, a key while a million rows arrive, and the first rows. And
-//! how long a key takes in a text of 50,000 lines.
+//! how long a key takes in a text of 50,000 lines. And a frame while somebody resizes the window or what is in it.
 //!
 //! ```bash
 //! cargo run --release -p tandem-app --example measure
+//! cargo run --release -p tandem-app --example measure -- resizing
 //! ```
 //!
+//! The second one does only the last part.
 //! It needs a display, and prints the median, the 95th percentile and the longest time. A frame is built as the window
 //! does it, without the time that the graphics card takes for it, and without the wait for the next refresh of the
 //! screen.
@@ -16,10 +18,11 @@ mod store;
 use arrow::array::StringArray;
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use std::{
     cell::RefCell,
+    env,
     error::Error,
     future::ready,
     rc::Rc,
@@ -32,8 +35,8 @@ use tandem_app::{
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    Command, Environment, PasswordState, PostgresConfig, RunLimits, RunTarget, Source,
-    SourceConfig, SourceId, TextEdit, TextRange, TlsMode,
+    Command, Environment, PasswordState, PostgresConfig, RunLimits, RunState, RunTarget, Source,
+    SourceConfig, SourceId, TabId, TextEdit, TextRange, TlsMode, Workspace,
 };
 use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Workers};
 use tandem_testkit::{FakeConnector, Script, column, records, script};
@@ -52,6 +55,17 @@ const LAST_ROW: &str = if cfg!(target_os = "macos") {
     "cmd-end"
 } else {
     "ctrl-end"
+};
+
+const TO_OTHER_SIDE: &str = if cfg!(target_os = "macos") {
+    "cmd-\\"
+} else {
+    "ctrl-\\"
+};
+const OTHER_SIDE: &str = if cfg!(target_os = "macos") {
+    "alt-cmd-\\"
+} else {
+    "ctrl-alt-\\"
 };
 
 const FIRST_LINE: &str = if cfg!(target_os = "macos") {
@@ -149,6 +163,9 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
     hand.click(70., 90.)?;
     hand.pause(Duration::from_millis(300)).await;
 
+    if env::args().nth(1).as_deref() == Some("resizing") {
+        return resizing(&mut hand).await;
+    }
     typing(&mut hand).await?;
 
     let mut first = Vec::new();
@@ -168,7 +185,7 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
         arriving(&mut hand, statement, rows).await?;
         scrolling(&mut hand).await?;
     }
-    Ok(())
+    resizing(&mut hand).await
 }
 
 /// On the first line, with the statements below it, and then with a comment that opens there and closes again.
@@ -263,6 +280,63 @@ async fn scrolling(hand: &mut Hand) -> Outcome<()> {
     hand.key("f6")
 }
 
+/// With rows on both sides and 60 tabs, which is more than most people have.
+async fn resizing(hand: &mut Hand) -> Outcome<()> {
+    while hand.tabs() < 60 {
+        hand.key(NEW_TAB)?;
+    }
+    hand.resize(1_800., 1_000.).await?;
+    hand.run_here("50", 10_000)?;
+    while hand.works() {
+        hand.pause(Duration::from_millis(5)).await;
+    }
+    hand.whole_frames("a frame with one side, drawn anew")
+        .await?;
+    // The same rows here and there.
+    for other_side in [OTHER_SIDE, TO_OTHER_SIDE] {
+        hand.key(other_side)?;
+        hand.draw()?;
+    }
+    for _ in 0..2 {
+        hand.run_here("50", 10_000)?;
+        while hand.works() {
+            hand.pause(Duration::from_millis(5)).await;
+        }
+        hand.key(OTHER_SIDE)?;
+        hand.draw()?;
+    }
+    hand.whole_frames("the same with two sides").await?;
+
+    for (what, from, to) in [
+        ("the edge of the sidebar moves", 256., 220.),
+        ("the divider moves", 1_028., 1_100.),
+    ] {
+        let (mut moves, mut frames) = (Vec::new(), Vec::new());
+        hand.button(true, from + 2.)?;
+        for at in 0..300_u16 {
+            let way = f32::from(at % 100) / 50.;
+            let way = if way > 1. { 2. - way } else { way };
+            let begun = Instant::now();
+            hand.pull(from + (to - from) * way)?;
+            moves.push(begun.elapsed());
+            hand.draw()?;
+            frames.push(begun.elapsed());
+            hand.pause(Duration::from_millis(1)).await;
+        }
+        hand.button(false, from)?;
+        say(&format!("{what}, without the frame"), moves);
+        say("the same with the frame", frames);
+    }
+
+    let mut frames = Vec::new();
+    for at in 0..60_u16 {
+        hand.resize(1_500. + 4. * f32::from(at), 1_000.).await?;
+        frames.push(hand.whole_frame()?);
+    }
+    say("the window gets wider", frames);
+    Ok(())
+}
+
 async fn desk(shell: &Entity<Shell>, cx: &mut AsyncApp) -> Outcome<Entity<Desk>> {
     for _ in 0..1_000 {
         if let Some(desk) = shell.read_with(cx, |shell, _| shell.desk().cloned()) {
@@ -321,6 +395,93 @@ impl Hand {
         })
     }
 
+    /// On the line that somebody pulls, half way down.
+    fn button(&mut self, down: bool, x: f32) -> Outcome<()> {
+        let (button, position) = (MouseButton::Left, point(px(x), px(500.)));
+        let modifiers = Modifiers::default();
+        self.with(|window, cx| {
+            let event = match down {
+                true => PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                false => PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                }),
+            };
+            window.dispatch_event(event, cx);
+        })
+    }
+
+    fn pull(&mut self, x: f32) -> Outcome<()> {
+        self.with(|window, cx| {
+            let event = MouseMoveEvent {
+                position: point(px(x), px(500.)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(event), cx);
+        })
+    }
+
+    /// As after a change of the size, when nothing of the last frame can be used.
+    fn whole_frame(&mut self) -> Outcome<Duration> {
+        let begun = Instant::now();
+        self.with(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+        Ok(begun.elapsed())
+    }
+
+    async fn whole_frames(&mut self, what: &str) -> Outcome<()> {
+        let mut frames = Vec::new();
+        for _ in 0..100 {
+            frames.push(self.whole_frame()?);
+            self.pause(Duration::from_millis(1)).await;
+        }
+        say(what, frames);
+        Ok(())
+    }
+
+    /// Until the system has done it.
+    async fn resize(&mut self, width: f32, height: f32) -> Outcome<()> {
+        let wanted = size(px(width), px(height));
+        self.with(|window, _| window.resize(wanted))?;
+        for _ in 0..200 {
+            if self.with(|window, _| window.viewport_size() == wanted)? {
+                return Ok(());
+            }
+            self.pause(Duration::from_millis(5)).await;
+        }
+        Err("the window does not get the size. Is the display large enough?".into())
+    }
+
+    fn tabs(&self) -> usize {
+        self.desk
+            .read_with(&self.cx, |desk, _| desk.workspace().tabs().len())
+    }
+
+    fn works(&self) -> bool {
+        self.desk.read_with(&self.cx, |desk, _| {
+            let workspace = desk.workspace();
+            let mut runs = workspace.tabs().iter().filter_map(|tab| tab.run);
+            runs.any(|run| {
+                let run = workspace.run(run);
+                // At the limit it waits for somebody who wants more.
+                let rests =
+                    |state: &_| matches!(state, RunState::Paused { .. } | RunState::Finished(_));
+                run.is_some_and(|run| !rests(&run.state))
+            })
+        })
+    }
+
     fn scroll(&mut self, x: f32, y: f32) -> Outcome<()> {
         self.with(|window, cx| {
             let event = ScrollEvent {
@@ -354,6 +515,25 @@ impl Hand {
 
     /// Types this over the whole text and runs it, with more rows than the button asks for.
     fn run(&mut self, statement: &'static str, most: u64) -> Outcome<()> {
+        let first = |workspace: &Workspace| workspace.tabs().first().map(|tab| tab.id);
+        self.run_in(first, statement, most)
+    }
+
+    /// The same where the keyboard is.
+    fn run_here(&mut self, statement: &'static str, most: u64) -> Outcome<()> {
+        let here = |workspace: &Workspace| {
+            let layout = workspace.layout();
+            layout.on_top(layout.focused)
+        };
+        self.run_in(here, statement, most)
+    }
+
+    fn run_in(
+        &mut self,
+        tab: impl FnOnce(&Workspace) -> Option<TabId>,
+        statement: &'static str,
+        most: u64,
+    ) -> Outcome<()> {
         self.key(SELECT_ALL)?;
         for letter in statement.split_inclusive(|_| true) {
             self.key(letter)?;
@@ -361,7 +541,7 @@ impl Hand {
         let desk = self.desk.clone();
         self.with(|_, cx| {
             desk.update(cx, |desk, cx| {
-                let tab = desk.workspace().tabs().first();
+                let tab = tab(desk.workspace()).and_then(|tab| desk.workspace().tab(tab));
                 let (tab, revision) = tab
                     .map(|tab| (tab.id, tab.revision))
                     .ok_or("there is no tab")?;

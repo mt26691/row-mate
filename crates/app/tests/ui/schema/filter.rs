@@ -1,7 +1,6 @@
 //! Typing finds the tables, views, functions and types of everything that was read.
 
 use super::*;
-use std::time::Duration;
 
 const FIELD: &str = "schema-filter";
 
@@ -14,6 +13,7 @@ fn all_read(cx: &mut TestAppContext) -> Opened {
 }
 
 fn typed(opened: &Opened, text: &str, cx: &mut TestAppContext) {
+    opened.pass(cx, TOLD);
     for letter in text.chars() {
         opened.look(cx, |window, cx| window.input(&letter.to_string(), cx));
     }
@@ -36,7 +36,7 @@ fn letters_in_the_tree_filter_it_and_enter_opens_the_first_hit(cx: &mut TestAppC
         [
             "v orders-dev",
             "v public, schema, 3 found",
-            "> orders, table, about 8.4 million rows, 2 partitions",
+            "> orders, table, about 8.4 million rows",
             "> open_orders, view",
             "order_state, type",
         ]
@@ -110,9 +110,9 @@ fn what_was_not_read_is_named_and_can_be_read(cx: &mut TestAppContext) {
     press(&opened, &["escape"], cx);
     typed(&opened, "inv", cx);
     let all = rows(&opened, cx);
-    assert_eq!(all.len(), 1);
+    assert_eq!((all.len(), &*all[0]), (2, "orders-dev"));
     assert!(
-        all[0].starts_with("Nothing is called “inv”") && all[0].contains("billing is not read yet"),
+        all[1].starts_with("Nothing is called “inv”") && all[1].contains("billing is not read yet"),
         "{all:?}"
     );
     assert!(!there(&opened, "schema-foot", cx), "it stands above");
@@ -171,8 +171,8 @@ fn a_slow_search_takes_nothing_away(cx: &mut TestAppContext) {
     typed(&opened, "ord", cx);
     let found = rows(&opened, cx);
     opened.without_runtime(cx, |cx, opened| {
-        typed(opened, "ers", cx);
-        assert_eq!(rows(opened, cx), found);
+        opened.look(cx, |window, cx| window.input("ers", cx));
+        assert_eq!(drawn(opened, cx), found);
     });
     assert_eq!(rows(&opened, cx).len(), 4, "orders and open_orders");
 }

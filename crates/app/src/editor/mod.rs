@@ -23,13 +23,14 @@ mod tests;
 mod text;
 
 pub(crate) use place::Place;
-pub(crate) use progress::Progress;
+pub(crate) use progress::{Asked, Progress};
 
 use crate::{
     commands::{self, editor as actions},
     desk::Desk,
     errors::foreign,
     parts::{self, menu::OpenMenu},
+    shell::fit::Fit,
     strings::{editor as words, errors},
     theme::{self, tokens},
 };
@@ -60,6 +61,9 @@ use text::{Agreed, Change};
 /// How long the bracket may stand on lines that nobody has confirmed since the last key. An answer usually takes a few
 /// milliseconds, so this is over only when something is stuck.
 const PATIENCE: Duration = Duration::from_millis(500);
+
+/// The narrowest pane that has the keys behind Run and Cancel.
+const ROOM_FOR_HINTS: f32 = 760.;
 
 /// Of the word with the error, a screen reader says this much.
 const WORD: usize = 40;
@@ -496,8 +500,20 @@ impl Editor {
         cx.notify();
     }
 
-    fn row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// On one side of a split window there is none.
+    fn has_room_for_hints(&self, window: &Window, cx: &App) -> bool {
+        let workspace = self.desk.read(cx).workspace();
+        let side = workspace.tab(self.tab).map(|tab| tab.side);
+        let fit = Fit::now(window, workspace.layout());
+        side.is_none_or(|side| fit.side(side) >= ROOM_FOR_HINTS)
+    }
+
+    fn row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = theme::palette(cx);
+        let press = match self.has_room_for_hints(window, cx) {
+            true => press,
+            false => press_narrow,
+        };
         h_flex()
             .flex_none()
             .h(px(36.))
@@ -577,6 +593,12 @@ fn press(id: &'static str, command: &commands::Command) -> Button {
     parts::button(id, command.title).children(parts::keys(command))
 }
 
+/// The same where there is no room for the keys. They are in its tooltip.
+fn press_narrow(id: &'static str, command: &commands::Command) -> Button {
+    let button = parts::button(id, command.title);
+    button.tooltip_with_action(command.title, &*(command.action)(), None)
+}
+
 /// Cancels the newest run of this tab, if there is something to cancel.
 fn cancel(desk: &Entity<Desk>, tab: TabId, cx: &mut App) -> Result<(), Rejection> {
     let workspace = desk.read(cx).workspace();
@@ -631,14 +653,14 @@ impl Focusable for Editor {
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.agreed.is_shown();
         let palette = theme::palette(cx);
         let gutter = GutterStyle::default()
             .with_gap(bracket::ROOM)
             .with_line_number_color(palette.text_3.into())
             .with_active_line_number_color(palette.text_3.into());
-        v_flex().size_full().child(self.row(cx)).child(
+        v_flex().size_full().child(self.row(window, cx)).child(
             div()
                 .id("editor")
                 .test_support()

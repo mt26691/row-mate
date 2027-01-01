@@ -2,11 +2,13 @@
 //!
 //! | File | |
 //! | --- | --- |
-//! | `source` | what is special about the row of a source |
+//! | `mark` | what stands in the place of a source's icon while something is up with it |
+//! | `menu` | the menu of a source |
 //!
-//! The rows are drawn by `schema`.
+//! The rows are drawn by `schema`, the ones of the sources too.
 
-pub(crate) mod source;
+pub(crate) mod mark;
+mod menu;
 
 use crate::{
     desk::Desk,

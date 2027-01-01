@@ -15,6 +15,7 @@
 //! - `split`: two of them stand on the right side. `set-aside`: the file of that session was damaged.
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
+//! - `asks`: the servers want the password `secret`. `remembers`: Tandem has an old one for each of the `sources`.
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
@@ -79,7 +80,7 @@ use tandem_testkit::{FakeConnector, Script, column, database_error, records, scr
 fn main() -> Result<(), Box<dyn Error>> {
     let asked: Vec<_> = env::args().skip(1).collect();
     let asked = |what: &str| asked.iter().any(|asked| asked == what);
-    let sources = match asked("sources") {
+    let mut sources = match asked("sources") {
         true => vec![
             source(1, "orders-replica", Environment::Production),
             source(2, "orders-primary", Environment::Production),
@@ -88,7 +89,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         ],
         false => Vec::new(),
     };
+    let store = MemoryStore::default();
+    if asked("remembers") {
+        for source in &mut sources {
+            source.password = PasswordState::InKeychain;
+            store.keep_password(source.id, "the one of last year");
+        }
+    }
     let connector = FakeConnector::new();
+    if asked("asks") {
+        connector.demand_password("secret");
+    }
     connector.on_any(|statement| {
         let pause = Duration::from_millis(500);
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
@@ -147,7 +158,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if asked("found") {
         connector.set_found(found());
     }
-    let store = MemoryStore::default();
     store.lock_keychain(asked("no-keychain"));
     store.fill_disk(asked("no-disk"));
 
@@ -168,7 +178,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             sources: sources.into(),
             workspace: earlier(&asked),
             set_aside: asked("set-aside").then(|| SetAside {
-                path: "/home/linh/.local/share/tandem/tandem-damaged-1.db".into(),
+                path: "/home/user/.local/share/tandem/tandem-damaged-1.db".into(),
                 last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
             }),
         },
@@ -184,7 +194,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         match trouble {
             Some(trouble) => Err(NoWiring {
                 trouble,
-                folder: Some("/home/linh/.local/share/tandem".into()),
+                folder: Some("/home/user/.local/share/tandem".into()),
             }),
             None => Ok(wiring),
         }

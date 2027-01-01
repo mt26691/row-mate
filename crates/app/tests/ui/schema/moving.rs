@@ -2,7 +2,7 @@
 
 use super::*;
 use gpui_kit::{Pixels, ScrollDelta, point, px};
-use std::time::Duration;
+use tandem_core::Panel;
 
 fn many(tables: usize) -> Given {
     let given = Given::new().source("orders-dev");
@@ -119,7 +119,9 @@ fn a_selected_row_that_is_gone_leaves_the_selection_near(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn at_200_pixels_every_row_stays_within_the_sidebar(cx: &mut TestAppContext) {
-    let opened = shop().layout(|layout| layout.sidebar.size = 200).open(cx);
+    let opened = shop()
+        .layout(|layout| layout.sidebar = Panel::shown(200))
+        .open(cx);
     unfold_public(&opened, cx);
     opened.look(cx, |window, _| {
         let (tree, row) = (window.find("sources"), window.find(ORDERS));

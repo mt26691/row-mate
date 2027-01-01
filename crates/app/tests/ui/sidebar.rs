@@ -1,16 +1,21 @@
-use crate::{
-    support::{Given, config, has_focus, is_on},
-    tabs::press,
-};
+mod menu;
+
+use crate::support::{Given, Opened, config, has_focus, is_on};
 use gpui_kit::{
     Role, TestAppContext,
     test::{TestQueryExt, TestWindowExt},
 };
 use tandem_core::{Command, Environment, SourceConfig};
 
-const FIRST: (&str, u64) = ("source", 1);
-const SECOND: (&str, u64) = ("source", 2);
-const THIRD: (&str, u64) = ("source", 3);
+pub const FIRST: (&str, u64) = ("source", 1);
+pub const SECOND: (&str, u64) = ("source", 2);
+pub const THIRD: (&str, u64) = ("source", 3);
+
+/// The tree has the focus, and the next key is for this source.
+#[track_caller]
+pub fn assert_on(opened: &Opened, source: (&'static str, u64), cx: &mut TestAppContext) {
+    opened.look(cx, |window, _| assert!(is_on(window, source), "{source:?}"));
+}
 
 #[gpui_kit::test]
 fn without_a_source_it_says_what_will_be_there(cx: &mut TestAppContext) {
@@ -89,19 +94,19 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
         .source("logs-dev")
         .open(cx);
     for id in ["sidebar-filter", "sidebar-add"] {
-        press(&opened, &["tab"], cx);
+        opened.press("tab", cx);
         opened.look(cx, |window, _| assert!(has_focus(window, id), "{id}"));
     }
     let on = |id: (&'static str, u64), why: &str, cx: &mut TestAppContext| {
         opened.look(cx, |window, _| assert!(is_on(window, id), "{why}"));
     };
-    press(&opened, &["tab"], cx);
+    opened.press("tab", cx);
     on(FIRST, "the tree is one stop", cx);
-    press(&opened, &["down", "down", "down"], cx);
+    opened.press("down down down", cx);
     on(THIRD, "the end is the end", cx);
-    press(&opened, &["up"], cx);
+    opened.press("up", cx);
     on(SECOND, "and back", cx);
-    press(&opened, &["enter"], cx);
+    opened.press("enter", cx);
     opened.look(cx, |window, _| {
         assert_eq!(
             window.find("editor-source").label(),
@@ -113,7 +118,7 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
-    press(&opened, &["tab", "tab", "tab"], cx);
+    opened.press("tab tab tab", cx);
     opened.look(cx, |window, _| assert!(is_on(window, FIRST)));
     opened
         .send(
@@ -140,7 +145,7 @@ fn a_long_list_follows_the_keyboard(cx: &mut TestAppContext) {
         given = given.source(&format!("orders-{at}"));
     }
     let opened = given.open(cx);
-    press(&opened, &["tab", "tab", "tab"], cx);
+    opened.press("tab tab tab", cx);
     for (key, id) in [("end", 80u64), ("up", 79), ("home", 1), ("down", 2)] {
         opened.look(cx, |window, cx| window.press(key, cx));
         opened.look(cx, |window, _| {

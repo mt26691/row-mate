@@ -116,7 +116,7 @@ struct Parts {
 
 /// Where the sidebar is, and how wide.
 #[derive(Clone, Copy, PartialEq)]
-enum Side {
+enum Shown {
     Beside(f32),
     Over(f32),
     Hidden,
@@ -130,12 +130,12 @@ impl edge::Moves for SidebarEdge {
 }
 
 impl Parts {
-    fn side(&self, window: &Window, cx: &App) -> Side {
+    fn shown(&self, window: &Window, cx: &App) -> Shown {
         let layout = self.layout(cx);
         match Fit::now(window, layout).sidebar {
-            Some(width) => Side::Beside(width),
-            None if self.called => Side::Over(fit::wide(layout.sidebar)),
-            None => Side::Hidden,
+            Some(width) => Shown::Beside(width),
+            None if self.called => Shown::Over(fit::wide(layout.sidebar)),
+            None => Shown::Hidden,
         }
     }
 
@@ -285,11 +285,11 @@ impl Shell {
         let Inside::Work(parts) = &mut self.inside else {
             return;
         };
-        match parts.side(window, cx) {
+        match parts.shown(window, cx) {
             // Called once is not called for the next time that there is no room.
-            Side::Beside(_) => parts.called = false,
-            Side::Over(_) => {}
-            Side::Hidden => {
+            Shown::Beside(_) => parts.called = false,
+            Shown::Over(_) => {}
+            Shown::Hidden => {
                 let edge = parts.edge.is_focused(window);
                 if edge || parts.sidebar.read(cx).has_focus(window, cx) {
                     parts
@@ -306,7 +306,7 @@ impl Shell {
         let Inside::Work(parts) = &self.inside else {
             return;
         };
-        let seen = parts.side(window, cx) != Side::Hidden;
+        let seen = parts.shown(window, cx) != Shown::Hidden;
         match seen && parts.sidebar.read(cx).has_focus(window, cx) {
             true => self.show_sidebar(false, window, cx),
             false => {
@@ -324,7 +324,7 @@ impl Shell {
         let Inside::Work(parts) = &mut self.inside else {
             return;
         };
-        let over = matches!(parts.side(window, cx), Side::Over(_));
+        let over = matches!(parts.shown(window, cx), Shown::Over(_));
         parts.called = shown;
         // Who sends away what lies over the left side still wants it beside the tabs when there is room.
         if shown || !over {
@@ -347,7 +347,7 @@ impl Shell {
         let Some(panel) = fit.sidebar_at(x, now, fit::is_split(layout)) else {
             return self.show_sidebar(false, window, cx);
         };
-        if parts.side(window, cx) == Side::Hidden {
+        if parts.shown(window, cx) == Shown::Hidden {
             self.show_sidebar(true, window, cx);
         }
         if let Inside::Work(parts) = &self.inside {
@@ -361,7 +361,7 @@ impl Shell {
         let Inside::Work(parts) = &self.inside else {
             return;
         };
-        let (Side::Beside(width) | Side::Over(width)) = parts.side(window, cx) else {
+        let (Shown::Beside(width) | Shown::Over(width)) = parts.shown(window, cx) else {
             return;
         };
         if let Some(by) = edge::step(event) {
@@ -407,15 +407,15 @@ impl Shell {
     /// Everything between the title and the status bar.
     fn work(&self, parts: &Parts, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
-        let side = parts.side(window, cx);
+        let side = parts.shown(window, cx);
         // The edge comes between them for the keyboard, and is drawn over both.
         let wide = |width| {
             let sidebar = div().flex_none().h_full().w(px(width));
             sidebar.tab_group().tab_index(1)
         };
         let (beside, over) = match side {
-            Side::Beside(width) => (Some(wide(width).child(parts.sidebar.clone())), None),
-            Side::Over(width) => {
+            Shown::Beside(width) => (Some(wide(width).child(parts.sidebar.clone())), None),
+            Shown::Over(width) => {
                 let over = wide(width)
                     .absolute()
                     .left_0()
@@ -433,7 +433,7 @@ impl Shell {
                 let inside = div().absolute().inset_0().overflow_hidden();
                 (None, Some(inside.child(over)))
             }
-            Side::Hidden => (None, None),
+            Shown::Hidden => (None, None),
         };
         h_flex()
             .id("work")
@@ -470,15 +470,15 @@ impl Shell {
 /// take it back.
 fn sidebar_edge(
     parts: &Parts,
-    side: Side,
+    side: Shown,
     palette: &tokens::Palette,
     window: &Window,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
     let layout = parts.layout(cx);
     let (width, line, focus) = match side {
-        Side::Beside(width) | Side::Over(width) => (width, Some(palette.line), Some(&parts.edge)),
-        Side::Hidden => (0., None, None),
+        Shown::Beside(width) | Shown::Over(width) => (width, Some(palette.line), Some(&parts.edge)),
+        Shown::Hidden => (0., None, None),
     };
     let most = Fit::now(window, layout).sidebar_at(f32::INFINITY, layout.sidebar, false);
     let says = edge::Says {
@@ -490,7 +490,7 @@ fn sidebar_edge(
     let click = cx.listener(|shell, _, window, cx| {
         shell.turn_sidebar(&commands::Sidebar, window, cx);
     });
-    let hidden = side == Side::Hidden;
+    let hidden = side == Shown::Hidden;
     let more = |edge: ResizeHandle<_, _>| {
         edge.when(hidden, |edge| {
             edge.on_click(click).tooltip(|window, cx| {

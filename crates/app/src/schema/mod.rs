@@ -28,13 +28,17 @@ mod tests;
 mod typing;
 
 use crate::{
-    commands::schema::{self as commands, CopyName, Open},
+    commands::{
+        schema::{self as commands, CopyName, Open},
+        tabs::New,
+    },
     desk::Desk,
     errors::foreign,
     parts::{
         self,
         menu::{OpenMenu, entry, line},
     },
+    sidebar,
     strings::{ESC, schema as text},
     tabs::{Tabs, ago},
     theme::{self, tokens},
@@ -62,7 +66,7 @@ use gpui_kit::{
 use key::{Key, Thing, Turned};
 use message::{Act, Button};
 use place::{Place, ROW};
-use rows::{Branch, Row, What};
+use rows::{Branch, Mark, Row, What};
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 use tandem_core::{Event, Source, SourceId};
 use tandem_runtime::{CatalogScope, Reading};
@@ -74,9 +78,10 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 /// The ages that stand on the screen are in minutes.
 const MINUTE: Duration = Duration::from_secs(60);
 
+/// What `sidebar` uses too, for the menu of a source, is visible there.
 pub(crate) struct Tree {
-    desk: Entity<Desk>,
-    tabs: Entity<Tabs>,
+    pub desk: Entity<Desk>,
+    pub tabs: Entity<Tabs>,
     branches: Vec<Branch>,
     /// What is unfolded while nothing is filtered.
     turned: Turned,
@@ -94,7 +99,9 @@ pub(crate) struct Tree {
     /// The selected row has to be seen as soon as it is known how much room there is.
     reveal: bool,
     narrow: bool,
-    menu: Option<OpenMenu>,
+    pub menu: Option<OpenMenu>,
+    /// The source in whose part of the tree the menu was opened last.
+    pub menu_of: Option<SourceId>,
     /// What the person has asked for here and has not come yet.
     asked: Vec<(SourceId, Option<String>)>,
     /// What a screen reader says, whether at once, and its number: a region whose id is new is read.
@@ -115,9 +122,15 @@ impl Tree {
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         let events = [
-            cx.subscribe(&desk, |tree, _, event, cx| match event {
+            cx.subscribe_in(&desk, window, |tree, _, event, window, cx| match event {
                 Event::CatalogChanged(source) => tree.look_at(*source, cx),
-                Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
+                Event::SourceAdded(_) | Event::SourceChanged(_) => tree.look_at_all(cx),
+                Event::SourceRemoved(source) => {
+                    // A menu about nothing would only take the focus along.
+                    if tree.menu.is_some() && tree.menu_of == Some(*source) {
+                        tree.menu = None;
+                        tree.focus.focus(window, cx);
+                    }
                     tree.look_at_all(cx);
                 }
                 // Which source is chosen changes with some of them, and the tabs say so.
@@ -170,6 +183,7 @@ impl Tree {
             reveal: false,
             narrow: false,
             menu: None,
+            menu_of: None,
             asked: Vec::new(),
             told: (0, SharedString::default(), false),
             copied: None,
@@ -195,7 +209,7 @@ impl Tree {
         let branch = |source: &Arc<Source>| Branch {
             source: source.clone(),
             view: catalogs.view(source),
-            waits: workspace.password_question(source.id).is_some(),
+            up: sidebar::mark::Mark::of(source.id, workspace),
         };
         self.branches = workspace.sources().map(branch).collect();
         let branches = &self.branches;
@@ -519,6 +533,7 @@ impl Tree {
             return;
         }
         match &row.what {
+            What::Source(_, Mark::Removing) => {}
             What::Source(..) => self
                 .tabs
                 .update(cx, |tabs, cx| tabs.choose(source, window, cx)),
@@ -671,19 +686,20 @@ impl Tree {
         let Some(branch) = self.branch(row.source) else {
             return;
         };
+        let (source, schema) = (row.source, row.schema().map(str::to_owned));
+        if let What::Source(..) = row.what {
+            return self.open_source_menu(source, position, window, cx);
+        }
         let can_open = row.relation().is_some();
         let language = self.desk.read(cx).runtime().language(&branch.source.config);
         let can_copy = says::to_copy(row, &*language).is_some();
-        let read = match (row.schema(), &row.what) {
-            (_, What::Schema(schema)) if schema.no_access.is_some() => None,
-            (Some(schema), _) => Some(read_entry(branch, Some(schema))),
-            (None, What::Source(..)) => Some(read_entry(branch, None)),
-            (None, _) => None,
-        };
-        if !can_open && !can_copy && read.is_none() {
+        let no_access = matches!(&row.what, What::Schema(schema) if schema.no_access.is_some());
+        let name = row.name();
+        let read = schema.filter(|_| !no_access);
+        let read = read.and_then(|schema| self.read_again(source, Some(&schema), cx));
+        if !can_copy && read.is_none() {
             return;
         }
-        let name = row.name();
         let item = |act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let this = this.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -694,14 +710,6 @@ impl Tree {
         let open = entry(text::OPEN_ROWS, &commands::OPEN).on_click(item(Self::enter));
         let copy = entry(text::command::COPY_NAME, &commands::COPY_NAME)
             .on_click(item(|tree, _, cx| tree.copy_name(cx)));
-        let read = read.map(|(label, age, act, under_way)| {
-            let this = this.clone();
-            with_age(label, age)
-                .disabled(under_way)
-                .on_click(move |_, window, cx| {
-                    let _ = this.update(cx, |tree, cx| tree.act(act.clone(), window, cx));
-                })
-        });
         self.menu = Some(OpenMenu::open(
             Some(position),
             |tree: &mut Self| &mut tree.menu,
@@ -719,7 +727,25 @@ impl Tree {
             window,
             cx,
         ));
+        self.menu_of = Some(source);
         cx.notify();
+    }
+
+    /// The entry that reads the schema again, with the age of what is known. Without the name of one it is about all
+    /// that was ever read.
+    pub fn read_again(
+        &self,
+        source: SourceId,
+        schema: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Option<PopupMenuItem> {
+        let (label, age, act, under_way) = read_entry(self.branch(source)?, schema);
+        let tree = cx.weak_entity();
+        let item = with_age(label, age).disabled(under_way);
+        Some(item.on_click(move |_, window, cx| {
+            // Otherwise the window is going.
+            let _ = tree.update(cx, |tree, cx| tree.act(act.clone(), window, cx));
+        }))
     }
 
     fn open_menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -932,6 +958,17 @@ impl Render for Tree {
                     false => cx.propagate(),
                 }
             }))
+            // As the menu of the source says: here, and not where the tab on top is.
+            .on_action(cx.listener(|tree, _: &New, window, cx| {
+                match tree.selected.and_then(|at| tree.rows.get(at)) {
+                    Some(row) => {
+                        let source = row.source;
+                        tree.tabs
+                            .update(cx, |tabs, cx| tabs.open(source, window, cx));
+                    }
+                    None => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|tree, _: &CopyName, _, cx| tree.copy_name(cx)))
             .on_action(cx.listener(|tree, _: &ShowContextMenu, window, cx| {
                 tree.open_menu_by_key(window, cx);
@@ -961,7 +998,7 @@ impl Render for Tree {
                         .aria_label(text::FILTER)
                         .prefix(parts::small(IconName::Search).text_color(palette.text_3))
                         .suffix(
-                            parts::icon_button("schema-clear", IconName::X, text::CLEAR).on_click(
+                            parts::icon_button("schema-clear", IconName::Close, text::CLEAR).on_click(
                                 cx.listener(|tree, _, window, cx| tree.leave(window, cx)),
                             ),
                         )

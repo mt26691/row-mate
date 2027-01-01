@@ -26,10 +26,10 @@ mod widths;
 
 use crate::{
     desk::Desk,
-    editor::{Editor, PlaceChanged, Progress},
+    editor::{Asked, Editor, PlaceChanged, Progress},
     errors, parts,
     strings::{
-        grid as words,
+        grid as words, password,
         progress::{self, Said},
     },
     theme::{
@@ -235,6 +235,9 @@ pub fn status(desk: &Desk, tab: TabId) -> Vec<SharedString> {
         _ => progress::of(run, progress::THE_SOURCE, std::time::Duration::ZERO).title,
     };
     match &run.state {
+        RunState::Queued if Asked::about(desk.workspace(), run).is_some() => {
+            vec![password::NOT_CONNECTED.into(), password::WAITING.into()]
+        }
         RunState::Queued | RunState::Running | RunState::Cancelling(_) => Vec::new(),
         RunState::Streaming
         | RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Abandoned(_) | RunEnd::Failed(_)) => {

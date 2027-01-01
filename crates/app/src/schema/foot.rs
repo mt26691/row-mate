@@ -81,8 +81,9 @@ impl Tree {
 
     pub(super) fn draw_foot(&self, foot: &Foot, cx: &Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
-        let words = foot.title.iter().chain(&foot.text).chain(&foot.code);
-        let says: Vec<_> = words.map(|words| words.to_string()).collect();
+        let title = foot.title.iter().map(|title| format!("{title}."));
+        let words = foot.text.iter().chain(&foot.code).map(ToString::to_string);
+        let says: Vec<_> = title.chain(words).collect();
         v_flex()
             .id("schema-foot")
             .role(Role::Note)

@@ -12,6 +12,7 @@ use crate::{
     strings::{
         numbers::count,
         schema::{self as text, says},
+        sources::REMOVING,
     },
     tabs::ago,
 };
@@ -50,6 +51,7 @@ impl AtEnd {
 
 pub(super) fn at_end(row: &Row, filtering: bool) -> AtEnd {
     match &row.what {
+        What::Source(_, Mark::Removing) => AtEnd::Whole(REMOVING.into()),
         What::Source(..) | What::Quiet(..) | What::Message(..) => AtEnd::Nothing,
         What::Schema(schema) => schema_end(schema.end).map_or(AtEnd::Nothing, AtEnd::whole),
         What::Folder(_, _, Count::Of(all)) => AtEnd::whole(count(*all as u64)),
@@ -160,6 +162,7 @@ pub(super) fn read_out(row: &Row, is_lost: bool) -> String {
                 Mark::None => says::State::Quiet,
                 Mark::Reading => says::State::Reading,
                 Mark::Waiting => says::State::Waiting,
+                Mark::Removing => says::State::Removing,
                 Mark::Bad if is_lost => says::State::Lost,
                 Mark::Bad => says::State::Failed,
             };

@@ -6,10 +6,11 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    fs,
+    env, fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::net::UnixStream,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
@@ -289,17 +290,73 @@ fn app_1_nonsense_and_asking_without_end_leave_the_app_usable() {
     first.find("role:ListBoxOption label:\"none of these letters is lost\"");
 }
 
+/// A program of this name stands in for the one that shows folders, and writes down what it was asked for.
+fn folders_are_shown_by(home: &Path) -> (PathBuf, PathBuf) {
+    let (programs, asked) = (home.join("programs"), home.join("asked"));
+    fs::create_dir(&programs).unwrap();
+    let program = programs.join("xdg-open");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\necho \"$1\" >>'{}'\n", asked.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    (programs, asked)
+}
+
 #[test]
 #[ignore = "run scripts/prove.sh"]
-fn a_damaged_file_is_named_in_the_window_and_left_alone() {
+fn app_5_a_damaged_file_is_set_aside_and_the_window_says_where() {
     let home = new_home();
     fs::create_dir(data(&home)).unwrap();
-    let file = data(&home).join("tandem.db");
     let damaged = [b'x'; 8192];
-    fs::write(&file, damaged).unwrap();
+    fs::write(data(&home).join("tandem.db"), damaged).unwrap();
+    let (programs, asked) = folders_are_shown_by(&home);
+    let path = format!("{}:{}", programs.display(), env::var("PATH").unwrap());
+
+    // Whoever does nothing is told again at the next start.
+    for start in ["first", "second"] {
+        let mut app = App::start_in(&home, |command| {
+            command.env("PATH", &path);
+        });
+        let said = title(&app.until("id:set-aside")).to_owned();
+        assert_eq!(said, "Your sources and tabs could not be read", "{start}");
+        // As people write it, and the home folder of this app is its own.
+        let kept = app.says("id:set-aside-path").unwrap();
+        let kept = home.join(kept.strip_prefix("~/").unwrap());
+        assert_eq!(fs::read(&kept).unwrap(), damaged, "{start}");
+        assert_eq!(
+            app.says("id:set-aside-written").as_deref(),
+            Some("just now")
+        );
+        if start == "first" {
+            app.photograph("damaged-file");
+            app.drive("click id:set-aside-show");
+            let shown = app.wait("somebody who shows the folder", || {
+                fs::read_to_string(&asked)
+                    .ok()
+                    .filter(|asked| asked.ends_with('\n'))
+            });
+            assert_eq!(Path::new(shown.trim()), data(&home));
+        } else {
+            app.add_source("again", "postgres://tester@localhost/shop");
+        }
+        app.press("ctrl+q");
+        assert!(app.end().success(), "{}", app.stderr());
+    }
     let mut app = App::start_in(&home, |_| {});
-    assert_refused(&mut app, "Your sources could not be read");
-    assert_eq!(fs::read(&file).unwrap(), damaged);
+    app.until("role:ListBoxOption label:again");
+    assert!(!app.is_there("id:set-aside"));
+}
+
+/// Also for an administrator, who may write everywhere.
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn a_first_start_that_could_keep_nothing_is_refused() {
+    let home = new_home();
+    fs::write(data(&home), "a file in the place of the folder").unwrap();
+    let mut app = App::start_in(&home, |_| {});
+    assert_refused(&mut app, "The folder for your data cannot be written");
 }
 
 /// The window says it, offers no work, and Enter closes it. Whoever started the app in a terminal reads it there too.

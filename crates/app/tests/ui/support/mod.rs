@@ -14,8 +14,8 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
-    Window, test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, ElementId, Entity, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, Render, TestAppContext, VisualTestContext, Window, test::TestWindowExt,
 };
 use std::{
     cell::Cell,
@@ -29,8 +29,8 @@ use tandem_app::{
 };
 use tandem_core::{
     ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, Side, Source, SourceConfig, SourceId, Stored, StoredWorkspace, Tab,
-    TabId, TlsMode, WindowPlace,
+    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored,
+    StoredWorkspace, Tab, TabId, TlsMode, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -41,6 +41,7 @@ pub struct Given {
     pub store: MemoryStore,
     sources: Vec<Source>,
     stored: StoredWorkspace,
+    set_aside: Option<SetAside>,
 }
 
 impl Given {
@@ -50,6 +51,7 @@ impl Given {
             store: MemoryStore::default(),
             sources: Vec::new(),
             stored: StoredWorkspace::default(),
+            set_aside: None,
         }
     }
 
@@ -67,6 +69,14 @@ impl Given {
             password: PasswordState::NotGiven,
             group: None,
         });
+        self
+    }
+
+    /// The keychain has the password of the source that was given last.
+    pub fn password(mut self, password: &str) -> Self {
+        let source = self.sources.last_mut().unwrap();
+        source.password = PasswordState::InKeychain;
+        self.store.keep_password(source.id, password);
         self
     }
 
@@ -95,6 +105,12 @@ impl Given {
         let layout = &mut self.stored.layout;
         layout.left = layout.left.filter(|left| *left != tab.id);
         layout.right.get_or_insert(tab.id);
+        self
+    }
+
+    /// The file of the last session was damaged.
+    pub fn set_aside(mut self, file: SetAside) -> Self {
+        self.set_aside = Some(file);
         self
     }
 
@@ -139,7 +155,7 @@ impl Given {
             stored: Stored {
                 sources: self.sources.clone().into(),
                 workspace: self.stored.clone(),
-                set_aside: None,
+                set_aside: self.set_aside.clone(),
             },
             runtime,
             answers,
@@ -242,6 +258,32 @@ impl Opened {
             look(window, cx)
         })
         .unwrap()
+    }
+
+    /// Presses keys as the window gets them from the system. The kit's own way draws before anybody has heard what a key
+    /// did, and then the focus can be on something that is gone already.
+    pub fn press(&self, keys: &str, cx: &mut TestAppContext) {
+        self.look(cx, |_, _| ());
+        let os = cx.read(|cx| cx.platform_info().os);
+        let mut window = VisualTestContext::from_window(self.window, cx);
+        for key in keys.split(' ') {
+            let keystroke = Keystroke::parse_with_os(key, os).unwrap();
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            // A button acts when its key goes up again.
+            window.simulate_event(KeyUpEvent { keystroke });
+        }
+        self.settle(cx);
+    }
+
+    /// Clicks on the middle of an element, in the same way.
+    pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+        let at = self.look(cx, |window, _| window.find(id).bounds().center());
+        VisualTestContext::from_window(self.window, cx).simulate_click(at, Modifiers::none());
+        self.settle(cx);
     }
 
     /// A command of the human that has no button yet.

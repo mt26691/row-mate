@@ -359,6 +359,7 @@ pub mod says {
         Quiet,
         Reading,
         Waiting,
+        Removing,
         Lost,
         Failed,
     }
@@ -372,7 +373,8 @@ pub mod says {
         let state = match state {
             State::Quiet => return name,
             State::Reading => "reading",
-            State::Waiting => "waiting for the password",
+            State::Waiting => sources::WAITS,
+            State::Removing => sources::REMOVING,
             State::Lost => "connection lost",
             State::Failed => "could not be read",
         };
