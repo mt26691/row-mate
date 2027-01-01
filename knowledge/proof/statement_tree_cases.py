@@ -47,6 +47,7 @@ SYSTEM |= {'pg_class': {'relpartbound', 'reloptions'}, 'pg_index': {'indexprs', 
 # Everything the lists below are made of, as one number. Asked again in the transaction that holds the locks of the Parse. 25 ms for 40,000 columns.
 PRINT = """select coalesce(sum(h), 0)::text from (
  select hashtextextended(concat('a', attrelid, ' ', attnum, ' ', a.xmin), 0) h from pg_attribute a join pg_class c on c.oid=attrelid where attrelid >= 16384 and attnum > 0 and relkind in ('r','p','v','m','f','c') and relpersistence <> 't'
+ union all select hashtextextended(concat('n', c.oid, ' ', relname, ' ', nspname), 0) from pg_class c join pg_namespace n on n.oid=relnamespace where c.oid >= 16384 and relkind in ('r','p','v','m','f','S') and relpersistence <> 't'
  union all select hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin), 0) from pg_inherits where inhrelid >= 16384
  union all select hashtextextended(concat('t', oid, ' ', xmin), 0) from pg_type where oid >= 16384 and typtype in ('b','d','r','m') and typelem = 0
  union all select hashtextextended(concat('k', oid, ' ', xmin), 0) from pg_constraint where contypid <> 0 and oid >= 16384
@@ -69,9 +70,9 @@ class Cat(Catalog):
         # Types with code of the user's own, starting with every domain and taking back those whose check is fine.
         doms = g("select t.oid, format_type(typbasetype, typtypmod), array(select pg_get_constraintdef(k.oid) from pg_constraint k where contypid=t.oid and contype='c') from pg_type t where typtype='d' and t.oid >= 16384")
         mine = lambda cls, col: f"coalesce({of(cls, col)},'') <> all(%s)"; ext = [list(EXTENSIONS)]
-        fixed = {o for o, in g(f"select opcintype from pg_opclass o where opcdefault and oid >= 16384 and {mine('pg_opclass', 'o.oid')} union select rngtypid from pg_range where rngcanonical::oid >= 16384 or rngsubdiff::oid >= 16384", ext)}
+        fixed = {o for o, in g(f"select opcintype from pg_opclass o where opcdefault and oid >= 16384 and {mine('pg_opclass', 'o.oid')} union select rngtypid from pg_range where rngcanonical::oid >= 16384 or rngsubdiff::oid >= 16384 or rngsubopc >= 16384 and {mine('pg_opclass', 'rngsubopc')}", ext * 2)}
         casts = {o for o, in g(f"select castsource from pg_cast where casttarget in (114,3802) and castfunc >= 16384 and {mine('pg_proc', 'castfunc')}", ext)}
-        s.strange = {o for o, in g(f"select oid from pg_type t where typtype='b' and oid >= 16384 and typelem = 0 and coalesce({of('pg_type','t.oid')},'') <> all(%s)", [list(EXTENSIONS)])}
+        s.strange = {o for o, in g(f"select oid from pg_type t where typtype='b' and oid >= 16384 and not exists (select from pg_type of_it where of_it.typarray = t.oid) and {mine('pg_type', 't.oid')}", ext)}
         def grow(own):
             own = set(own)
             while True:                                                 # arrays, composites, ranges, multiranges and domains over them
@@ -90,7 +91,7 @@ class Cat(Catalog):
         cols = {}
         for o, a, n, t in g("select attrelid, attnum, attname, atttypid from pg_attribute where attnum > 0 and not attisdropped"): cols.setdefault(o, {})[a] = (n, t)
         hot = lambda n: bool(set(n.lower().split('_')) & MASK)
-        holds = {t for t, rel in g("select oid, typrelid from pg_type where typrelid <> 0 and typtype='c'") if any(hot(n) for n, _ in cols.get(rel, {}).values())}
+        holds = {t for t, rel, by in g("select oid, typrelid, typname from pg_type where typrelid <> 0 and typtype='c'") if any(hot(n) or (by, n) in BY_HAND for n, _ in cols.get(rel, {}).values())}
         holds, s.jsons = grow(holds), grow(JSON)                        # also inside domains, arrays and other composite types
         names, mats = {}, []
         for o, n, ns, k in g("select c.oid, relname, nspname, relkind::text from pg_class c join pg_namespace n on n.oid=relnamespace where relkind in ('r','p','v','m','f','S')"):

@@ -241,7 +241,7 @@ class Walk:
             for o in lst(n.get('opnos'))[1:]: ok &= self.oper(num(o))
         # Turning something into a type with code of the user's own runs that code. What else may be done with its values is in `expr`.
         makes = [n.get(k) for k in ('consttype', 'paramtype', 'funcresulttype', 'typid')]
-        if t == 'RANGETBLFUNCTION': makes += lst(n.get('funccoltypes')) + lst(n.get('coltypes'))
+        makes += lst(n.get('funccoltypes')) + (lst(n.get('coltypes')) if t == 'TABLEFUNC' else [])
         if t not in ('RELABELTYPE', 'FIELDSELECT'): makes.append(n.get('resulttype'))
         if any(num(str(o)) in self.cat.own for o in makes): ok = self.unknown('a type with code of its own')
         if t == 'VAR' and num(n['vartype']) in self.cat.strange: ok = self.unknown('a type we do not know')
