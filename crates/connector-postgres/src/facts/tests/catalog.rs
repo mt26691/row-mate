@@ -1,11 +1,13 @@
 //! What is read from the catalog, when, and what is left behind.
 
+use std::thread;
 use std::time::Duration;
 
 use tandem_connector_api::Origin;
 use tokio::time::timeout;
 
 use super::*;
+use crate::language::tokens;
 use crate::tree::Kind;
 
 /// How a statement shows its columns: `plain notes.email`, for example.
@@ -204,6 +206,7 @@ async fn a_temporary_table_is_read_each_time() {
             let facts = desk.look("select row(t)::t from t").await;
             assert!(facts.is_none_or(|facts| !matches!(outputs(&facts)[0], Output::Unknown)));
             assert!(!desk.objects.types.values().any(|of| of.is_temporary));
+            assert_eq!(desk.objects.families.len(), 1);
             let drop = if table.contains("view") {
                 "drop view t"
             } else {
@@ -381,6 +384,30 @@ async fn nothing_is_half_known_after_somebody_has_stopped_waiting() {
     .await;
 }
 
+/// Somebody else's long statement is before ours on the one thread that parses.
+#[tokio::test]
+async fn while_the_parser_is_busy_nothing_is_said() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        ask(&desk.session, "BEGIN READ ONLY").await;
+        let long = format!("select {}", vec!["1"; 200_000].join(", "));
+        let busy = thread::spawn(move || tokens(&long).map(|tokens| tokens.len()));
+        // Until it has its turn.
+        thread::sleep(Duration::from_millis(5));
+        let look = desk.judge("select email from users");
+        let early = timeout(Duration::from_millis(1), look).await;
+        assert!(early.is_err(), "{early:?}");
+        assert!(desk.known().is_empty());
+        assert_eq!(busy.join().unwrap(), Some(400_000));
+        ask(&desk.session, "ROLLBACK").await;
+        assert_eq!(
+            desk.shows("select email from users").await,
+            ["plain users.email"]
+        );
+    })
+    .await;
+}
+
 /// Both the reader and the walk go into the tree by calling themselves, on a thread with two megabytes.
 #[tokio::test]
 async fn a_deep_statement_ends_as_not_known() {
@@ -425,6 +452,9 @@ async fn a_kind_of_node_that_is_not_on_the_list_is_not_known() {
             };
             let facts = desk.look_at_tree(text.clone(), types.len()).await;
             assert!(!facts.unknown.contains(&UnknownPart::Tree), "{}", case.text);
+            // As if the result had a column that the tree does not know.
+            let more = desk.look_at_tree(text.clone(), types.len() + 1).await;
+            assert_eq!(more.outputs, Outputs::NotKnown, "{}", case.text);
             for kind in Kind::ALL {
                 let node = format!("{{{} ", kind.name());
                 if !text.contains(&node) || !seen.insert(kind.name()) {

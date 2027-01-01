@@ -95,6 +95,12 @@ The basis of ADR 3. Proof in `../proof/`.
 - In the tree of an `INSERT` or `UPDATE`, each target entry names the column it fills. (tested, all)
 - The columns behind a generated column are in `pg_depend` through `pg_attrdef`. (tested, all)
 - `SET (a, b) = (SELECT …)` keeps its subquery in a hidden target entry, and the visible entries are parameters of kind 3. (tested, all)
+- **A transaction that is `REPEATABLE READ` reads the catalog as of its beginning, but names are always resolved as of now.** After another session replaced a view, the statement read `u.email` while `pg_get_viewdef` still said `u.nick`. (tested, all)
+- `SET TRANSACTION ISOLATION LEVEL` fails after any query of the transaction, also one that `ROLLBACK TO` a savepoint took back. (tested, all)
+- **`pg_get_expr` waits for a lock on the table**, `pg_get_viewdef`, `format_type` and `::regclass` do not. (tested, all)
+- A materialized view keeps its rows when a view below it is replaced with `CREATE OR REPLACE VIEW`, and then its definition no longer says what they are. (tested, all)
+- A base type with `element` is in category `U`, and `pg_type.typelem` is set like that of an array. Only the type that `typarray` of its element names is an array. (tested, all)
+- A query begins with `SELECT`, `VALUES`, `TABLE`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or a parenthesis, and nothing else does. (source, `gram.y` of 18; tested with the cases of the proof)
 - `xmin` of catalog rows works as a change mark: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
 
 ## Copies of values and code that runs unseen

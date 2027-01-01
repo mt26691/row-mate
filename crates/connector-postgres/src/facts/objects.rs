@@ -221,6 +221,9 @@ impl Objects {
     /// Other sessions do not see these, and the next table of this session can have their numbers.
     pub(super) fn forget_temporary(&mut self) {
         self.relations.retain(|_, relation| !relation.is_temporary);
+        let families = self.relations.values().map(|relation| relation.family);
+        let families: BTreeSet<_> = families.collect();
+        self.families.retain(|number, _| families.contains(number));
         self.types.retain(|_, of| !of.is_temporary);
         self.traits
             .retain(|number, _| self.types.contains_key(number));
@@ -306,15 +309,14 @@ impl Objects {
         is_part.then_some(Mark::Part(place))
     }
 
-    /// Also if nobody knows the column.
+    /// Also if nobody knows the relation or the column.
     pub(super) fn is_masked(&self, relation: u32, column: i32) -> bool {
-        let Some(known) = self.relations.get(&relation) else {
+        let Some(known) = self.relations.get(&relation).filter(|known| known.is_known) else {
             return true;
         };
         let columns = self.columns(relation, known);
-        let marks = columns.at(column);
         let has = |mark: &Mark| matches!(mark, Mark::Plain(_) | Mark::Odd);
-        marks.iter().any(has)
+        columns.at(column).iter().any(has)
     }
 
     pub(super) fn relation_ref(&self, number: u32) -> RelationRef {

@@ -10,6 +10,7 @@ mod split;
 pub(crate) mod tests;
 mod words;
 
+pub(crate) use parser::tokens;
 use tandem_connector_api::{
     Language, LineState, QuickLook, StatementSpan, StatementWish, Syntax, TextRange,
 };

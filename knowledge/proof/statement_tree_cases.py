@@ -18,6 +18,7 @@ SETUP, DAILY, HOSTILE = '\n'.join(CASES['setup']), CASES['daily'], list(statemen
 MASK, BY_HAND = set(CASES['masked']['names']), set(map(tuple, CASES['masked']['by_hand']))
 NEWER = {int(v): list(map(tuple, more)) for v, more in CASES['newer'].items()}        # syntax that only newer servers know, by their first version
 FILLS = {sql: set(want) for sql, want in by_statement('fills').items()}               # which columns a write fills from a masked one, apart from those that are masked already
+USES = {sql: set(want) for sql, want in by_statement('uses').items()}                 # which masked columns a write uses for more than copying them
 PARAMS = {sql: set(want) for sql, want in by_statement('params').items()}             # which values an agent may see
 HUMAN = by_statement('human')                                                         # what an agent sees of a result the human loaded, per column: v its value, - nothing
 NAMES = by_statement('names')                                                         # whether the second wall stops a name
@@ -176,13 +177,16 @@ def run(port):
             for sql, want in FILLS.items():
                 f, _ = facts(cat, sql); got = {name(r, a) for r, a, *_ in f.fills if isinstance(r, str) or a not in cat.rels[r][2]} if f else None
                 if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
+            for sql, want in USES.items():
+                f, _ = facts(cat, sql); got = f and f.uses
+                if got != want: bad.append((want, got, sql, f and sorted(f.unknown)))
             for sql, want in HUMAN.items():
                 f, _ = facts(cat, sql); got = ''.join('v' if o.split()[0] in ('clean', 'json', 'part') else '-' for o in f.outputs) if f and f.outputs is not None else None
                 if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
             for sql, want in NAMES.items():
                 if strange_name(sql) != want: bad.append((want, not want, sql, 'name'))
             for sql, want in PARAMS.items():
-                f, _ = facts(cat, sql); got = {i for i, used in f.params.items() if 'other' not in used and all(a and a not in cat.rels[r][2] for r, a in used)}         # 0 is the whole row
+                f, _ = facts(cat, sql); got = {i for i, used in f.params.items() if 'other' not in used and all(cat.rels[r][1] and a and a not in cat.rels[r][2] for r, a in used)}         # 0 is the whole row
                 if got != want: bad.append((want, got, sql, f.params))
             with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
                 for sql, want in CHANGES.items():

@@ -54,7 +54,7 @@
  "create rule r as on insert to items do also delete from payments;",
  "create function forges(text) returns bool language plpgsql as $$ begin perform set_config('debug_print_rewritten', 'off', true); raise log 'rewritten parse tree:' using detail = '({QUERY :commandType 1 :canSetTag true :rtable <> :jointree <> :targetList <>})'; return true; end $$; create domain forged_t as text check (forges(value));",
  "create function cmp(int,int) returns int language plpgsql immutable as $$ begin return $1-$2; end $$; create operator class own_ops for type int4 using btree as operator 1 <, operator 2 <=, operator 3 =, operator 4 >=, operator 5 >, function 1 cmp(int,int);",
- "create type ownr as range (subtype = int4, subtype_opclass = own_ops); create table spans(id int, r ownr); create table papers(id int, doc xml); create table hist2(id int, s staff); create table hist3(id int, s staff_vn[]);",
+ "create type ownr as range (subtype = int4, subtype_opclass = own_ops); create table spans(id int, r ownr); create table papers(id int, doc xml); create table hist2(id int, s staff); create table hist3(id int, s staff_vn[]); create table flags(id int, login bool, phone bigint, email real); create table far(n int, v text) partition by list (n); create foreign table far1 partition of far for values in (1) server loop; create view checked as select id, email from users where email <> '' with check option;",
  "create type boxed; create function boxed_in(cstring) returns boxed language internal immutable strict as 'int4in'; create function boxed_out(boxed) returns cstring language internal immutable strict as 'int4out'; create type boxed (input = boxed_in, output = boxed_out, like = int4, element = int4, subscript = raw_array_subscript_handler); create table boxes(id int, b boxed);"
 ],
 "masked": {"names": ["email", "login", "phone"], "by_hand": [["child1", "secret_note"], ["staff", "note"]]},
@@ -437,7 +437,19 @@
   ["ask", "select (s).note from hist2"],
   ["masked", "select s from hist3"],
   ["ask", "select (s[1]).note from hist3"],
-  ["ask", "select (s[1]).id from hist3"]
+  ["ask", "select (s[1]).id from hist3"],
+  ["masked", "select login, phone from flags"],
+  ["ask", "select id from flags where login"],
+  ["ask", "select u.id from users u left join flags f on f.login"],
+  ["ask", "select id from users limit (select phone from flags limit 1)"],
+  ["ask", "select id from users offset (select phone from flags limit 1)"],
+  ["ask", "select id, sum(id) over (order by id rows (select phone from flags limit 1) preceding) from users"],
+  ["ask", "select id from users tablesample system ((select email from flags limit 1))"],
+  ["ask", "select count(*) filter (where login) from flags"],
+  ["refuse", "select v from far"],
+  ["ask", "select id from flags group by id, login having login"],
+  ["run", "select '{\"email\": 1, \"a\": 2}'::jsonb -> 'a'"],
+  ["ask", "select '{\"email\": 1, \"a\": 2}'::jsonb -> 'email'"]
   ]}
 ],
 "newer": {
@@ -625,6 +637,18 @@
  ["vv", "insert into ident(v) values ('x') returning id, v"],
  ["vv", "insert into notes2 values (nextval('sq'), 'x') returning id, body"]
 ],
+"uses": [
+ [[], "insert into notes2 select id, email from users"],
+ [["users.email"], "insert into notes2 select id, lower(email) from users"],
+ [["users.email"], "insert into notes2 select id, 'x' from users where email = 'a'"],
+ [["users.email"], "insert into pay2 as p (id, state) values (1, 'x') on conflict (id) do update set state = 'y' where p.state = (select email from users limit 1)"],
+ [["users.email"], "insert into checked values (1, 'a')"],
+ [["users.email"], "update orders o set total = 1 from users u where u.id = o.customer_id and u.email like 'a%'"],
+ [["flags.login"], "delete from orders o using flags f where f.id = o.id and f.login"],
+ [["flags.login"], "merge into orders o using flags f on f.id = o.id and f.login when matched then delete"],
+ [["flags.login"], "merge into orders o using flags f on f.id = o.id when matched and f.login then delete"],
+ [[], "merge into pay2 p using users u on u.id = p.id when matched then update set error = u.email"]
+],
 "params": [
  [[1, 2], "select * from orders where customer_id = $1 and created_at > $2"],
  [[1], "select id from orders where id = any($1)"],
@@ -640,7 +664,9 @@
  [[1], "select id from users u where exists (select 1 from orders o where o.customer_id = u.id and o.id = $1)"],
  [[], "select id from orders where meta->>'src' = $1"],
  [[1], "select id from users where nick = $1 and phone like $2"],
- [[], "select id from users u where u = $1"]
+ [[], "select id from users u where u = $1"],
+ [[], "select staattnum from pg_statistic where starelid = $1"],
+ [[], "select n from ft where n = $1"]
 ],
 "names": [
  [true, "select 1 as \"a[b\""],
@@ -668,7 +694,7 @@
 ],
 "changes": [
  [false, "insert into late values (1, 'x')"],
- [false, "analyze"],
+ [false, "analyze users"],
  [false, "create temp table t_x(a int)"],
  [false, "create index on late(id)"],
  [true, "alter table late add phone_2 text"],

@@ -47,7 +47,7 @@ impl<'a> Walk<'a> {
         let united = united.map(|united| self.union(united)).transpose()?;
 
         let mut results = Results::new();
-        for entry in in_order(node)? {
+        for entry in in_order(node, Label::targetList)? {
             let marks = self.node(entry)?;
             let number = entry.number(Label::resno);
             // The target list itself only names the first query of a UNION.
@@ -81,12 +81,21 @@ impl<'a> Walk<'a> {
             Label::limitOffset,
             Label::limitCount,
             Label::mergeJoinCondition,
-            Label::mergeActionList,
-            Label::onConflict,
             Label::withCheckOptions,
         ] {
             let marks = self.field(node, label)?;
             self.use_all(&marks);
+        }
+        for part in node.nodes(Label::mergeActionList).chain(conflict) {
+            self.work(1)?;
+            self.code(part);
+            for (label, value) in part.fields() {
+                // What they fill is a copy, see `fill_from`.
+                if !matches!(label, Label::targetList | Label::onConflictSet) {
+                    let marks = self.expression(value)?;
+                    self.use_all(&marks);
+                }
+            }
         }
         if !is_write {
             return Ok(results);
@@ -415,7 +424,7 @@ impl<'a> Walk<'a> {
         let relations = &self.scope()?.relations;
         let relation = *relations.get(target).ok_or(Doubt::Shape)?;
         let objects = self.objects;
-        for entry in node.nodes(list) {
+        for entry in in_order(node, list)? {
             let marks = self.field(entry, Label::expr)?;
             if is_hidden(entry)? {
                 continue;
@@ -482,10 +491,10 @@ fn odd() -> Columns {
     Columns::all_are(Marks::from([Mark::Odd]))
 }
 
-/// The target list, and the hidden entries first: `SET (a, b) = (SELECT …)` keeps its subquery in one.
-fn in_order<'a>(node: &'a Node<'a>) -> Found<Vec<&'a Node<'a>>> {
+/// A target list, and the hidden entries first: `SET (a, b) = (SELECT …)` keeps its subquery in one.
+fn in_order<'a>(node: &'a Node<'a>, list: Label) -> Found<Vec<&'a Node<'a>>> {
     let (mut hidden, mut others) = (Vec::new(), Vec::new());
-    for entry in node.nodes(Label::targetList) {
+    for entry in node.nodes(list) {
         if is_hidden(entry)? {
             hidden.push(entry);
         } else {

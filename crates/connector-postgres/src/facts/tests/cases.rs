@@ -1,5 +1,7 @@
 //! Every case of the proof gives the answer that it expects.
 
+use tandem_connector_api::Origin;
+
 use super::*;
 
 /// What `policy` will make of the facts, as far as the cases go.
@@ -100,6 +102,24 @@ async fn a_write_names_the_columns_that_it_fills_with_something_masked() {
             };
             let want: BTreeSet<String> = serde_json::from_value(case.want).unwrap();
             assert_eq!(want, filled, "{}: {facts:?}", case.text);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_write_names_what_it_uses_for_more_than_a_copy() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        for case in proof::of("uses") {
+            let facts = desk.look(&case.text).await.unwrap();
+            let uses = facts.other_uses.iter().map(|used| match &used.of {
+                Origin::Column(of) => format!("{}.{}", of.relation.name, of.name),
+                Origin::JsonKey { .. } => panic!("{}: {facts:?}", case.text),
+            });
+            let uses: BTreeSet<String> = uses.collect();
+            let want: BTreeSet<String> = serde_json::from_value(case.want).unwrap();
+            assert_eq!(want, uses, "{}", case.text);
         }
     })
     .await;

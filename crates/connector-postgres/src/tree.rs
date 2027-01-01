@@ -78,6 +78,10 @@ pub(crate) enum Whose {
     /// It has nothing that a new one would not have.
     Agent,
     /// It can have temporary tables, settings and an open transaction. Nobody ends it but the human.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "T315 is the first to look at what a human ran")
+    )]
     Human,
 }
 

@@ -63,6 +63,11 @@ const TRIES: usize = 3;
 ///
 /// `objects` holds what is known of this source. It is empty at first, and again after an error.
 ///
+/// It can take a while: for its turn on the thread of `language/parser.rs`, for a lock that somebody holds, and for a
+/// long tree. Nothing goes to the server before the text has been looked at, and until this returns there are no facts
+/// at all. Whoever does not want to wait drops the future and rolls back, and has then learned nothing: the statement
+/// counts as not known, never as harmless.
+///
 /// An error means that nobody may take the statement for a read either, and [`NoTree`] says what is left of the
 /// transaction.
 pub(crate) async fn judge(
@@ -72,17 +77,17 @@ pub(crate) async fn judge(
     objects: &mut Objects,
 ) -> Result<StatementFacts, NoTree> {
     let statement = text.to_owned();
-    let (doubt, missing_where) = off_this_thread(move || {
-        let look = PostgresLanguage.quick_look(&statement);
-        (text::doubt(&statement), look.missing_where)
-    })
-    .await;
-    if let Some(doubt) = doubt {
-        return Ok(StatementFacts {
-            missing_where,
-            ..StatementFacts::not_known(UnknownPart::Syntax(doubt.to_owned()))
-        });
-    }
+    let look = off_this_thread(move || match text::doubt(&statement) {
+        Some(doubt) => Err(doubt),
+        None => Ok(PostgresLanguage.quick_look(&statement)),
+    });
+    let missing_where = match look.await {
+        Ok(look) => look.missing_where,
+        Err(doubt) => {
+            let doubt = UnknownPart::Syntax(doubt.to_owned());
+            return Ok(StatementFacts::not_known(doubt));
+        }
+    };
     let facts = follow(session, text, whose, objects).await?;
     Ok(StatementFacts {
         missing_where,

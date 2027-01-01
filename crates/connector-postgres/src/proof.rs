@@ -86,7 +86,7 @@ pub(crate) fn from_agents(version: u16) -> Vec<Case> {
 /// Every statement there is, also those for a newer server and those that no server accepts.
 pub(crate) fn statements() -> Vec<String> {
     let mut all = from_agents(u16::MAX);
-    for key in ["fills", "human", "params", "names"] {
+    for key in ["fills", "uses", "human", "params", "names"] {
         all.extend(of(key));
     }
     all.into_iter().map(|case| case.text).collect()

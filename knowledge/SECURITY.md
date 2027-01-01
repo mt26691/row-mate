@@ -39,13 +39,13 @@ Each layer assumes that the one above it may be missing.
 The server resolves the statement and sends us its own tree of it, without planning or running it. See [ADR 3](adr/0003-classification.md). All of this must hold. Any doubt means it is not a read.
 
 1. **Form.** Exactly one statement: a query, `SHOW`, or `EXPLAIN` without any `ANALYZE` option. `EXPLAIN` is rebuilt by us around the inner statement, which is checked by itself and may be a write.
-2. **Names.** The agent's text contains no quoted name with a bracket, a brace, a backslash or a control character. The tree writes names without quotes, and PostgreSQL cuts long lines inside them, so such a name can look like a part of the tree **[v]**. The reader of the tree withstands them too; this is a second wall.
+2. **Names.** The text contains no quoted name with a bracket, a brace, a backslash or a control character, and it can be read to its end. The tree writes names without quotes, and PostgreSQL cuts long lines inside them, so such a name can look like a part of the tree **[v]**. The reader of the tree withstands them too; this is a second wall.
 3. **Tree.** Only node types on our list, and only the labels we know for each. No command other than `SELECT`, also not inside, and no row locks. Too deep, too large, or any error while reading it: not known.
 4. **Functions,** including those behind operators, aggregates, casts, window frames and sampling. Allowed are:
    - built-in ones that are immutable, and the stable and volatile ones on our list. Built-in means an object id below 16384, never the schema. Never one that takes or returns the inner form of a type, such as `record_in`: it runs code that its argument names **[v]**;
    - functions of extensions we reviewed, such as `citext` and `pg_trgm`, if they are not volatile;
    - functions and operators the human allowed on this source, by signature and as long as their definition stays the same (SAFE-4). Their output is masked as soon as the source has a masked column, because nobody can tell what they read.
-5. **Types with code of the user's own.** A domain whose check calls something not allowed, a type with its own default operator class or its own range functions, and every array, record and range that contains one. Their values may be shown, and nothing else: no value may be made from text or from a parameter, compared, sorted or grouped **[v]**. A type with its own cast to JSON may not be turned into JSON **[v]**. This goes by the type of every value in the tree, not only of columns.
+5. **Types with code of the user's own.** A domain whose check calls something not allowed, a type with its own default operator class, a range with functions or an operator class of the user's own, and every array, record and range that contains one. Their values may be shown, and nothing else: no value may be made from text or from a parameter, compared, sorted or grouped **[v]**. A type with its own cast to JSON may not be turned into JSON **[v]**. A base type that a user created is not known at all, because already showing a value runs code of it. One with elements only looks like an array **[v]**. This goes by the type of every value in the tree, not only of columns.
 6. **Relations.** Tables, partitioned tables, views, materialized views and sequences. Not foreign tables, nor a parent that has one below it: the other server may write **[v]**. The human can allow one.
 7. **Views and row-level policies** are part of the tree and follow the same rules. A policy may also call stable functions of the user's own, because the agent can neither choose nor change them.
 8. **System catalogs** are allowed by list and not looked into. A column that holds statements, definitions or values is masked: `pg_stat_activity.query`, `pg_proc.prosrc`, `pg_indexes.indexdef`, `pg_roles.rolconfig`, `information_schema.columns.column_default` and others. Not on the list: `pg_stats*`, `pg_statistic*` **[v]**, `pg_stat_statements`, `pg_settings`, `pg_db_role_setting`, `pg_authid`, `pg_attrdef`, `pg_user_mapping*`, `pg_foreign_server`, `pg_foreign_table`, `pg_subscription`, `pg_cursors`, `pg_prepared_statements`, large objects. Functions that return a definition, such as `pg_get_constraintdef`, are not allowed either; the refusal names `schema_describe`, which leaves the literals out.
@@ -98,7 +98,7 @@ A column is masked by its name, by hand, or because it holds a copy of a masked 
 | Copy | How we know |
 | --- | --- |
 | Partition, child or parent table | A mask holds for the whole tree of tables, upwards and downwards **[v]** |
-| Column of a composite type with a masked field, also inside an array, a domain or another composite | The fields follow the name rules; the whole column is masked **[v]** |
+| Column of a composite type with a masked field, also inside an array, a domain or another composite | The fields follow the name rules, and the masks by hand of the table that the type belongs to and of its whole tree of tables; the whole column is masked **[v]** |
 | View, materialized view, generated column | Its definition, resolved by the server, and the names of its own columns **[v]**. What a materialized view or a generated column computes with something not known is masked. |
 | Filled by an approved write, and what is generated from it | The server's tree of that write, including `SET (a, b) = (SELECT …)` and `excluded` **[v]**. The card says so: "Copies customers.email into notes.body" **[v]** |
 | Keys in JSON | See below |
@@ -126,7 +126,7 @@ The agent reads them too, and nobody approved them for it. So:
 - **Values.** JWTs, API keys and card numbers are masked wherever they appear in plain form, emails also inside log text.
 - **Errors.** The agent gets the code, the position, and the names of table, column and constraint from the server's separate fields. The server's own message goes along only for a syntax or name error (class 42) that `Parse` reported, before anything ran; everywhere else we write our own sentence. A trigger can raise class 42 with a row in its text **[v]**. Messages carry data: `invalid input syntax for type integer: "vip@example.com"` **[v]**. The human sees the original.
 - **Definitions.** `schema_describe` replaces the literals in defaults, checks, index conditions and partition bounds that touch a masked column **[v]**.
-- **Parameter values.** In a statement that uses a masked column, every value is masked for the agent unless it is compared directly with an unmasked column.
+- **Parameter values.** In a statement that uses a masked column, every value is masked for the agent unless it is compared directly with an unmasked column. A whole row is no such column, nor is one of a relation that we do not know **[v]**.
 - **Logs.** A comparison with a masked field, such as `jsonPayload.email=~"^a"`, needs approval. A bare search word does not, although it can match a masked field. At most 20 requests a minute make guessing slow.
 
 ### Known limits
@@ -138,6 +138,7 @@ The agent reads them too, and nobody approved them for it. So:
 - JSON kept in a text column is searched for masked keys only on the way out, or once a statement casts it to JSON. `replace(payload_text, …)` can change the key first. Mask the column if that matters.
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - Someone with the right to change types could change one in the moment between the check and the run.
+- A materialized view keeps its rows when a view below it is replaced. If that one showed an email before and does not any more, the rows still hold it until the next `REFRESH`, and the definition no longer says so **[v]**. Mask the column by hand if that matters.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.
 
@@ -184,7 +185,7 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 521 attacks and 98 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
+**Statements.** The full list, 546 attacks and 98 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put. A selection:
 
 | Statement | Expected in Read | Why |
 | --- | --- | --- |

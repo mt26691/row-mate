@@ -2,6 +2,8 @@
 
 use pg_query::protobuf::Token;
 
+use crate::language::tokens;
+
 /// Why nobody can say what the statement does, in our own words.
 ///
 /// - **It is no query.** The server would not print anything that helps, and some of them, such as `SET TRANSACTION`,
@@ -9,12 +11,14 @@ use pg_query::protobuf::Token;
 /// - **A name has a strange character in it.** This is a second wall. A tree holds names without quotes, where brackets,
 ///   braces, backslashes and control characters have a meaning. The reader of the tree withstands them, and all the
 ///   same no such statement is judged.
-/// - **PostgreSQL's own scanner does not reach the end of it.**
+/// - **PostgreSQL's own scanner does not reach the end of it,** or nobody lets it try, see `language/parser.rs`.
+///
+/// Call it away from the threads that serve connections. It waits for everybody who asked that thread before.
 pub(super) fn doubt(text: &str) -> Option<&'static str> {
-    let Ok(scanned) = pg_query::scan(text) else {
-        return Some("a text that PostgreSQL 18 does not read to its end");
+    let Some(tokens) = tokens(text) else {
+        return Some("a text that is too long, or that PostgreSQL 18 does not read to its end");
     };
-    let mut tokens = scanned.tokens.iter().map(|token| {
+    let mut tokens = tokens.iter().map(|token| {
         let place = usize::try_from(token.start)
             .ok()
             .zip(token.end.try_into().ok());

@@ -511,10 +511,16 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T313:** `tree::fetch` gives the text of a tree, `tree::read` its queries. Run `read` and the judging in one `off_this_thread`, because the nodes borrow from the text. A name is a `Value::Word` with its backslashes, and `NOTHING` is `<>`. `read` limits the depth to 200 but not the number of nodes, so the limit for the walk (`WORK`) is yours. The cases are in `proof/cases.json`, `crate::proof` loads them, makes the schema and starts Python. The order matters, because a forged tree only works the second time. Attacks added here: `forged_t`, and a name that is cut at a line break of its own.
 - **For T506:** open the transaction, wait for its answer, then `fetch`, all inside one `turn`. Before the text goes out again to run, set `READING` again. `fetch` closes what it prepared; hand it out if you need the columns, instead of preparing once more. A tree of 16 MB or more is not known. A cancel does not end it, see `facts/postgres.md`, so with `Whose::Agent` `fetch` hangs up after a second of it and says `HungUp`: open a new session, and tell the agent that the statement is too large, not that the connection was lost.
 
-**T313 · The tree yields the same facts as the proof** · `todo`
+**T313 · The tree yields the same facts as the proof** · `review`
 `connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
-- **Done when:** all 619 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Done when:** all 644 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
 - **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
+- **For T302 and T314:** `facts::Masks` has the same rule for names as the proof: one of the words between the underscores, upper and lower case alike. `policy` and the connector need one list. Masks by hand go in by the numbers of table and column, so they survive a rename. What is masked is worked out per family of tables in `facts/loading.rs`; the source menu can take its reasons from there.
+- **For T315 and T506:** call `facts::judge` in the open transaction, with one `Objects` for each source. `Objects` is empty after an error and after a dropped future, and stays right when the catalog changes. In a transaction that is `REPEATABLE READ` or `SERIALIZABLE`, nothing is known, because it does not see what others change. For a person's own transaction of that kind, T315 has to judge on a second session and accept that it does not see temporary tables there. `judge` asks the server nothing for a statement that is no query, so `SET TRANSACTION` still comes first. But once any statement was judged, it is too late for one.
+- **For T504:** `CREATE TABLE AS` and the others with a query inside come back as "a statement that is no query". Send the inner query by itself; the columns of its result are what fills the new table, as in the test of `fills`.
+- **For T505:** every use of a masked value is `UsedFor::Other`. To tell equality with one value apart, the proof needs a case for it first.
+- **For T507:** everything that parses shares one thread, so a statement of 1 MB from an agent delays a person's run. Give an agent's text a smaller limit.
+- **For T803:** `side_effects` is empty, and `undo` is "cannot tell" for every write. Triggers and cascades are not in the tree.
 
 **T304 · Everything an agent does passes one door** · `todo`
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
@@ -557,6 +563,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T316 · Reading a masked JSON key counts as a use** · `todo`
 `connector-postgres`, module `facts` · SAFE-1 · after T313
+- **Already there:** T313 passes all JSON cases, the list is in `facts/allowed.rs` and the rest in `facts/walk/json.rs`. What is left is a review with fresh eyes.
 - **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
 - **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
 

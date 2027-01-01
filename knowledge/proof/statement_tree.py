@@ -405,7 +405,11 @@ class Walk:
         write = n.get('commandType') != '1'; at, other = num(n.get('resultRelation')) - 1, num(conflict.get('exclRelIndex')) - 1
         if write and at < 0: raise NotUnderstood('a write without a table')
         if write: self.fill(n.get('targetList'), scopes, at, other)        # `excluded` holds what the INSERT brought
-        for key in ('havingQual', 'limitOffset', 'limitCount', 'mergeJoinCondition', 'mergeActionList', 'onConflict', 'withCheckOptions'): self.use(self.expr(n.get(key), scopes))
+        for key in ('havingQual', 'limitOffset', 'limitCount', 'mergeJoinCondition', 'withCheckOptions'): self.use(self.expr(n.get(key), scopes))
+        for part in lst(n.get('mergeActionList')) + [conflict] * bool(conflict):                                    # what they fill is no use, see `fill`
+            self.code(part)
+            for key, x in part.items():
+                if key not in ('', 'targetList', 'onConflictSet'): self.use(self.expr(x, scopes))
         if not write: return result
         for more in [a.get('targetList') for a in lst(n.get('mergeActionList'))] + [conflict.get('onConflictSet')]: self.fill(more, scopes, at)
         return {num(te['resno']): self.expr(te, scopes) for te in lst(n.get('returningList')) if te['resjunk'] != 'true'}
@@ -413,7 +417,7 @@ class Walk:
     def fill(self, entries, scopes, at, other=-1):
         """A write: what ends up in which column, and in the columns generated from it. `RETURNING` then shows it under that name."""
         rel = scopes[-1]['rel'][at]
-        for te in lst(entries):
+        for te in sorted(lst(entries), key=lambda t: t['resjunk'] != 'true'):                # a hidden one can hold the values of the others
             taint = {(c, 'plain' if k == 'made' else k) for c, k in self.leaves(self.expr(te['expr'], scopes), self.type_of(te)) if k in ('plain', 'made', 'json', 'part', 'odd')}
             if te['resjunk'] == 'true' or not taint: continue
             for a in [num(te['resno'])] + [g for g, source in self.cat.generated.get(rel, ()) if source == num(te['resno'])]:
