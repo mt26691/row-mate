@@ -1,5 +1,6 @@
 //! Reads and looks at SQL text. Needs no server.
 
+mod color;
 mod look;
 mod parser;
 pub(crate) mod plan;
@@ -7,8 +8,11 @@ mod scan;
 mod split;
 #[cfg(test)]
 pub(crate) mod tests;
+mod words;
 
-use tandem_connector_api::{Language, QuickLook, StatementSpan, StatementWish};
+use tandem_connector_api::{
+    Language, LineState, QuickLook, StatementSpan, StatementWish, Syntax, TextRange,
+};
 
 /// SQL as PostgreSQL 15 to 19 reads it, in UTF-8 and with `standard_conforming_strings` on. A session can lose both, so
 /// whoever sends a text sets them directly before it, see `read.rs`.
@@ -35,6 +39,15 @@ impl Language for PostgresLanguage {
                 format!("SELECT * FROM {}{name};", schema.unwrap_or_default())
             }
         }
+    }
+
+    fn color(
+        &self,
+        line: &str,
+        above: &LineState,
+        found: &mut Vec<(TextRange, Syntax)>,
+    ) -> LineState {
+        color::color(line, above, found)
     }
 }
 

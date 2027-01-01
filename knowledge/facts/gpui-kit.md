@@ -32,6 +32,11 @@ Checked on 2027-01-01 against `gpui-kit` 1.2.0 and `gpui` 0.3.0. **tested** mean
 - **`set_selected_range` scrolls to the side only if the line was on the screen before.** A cursor far below comes into view with its line but not with its column, and of a word at the right edge 10 px are shown. Look at `range_to_bounds` in the prepaint of a later sibling and call `set_scroll_offset` after the frame, as `app/src/editor/mark.rs` does. (source, tested)
 - `range_to_bounds` is `None` for a line that is not laid out, and right for one that is scrolled to the side. It is then outside the text, so what is drawn there needs a mask, or it goes over the line numbers. (source, tested)
 
+- **Our own colours need no `tree-sitter`.** `EditorState::set_highlighter_factory` takes an `InputHighlighter`. The kit's `Editor` offers its own factory in every frame and installs it only if there is none. (source, seen)
+- Every change of the text, also undo, `replace_ranges` and each letter of a composition, calls `update` or `update_batch` before the frame. The first call comes with the first frame, as an empty edit at 0, so a highlighter that knows no text has to read all of it. `set_value` throws the highlighter away, and the next frame asks the factory again. (source, tested)
+- `styles` is asked in every frame for the lines on the screen and has to cover the whole range. Lines of more than 10,000 bytes are never asked for. (source)
+- Without `syntax_contexts`, closing brackets and quotes work as they do without colours. (source)
+
 **What a key press costs** the kit's editor in 50,000 lines, 2.6 MB, without colours and wrapping: 0.4 ms, 95 of 100 under 0.6 ms. In 100 lines it is 0.3 ms. The frame after it is built in 1.5 ms. (tested, release build, 4 cores, without a GPU)
 
 ## Table

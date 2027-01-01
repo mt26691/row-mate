@@ -476,10 +476,15 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Tried by hand only:** another person of this machine, who gets no answer from our socket, and whose answer we do not believe. That needs root.
 - **To look at on a Mac:** `open -n` twice, once with the window in the Dock and once with another app in front.
 
-**T212 · SQL is coloured as PostgreSQL reads it** · `todo` · **UI**
+**T212 · SQL is coloured as PostgreSQL reads it** · `done` · **UI**
 `connector-api`, `connector-postgres` module `language`, `app` module `editor` · EDIT-1 · beside T201, moved here from S11 by the user's wish on 2027-01-01
 - **How:** `gpui_base::input::InputHighlighter` takes our own colours, so `tree-sitter` is not needed. The rules are those that `language/split.rs` already follows, and the trait `Language` gives them to the editor, because the filter of a log source needs its own in S13.
 - **Done when:** comments inside each other, `$tag$`, `E'\''`, `U&''`, `"Order Items"` and text that is still open at the end are coloured as PostgreSQL reads them, compared with its scanner on random texts. `name`, `type`, `status` and `value` as columns stay plain, and the words of everyday statements do not. With 50,000 lines a key is drawn within one frame, also when it opens a comment on line 1. Composing Telex, the bracket and the underline of an error stay as they are.
+- **The rule:** words that PostgreSQL reserves are keywords, unless they stand behind a dot or `AS`, where any word is a name. Every other word is a keyword only beside the words it belongs to in the grammar, such as `BY` behind `PARTITION`, and a name everywhere else. The places are one table, `language/words.rs`; 48 everyday statements in `language/tests/color.rs` show it, keywords written large.
+- **Names on purpose:** types and functions, also `bigint` and `coalesce`, which have a grammar of their own. The mockups colour `count` and `timestamptz`; here they are plain. `:name` gets its colour with EDIT-4.
+- **Open:** the rows behind `COPY … FROM stdin` and the commands of `psql` are coloured like SQL. `UPDATE` below a statement without its semicolon is plain, because PostgreSQL reads one statement there. Some words need the next one on the same line, such as `NULLS` its `LAST`. A release build was not measured: `cargo run --release -p tandem-app --example measure` prints it first.
+- **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
+- **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
 **T211 · Proof of S2** · `todo` · **UI**
 

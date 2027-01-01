@@ -6,7 +6,8 @@
 //! ```
 //!
 //! Then start `target/debug/examples/look` on a display, with `GPUI_KIT_DRIVER` to press buttons from outside. Runs
-//! answer as the fake connector is told to below. Arguments, in any order:
+//! answer as the fake connector is told to below, and the editor colors the few words that the fake language knows.
+//! Arguments, in any order:
 //!
 //! - `sources`: there are four. Otherwise there is none yet.
 //! - `found`: files of other programs name three more, and one file was ignored.

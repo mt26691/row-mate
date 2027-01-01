@@ -54,7 +54,7 @@ pub use workers::Workers;
 pub use tandem_connector_api::{
     AddressError, Cached, Capabilities, CatalogScope, CatalogView, Column, ColumnDefault,
     ColumnKind, ColumnMeta, FoundSource, FoundSources, Function, IgnoredFile, IgnoredWhy, Index,
-    Key, KeyKind, KeyPart, Known, Listed, NoAccess, Partition, Partitions, Reading, Relation,
-    RelationKind, Schema, SchemaInfo, SchemaList, SourceDraft, SourceReport, StatementSpan,
-    StatementWish, TlsReport, TypeKind, UserType, statement_at,
+    Key, KeyKind, KeyPart, Known, Language, LineState, Listed, NoAccess, Partition, Partitions,
+    Reading, Relation, RelationKind, Schema, SchemaInfo, SchemaList, SourceDraft, SourceReport,
+    StatementSpan, StatementWish, Syntax, TlsReport, TypeKind, UserType, statement_at,
 };
