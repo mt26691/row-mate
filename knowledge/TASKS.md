@@ -229,10 +229,16 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
 
-**T106 · Sources are stored, passwords go to the keychain** · `todo`
+**T106 · Sources are stored, passwords go to the keychain** · `review`
 `store` · SRC-1 · after T101
 - **Done when:** after a save, a search of the SQLite file and the log for the password finds nothing. A refusing keychain returns its own error, and the password lasts for the session. The data folder is readable only by the user.
-- **Careful:** this machine has no keychain service. Test with a stand-in, and say that the real one is untested.
+- **The data** is `tandem.db` and, while the app runs or after a crash, `tandem.db-wal`. All threads share one connection behind one lock: a call holds it for one short transaction, never while it waits for the keychain. The first process keeps the file locked until it ends, so nothing else can read it meanwhile, not even `sqlite3`.
+- **For every task that stores something:** add a migration at the end of `migrations.rs`, whose rules are at its top, and a module like `sources.rs` with `Database::read` and `Database::write`. Update rows with `ON CONFLICT … DO UPDATE`: `REPLACE` deletes the row first, and with it everything that refers to it.
+- **For T107:** ask `password()` only for a source with `InKeychain`. It and `save_password` can wait 60 s† for a human, so they need a blocking thread and must not hold up the other effects. Ids must be new for each data folder, also after a restart, because the keychain entry of a source is named after its id.
+- **For T112:** `Store::open` tells seven cases apart, see `OpenError`, and leaves the data as it was in all of them. For a damaged file, move both files away together and open again; the passwords have to be given again, because a new database does not see the old entries. It also closes a folder that others can read, while the comment in `desktop/src/data.rs` says that such a folder keeps its permissions. The security rule wins, so change the comment.
+- **For T203:** nothing else may open `tandem.db` while the store has it, see `facts/store.md`. Copy it with `VACUUM INTO`, into a file that you created with mode 0600 before. The check for damage at the start takes 1 ms per MB in a debug build; move it behind the first picture if the history grows.
+- **For T209:** delete the keychain entry first, then the source.
+- **Not tested:** the macOS keychain. On Linux it was tried by hand with gnome-keyring 46.1, unlocked and locked.
 
 **T107 · Effects run beside the interface** · `todo`
 `runtime` · RUN-1 · after T101, T108

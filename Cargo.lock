@@ -7985,9 +7985,11 @@ dependencies = [
  "keyring",
  "rusqlite",
  "serde",
+ "serde_json",
  "tandem-core",
  "thiserror 2.0.30",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
