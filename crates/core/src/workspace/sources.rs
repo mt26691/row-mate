@@ -250,6 +250,7 @@ impl Workspace {
         if self.removal(id) != Some(Removal::UnderWay) {
             return Err(Rejection::TooLate);
         }
+        let goes_without = self.going_without.remove(&id);
         if let Err(error) = removed {
             self.removals.insert(id, Removal::Failed(error));
             // It stays, and what changed meanwhile was not saved.
@@ -260,7 +261,9 @@ impl Workspace {
         self.questions.remove(&id);
         self.unsaved.remove(&id);
         self.forgetting.remove(&id);
-        self.left_passwords.remove(&id);
+        if !goes_without {
+            self.left_passwords.remove(&id);
+        }
         self.sources.remove(&id);
         self.unreadable.retain(|source| source.id != id);
         Ok(done([Event::SourceRemoved(id)], None))
@@ -287,6 +290,9 @@ impl Workspace {
             SourceChange::Password(state) => self.password_is(id, state),
             SourceChange::Forgotten => self.password_is_forgotten(id),
             SourceChange::PasswordLeftBehind => {
+                if self.removal(id) == Some(Removal::UnderWay) {
+                    self.going_without.insert(id);
+                }
                 let news = self.left_passwords.insert(id);
                 Ok(done(news.then_some(Event::SourceChanged(id)), None))
             }

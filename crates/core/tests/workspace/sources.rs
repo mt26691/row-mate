@@ -272,6 +272,28 @@ fn a_password_that_the_keychain_did_not_let_go_of_is_named_until_it_is_replaced(
     assert!(!desk.has_left_password(ID), "there is one entry");
 }
 
+/// Afterwards nobody but the interface can say where it is.
+#[test]
+fn a_password_that_stays_when_its_source_goes_is_known_of_after_that() {
+    let remove = || Command::RemoveSource {
+        source: ID,
+        leave_password: true,
+    };
+    let removed = || SourceChange::Removed(Ok(()));
+    let mut desk = Desk::new();
+    desk.human(remove()).unwrap();
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    desk.learns(removed()).unwrap();
+    assert!(desk.source(ID).is_none() && desk.has_left_password(ID));
+
+    // The keychain had refused once, and did not when it mattered.
+    let mut desk = Desk::new();
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    desk.human(remove()).unwrap();
+    desk.learns(removed()).unwrap();
+    assert!(!desk.has_left_password(ID));
+}
+
 /// "2 tabs are still connected the old way."
 #[test]
 fn a_connection_is_outdated_only_if_it_would_be_another_one_now() {

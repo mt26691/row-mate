@@ -217,7 +217,7 @@ pub enum SourceChange {
     /// that was told before is about a password that is not wanted any more, so none of it is believed until this comes.
     Forgotten,
     /// The keychain did not let go of a password that nobody uses any more. It is never read again, and it goes when
-    /// another one is stored or the source is removed.
+    /// another one is stored or the source is removed. Comes right before [`Self::Removed`] if the source goes without it.
     PasswordLeftBehind,
     /// What came of [`Effect::SaveSource`] or [`Effect::SaveSources`].
     Saved(bool),
