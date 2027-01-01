@@ -71,6 +71,7 @@ impl Render for Status {
                     .map(|(at, words)| piece(("status", at), words)),
             )
             .child(div().flex_1())
+            .children(tabs.on_top().map(|_| piece("status-times", text::TIMES)))
             .child(piece("status-only-reads", text::ONLY_READS))
     }
 }

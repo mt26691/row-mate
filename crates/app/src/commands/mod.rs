@@ -4,6 +4,7 @@
 //! key bindings all read this list, so a command has one name and one set of keys. Only what works is in it.
 
 pub mod editor;
+pub mod grid;
 pub mod tabs;
 #[cfg(test)]
 mod tests;
@@ -44,9 +45,14 @@ impl Keys {
 
 /// One line per screen.
 pub fn all() -> impl Iterator<Item = &'static Command> {
-    [window::COMMANDS, tabs::COMMANDS, editor::COMMANDS]
-        .into_iter()
-        .flatten()
+    [
+        window::COMMANDS,
+        tabs::COMMANDS,
+        editor::COMMANDS,
+        grid::COMMANDS,
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Binds the keys and handles the commands that belong to no screen. Call it after `gpui_kit::init`: of two bindings

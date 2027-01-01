@@ -15,7 +15,7 @@ pub const HOW_TO_RUN: &str =
 pub const THE_SOURCE: &str = "The source";
 
 /// A short line, and one below it that says more.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Said {
     pub title: String,
     pub more: String,
@@ -110,7 +110,7 @@ fn why(error: &RunError, source: &str) -> String {
     }
 }
 
-fn took(run: &Run) -> String {
+pub fn took(run: &Run) -> String {
     let between = || Some(run.finished_at?.since(run.started_at?));
     let time = match run.tally.took {
         Duration::ZERO => between().unwrap_or_default(),

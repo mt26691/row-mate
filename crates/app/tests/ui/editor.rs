@@ -221,7 +221,6 @@ fn a_run_goes_through_its_states(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(able(&opened, cx), (false, true));
-    assert!(says(&opened, "grid-not-built", cx).is_none());
 
     connected.open();
     opened.settle(cx);
@@ -244,11 +243,6 @@ fn a_run_goes_through_its_states(cx: &mut TestAppContext) {
     opened.settle(cx);
     assert_eq!(progress(&opened, cx).0, "3,501 rows, all loaded");
     assert_eq!(able(&opened, cx), (true, false));
-    let missing = says(&opened, "grid-not-built", cx);
-    assert_eq!(
-        missing.as_deref(),
-        Some("This version cannot show rows yet.")
-    );
 }
 
 #[gpui_kit::test]

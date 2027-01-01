@@ -7859,6 +7859,7 @@ dependencies = [
 name = "tandem-app"
 version = "0.1.0"
 dependencies = [
+ "arrow",
  "gpui-kit",
  "serde_json",
  "tandem-core",
@@ -7867,6 +7868,8 @@ dependencies = [
  "thiserror 2.0.30",
  "tokio",
  "tracing",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]

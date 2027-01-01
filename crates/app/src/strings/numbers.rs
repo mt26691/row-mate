@@ -23,6 +23,17 @@ pub fn rows(number: u64) -> String {
     }
 }
 
+/// How much memory something takes: `812 bytes`, `14 KB`, `300 MB`.
+pub fn size(bytes: usize) -> String {
+    const KB: usize = 1 << 10;
+    const MB: usize = 1 << 20;
+    match bytes {
+        0..KB => format!("{bytes} bytes"),
+        KB..MB => format!("{} KB", bytes / KB),
+        _ => format!("{} MB", count((bytes / MB) as u64)),
+    }
+}
+
 /// How long something took: `184 ms`, `4.2 s`, `2 min 5 s`.
 pub fn took(time: Duration) -> String {
     match time {
@@ -56,6 +67,15 @@ mod tests {
             "1,234,567 rows",
         ];
         assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn a_size_has_the_unit_that_fits() {
+        let written = [812, 1 << 10, 14 << 10, 300 << 20, 2 << 30].map(size);
+        assert_eq!(
+            written,
+            ["812 bytes", "1 KB", "14 KB", "300 MB", "2,048 MB"]
+        );
     }
 
     #[test]

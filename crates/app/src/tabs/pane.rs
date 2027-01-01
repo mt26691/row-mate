@@ -1,9 +1,9 @@
 //! What is below the bar in a SQL tab: the editor, and under it the results.
 
-use crate::{desk::Desk, editor::Editor, grid::Grid, theme};
+use crate::{commands::grid::Switch, desk::Desk, editor::Editor, grid::Grid, theme};
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render,
-    StyleRefinement, Styled, Window,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, StyleRefinement, Styled, Window,
     component::resizable::{resizable_panel, v_resizable},
     div, px,
 };
@@ -54,6 +54,12 @@ impl Render for Pane {
             .min_h_0()
             .border_l(px(3.))
             .border_color(edge)
+            .on_action(cx.listener(|pane, _: &Switch, window, cx| {
+                match pane.grid.read(cx).has_focus(window, cx) {
+                    true => window.focus(&pane.editor.focus_handle(cx), cx),
+                    false => pane.grid.update(cx, |grid, cx| grid.take_focus(window, cx)),
+                }
+            }))
             .child(
                 v_resizable(("work", self.tab.number()))
                     // Drawn only when it changes itself. Beside it the time of a run counts ten times a second.
