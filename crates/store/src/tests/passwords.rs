@@ -95,7 +95,7 @@ fn a_keychain_that_refuses_has_its_own_error_and_nothing_else_does() {
         assert_eq!(saved, Err(StoreError::KeychainRefused));
         assert_eq!(store.password(ID), Err(StoreError::KeychainRefused));
         store.save_source(&source(7)).unwrap();
-        assert_eq!(store.sources(), Ok(vec![source(7)]));
+        assert_eq!(store.sources(), Ok(vec![source(7)].into()));
     }
     let place = Place::new();
     let store = place.open_with(Answers(Ok(None))).unwrap();

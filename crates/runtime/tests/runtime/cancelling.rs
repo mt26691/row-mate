@@ -2,8 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tandem_core::{
-    CancelReason, Command, DatabaseCause, DatabaseError, Extent, RunEnd, RunLimits, RunState,
-    RunTarget, Tally,
+    CancelReason, Command, DatabaseCause, DatabaseError, Extent, RunEnd, RunState, RunTarget, Tally,
 };
 use tandem_runtime::CANCEL_PATIENCE;
 use tandem_testkit::{FakeConnector, Gate, Script, database_error, script};
@@ -11,7 +10,7 @@ use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep};
 
 use crate::odd::{Odd, Way};
-use crate::support::{App, FakeStore};
+use crate::support::{App, FakeStore, limits};
 
 const ALL: RunEnd = RunEnd::Succeeded(Extent::All);
 const CANCELLED: RunEnd = RunEnd::Cancelled(CancelReason::ByHuman);
@@ -26,12 +25,12 @@ fn fake(script_: Script) -> FakeConnector {
 /// Both statements are in one tab, so they use one session.
 fn second(app: &mut App) -> tandem_core::RunId {
     let tab = app.workspace.tabs()[0].id;
-    app.run_this(tab, RunTarget::AtCursor(12), RunLimits::default())
+    app.run_this(tab, RunTarget::AtCursor(12), limits())
 }
 
 fn first(app: &mut App) -> tandem_core::RunId {
     let tab = app.tab("SELECT 1; SELECT 2");
-    app.run_this(tab, RunTarget::AtCursor(0), RunLimits::default())
+    app.run_this(tab, RunTarget::AtCursor(0), limits())
 }
 
 #[tokio::test(start_paused = true)]

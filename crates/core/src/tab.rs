@@ -1,9 +1,10 @@
 use std::ops::{Bound, Range, RangeBounds};
+use std::sync::Arc;
 
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
-use crate::{Hidden, RunId, SourceId, TabId};
+use crate::{Hidden, RunId, Side, SourceId, TabId, Timestamp};
 
 /// The text of a tab. Cloning shares it, so a run and every revision can keep their own.
 pub type TabText = Hidden<Rope>;
@@ -19,12 +20,59 @@ pub struct Tab {
     pub id: TabId,
     /// May name a source that is gone. Then the tab asks for another one.
     pub source: SourceId,
-    /// `None` until someone names it. Hidden in logs, because a name can come from the text.
+    /// `None` until someone names it, and then [`Self::from_text`] is its name. Hidden in logs, because a name can come
+    /// from the text.
     pub title: Option<Hidden<String>>,
+    /// What the text calls itself: the comment on its first line, else its main table. Follows the text, and is kept
+    /// here because the tab bar asks for it all the time. `None` if the text says neither.
+    ///
+    /// `core` has no parser, so it only looks at words, and only near the beginning.
+    pub from_text: Option<Hidden<String>>,
+    /// The half of the window that it is in. Its place there follows from the order of all tabs.
+    pub side: Side,
     pub text: TabText,
+    /// Goes on after a restart, so that nobody takes two texts for the same one.
     pub revision: Revision,
-    /// The newest run of this tab, whatever its state.
+    /// The newest run of this tab since it was opened or got its source, whatever its state. The workspace knows it.
     pub run: Option<RunId>,
+    /// Why there is no run, while there is none.
+    pub no_run: NoRun,
+}
+
+/// What stands in the place of the rows of a tab that has no run. Results are never stored, and the human should not
+/// have to guess where they went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoRun {
+    /// Nothing ever ran here.
+    Never,
+    /// Something had run before the app ended.
+    Restarted,
+    /// Something had run before the tab was closed.
+    Reopened,
+    /// The tab got another source, and nothing has run there.
+    OtherSource,
+}
+
+impl Tab {
+    /// `None` if nobody named it and its text does not either. Then the interface calls it after its source.
+    pub fn name(&self) -> Option<&Hidden<String>> {
+        self.title.as_ref().or(self.from_text.as_ref())
+    }
+}
+
+/// A tab that can be reopened, with everything in [`Tab`] but the rows of its run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedTab {
+    /// Keeps its id, also when it is reopened: runs, agents and the list of activity name it.
+    pub tab: Arc<Tab>,
+    pub closed_at: Timestamp,
+    /// How many tabs stood before it on its side. It goes back there, or to the end if there are fewer now.
+    pub index: usize,
+}
+
+impl ClosedTab {
+    /// The next one drops the oldest, for good.
+    pub const MOST: usize = 100;
 }
 
 /// Counts the changes of a tab, to its text and its parameter values together.

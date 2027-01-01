@@ -209,7 +209,7 @@ fn a_run_goes_through_its_states(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1", cx);
     let (connected, first, last) = (Gate::new(), Gate::new(), Gate::new());
     opened.connector.on_connect(script().hold(&connected));
-    let answer = script().hold(&first).rows(3_500).hold(&last).rows(1);
+    let answer = script().hold(&first).rows(400).hold(&last).rows(1);
     opened.connector.on("SELECT 1", answer);
     assert_eq!(able(&opened, cx), (true, false));
 
@@ -236,12 +236,12 @@ fn a_run_goes_through_its_states(cx: &mut TestAppContext) {
 
     first.open();
     opened.pass(cx, SECOND);
-    shows(&opened, "3,500 rows so far", "Running for 5.3 s", cx);
+    shows(&opened, "400 rows so far", "Running for 5.3 s", cx);
     assert_eq!(able(&opened, cx), (false, true));
 
     last.open();
     opened.settle(cx);
-    assert_eq!(progress(&opened, cx).0, "3,501 rows, all loaded");
+    assert_eq!(progress(&opened, cx).0, "401 rows, all loaded");
     assert_eq!(able(&opened, cx), (true, false));
 }
 
@@ -341,15 +341,15 @@ fn a_second_run_has_to_wait_for_the_first(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn at_the_limit_both_run_and_cancel_work(cx: &mut TestAppContext) {
-    let opened = run(script().rows(25_000), cx);
+    let opened = run(script().rows(1_250), cx);
     opened.pass(cx, SECOND);
-    assert_eq!(progress(&opened, cx).0, "10,000 rows, more available");
+    assert_eq!(progress(&opened, cx).0, "500 rows, more available");
     assert_eq!(able(&opened, cx), (true, true));
     press(&opened, &["secondary-."], cx);
     opened.settle(cx);
     let (title, more) = progress(&opened, cx);
     assert!(title.starts_with("Cancelled after"), "{title}");
-    assert_eq!(more, "10,000 rows had arrived.");
+    assert_eq!(more, "500 rows had arrived.");
 }
 
 #[gpui_kit::test]

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    RowSink, RunError, RunLimits, RunSummary, Session, Statement, TlsReport,
+    CatalogScope, CatalogSink, RowSink, RunError, RunLimits, RunSummary, Session, Statement,
+    TlsReport,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -200,6 +201,15 @@ impl Session for PostgresSession {
         rows: &mut dyn RowSink,
     ) -> Result<RunSummary, RunError> {
         read::run(self, statement, limits, rows).await
+    }
+
+    async fn catalog(
+        &self,
+        _scope: &CatalogScope,
+        _found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        tracing::error!("reading the catalog of PostgreSQL is not built");
+        Err(RunError::Broken)
     }
 
     async fn cancel(&self) {

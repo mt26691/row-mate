@@ -1,6 +1,8 @@
 //! A workspace without a window, for tests that start where the interface, an agent or the runtime would.
 
-use tandem_core::{Actor, Applied, Command, CommandId, Envelope, Rejection, Timestamp, Workspace};
+use tandem_core::{
+    Actor, Applied, Command, CommandId, Envelope, Rejection, Stored, Timestamp, Workspace,
+};
 
 /// Numbers the commands and holds a clock that only the test moves. Nobody carries out the effects: they come back in
 /// [`Applied`], and what would come of them is for the test to send as [`Actor::System`].
@@ -11,13 +13,13 @@ pub struct Headless {
 }
 
 impl Headless {
-    /// Expects a workspace as it is at the start, with stored sources at most. Their ids are used already.
-    pub fn new(workspace: Workspace) -> Self {
-        let last = workspace.sources().map(|source| source.id.number()).max();
+    /// Starts with what was stored, such as some sources, or `Stored::default()` for nothing. Their ids are used already.
+    pub fn new(stored: impl Into<Stored>) -> Self {
+        let stored = stored.into();
         Self {
-            workspace,
+            next: stored.highest_number().unwrap_or(0) + 1,
+            workspace: Workspace::new(stored),
             now: Timestamp::from_micros(0),
-            next: last.unwrap_or(0) + 1,
         }
     }
 
@@ -53,8 +55,9 @@ mod tests {
                 authority: None,
             }),
             password: PasswordState::NotGiven,
+            group: None,
         };
-        let mut headless = Headless::new(Workspace::new(vec![source]));
+        let mut headless = Headless::new(vec![source]);
         let open = Command::OpenTab {
             source: SourceId::new(1),
             title: None,

@@ -4,37 +4,71 @@ use std::sync::Arc;
 use crate::edits::edited;
 use crate::senders::may_send;
 use crate::{
-    Applied, CancelReason, Command, CommandId, Effect, Envelope, Event, Extent, PasswordState,
-    Progress, Rejection, Reply, Revision, Run, RunEnd, RunId, RunState, RunTarget, Secret, Source,
-    SourceChange, SourceId, Tab, TabId, Tally, TextEdit, TextRange, Timestamp,
+    Applied, CancelReason, ClosedTab, Command, CommandId, Effect, Envelope, Event, Extent,
+    GroupName, Layout, NoRun, PasswordQuestion, PasswordState, Progress, Rejection, Removal, Reply,
+    Revision, Run, RunEnd, RunId, RunState, RunTarget, Secret, SessionState, SetAside, Side,
+    Source, SourceChange, SourceId, StorageState, Stored, StoredSources, StoredWorkspace, Tab,
+    TabId, Tally, TextEdit, TextRange, Timestamp, UnreadableSource, WorkspaceId,
 };
 
 /// All state that matters, in one plain value on the UI thread.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
+    id: WorkspaceId,
     sources: BTreeMap<SourceId, Arc<Source>>,
+    unreadable: Vec<UnreadableSource>,
     /// Those that the disk refused. They end with this session, or go back to what was stored before.
     unsaved: BTreeSet<SourceId>,
     /// In the order of the tab bar.
     tabs: Vec<Arc<Tab>>,
+    /// The one that was closed last comes first.
+    closed: Vec<ClosedTab>,
+    layout: Layout,
+    storage: StorageState,
+    set_aside: Option<SetAside>,
     /// All of this session. A run that its tab no longer names is finished, and its rows are gone.
     runs: BTreeMap<RunId, Arc<Run>>,
 }
 
 impl Workspace {
-    /// Starts with the sources that were stored. A password that the keychain refused ended with the session that had
-    /// it. One whose saving was cut off by the end of the app can be there, so it is looked for when it is needed.
-    pub fn new(sources: Vec<Source>) -> Self {
-        let sources = sources.into_iter().map(|mut source| {
+    /// Starts with what was stored. A password that was held for a session ended with that. One whose saving was cut off
+    /// by the end of the app can be there, so it is looked for when it is needed.
+    pub fn new(stored: impl Into<Stored>) -> Self {
+        let Stored {
+            sources:
+                StoredSources {
+                    readable,
+                    unreadable,
+                },
+            workspace:
+                StoredWorkspace {
+                    id,
+                    tabs,
+                    closed,
+                    layout,
+                },
+            set_aside,
+        } = stored.into();
+        let sources = readable.into_iter().map(|mut source| {
             source.password = match source.password {
                 PasswordState::InKeychain | PasswordState::Saving => PasswordState::InKeychain,
-                PasswordState::NotGiven | PasswordState::OnlyThisSession => PasswordState::NotGiven,
+                PasswordState::NotGiven
+                | PasswordState::OnlyThisSession
+                | PasswordState::OnlyThisSessionByChoice => PasswordState::NotGiven,
             };
             (source.id, source.into())
         });
         Self {
+            id,
             sources: sources.collect(),
-            ..Self::default()
+            unreadable,
+            unsaved: BTreeSet::new(),
+            tabs,
+            closed,
+            layout,
+            storage: StorageState::default(),
+            set_aside,
+            runs: BTreeMap::new(),
         }
     }
 
@@ -58,7 +92,12 @@ impl Workspace {
                 environment,
                 config,
                 password,
+                group,
             } => {
+                // `store` has no place for it yet, and it would be lost without a word.
+                if group.is_some() {
+                    return Err(Rejection::NotBuilt);
+                }
                 let source = Source {
                     id: self.unused(id)?.into(),
                     name,
@@ -68,6 +107,7 @@ impl Workspace {
                         Some(_) => PasswordState::Saving,
                         None => PasswordState::NotGiven,
                     },
+                    group,
                 };
                 Ok(self.add_source(source, password))
             }
@@ -75,6 +115,7 @@ impl Workspace {
             Command::SourceChanged { source, change } => match change {
                 SourceChange::Password(state) => self.password_is(source, state),
                 SourceChange::Saved(saved) => self.source_is_saved(source, saved),
+                SourceChange::Question(_) | SourceChange::Removed(_) => Err(Rejection::NotBuilt),
             },
             Command::OpenTab {
                 source,
@@ -88,9 +129,12 @@ impl Workspace {
                     id: self.unused(id)?.into(),
                     source,
                     title,
+                    from_text: None,
+                    side: Side::Left,
                     text,
                     revision: Revision::FIRST,
                     run: None,
+                    no_run: NoRun::Never,
                 };
                 Ok(self.open_tab(tab))
             }
@@ -133,9 +177,32 @@ impl Workspace {
             Command::RunProgress { run, progress } => self.run_progress(run, progress, at),
             Command::RunFinished { run, end, tally } => self.run_finished(run, end, tally, at),
             Command::ResultEvicted { run } => self.result_evicted(run),
+
+            Command::StorePassword { .. }
+            | Command::AnswerPassword { .. }
+            | Command::ChangeSource { .. }
+            | Command::SetGroup { .. }
+            | Command::RenameGroup { .. }
+            | Command::RemoveSource { .. }
+            | Command::RenameTab { .. }
+            | Command::MoveTab { .. }
+            | Command::DuplicateTab { .. }
+            | Command::CloseTab { .. }
+            | Command::ReopenTab { .. }
+            | Command::SetTabSource { .. }
+            | Command::EndSession { .. }
+            | Command::SetLayout(_)
+            | Command::SessionChanged { .. }
+            | Command::CatalogChanged { .. }
+            | Command::StorageChanged(_) => Err(Rejection::NotBuilt),
         }
     }
 
+    pub fn id(&self) -> WorkspaceId {
+        self.id
+    }
+
+    /// In the order in which they were added.
     pub fn sources(&self) -> impl Iterator<Item = &Arc<Source>> {
         self.sources.values()
     }
@@ -149,12 +216,67 @@ impl Workspace {
         !self.unsaved.contains(&id)
     }
 
+    /// Stored sources that this version does not understand. Only [`Self::in_group`] also has them.
+    pub fn unreadable_sources(&self) -> &[UnreadableSource] {
+        &self.unreadable
+    }
+
+    /// All that a change of this group is about, with those that this version cannot read.
+    pub fn in_group(&self, group: &GroupName) -> Vec<SourceId> {
+        let readable = self.sources().map(|one| (one.id, &one.group));
+        let unreadable = self.unreadable.iter().map(|one| (one.id, &one.group));
+        readable
+            .chain(unreadable)
+            .filter(|(_, its)| its.as_ref().is_some_and(|its| its.is_same(group)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// What has to be asked before anything can connect to this source.
+    pub fn password_question(&self, _source: SourceId) -> Option<&PasswordQuestion> {
+        // True as long as `SourceChange::Question` is rejected.
+        None
+    }
+
+    /// The connection of a tab. `None` if none was reported, or if it is closed.
+    pub fn session(&self, _tab: TabId) -> Option<SessionState> {
+        // True as long as `SessionChanged` is rejected.
+        None
+    }
+
+    /// `None` if nobody wants to remove this source.
+    pub fn removal(&self, _source: SourceId) -> Option<Removal> {
+        // True as long as `RemoveSource` is rejected.
+        None
+    }
+
+    /// In the order of the tab bar, those of both sides together. Each side shows its own in this order.
     pub fn tabs(&self) -> &[Arc<Tab>] {
         &self.tabs
     }
 
+    /// Only among those that are open.
     pub fn tab(&self, id: TabId) -> Option<&Arc<Tab>> {
         self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    /// Those that can be reopened. The one that was closed last comes first.
+    pub fn closed_tabs(&self) -> &[ClosedTab] {
+        &self.closed
+    }
+
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Whether tabs, layout and history are being saved.
+    pub fn storage(&self) -> StorageState {
+        self.storage
+    }
+
+    /// The file of an earlier session that was damaged, if this one started without it.
+    pub fn set_aside(&self) -> Option<&SetAside> {
+        self.set_aside.as_ref()
     }
 
     pub fn run(&self, id: RunId) -> Option<&Arc<Run>> {
@@ -164,7 +286,9 @@ impl Workspace {
     /// For a command that creates something. One id names one thing, of whatever kind.
     fn unused(&self, id: CommandId) -> Result<CommandId, Rejection> {
         let used = self.sources.contains_key(&id.into())
+            || self.unreadable.iter().any(|source| source.id == id.into())
             || self.tab(id.into()).is_some()
+            || self.closed.iter().any(|closed| closed.tab.id == id.into())
             || self.runs.contains_key(&id.into());
         if used {
             Err(Rejection::IdTaken)

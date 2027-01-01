@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use tandem_core::{CancelReason, Extent, RunEnd, RunError, RunLimits, RunState, RunTarget};
+use tandem_core::{CancelReason, Extent, RunEnd, RunError, RunState, RunTarget};
 use tandem_runtime::Workers;
 use tandem_testkit::{FakeConnector, Gate, script};
 
 use crate::odd::{Odd, Way};
-use crate::support::{App, FakeStore, Lock};
+use crate::support::{App, FakeStore, Lock, limits};
 
 const ALL: RunEnd = RunEnd::Succeeded(Extent::All);
 const BROKEN: RunEnd = RunEnd::Failed(RunError::Broken);
@@ -19,13 +19,13 @@ async fn a_panic_ends_only_its_own_run() {
     let (bad, good) = (app.tab("SELECT 1; SELECT 2"), app.tab("SELECT 2"));
     let other = app.run(good);
     gate.reached().await;
-    let run = app.run_this(bad, RunTarget::AtCursor(0), RunLimits::default());
+    let run = app.run_this(bad, RunTarget::AtCursor(0), limits());
     assert_eq!(app.until_over(run).await, BROKEN);
     assert_eq!(app.rows(run), 3);
     gate.open();
     assert_eq!(app.until_over(other).await, ALL);
 
-    let next = app.run_this(bad, RunTarget::AtCursor(12), RunLimits::default());
+    let next = app.run_this(bad, RunTarget::AtCursor(12), limits());
     assert_eq!(app.until_over(next).await, ALL);
     assert_eq!(
         fake.connections(),

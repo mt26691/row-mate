@@ -1,5 +1,4 @@
-//! Characters that nobody sees, that change what stands around them, or that look exactly like another sign. This is the
-//! only list of them.
+//! Characters that look exactly like another sign, and what to do with those that [nobody sees](is_hidden).
 //!
 //! Where text of a stranger is drawn, they are written out as their number. A cell of the grid and the message of a
 //! server do not want the same:
@@ -10,38 +9,8 @@
 //! | a name in a list, [`written_out`] | the [hidden](is_hidden) ones |
 //! | a message, `errors::foreign` | the [hidden](is_hidden) ones but those that [a sentence needs](is_needed_in_a_sentence) |
 
+pub(crate) use tandem_core::is_hidden;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
-
-/// Controls, marks without a width, every space but the usual one, letters that are blank, and what is not assigned,
-/// which would be a box.
-pub(crate) fn is_hidden(character: char) -> bool {
-    use GeneralCategory::{
-        Control, Format, LineSeparator, ParagraphSeparator, PrivateUse, SpaceSeparator, Unassigned,
-    };
-    match character {
-        ' '..='~' => false,
-        // Letters, signs and accents by their category, and blank all the same.
-        '\u{34f}'
-        | '\u{115f}'..='\u{1160}'
-        | '\u{17b4}'..='\u{17b5}'
-        | '\u{180b}'..='\u{180f}'
-        | '\u{2800}'
-        | '\u{3164}'
-        | '\u{fe00}'..='\u{fe0f}'
-        | '\u{ffa0}'
-        | '\u{e0100}'..='\u{e01ef}' => true,
-        _ => matches!(
-            character.general_category(),
-            Control
-                | Format
-                | LineSeparator
-                | ParagraphSeparator
-                | PrivateUse
-                | SpaceSeparator
-                | Unassigned
-        ),
-    }
-}
 
 /// Whether it is taken for one of `- , . : '`. With U+2212 in front `-500` is no number, and a search for `-500` does
 /// not find it.

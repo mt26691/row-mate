@@ -43,6 +43,14 @@ ids! {
     RunId, "run";
     /// Names a connected agent.
     ClientId, "client";
+    /// Names a set of tabs with its layout. There is only [`Self::FIRST`] until TAB-5 lets the human have several. Tabs
+    /// are stored under it from the start, so that they need not be assigned later.
+    WorkspaceId, "workspace";
+}
+
+impl WorkspaceId {
+    /// No command has the number 0, so no later workspace can take it.
+    pub const FIRST: Self = Self(0);
 }
 
 macro_rules! created_by_commands {

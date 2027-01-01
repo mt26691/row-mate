@@ -429,7 +429,10 @@ fn who_usually(command: &Command) -> Actor {
         Command::SourceChanged { .. }
         | Command::RunProgress { .. }
         | Command::RunFinished { .. }
-        | Command::ResultEvicted { .. } => Actor::System,
+        | Command::ResultEvicted { .. }
+        | Command::SessionChanged { .. }
+        | Command::CatalogChanged { .. }
+        | Command::StorageChanged(_) => Actor::System,
         _ => Actor::Human,
     }
 }
@@ -670,6 +673,23 @@ fn name(command: &Command) -> &'static str {
         Command::RunProgress { .. } => "RunProgress",
         Command::RunFinished { .. } => "RunFinished",
         Command::ResultEvicted { .. } => "ResultEvicted",
+        Command::SetGroup { .. } => "SetGroup",
+        Command::RenameGroup { .. } => "RenameGroup",
+        Command::StorePassword { .. } => "StorePassword",
+        Command::AnswerPassword { .. } => "AnswerPassword",
+        Command::ChangeSource { .. } => "ChangeSource",
+        Command::RemoveSource { .. } => "RemoveSource",
+        Command::RenameTab { .. } => "RenameTab",
+        Command::MoveTab { .. } => "MoveTab",
+        Command::DuplicateTab { .. } => "DuplicateTab",
+        Command::CloseTab { .. } => "CloseTab",
+        Command::ReopenTab { .. } => "ReopenTab",
+        Command::SetTabSource { .. } => "SetTabSource",
+        Command::EndSession { .. } => "EndSession",
+        Command::SetLayout(_) => "SetLayout",
+        Command::SessionChanged { .. } => "SessionChanged",
+        Command::CatalogChanged { .. } => "CatalogChanged",
+        Command::StorageChanged(_) => "StorageChanged",
     }
 }
 
@@ -682,6 +702,13 @@ fn work(effect: &Effect) -> String {
         Effect::EndPause { .. } => "EndPause",
         Effect::CancelRun { .. } => "CancelRun",
         Effect::DropResult { .. } => "DropResult",
+        Effect::SaveSources(_) => "SaveSources",
+        Effect::StorePassword { .. } => "StorePassword",
+        Effect::AnswerPassword { .. } => "AnswerPassword",
+        Effect::ForgetPassword { .. } => "ForgetPassword",
+        Effect::RemoveSource { .. } => "RemoveSource",
+        Effect::EndSession { .. } => "EndSession",
+        Effect::SaveWorkspace(_) => "SaveWorkspace",
     };
     format!("{work} for the runtime")
 }

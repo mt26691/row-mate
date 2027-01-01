@@ -10,7 +10,7 @@ use tandem_testkit::{FakeConnector, connect_error, database_error, script};
 use tokio::time::sleep;
 
 use crate::odd::{Odd, Way};
-use crate::support::{App, selection};
+use crate::support::{App, limits, selection};
 
 const ALL: RunEnd = RunEnd::Succeeded(Extent::All);
 const AT_LIMIT: RunEnd = RunEnd::Succeeded(Extent::Limit);
@@ -68,7 +68,6 @@ async fn only_the_statement_that_was_meant_reaches_the_server() {
     fake.on_any(|_| Some(script().rows(1)));
     let mut app = App::new(&fake);
     let tab = app.tab("SELECT 'á'; SELECT 2; SELECT 3");
-    let limits = RunLimits::default();
     let cases = [
         (RunTarget::AtCursor(15), Ok(("SELECT 2", 13))),
         (RunTarget::AtCursor(31), Ok(("SELECT 3", 23))),
@@ -79,7 +78,7 @@ async fn only_the_statement_that_was_meant_reaches_the_server() {
         (RunTarget::All, Err(Refusal::SeveralStatements)),
     ];
     for (target, expected) in cases {
-        let run = app.run_this(tab, target, limits);
+        let run = app.run_this(tab, target, limits());
         let end = app.until_over(run).await;
         match expected {
             Ok((text, start)) => {
@@ -267,12 +266,12 @@ async fn a_lost_connection_keeps_its_rows_and_the_next_run_connects_again() {
     fake.on("SELECT 2", script().rows(1));
     let mut app = App::new(&fake);
     let tab = app.tab("SELECT 1; SELECT 2");
-    let run = app.run_this(tab, RunTarget::AtCursor(0), RunLimits::default());
+    let run = app.run_this(tab, RunTarget::AtCursor(0), limits());
     let end = app.until_over(run).await;
     assert_eq!(end, RunEnd::Failed(RunError::ConnectionLost));
     assert_eq!(app.rows(run), 500);
 
-    let run = app.run_this(tab, RunTarget::AtCursor(12), RunLimits::default());
+    let run = app.run_this(tab, RunTarget::AtCursor(12), limits());
     assert_eq!(app.until_over(run).await, ALL);
     assert_eq!(fake.connections(), 2);
     assert_eq!(fake.statements().len(), 2, "nothing is sent twice");

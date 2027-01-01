@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tandem_core::{Actor, Command, CommandId, Envelope, Source};
+use tandem_core::{Actor, Command, CommandId, Envelope, Stored};
 
 /// Counts the starts of the program in this data folder.
 const FILE: &str = "starts";
@@ -26,18 +26,18 @@ pub struct Ids(Arc<AtomicU64>);
 impl Ids {
     /// Reads and writes the disk. Call it once, while this process holds the data folder.
     ///
-    /// `stored` are all sources of this folder. They show that the folder is not new if its count is missing, for
-    /// example because someone copied only the database.
-    pub fn open(folder: &Path, stored: &[Source]) -> io::Result<Self> {
+    /// `stored` is everything of this folder that has an id. If the count is missing, for example because someone copied
+    /// only the database, this shows that the folder is not new.
+    pub fn open(folder: &Path, stored: &Stored) -> io::Result<Self> {
+        let highest = stored.highest_number();
         let counted = match fs::read_to_string(folder.join(FILE)) {
             Ok(text) => text.trim().parse().ok(),
-            Err(error) if error.kind() == ErrorKind::NotFound && stored.is_empty() => Some(0),
+            Err(error) if error.kind() == ErrorKind::NotFound && highest.is_none() => Some(0),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) if error.kind() == ErrorKind::InvalidData => None,
             Err(error) => return Err(error),
         };
         let before = counted.unwrap_or_else(more_than_anyone_counted);
-        let highest = stored.iter().map(|source| source.id.number()).max();
         let highest = (highest.unwrap_or(0) >> BITS_PER_START) as u32;
         let start = before
             .max(highest)

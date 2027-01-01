@@ -4,15 +4,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Capabilities, ConnectCause, ConnectError, Connector, Extent, Flow, FoundSources,
-    Language, RowSink, RunError, RunLimits, RunSummary, Secret, Session, SourceConfig, SourceDraft,
-    SourceReport, Statement,
+    AddressError, Capabilities, CatalogPart, CatalogScope, CatalogSink, ConnectCause, ConnectError,
+    Connector, DatabaseCause, DatabaseError, Extent, Flow, FoundSources, Language, RowSink,
+    RunError, RunLimits, RunSummary, Schema, SchemaList, Secret, Session, SourceConfig,
+    SourceDraft, SourceReport, Statement,
 };
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::script::{Step, Table};
-use crate::{FakeLanguage, Script, connect_error, database_error, script};
+use crate::{FakeLanguage, Script, connect_error, database_error, schema_list, script};
 
 /// Rows in one batch, as `knowledge/ARCHITECTURE.md` has it for the real connector.
 const BATCH: u64 = 500;
@@ -46,17 +47,22 @@ struct Server {
     report: SourceReport,
     addresses: Vec<(String, SourceDraft)>,
     found: FoundSources,
+    schemas: SchemaList,
+    contents: Vec<Schema>,
+    reading: Vec<(CatalogScope, Script)>,
     lines: Vec<Weak<Line>>,
     connections: usize,
     statements: Vec<String>,
+    catalogs: Vec<CatalogScope>,
     cancels: usize,
 }
 
 type Answers = Arc<dyn Fn(&str) -> Option<Script> + Send + Sync>;
 
 impl FakeConnector {
-    /// Connects at once, without a password. Can cancel, and has no other capability.
+    /// Connects at once, without a password. Can cancel, and has no other capability. Contains an empty schema `public`.
     pub fn new() -> Self {
+        let contents = vec![Schema::new("public")];
         Self(Arc::new(Mutex::new(Server {
             answers: Vec::new(),
             connecting: script(),
@@ -83,9 +89,13 @@ impl FakeConnector {
                 sources: Vec::new(),
                 ignored: Vec::new(),
             },
+            schemas: schema_list(&contents),
+            contents,
+            reading: Vec::new(),
             lines: Vec::new(),
             connections: 0,
             statements: Vec::new(),
+            catalogs: Vec::new(),
             cancels: 0,
         })))
     }
@@ -142,6 +152,36 @@ impl FakeConnector {
         self.server().found = found;
     }
 
+    /// What the server contains. [`schema_list`] makes the list of it, and the test can change that, for example to
+    /// close a schema. One that is listed and has no content is empty.
+    ///
+    /// ```
+    /// # use tandem_testkit::{FakeConnector, schema_list, table};
+    /// # use tandem_connector_api::Schema;
+    /// let mut public = Schema::new("public");
+    /// public.relations = vec![table("public", "orders", &[("id", "int8"), ("note", "text")]).into()];
+    /// FakeConnector::new().set_catalog(schema_list(&[public.clone()]), vec![public]);
+    /// ```
+    pub fn set_catalog(&self, list: SchemaList, contents: Vec<Schema>) {
+        let mut server = self.server();
+        server.schemas = list;
+        server.contents = contents;
+    }
+
+    /// What happens while this scope is read, from now on. `rows(100)` are its next 100 relations, and what is left
+    /// comes at the end, unless the script fails.
+    ///
+    /// ```
+    /// # use tandem_connector_api::CatalogScope;
+    /// # use tandem_testkit::{FakeConnector, Gate, script};
+    /// # let (fake, gate) = (FakeConnector::new(), Gate::new());
+    /// // Half of the schema is there, and the rest waits for the test.
+    /// fake.on_catalog(CatalogScope::Schema("public".into()), script().rows(600).hold(&gate));
+    /// ```
+    pub fn on_catalog(&self, scope: CatalogScope, script: Script) {
+        self.server().reading.push((scope, script.for_statement()));
+    }
+
     /// The network drops now, for every open session, whatever it is doing.
     pub fn lose_connections(&self) {
         for line in self.server().lines.drain(..) {
@@ -168,6 +208,11 @@ impl FakeConnector {
     /// The text of every statement that was run, in the order of their starts.
     pub fn statements(&self) -> Vec<String> {
         self.server().statements.clone()
+    }
+
+    /// Every scope of the catalog that was read, in the order of their starts.
+    pub fn catalogs(&self) -> Vec<CatalogScope> {
+        self.server().catalogs.clone()
     }
 
     /// How often a session was asked to cancel, also when nothing ran.
@@ -302,6 +347,18 @@ impl Session for FakeSession {
         end
     }
 
+    async fn catalog(
+        &self,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        let turn = self.line.begin()?;
+        self.connector.server().catalogs.push(scope.clone());
+        let end = self.look(scope, found).await;
+        turn.finish();
+        end
+    }
+
     async fn cancel(&self) {
         self.connector.server().cancels += 1;
         self.line.0.send_if_modified(|state| {
@@ -313,6 +370,59 @@ impl Session for FakeSession {
 }
 
 impl FakeSession {
+    async fn look(
+        &self,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        let (script, schemas, contents) = {
+            let server = self.connector.server();
+            let answer = server.reading.iter().rev().find(|(of, _)| of == scope);
+            (
+                answer.map_or_else(script, |(_, script)| script.clone()),
+                server.schemas.clone(),
+                server.contents.clone(),
+            )
+        };
+        let schema = match scope {
+            CatalogScope::Schemas => None,
+            CatalogScope::Schema(name) => Some(open_schema(name, &schemas, contents)?),
+        };
+        let relations = schema.iter().flat_map(|schema| &schema.relations);
+        let mut relations = relations.map(|one| (**one).clone());
+        let mut deaf = false;
+        for step in script.steps {
+            match step {
+                Step::Wait(time) => self.line.unless_ended(deaf, sleep(time)).await?,
+                Step::Hold(gate) => self.line.unless_ended(deaf, gate.pass()).await?,
+                Step::Deaf => deaf = true,
+                Step::Hang => return Err(self.line.lost().await),
+                Step::Fail(error) => return Err(error),
+                Step::LoseConnection => {
+                    self.line.0.send_modify(|state| state.lost = true);
+                    return Err(RunError::ConnectionLost);
+                }
+                Step::Panic => panic!("the fake connector panics, as the test asked"),
+                Step::Table(table) => {
+                    let next = relations.by_ref().take(table.count as usize).collect();
+                    found.take(CatalogPart::Relations(next));
+                }
+            }
+        }
+        match &schema {
+            None => found.take(CatalogPart::Schemas(schemas)),
+            Some(schema) => {
+                let rest: Vec<_> = relations.collect();
+                if !rest.is_empty() {
+                    found.take(CatalogPart::Relations(rest));
+                }
+                found.take(CatalogPart::Functions(schema.functions.clone()));
+                found.take(CatalogPart::Types(schema.types.clone()));
+            }
+        }
+        Ok(())
+    }
+
     async fn play(
         &self,
         script: Script,
@@ -370,7 +480,7 @@ impl FakeSession {
                 let left = self.connector.server().wait_at_limit;
                 let asked = timeout(left, rows.limit_reached(left));
                 match self.line.unless_ended(false, asked).await {
-                    Ok(Ok(Flow::GoOn)) => progress.limit += limits.max_rows(),
+                    Ok(Ok(Flow::GoOn)) => progress.limit += limits.page(),
                     Ok(Ok(Flow::Stop) | Err(_)) => return Ok(Some(Extent::Limit)),
                     Err(RunError::Database(_)) if progress.deaf => return Ok(Some(Extent::Limit)),
                     Err(error) => return Err(error),
@@ -391,6 +501,36 @@ impl FakeSession {
             self.line.unless_ended(progress.deaf, others).await?;
         }
         Ok(None)
+    }
+}
+
+fn open_schema(
+    name: &str,
+    schemas: &SchemaList,
+    contents: Vec<Schema>,
+) -> Result<Schema, RunError> {
+    let listed = schemas.schemas.iter().find(|schema| schema.name == name);
+    let content = contents.into_iter().find(|schema| schema.name == name);
+    // What PostgreSQL says.
+    let said = |code, message, cause| {
+        RunError::from(DatabaseError {
+            cause: Some(cause),
+            ran: false,
+            ..database_error(code, message)
+        })
+    };
+    match (listed, content) {
+        (Some(listed), _) if listed.no_access.is_some() => Err(said(
+            "42501",
+            &format!("permission denied for schema {name}"),
+            DatabaseCause::MissingPrivilege,
+        )),
+        (None, None) => Err(said(
+            "3F000",
+            &format!("schema \"{name}\" does not exist"),
+            DatabaseCause::DoesNotExist,
+        )),
+        (_, content) => Ok(content.unwrap_or_else(|| Schema::new(name))),
     }
 }
 

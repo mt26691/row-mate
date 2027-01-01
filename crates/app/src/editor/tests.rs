@@ -9,7 +9,8 @@ use gpui_kit::{
 };
 use std::ops::Range;
 use tandem_core::{DatabaseError, Rope, SourceId, TextEdit};
-use tandem_testkit::{Gate, Script, database_error, script};
+use tandem_runtime::Syntax;
+use tandem_testkit::{FakeLanguage, Gate, Script, database_error, script};
 
 /// One tab without the rest of the window.
 struct Alone {
@@ -28,6 +29,8 @@ struct Opening {
     window: Opened,
     editor: Entity<Editor>,
     tab: TabId,
+    /// What the kit draws with.
+    colors: Colors,
 }
 
 impl Opening {
@@ -54,19 +57,25 @@ impl Opening {
                 cx.new(|_| Alone { editor })
             });
         let (editor, tab) = told.recv().unwrap();
+        let colors = Colors::new(Arc::new(FakeLanguage));
+        let state = editor.read_with(cx, |editor, _| editor.state.clone());
+        state.update(cx, |state, cx| colors.clone().show_in(state, cx));
         Self {
             window,
             editor,
             tab,
+            colors,
         }
     }
 
-    /// Presses a key, writes or composes, and compares the texts.
+    /// Presses a key, writes or composes, and compares the texts and the colors.
     fn act(&self, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
         self.window.look(cx, act);
         self.window.look(cx, |_, cx| {
             let (shown, kept) = (self.shown(cx), self.kept(cx));
             assert_eq!(shown, kept, "the texts differ");
+            let colors = Colors::of(Arc::new(FakeLanguage), &shown);
+            assert_eq!(self.colors.all(), colors, "not the colors of {shown:?}");
         });
     }
 
@@ -443,6 +452,42 @@ fn the_wave_can_be_seen_where_there_is_nothing_to_underline(cx: &mut TestAppCont
     assert!(wave.size.width >= px(8.));
 }
 
+/// A screen reader can do this, and the kit forgets everything it knew about the old text.
+#[gpui_kit::test]
+fn a_text_that_is_replaced_as_a_whole_has_its_colors(cx: &mut TestAppContext) {
+    let tab = Opening::with("SELECT 1", cx);
+    tab.act(cx, |_, _| {});
+    let state = tab.editor.read_with(cx, |editor, _| editor.state.clone());
+    tab.act(cx, |window, cx| {
+        state.update(cx, |state, cx| {
+            state.set_value("/* a\nb */ 'c'", window, cx)
+        });
+    });
+    assert_eq!(
+        tab.colors.all(),
+        [
+            (0..5, Syntax::Comment),
+            (5..9, Syntax::Comment),
+            (10..13, Syntax::String)
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_long_text_has_its_colors_after_a_comment_opens_above_it(cx: &mut TestAppContext) {
+    let tab = Opening::with(&"SELECT 'a';\n".repeat(20_000), cx);
+    tab.press(cx, "ctrl-home");
+    tab.act(cx, |window, cx| window.input("/*", cx));
+    assert!(
+        tab.colors
+            .all()
+            .iter()
+            .all(|(_, syntax)| *syntax == Syntax::Comment)
+    );
+    tab.press(cx, "ctrl-z");
+    assert_eq!(tab.colors.all().len(), 40_000);
+}
+
 /// Steps through everything a person does to a text, in an order nobody would think of.
 #[gpui_kit::test]
 fn both_texts_stay_the_same_whatever_happens(cx: &mut TestAppContext) {
@@ -476,6 +521,9 @@ fn do_anything(mut dice: Dice, cx: &mut TestAppContext) {
         "SELECT ",
         ";",
         "'",
+        "/*",
+        "*/",
+        "-",
         "(",
         "é",
         "ộ",

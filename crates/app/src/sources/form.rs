@@ -737,6 +737,7 @@ impl SourceForm {
             environment,
             config: SourceConfig::Postgres(config),
             password: self.password(cx),
+            group: None,
         };
         let reply = self.desk.update(cx, |desk, cx| desk.send(command, cx));
         match reply {

@@ -171,6 +171,7 @@ async fn what_was_asked_for_before_closing_is_still_saved() {
         environment: tandem_core::Environment::Local,
         config: config(),
         password: Some(tandem_core::Secret::new("x")),
+        group: None,
     });
     app.runtime().closer().close().await;
     assert_eq!(store.sources.lock().unwrap().len(), 1);

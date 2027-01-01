@@ -1,5 +1,5 @@
 // Logs, pivots, workspaces, chart, grid edits, plan, SSH and updates. Phase 3 and 4 screens. Same shape as screens.mjs.
-import { esc, ic, H, A, env, btn, off, bar, sql, marks, editor, grid, tab, tabs, source, tools, paramRow, rowTools, send, rtabs, sidebar, feedItem, panel, shell, stat, requests, budget } from './lib.mjs';
+import { esc, ic, H, A, env, btn, off, bar, moreBtn, sql, marks, editor, grid, tab, tabs, source, tools, paramRow, rowTools, send, rtabs, sidebar, feedItem, panel, shell, stat, requests, budget } from './lib.mjs';
 import { orders, orderCols, ordersSql, facts, logRows, sevName, field, modes, mid, tile, pad } from './screens.mjs';
 
 /* ---- shared by the log screens ---- */
@@ -199,7 +199,7 @@ const ruleForm = ({ name, fieldPath, lines, bad, err = '', back, backText, trial
   ${rrow('Statement', `<div class="l-stack">${edBox(lines, bad ? 'l-bad' : '')}${err || '<span class="dim">One read with one parameter. The value is always bound, never pasted into the text.</span>'}</div>`)}
   ${rrow('Way back', `<div class="l-stack">${back}<span class="dim">${backText}</span></div>`)}</div>
   ${trial}<div class="bar l-footer">${foot}</div>`;
-const payRow = [['9128', '8841', 'captured', 'cap_3QkV8841c', '99,000', '2027-01-01 10:12:09+07']];
+const payRow = [['9128', '8841', 'captured', 'cap_3QkV8841c', '99000', '2027-01-01 10:12:09+07']];
 const payCols = [['id', 'int8', { num: 1 }], ['order_id', 'int8', { num: 1, fk: 1 }], ['status', 'payment_status'], ['provider_ref', 'text'], ['amount_vnd', 'numeric', { num: 1 }], ['captured_at', 'timestamptz']];
 const refSql = ['SELECT id, order_id, status, provider_ref,', '       amount_vnd, captured_at', 'FROM payments', 'WHERE provider_ref = :capture_id;‸'];
 const ruleAct = btn('Duplicate') + btn('Delete');
@@ -317,7 +317,7 @@ const plot = (ys, body, xs, foot = '') => `<div class="l-chart" tabindex="0" rol
 const errRows = [['lock_timeout', 412, 118], ['provider_504', 96, 71], ['card_declined', 74, 69], ['rate_limited', 31, 22], [null, 18, 17], ['invalid_amount', 9, 9], ['network_reset', 6, 6]];
 const barPlot = plot(yGrid(500, 100), `<div class="l-bars">${errRows.map(([n, a, b], i) => `<div class="l-band ${i === 0 ? 'on' : ''}" data-tip="${n ?? 'NULL'}&#10;${a} attempts&#10;${b} orders"><i class="l-s1" style="height:${a / 5}%">${i === 0 ? `<b>${a}</b>` : ''}</i><i class="l-s2" style="height:${b / 5}%">${i === 0 ? `<b>${b}</b>` : ''}</i>${i === 0 ? `<div class="l-tip"><span class="dim mono">lock_timeout</span><span><i class="l-s1"></i><b>412</b> attempts</span><span><i class="l-s2"></i><b>118</b> orders</span></div>` : ''}</div>`).join('')}</div>`,
   errRows.map(([n]) => `<span>${n ?? '<span class="null">NULL</span>'}</span>`).join(''));
-// 10,000 loaded minutes, drawn as the highest of every 25 rows, as the note under the chart says.
+// This tab loads 10,000 rows at a time, chosen at "Load more". 10,000 loaded minutes, drawn as the highest of every 25 rows, as the note under the chart says.
 const noise = i => { const x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); };
 const minute = i => { const h = (i / 60) % 24, day = 22 + 20 * Math.sin((h - 8) / 24 * 2 * Math.PI) + 7 * Math.sin((h - 9) / 12 * 2 * Math.PI); const cap = Math.max(0, Math.round(day + 9 * noise(i))); return [cap, Math.round(cap * .06 + 2.2 * noise(i + 7) + (i > 6010 && i < 6130 ? 24 * Math.sin((i - 6010) / 120 * Math.PI) : 0))]; };
 const pts = Array.from({ length: 400 }, (_, k) => [0, 1].map(s => Math.max(...Array.from({ length: 25 }, (_, j) => minute(k * 25 + j)[s]))));
@@ -333,7 +333,7 @@ const chartScreen = { id: 'chart', name: 'Chart', states: {
     res: rtabs('Chart', btn('Export', { c: 'bare' }), withChart) + chartBar({ kind: 'Bars', across: 'error_code', up: ['attempts', 'orders'], end: '<span class="mid">All 7 rows</span>' }) + barPlot }) }),
   'Line of a partial result': win({ side: sidebar('payment_attempts'), status: stat('Connected', 'PostgreSQL 16.4', '10,000 rows, more available', '412 ms', 'Revision 2') + budget, main: sqlPane({ tabRow: tabs(tab('h', 'orders by status'), tab('h', 'captures per minute', { on: 1 }), tab('a', 'attempts for 8841')),
     ed: editor([['SELECT minute, captured, timed_out', { in: 1, by: 'h' }], ['FROM capture_stats', { in: 1, by: 'h' }], ["WHERE minute >= timestamptz '2026-12-01 00:00+07'", { in: 1, by: 'h' }], ['ORDER BY minute;', { in: 1, by: 'h' }]]),
-    res: rtabs('Chart', btn('Export', { c: 'bare' }), withChart) + bar('<b>Not the whole result.</b><span>10,000 rows, up to 2026-12-07 22:39. More exist and are not in the chart.</span>', btn('Load more'), 'w') + chartBar({ kind: 'Line', across: 'minute', up: ['captured', 'timed_out'], end: '<span class="mid">First 10,000 rows</span>' }).replace('l-s2', 'l-s2 l-dash') + linePlot + '<p class="l-cfoot dim sm">Each point is the highest of 25 rows. Every value is on the Results tab.</p>' }) }),
+    res: rtabs('Chart', btn('Export', { c: 'bare' }), withChart) + bar('<b>Not the whole result.</b><span>10,000 rows, up to 2026-12-07 22:39. More exist and are not in the chart.</span>', moreBtn('Load 10,000 more'), 'w') + chartBar({ kind: 'Line', across: 'minute', up: ['captured', 'timed_out'], end: '<span class="mid">First 10,000 rows</span>' }).replace('l-s2', 'l-s2 l-dash') + linePlot + '<p class="l-cfoot dim sm">Each point is the highest of 25 rows. Every value is on the Results tab.</p>' }) }),
 } };
 
 /* ---- 8. edit rows in the grid ---- */
@@ -341,12 +341,12 @@ const edCols = [['id', 'int8, key', { num: 1 }], ['customer_id', 'int8', { num: 
 const was = (a, b) => ({ html: `<span class="old">${a}</span> → <span class="new">${b}</span>` });
 const nul = '<span class="null">NULL</span>', emp = '<span class="empty">empty</span>';
 const edRows = ({ editing } = {}) => [
-  [{ html: '<span class="dim">default</span>' }, '20411', 'new', '99,000', { html: emp }, { html: '<span class="dim">default</span>' }, { html: '<span class="dim">default</span>' }],
-  ['8847', '20398', 'paid', '466,000', null, '2027-01-01 10:12:56+07', '2027-01-01 10:13:20+07'], ['8843', '20377', 'paid', '2,159,000', '', '2027-01-01 10:12:32+07', '2027-01-01 10:12:51+07'],
-  ['8841', '20411', was('capturing', 'paid'), '99,000', editing ? { html: '<span class="l-cell"><input aria-label="note of order 8841" value="Đã hoàn tiền lần hai"></span>' } : was(nul, 'Đã hoàn tiền lần hai'), '2027-01-01 10:11:57+07', '2027-01-01 10:12:10+07'],
-  ['8837', '20405', 'payment_failed', '741,000', was('kiểm tra lại', nul), '2027-01-01 10:11:22+07', '2027-01-01 10:41:22+07'], ['8835', '20398', 'payment_failed', '1,057,000', null, '2027-01-01 10:10:58+07', '2027-01-01 10:41:22+07'],
-  ['8831', '20377', 'payment_failed', '332,000', '', '2027-01-01 10:10:23+07', '2027-01-01 10:41:22+07'], ['8829', '20364', 'payment_failed', '1,304,000', 'đơn thử', '2027-01-01 10:09:59+07', '2027-01-01 10:41:22+07'],
-  ['8825', '20352', 'payment_failed', '2,166,000', null, '2027-01-01 10:09:24+07', '2027-01-01 10:41:22+07'], ['8823', '20349', 'payment_failed', '107,000', null, '2027-01-01 10:08:49+07', '2027-01-01 10:41:22+07'],
+  [{ html: '<span class="dim">default</span>' }, '20411', 'new', '99000', { html: emp }, { html: '<span class="dim">default</span>' }, { html: '<span class="dim">default</span>' }],
+  ['8847', '20398', 'paid', '466000', null, '2027-01-01 10:12:56+07', '2027-01-01 10:13:20+07'], ['8843', '20377', 'paid', '2159000', '', '2027-01-01 10:12:32+07', '2027-01-01 10:12:51+07'],
+  ['8841', '20411', was('capturing', 'paid'), '99000', editing ? { html: '<span class="l-cell"><input aria-label="note of order 8841" value="Đã hoàn tiền lần hai"></span>' } : was(nul, 'Đã hoàn tiền lần hai'), '2027-01-01 10:11:57+07', '2027-01-01 10:12:10+07'],
+  ['8837', '20405', 'payment_failed', '741000', was('kiểm tra lại', nul), '2027-01-01 10:11:22+07', '2027-01-01 10:41:22+07'], ['8835', '20398', 'payment_failed', '1057000', null, '2027-01-01 10:10:58+07', '2027-01-01 10:41:22+07'],
+  ['8831', '20377', 'payment_failed', '332000', '', '2027-01-01 10:10:23+07', '2027-01-01 10:41:22+07'], ['8829', '20364', 'payment_failed', '1304000', 'đơn thử', '2027-01-01 10:09:59+07', '2027-01-01 10:41:22+07'],
+  ['8825', '20352', 'payment_failed', '2166000', null, '2027-01-01 10:09:24+07', '2027-01-01 10:41:22+07'], ['8823', '20349', 'payment_failed', '107000', null, '2027-01-01 10:08:49+07', '2027-01-01 10:41:22+07'],
 ];
 const edClass = (y, x) => y === 0 && x > 0 && x < 5 || y === 3 && (x === 2 || x === 4) || y === 4 && x === 4 ? 'l-edit' : y === 7 ? 'l-gone' : '';
 // The row number makes room for a word, so a changed row is not told apart by tint alone.
@@ -366,7 +366,7 @@ WHERE id = 8829 AND customer_id = 20364 AND status = 'payment_failed' AND total_
   AND note = 'đơn thử' AND created_at = '2027-01-01 10:09:59+07' AND updated_at = '2027-01-01 10:41:22+07';`;
 const edTabs = tabs(tab('h', 'orders by status'), tab('h', 'orders', { on: 1, badge: '<span class="mid">4 changes</span>' }), tab('h', 'checkout-api errors', { icon: 'logs' }));
 const edPane = (o, under) => sqlPane({ tabRow: edTabs, e: 'staging', src: 'staging-primary', commit: 'Automatic', ed: editor([['SELECT * FROM public.orders;', { in: 1, by: 'h' }]]), res: rtabs('Results', `<span class="mid">One table with its key, so cells can be edited</span>${btn('Add row', { c: 'bare' })}${btn('Delete row', { c: 'bare' })}${btn('Filter', { c: 'bare' })}`, withChart) + `<div class="scroll">${edGrid(o)}</div>` + under });
-const edStatus = (...x) => stat('Connected', 'PostgreSQL 16.4', '10,000 rows, more available', ...x) + budget;
+const edStatus = (...x) => stat('Connected', 'PostgreSQL 16.4', '500 rows, more available', ...x) + budget;
 const rowEdit = { id: 'row-edit', name: 'Edit rows', states: {
   'Pending edits': win({ side: sidebar('staging-primary'), status: edStatus('4 changes not sent'), main: edPane({ editing: 1 }, `<div class="bar"><span class="grow"><b>4 changes not sent:</b> 2 rows edited, 1 new, 1 deleted</span><span class="dim">Empty text and NULL are two different things</span>${btn('Set to NULL')}<span class="sep"></span>${btn('Discard all')}${btn('Review SQL', { c: 'main' })}</div>`) }),
   'Review the SQL': win({ side: sidebar('staging-primary'), status: edStatus('4 changes not sent'), main: edPane({}, `<div class="l-review"><div class="r"><h2 class="grow">4 changes as SQL</h2>${env('staging')}${btn('Open in a tab')}</div><pre class="codeb">${sql(edSql)}</pre><p class="mid">Runs as one transaction, then commits automatically, as set for this tab. UPDATE compares the old values, DELETE the whole row, so nobody’s newer change is lost.</p><div class="r">${btn('Run and commit 4 changes', { c: 'main big' })}${btn('Keep editing', { c: 'big' })}</div></div>`) }),

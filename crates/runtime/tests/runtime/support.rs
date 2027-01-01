@@ -5,7 +5,7 @@ use std::time::Duration;
 use tandem_core::{
     Actor, Command, Environment, PasswordState, PostgresConfig, Progress, Reply, RunEnd, RunId,
     RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
-    StoreError, TabId, TextRange, TlsMode, Workspace,
+    StoreError, StoredSources, TabId, TextRange, TlsMode, Workspace,
 };
 use tandem_runtime::{Answers, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -15,6 +15,11 @@ use tokio::time::{Instant, timeout};
 
 /// Something that must not be seen anywhere. Every stand-in here says it when it panics.
 pub const MARKER: &str = "zq-marker";
+
+/// Large enough that a run brings several batches before it pauses.
+pub fn limits() -> RunLimits {
+    RunLimits::rows(10_000)
+}
 
 /// What `app` does, without a window: it applies commands, hands on the effects, and listens.
 pub struct App {
@@ -46,6 +51,7 @@ pub fn stored(number: u64, password: PasswordState) -> Source {
         environment: Environment::Local,
         config: config(),
         password,
+        group: None,
     }
 }
 
@@ -60,7 +66,7 @@ impl App {
     }
 
     pub fn on(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<FakeStore>) -> Self {
-        let mut sources = store.sources().unwrap();
+        let mut sources = store.sources().unwrap().readable;
         if sources.is_empty() {
             sources.push(stored(1, PasswordState::NotGiven));
         }
@@ -110,7 +116,7 @@ impl App {
     }
 
     pub fn run(&mut self, tab: TabId) -> RunId {
-        self.run_this(tab, RunTarget::All, RunLimits::default())
+        self.run_this(tab, RunTarget::All, limits())
     }
 
     pub fn run_this(&mut self, tab: TabId, target: RunTarget, limits: RunLimits) -> RunId {
@@ -300,8 +306,9 @@ impl FakeStore {
 }
 
 impl SourceStore for FakeStore {
-    fn sources(&self) -> Result<Vec<Source>, StoreError> {
-        Ok(self.sources.lock().unwrap().values().cloned().collect())
+    fn sources(&self) -> Result<StoredSources, StoreError> {
+        let sources: Vec<_> = self.sources.lock().unwrap().values().cloned().collect();
+        Ok(sources.into())
     }
 
     fn save_source(&self, source: &Source) -> Result<(), StoreError> {
@@ -310,6 +317,13 @@ impl SourceStore for FakeStore {
             .lock()
             .unwrap()
             .insert(source.id, source.clone());
+        Ok(())
+    }
+
+    fn save_sources(&self, sources: &StoredSources) -> Result<(), StoreError> {
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        let mut kept = self.sources.lock().unwrap();
+        kept.extend(sources.readable.iter().map(|one| (one.id, one.clone())));
         Ok(())
     }
 
@@ -326,5 +340,17 @@ impl SourceStore for FakeStore {
         *self.asked.lock().unwrap() += 1;
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
         Ok(self.stored_password(source))
+    }
+
+    fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
+        Mood::act(&self.keychain, StoreError::KeychainRefused)?;
+        self.passwords.lock().unwrap().remove(&source);
+        Ok(())
+    }
+
+    fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        self.sources.lock().unwrap().remove(&source);
+        Ok(())
     }
 }

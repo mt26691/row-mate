@@ -137,6 +137,7 @@ pub fn source(id: u64) -> Source {
         environment: Environment::Local,
         config: config(),
         password: PasswordState::NotGiven,
+        group: None,
     }
 }
 
@@ -158,6 +159,7 @@ pub fn add_source(password: Option<&str>) -> Command {
         environment: Environment::Local,
         config: config(),
         password: password.map(Secret::new),
+        group: None,
     }
 }
 

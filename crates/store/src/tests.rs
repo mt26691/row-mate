@@ -107,6 +107,7 @@ fn source(number: u64) -> Source {
             authority: Some("/etc/ssl/shop.pem".into()),
         }),
         password: PasswordState::Saving,
+        group: None,
     }
 }
 

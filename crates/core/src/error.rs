@@ -84,6 +84,9 @@ pub enum DatabaseCause {
     MissingPrivilege,
     /// An earlier error ended the transaction, and only a rollback helps.
     AbortedTransaction,
+    /// The server knows no table, column, function, type or schema of a name in the statement. What we remember of the
+    /// catalog may be old then, so it is read again once.
+    DoesNotExist,
 }
 
 /// Why a run failed.
