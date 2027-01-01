@@ -23,6 +23,7 @@ mod columns;
 mod errors;
 #[cfg(test)]
 mod tests;
+mod values;
 
 use std::future::{Future, poll_fn};
 use std::pin::pin;
@@ -41,6 +42,7 @@ use crate::session::PostgresSession;
 use crate::sources::off_this_thread;
 use answer::{Answer, Filled, read_all};
 use batch::Batch;
+use columns::Described;
 use errors::Fault;
 
 /// How long a read waits at its limit for somebody who wants more rows. So long it holds up a `DROP DATABASE`.
@@ -161,12 +163,12 @@ impl Run<'_> {
                 Some(names) => read_all(names).await?,
                 None => Vec::new(),
             };
-            let columns = if self.plan.copies {
-                vec![columns::of_lines()]
+            let (columns, batch) = if self.plan.copies {
+                (vec![columns::of_lines()], Batch::new([None]))
             } else {
-                columns::named(columns, names)
+                let batch = Batch::new(columns.iter().map(Described::native));
+                (columns::named(columns, names), batch)
             };
-            let batch = Batch::new(columns.len());
             rows.columns(columns);
             self.read(&mut answer, batch, limits.max_rows(), rows).await
             // Here the answer goes, and what is left of it. The end of the transaction comes behind it.

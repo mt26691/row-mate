@@ -6,7 +6,7 @@ pub(crate) mod plan;
 mod scan;
 mod split;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use tandem_connector_api::{Language, QuickLook, StatementSpan};
 

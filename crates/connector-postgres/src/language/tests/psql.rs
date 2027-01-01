@@ -20,7 +20,7 @@ use super::{split, statements};
 
 const VERSIONS: [u16; 5] = [15, 16, 17, 18, 19];
 
-fn psql(version: u16) -> Command {
+pub(crate) fn psql(version: u16) -> Command {
     let home = std::env::var("TANDEM_DEV").unwrap_or_else(|_| "/opt/tandem-dev".into());
     let program = PathBuf::from(home).join(format!("pg/envs/pg{version}/bin/psql"));
     assert!(

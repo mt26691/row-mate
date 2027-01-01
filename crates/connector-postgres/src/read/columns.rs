@@ -5,6 +5,8 @@ use std::fmt::Write;
 use tandem_connector_api::{ColumnKind, ColumnMeta};
 use tokio_postgres::Column;
 
+use super::values::Native;
+
 /// What the server says about a column when it prepares a statement.
 pub(super) struct Described {
     name: String,
@@ -14,6 +16,12 @@ pub(super) struct Described {
     /// The column of a table or a view that it comes from, or zeros.
     relation: u32,
     number: i16,
+}
+
+impl Described {
+    pub fn native(&self) -> Option<Native> {
+        Native::of(self.of)
+    }
 }
 
 /// `types` are the real ones, because the driver has been told `text`, see [`Heard`](crate::connect::Heard).
