@@ -99,7 +99,7 @@ impl Session for PostgresSession {
         _: RunLimits,
         _: &mut dyn RowSink,
     ) -> Result<RunSummary, RunError> {
-        tracing::error!("this version can not run statements");
+        tracing::error!("this version cannot run statements");
         Err(RunError::Broken)
     }
 

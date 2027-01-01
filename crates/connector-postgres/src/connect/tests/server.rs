@@ -42,6 +42,28 @@ impl Server {
     where
         F: Future<Output = io::Result<()>> + Send,
     {
+        Self::start_with(None, script).await
+    }
+
+    /// Agrees on TLS first, and sends `extra` right behind its answer as if it came through TLS.
+    pub async fn behind_tls<F>(
+        tls: Arc<ServerConfig>,
+        extra: Vec<u8>,
+        script: impl Fn(Client) -> F + Send + 'static,
+    ) -> Self
+    where
+        F: Future<Output = io::Result<()>> + Send,
+    {
+        Self::start_with(Some((tls.into(), extra)), script).await
+    }
+
+    async fn start_with<F>(
+        tls: Option<(TlsAcceptor, Vec<u8>)>,
+        script: impl Fn(Client) -> F + Send + 'static,
+    ) -> Self
+    where
+        F: Future<Output = io::Result<()>> + Send,
+    {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (outside, inside) = (Heard::default(), Heard::default());
@@ -53,9 +75,14 @@ impl Server {
                         stream,
                         heard: heard.0.clone(),
                     }),
-                    inside: heard.1.clone(),
                 };
-                let _ = script(client).await;
+                let client = match &tls {
+                    Some((tls, extra)) => client.start_tls(tls, extra, heard.1.clone()).await,
+                    None => Ok(client),
+                };
+                if let Ok(client) = client {
+                    let _ = script(client).await;
+                }
             }
         });
         Self {
@@ -75,7 +102,6 @@ impl Drop for Server {
 
 pub struct Client {
     stream: Box<dyn Both>,
-    inside: Heard,
 }
 
 impl Client {
@@ -103,18 +129,28 @@ impl Client {
         Ok(())
     }
 
-    /// Agrees on TLS, and sends `extra` right behind the answer as if it came through TLS.
-    pub async fn start_tls(mut self, tls: Arc<ServerConfig>, extra: &[u8]) -> io::Result<Self> {
+    async fn start_tls(
+        mut self,
+        tls: &TlsAcceptor,
+        extra: &[u8],
+        inside: Heard,
+    ) -> io::Result<Self> {
         self.listen_to_start().await?;
         self.say(&[b"S", extra].concat()).await?;
-        let stream = TlsAcceptor::from(tls).accept(self.stream).await?;
+        let stream = tls.accept(self.stream).await?;
         Ok(Self {
             stream: Box::new(Tap {
                 stream,
-                heard: self.inside.clone(),
+                heard: inside,
             }),
-            inside: self.inside,
         })
+    }
+
+    pub async fn let_in(&mut self) -> io::Result<()> {
+        self.listen_to_start().await?;
+        self.say(&welcome(&[("default_transaction_read_only", "on")]))
+            .await?;
+        self.listen().await
     }
 
     /// Goes through a login with a password in clear text, and lets everybody in.

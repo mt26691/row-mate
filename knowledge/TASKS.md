@@ -10,8 +10,8 @@ A slice is finished and on `main` before the next one starts. The dates only div
 
 | Slice | What a person can do afterwards | Features | On `main` by (UTC) | Status |
 | --- | --- | --- | --- | --- |
-| [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `todo` |
-| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `todo` |
+| [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
+| [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `doing` |
 | [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `todo` |
 | [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
@@ -129,7 +129,7 @@ The questions in `README.md` all have defaults. Number 1 (SSH) could move SRC-7 
 
 Starts when the knowledge is on `main`. `T001 → T002 | T003 | T004 → T007`, with T005 at any time, also beside S1
 
-**T001 · The workspace builds with its twelve crates** · `review`
+**T001 · The workspace builds with its twelve crates** · `done`
 all crates · serves everything
 - **Done when:** a fresh clone builds with `--locked`. Packages are called `tandem-*`. Every outside version is exact and stands once, in the root. After a full build, building one crate alone compiles no outside crate again. An `unwrap` outside tests and an `unsafe` without a reason both fail. The size of the target folder is written here.
 - **Careful:** pins are `gpui-kit` 1.2.0, `tokio-postgres` 0.7.19, `pg_query` 18.1.0, `rmcp` 3.17.1, `arrow` 60.3.0, `rusqlite` 0.44.0, `keyring` 4.2.0, Rust 1.100.1. Cut debug information of dependencies: the spike's target folder took 11 GB and 40 GB are free. The app's binary must not be called `Tandem`, since it would overwrite `tandem` from `cli` on a Mac.
@@ -144,13 +144,13 @@ all crates · serves everything
   No code uses the libraries yet. A debug binary that links all of them has 210 MB, so each interface test binary adds about that much.
 - **One crate alone:** `cargo build-one tandem-core`, also `test-one` and `clippy-one`, from `.cargo/config.toml`. Plain `cargo build -p` compiles dozens of outside crates again (70 for `app`, 77 s), because cargo then chooses other features. Doing that for every crate adds 2.7 GB.
 
-**T002 · One command checks everything** · `review`
+**T002 · One command checks everything** · `done`
 `scripts/check.sh`, `testkit` · removes the risk of having no CI · after T001
 - **Done when:** it runs format, clippy with warnings as errors, tests, licences and the dependency graph, prints the time of each, and stops with a clear line for each planted fault: bad format, a warning, a failing test, a GPL crate, an edge from `app` to `mcp`, and the driver among the default features.
 - **Careful:** MPL-2.0 is allowed.
-- **Notes:** the graph check is `crates/testkit/tests/dependencies.rs`. It reads the picture in `ARCHITECTURE.md` itself, so a new edge needs only a change there. Without network the advisories are skipped, the last line says `INCOMPLETE`, and the exit code is 2. Code behind a feature that is off by default, such as the driver, is not seen by clippy or the tests here. A full run takes about 4 minutes in a fresh worktree and 6 seconds when nothing changed.
+- **Notes:** the graph check is `crates/testkit/tests/dependencies.rs`. It reads the picture in `ARCHITECTURE.md` itself, so a new edge needs only a change there. Without network the advisories are skipped, the last line says `INCOMPLETE`, and the exit code is 2. `crates/testkit/tests/sources.rs` finds what cargo says nothing about: an `#[ignore]` that nothing starts, a `.rs` file that no `mod` names, a version outside the workspace's `Cargo.toml`, a colour outside the theme. A test that only a person can start goes into its `BY_HAND`. Clippy also reads the code behind `driver` of `desktop`, in the step `proofs`. A full run takes about 20 seconds in a warm worktree and 6 when nothing changed.
 
-**T003 · An engineer gets a warm worktree with one command** · `review`
+**T003 · An engineer gets a warm worktree with one command** · `done`
 `scripts/worktree.sh` · removes the risk of testing the wrong code · after T001
 - **Done when:** two worktrees with a different `core` each run their own code. The first build in a new one compiles only our crates and adds less than 2 GB†. Removing it frees the space.
 - **Use:** `scripts/worktree.sh T105` makes `../wt/T105` on branch `s1/T105`, from the branch of the main checkout or the one you name. `scripts/worktree.sh rm T105` removes folder and branch. It refuses while something is not committed, or a commit is in no other branch. That includes commits that were cherry-picked or squashed, because git sees those as new ones.
@@ -168,7 +168,7 @@ all crates · serves everything
 - **Careful:** do not copy a target folder with `cp -al` alone, as this task first said. Cargo and build scripts write into files that exist, so a build in one worktree changes the others. Only `.rlib` and `.rmeta` are linked, because rustc writes them under another name and renames. The rest is copied.
 - **Not warm:** release builds. For a command that is used often, add a line to `compile` in the script.
 
-**T004 · An empty window is tested, driven and photographed** · `review` · **UI**
+**T004 · An empty window is tested, driven and photographed** · `done` · **UI**
 `app`, `desktop`, `scripts/prove.sh` · serves every interface feature · after T001
 - **Done when:** the window takes its colours from `design/tokens.json`, and changing a token changes the picture. One sample test exists for each of the three ways above. The proof fails if the release binary contains the driver. A test fails when two commands in one context share a key.
 - **Careful:** open windows with `gpui_kit::open_window`. One registry of commands with names and keys, and one strings module, both with a file per screen, so that two engineers do not collide.
@@ -176,7 +176,8 @@ all crates · serves everything
 - **A proof:** add `tests/proof/s1.rs` to `desktop` and its name to `main.rs`. Every test is `#[ignore]`, so that a plain `cargo test` compiles it and says it did not run. `App::start` gives an app with its own home; `find`, `drive`, `press` (a real key) and `photograph` do the rest. Pictures are in `target/proof/S1/`.
 - **While working:** `scripts/prove.sh S1 --no-release`, about 10 seconds. The full proof builds the release as well, the first time 33 minutes of processor time.
 - **Measured:** the release is 51 MB. Its window is there after 0.2 to 0.3 s and the first picture after 0.6 to 0.9 s, with a warm disk, without a GPU, and while other builds ran. `prove.sh` prints both.
-- **The log** (`desktop/src/log.rs`) lets in only the crates that its list `KEPT` names. A crate that is not there is silent.
+- **The log** (`desktop/src/log.rs`) lets in only the crates that its list `KEPT` names. A crate that is not there is silent. Write with `tracing`, never with the kit's `log_err()`: its lines carry a name that is not in the list, and would be lost.
+- **Keys:** a command has `while_typing` if it also has to work while a text field inside its context has the focus, as `⌘↩` in the editor does. Without it the kit's field gets the key first. The tests try every command in every place where it has to work.
 - **Careful:** controls of the kit bring their own text size, 14 or 16 px. Give them ours. The dark layer behind a dialog has no token; `theme/kit.rs` has the value of the mockups.
 
 **T005 · Spike: an outside call edits an open tab in under 100 ms** · `todo` · **UI**
@@ -219,10 +220,14 @@ thrown away · removes a risk of AGT-8 · before T401
 `connector-postgres`, module `connect` · SRC-1 · after T101, T108
 - **Done when:** unknown host, closed port, wrong password, untrusted certificate, unknown database and no free slot give six different errors. The report names time, version, TLS and what the role can read and write.
 
-**T104 · The statement under the cursor is found and looked at** · `todo`
+**T104 · The statement under the cursor is found and looked at** · `review`
 `connector-postgres`, module `language` · EDIT-3, later RUN-4 and RUN-5 · after T101
 - **Done when:** `split` keeps semicolons in strings, comments and `$$` bodies together. After the semicolon and on the empty line below, it is the statement above. Text that does not parse still has a statement. `quick_look` calls `SELECT my_function()`, `SET`, a CTE with `DELETE`, and broken text "not clearly a read", and recognises `BEGIN`, `COMMIT`, DDL and a missing `WHERE`. At 50,000 lines typing is not delayed.
 - **Careful:** positions are bytes, characters or UTF-16 depending on who asks. Test with Vietnamese comments.
+- **Decided:** a comment above is outside `range`, as in the design, but a cursor in it means the statement below. Only a hint for the planner, `/*+ … */`, runs with it. `reach` ends with the line of the statement and one empty line; further away is nothing. A `psql` command such as `\d` is a statement of its own line, and the server refuses it. Unlike in `psql`, a forgotten `)` does not swallow the statements below.
+- **For T105:** the rows behind `COPY … FROM stdin;` are in `reach` and not in `range`. Refuse that statement. Parse only through `language/parser.rs` and open it to the crate when you need it.
+- **For T110:** `statement_at` returns `None` in comments that stand alone and after the second empty line. Then there is no bracket and nothing to run. `split` takes 14 ms for 50,000 lines in a release build: not on the UI thread.
+- **For T703 and T709:** `quick_look` needs `$1` instead of `:name`. Every function call is `Unknown`, also `count(*)`. More than 1 MB, or about 47 operators in a chain, is `Unknown` with `CannotTell`. `SELECT u.wipe FROM users u` is a `Read` here although it can call a function: only the server's tree shows that (ADR 3).
 
 **T105 · Rows pause at the limit and stop on cancel** · `todo`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103

@@ -5,6 +5,7 @@ use std::io;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{Resumption, verify_server_cert_signed_by_trust_anchor, verify_server_name};
@@ -24,13 +25,14 @@ use tandem_connector_api::{
 use tokio::net::TcpStream;
 use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres_rustls::MakeRustlsConnect;
-use x509_cert::Certificate;
+use x509_cert::certificate::Version;
 use x509_cert::der::oid::db::rfc4519;
-use x509_cert::der::{Decode, Encode};
-use x509_cert::ext::pkix::SubjectAltName;
+use x509_cert::der::{DateTime, Decode, Encode};
 use x509_cert::ext::pkix::name::GeneralName;
+use x509_cert::ext::pkix::{BasicConstraints, SubjectAltName};
 use x509_cert::name::Name;
 use x509_cert::time::Time;
+use x509_cert::{Certificate, TbsCertificate};
 
 use super::way::{broken, hung_up};
 use super::{failure, one_line, other};
@@ -169,7 +171,7 @@ fn read_authorities(file: &Path) -> Result<Vec<CertificateDer<'static>>, Connect
                 .collect());
         }
         Contents::Missing => "does not exist",
-        Contents::Ignored(_) => "can not be read",
+        Contents::Ignored(_) => "cannot be read",
     };
     let message = format!(
         "The certificate file of this source {why}: {}.",
@@ -211,9 +213,21 @@ impl Verifier {
         let Some(trusted) = &self.tls.trusted else {
             return Ok(());
         };
-        if trusted.certificates.iter().any(|known| known == shown) {
+        let read = Certificate::from_der(shown).map(|read| read.tbs_certificate);
+        let is_in_the_file = trusted.certificates.iter().any(|known| known == shown);
+        // Rustls would complain about the form of these first. That would hide what a human can do something about.
+        if let Ok(read) = &read {
+            let is_self_signed = read.issuer == read.subject;
+            if is_self_signed && !is_in_the_file {
+                return Err(CertificateError::UnknownIssuer.into());
+            }
+            if self.tls.for_this_host && names_of(read).is_empty() {
+                return Err(CertificateError::NotValidForName.into());
+            }
+        }
+        if is_in_the_file {
             // No authority vouches for it but the human. Rustls accepts that only from an authority's own certificate.
-            check_dates(shown, now)?;
+            check_dates(&read.map_err(|_| CertificateError::BadEncoding)?, now)?;
         } else {
             verify_server_cert_signed_by_trust_anchor(
                 &ParsedCertificate::try_from(shown)?,
@@ -314,15 +328,20 @@ fn key_of(shown: &CertificateDer<'_>) -> Option<SubjectPublicKeyInfoDer<'static>
     Some(SubjectPublicKeyInfoDer::from(key.to_der().ok()?))
 }
 
-fn check_dates(shown: &CertificateDer<'_>, now: UnixTime) -> Result<(), rustls::Error> {
-    let certificate = Certificate::from_der(shown).map_err(|_| CertificateError::BadEncoding)?;
-    let validity = certificate.tbs_certificate.validity;
+fn check_dates(shown: &TbsCertificate, now: UnixTime) -> Result<(), CertificateError> {
+    let validity = shown.validity;
     let seconds = |time: Time| UnixTime::since_unix_epoch(time.to_unix_duration());
     if now < seconds(validity.not_before) {
-        return Err(CertificateError::NotValidYet.into());
+        return Err(CertificateError::NotValidYetContext {
+            time: now,
+            not_before: seconds(validity.not_before),
+        });
     }
     if now > seconds(validity.not_after) {
-        return Err(CertificateError::Expired.into());
+        return Err(CertificateError::ExpiredContext {
+            time: now,
+            not_after: seconds(validity.not_after),
+        });
     }
     Ok(())
 }
@@ -338,60 +357,80 @@ impl Tls {
             .as_ref()
             .map(|issuer| format!(" It was issued by “{issuer}”."))
             .unwrap_or_default();
-        let message = match (error, &certificate) {
-            (rustls::Error::InvalidCertificate(reason), Some(shown)) => match reason {
-                CertificateError::UnknownIssuer => {
-                    let of_the_source = self.trusted.as_ref().is_some_and(|t| t.of_the_source);
-                    if of_the_source {
-                        format!(
-                            "The certificate file of this source does not vouch for the certificate of the server.{by}"
-                        )
-                    } else {
-                        format!(
-                            "This computer does not trust the certificate of the server.{by} If that is right, name \
-                             the certificate of this authority in the source."
-                        )
-                    }
-                }
-                CertificateError::Expired | CertificateError::ExpiredContext { .. } => format!(
-                    "The certificate of the server expired on {}.",
-                    day(shown.validity.not_after)
-                ),
-                CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => {
+        let Some(shown) = certificate else {
+            return untrusted(
+                issuer,
+                "The certificate of the server cannot be read.".into(),
+            );
+        };
+        let reason = match error {
+            rustls::Error::InvalidCertificate(reason) => reason.clone(),
+            _ => CertificateError::ApplicationVerificationFailure,
+        };
+        let host = &self.host;
+        let message = match reason {
+            CertificateError::UnknownIssuer => {
+                if self.trusted.as_ref().is_some_and(|t| t.of_the_source) {
                     format!(
-                        "The certificate of the server is only valid from {} on. The clock of this computer may be \
-                         wrong.",
-                        day(shown.validity.not_before)
+                        "The certificate file of this source does not vouch for the certificate of the server.{by}"
+                    )
+                } else {
+                    format!(
+                        "This computer does not trust the certificate of the server.{by} If that is right, name the \
+                         certificate of this authority in the source."
                     )
                 }
-                CertificateError::NotValidForName
-                | CertificateError::NotValidForNameContext { .. } => {
-                    let host = &self.host;
-                    match names_of(shown) {
-                        names if names.is_empty() => format!(
-                            "The certificate of the server does not name a host in its alternative names, so it can \
-                             not be for {host}."
-                        ),
-                        names => format!(
-                            "The certificate of the server is for {}, and not for {host}.",
-                            names.join(", ")
-                        ),
-                    }
+            }
+            // Of the server or of an authority between it and the one that we trust.
+            CertificateError::ExpiredContext { not_after, .. } => format!(
+                "The certificate of the server expired on {}.",
+                day(not_after)
+            ),
+            CertificateError::NotValidYetContext { not_before, .. } => format!(
+                "The certificate of the server is only valid from {} on. The clock of this computer may be wrong.",
+                day(not_before)
+            ),
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
+                match names_of(&shown) {
+                    names if names.is_empty() => format!(
+                        "The certificate of the server is not for {host}: it names no host in its alternative names."
+                    ),
+                    names => format!(
+                        "The certificate of the server is for {}, and not for {host}.",
+                        names.join(", ")
+                    ),
                 }
-                CertificateError::BadSignature => {
-                    format!("The server could not prove that the certificate is its own.{by}")
-                }
-                _ => format!("The certificate of the server can not be used: {reason}.{by}"),
-            },
-            _ => format!("The certificate of the server can not be used: {error}."),
+            }
+            CertificateError::BadSignature => {
+                format!("The server could not prove that the certificate is its own.{by}")
+            }
+            // Rustls is stricter than OpenSSL here, so people come with certificates that work elsewhere.
+            _ if shown.version != Version::V3 => format!(
+                "The certificate of the server has an old format, X.509 version 1. {ANOTHER_ONE}"
+            ),
+            _ if is_for_authorities(&shown) => format!(
+                "The certificate of the server is one for an authority and not for a server. {ANOTHER_ONE}"
+            ),
+            _ => format!("The certificate of the server cannot be used: {error}.{by}"),
         };
         untrusted(issuer, message)
     }
 }
 
-fn day(time: Time) -> String {
-    let day = time.to_date_time();
-    format!("{}-{:02}-{:02}", day.year(), day.month(), day.day())
+const ANOTHER_ONE: &str = "Name this very certificate in the source, or give the server a new one.";
+
+fn is_for_authorities(shown: &TbsCertificate) -> bool {
+    matches!(
+        shown.get(),
+        Ok(Some((_, BasicConstraints { ca: true, .. })))
+    )
+}
+
+fn day(time: UnixTime) -> String {
+    DateTime::from_unix_duration(Duration::from_secs(time.as_secs())).map_or_else(
+        |_| "an unknown day".into(),
+        |day| format!("{}-{:02}-{:02}", day.year(), day.month(), day.day()),
+    )
 }
 
 /// The name that people know an authority by. Everything that is in it if it has none.
@@ -406,7 +445,7 @@ fn readable(name: &Name) -> Option<String> {
     (!shown.is_empty()).then_some(shown)
 }
 
-fn names_of(shown: &x509_cert::TbsCertificate) -> Vec<String> {
+fn names_of(shown: &TbsCertificate) -> Vec<String> {
     let Ok(Some((_, SubjectAltName(names)))) = shown.get() else {
         return Vec::new();
     };

@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Answer, Capabilities, ConnectError, Connector, FoundSources, Language,
-    PostgresConfig, QuickLook, Secret, Session, SourceConfig, SourceDraft, SourceReport,
-    StatementClass, StatementSpan,
+    AddressError, Capabilities, ConnectError, Connector, FoundSources, Language, PostgresConfig,
+    Secret, Session, SourceConfig, SourceDraft, SourceReport,
 };
 
 use crate::connect::{Deadline, LIMIT, look_around, open};
+use crate::language::PostgresLanguage;
 use crate::session::PostgresSession;
 use crate::sources::{self, Places};
 
@@ -56,7 +56,7 @@ impl Connector for PostgresConnector {
     }
 
     fn language(&self) -> Arc<dyn Language> {
-        Arc::new(NoLanguage)
+        Arc::new(PostgresLanguage)
     }
 
     fn read_address(&self, address: &str) -> Result<SourceDraft, AddressError> {
@@ -100,21 +100,5 @@ impl Connector for PostgresConnector {
         let SourceConfig::Postgres(to) = to;
         let (session, _) = self.open(to, password).await?;
         Ok(Arc::new(session))
-    }
-}
-
-/// Finds no statement and knows nothing about any. Stands here until `language::PostgresLanguage` is merged.
-struct NoLanguage;
-
-impl Language for NoLanguage {
-    fn split(&self, _: &str) -> Vec<StatementSpan> {
-        Vec::new()
-    }
-
-    fn quick_look(&self, _: &str) -> QuickLook {
-        QuickLook {
-            class: StatementClass::Unknown,
-            missing_where: Answer::CannotTell,
-        }
     }
 }

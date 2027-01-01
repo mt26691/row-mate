@@ -17,6 +17,9 @@ pub struct Command {
     pub title: &'static str,
     /// The key context that has to be around the focus.
     pub context: &'static str,
+    /// Also while a text field in there has the focus. The field sits deeper, and without this it gets the key first:
+    /// the kit's has many, ⌘., ⌘K and ⌘↩ among them.
+    pub while_typing: bool,
     pub keys: Keys,
     pub action: fn() -> Box<dyn Action>,
 }
@@ -81,12 +84,10 @@ fn bind<'a>(commands: impl Iterator<Item = &'a Command>, cx: &mut App) -> Result
     Ok(())
 }
 
-/// A text field of the kit sits deeper than the window and has many keys of its own, ⌘. and ⌘K among them. The deeper
-/// place wins, so a command of the window is bound there as well.
 fn contexts(command: &Command) -> Vec<String> {
     let mut contexts = vec![command.context.to_owned()];
-    if command.context == window::CONTEXT {
-        contexts.push(format!("{} > Input", window::CONTEXT));
+    if command.while_typing {
+        contexts.push(format!("{} > Input", command.context));
     }
     contexts
 }

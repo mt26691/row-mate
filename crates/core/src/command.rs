@@ -102,6 +102,8 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceChange {
     Password(PasswordState),
+    /// What came of [`Effect::SaveSource`].
+    Saved(bool),
 }
 
 /// What the runtime tells about a run until it ends, in this order. `Rows` and `Paused` can repeat.
@@ -158,34 +160,20 @@ pub enum Event {
 /// Work for the runtime. What comes of it returns as a command of [`Actor::System`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// Answer with [`SourceChange::Saved`] either way, or the human believes that it will be there tomorrow.
     SaveSource(Arc<Source>),
     /// Hold it for this session, try the keychain, and answer with [`SourceChange::Password`] either way.
-    SavePassword {
-        source: SourceId,
-        password: Secret,
-    },
+    SavePassword { source: SourceId, password: Secret },
     /// Find the statement, connect if needed, run it.
-    StartRun {
-        run: Arc<Run>,
-        source: Arc<Source>,
-    },
+    StartRun { run: Arc<Run>, source: Arc<Source> },
     /// Read on, up to the limit of the run once more.
-    ContinueRun {
-        run: RunId,
-    },
+    ContinueRun { run: RunId },
     /// End a paused run where it is, because the tab runs something else. Nobody cancelled it.
-    EndPause {
-        run: RunId,
-    },
+    EndPause { run: RunId },
     /// The reason comes back in [`RunEnd::Cancelled`], unless the run ended by itself first.
-    CancelRun {
-        run: RunId,
-        reason: CancelReason,
-    },
+    CancelRun { run: RunId, reason: CancelReason },
     /// Nobody can see this result any more.
-    DropResult {
-        run: RunId,
-    },
+    DropResult { run: RunId },
 }
 
 /// Why a command changed nothing.

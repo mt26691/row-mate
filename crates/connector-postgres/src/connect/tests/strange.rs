@@ -1,4 +1,5 @@
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use tokio::net::{TcpSocket, TcpStream};
 use super::super::tls::Tls;
 use super::super::way::{Address, reach};
 use super::super::{Deadline, LIMIT, open};
-use super::certificates::{AUTHORITY, MADE};
+use super::certificates::{AUTHORITY, Certificates, Version, made};
 use super::server::{Client, Server, error, request, welcome};
 use crate::session::PostgresSession;
 use crate::sources::Places;
@@ -31,7 +32,14 @@ fn config(port: u16, tls: TlsMode) -> PostgresConfig {
         role: ROLE.into(),
         schema: None,
         tls,
-        authority: Some(MADE.file("authority.crt")),
+        authority: None,
+    }
+}
+
+fn trusting(authority: PathBuf, port: u16, tls: TlsMode) -> PostgresConfig {
+    PostgresConfig {
+        authority: Some(authority),
+        ..config(port, tls)
     }
 }
 
@@ -50,8 +58,10 @@ async fn refusal(to: &PostgresConfig) -> ConnectError {
     open_within(to, LIMIT).await.err().expect("an error")
 }
 
+/// For a source that trusts our authority.
 async fn refusal_of(server: &Server, tls: TlsMode) -> ConnectError {
-    refusal(&config(server.port, tls)).await
+    let made = made();
+    refusal(&trusting(made.file("authority.crt"), server.port, tls)).await
 }
 
 fn untrusted(issuer: Option<&str>) -> ConnectCause {
@@ -315,17 +325,17 @@ async fn a_server_without_tls_gets_nothing() {
 /// Somebody in the middle answers the question about TLS, and puts a whole login behind it in plain text.
 #[tokio::test]
 async fn what_comes_before_tls_is_never_read_as_if_it_came_through() {
+    let made = made();
     for tls in [
         TlsMode::Encrypt,
         TlsMode::VerifyAuthority,
         TlsMode::VerifyFull,
     ] {
-        let server = Server::start(async |client: Client| {
-            let extra = welcome(&[("default_transaction_read_only", "on")]);
-            let config = MADE.server("good", &TLS13);
-            let mut client = client.start_tls(config, &extra).await?;
-            client.listen().await
-        })
+        let server = Server::behind_tls(
+            made.server("good", &TLS13),
+            welcome(&[("default_transaction_read_only", "on")]),
+            async |mut client: Client| client.listen().await,
+        )
         .await;
         let error = refusal_of(&server, tls).await;
         assert_eq!(error.cause, ConnectCause::Other);
@@ -340,26 +350,29 @@ async fn what_comes_before_tls_is_never_read_as_if_it_came_through() {
 }
 
 /// A server with this certificate, where everybody gets in.
-async fn open_to_all(certificate: &'static str, version: super::certificates::Version) -> Server {
-    Server::start(async move |client: Client| {
-        let mut client = client
-            .start_tls(MADE.server(certificate, version), b"")
-            .await?;
-        client.listen_to_start().await?;
-        client
-            .say(&welcome(&[("default_transaction_read_only", "on")]))
-            .await?;
-        client.listen().await
-    })
+async fn open_to_all(made: &Certificates, certificate: &str, version: Version) -> Server {
+    Server::behind_tls(
+        made.server(certificate, version),
+        Vec::new(),
+        async |mut client: Client| client.let_in().await,
+    )
     .await
 }
 
 #[tokio::test]
 async fn a_certificate_that_does_not_pass_gets_nothing() {
+    let made = made();
     let authority = Some(AUTHORITY);
     for (certificate, tls, issuer, said) in [
         (
             "alone",
+            TlsMode::VerifyAuthority,
+            Some("Nobody"),
+            "The certificate file of this source does not vouch for the certificate of the server. It was issued by \
+             “Nobody”.",
+        ),
+        (
+            "alone-old",
             TlsMode::VerifyAuthority,
             Some("Nobody"),
             "The certificate file of this source does not vouch for the certificate of the server. It was issued by \
@@ -387,12 +400,25 @@ async fn a_certificate_that_does_not_pass_gets_nothing() {
             "nameless",
             TlsMode::VerifyFull,
             authority,
-            "The certificate of the server does not name a host in its alternative names, so it can not be for \
-             localhost.",
+            "The certificate of the server is not for localhost: it names no host in its alternative names.",
+        ),
+        (
+            "for-authorities",
+            TlsMode::VerifyAuthority,
+            authority,
+            "The certificate of the server is one for an authority and not for a server. Name this very certificate \
+             in the source, or give the server a new one.",
+        ),
+        (
+            "old",
+            TlsMode::VerifyAuthority,
+            authority,
+            "The certificate of the server has an old format, X.509 version 1. Name this very certificate in the \
+             source, or give the server a new one.",
         ),
     ] {
         for version in [&TLS12, &TLS13] {
-            let server = open_to_all(certificate, version).await;
+            let server = open_to_all(&made, certificate, version).await;
             let error = refusal_of(&server, tls).await;
             assert_eq!(error.cause, untrusted(issuer), "{certificate}");
             assert_eq!(error.message, format!("{said} Your password was not sent."));
@@ -405,10 +431,8 @@ async fn a_certificate_that_does_not_pass_gets_nothing() {
 /// Without a file the authorities of the system count, and none of them knows ours.
 #[tokio::test]
 async fn the_system_does_not_trust_an_authority_of_somebody() {
-    let server = open_to_all("good", &TLS13).await;
-    let mut to = config(server.port, TlsMode::VerifyAuthority);
-    to.authority = None;
-    let error = refusal(&to).await;
+    let server = open_to_all(&made(), "good", &TLS13).await;
+    let error = refusal(&config(server.port, TlsMode::VerifyAuthority)).await;
     assert_eq!(error.cause, untrusted(Some(AUTHORITY)));
     assert!(
         error.message.starts_with("This computer does not trust"),
@@ -421,11 +445,13 @@ async fn the_system_does_not_trust_an_authority_of_somebody() {
 /// The mode without a check included: otherwise the login could not be bound to the certificate.
 #[tokio::test]
 async fn a_copied_certificate_is_not_enough() {
+    let made = made();
     for tls in [TlsMode::Encrypt, TlsMode::VerifyFull] {
-        let server = Server::start(async |client: Client| {
-            let mut client = client.start_tls(MADE.thief("good"), b"").await?;
-            client.listen().await
-        })
+        let server = Server::behind_tls(
+            made.thief("good"),
+            Vec::new(),
+            async |mut client: Client| client.listen().await,
+        )
         .await;
         let error = refusal_of(&server, tls).await;
         assert_eq!(error.cause, untrusted(Some(AUTHORITY)));
@@ -440,60 +466,68 @@ async fn a_copied_certificate_is_not_enough() {
 
 #[tokio::test]
 async fn a_certificate_that_passes_opens_the_session_and_the_report_says_how() {
-    let named = |name: &str| Some(MADE.file(name));
-    for (certificate, version, tls, authority, said, verified) in [
+    let made = made();
+    for (certificate, version, tls, file, said) in [
         (
             "good",
             &TLS13,
             TlsMode::VerifyFull,
-            named("authority.crt"),
+            "authority.crt",
             "TLS 1.3",
-            true,
         ),
         (
             "good",
             &TLS12,
             TlsMode::VerifyFull,
-            named("authority.crt"),
+            "authority.crt",
             "TLS 1.2",
-            true,
         ),
         (
             "elsewhere",
             &TLS13,
             TlsMode::VerifyAuthority,
-            named("authority.crt"),
+            "authority.crt",
             "TLS 1.3",
-            true,
         ),
         // Self-signed, and in the file of the source. That is how a small server is set up.
+        ("alone", &TLS13, TlsMode::VerifyFull, "alone.crt", "TLS 1.3"),
+        ("alone", &TLS12, TlsMode::VerifyFull, "alone.crt", "TLS 1.2"),
         (
-            "alone",
+            "alone-old",
             &TLS13,
-            TlsMode::VerifyFull,
-            named("alone.crt"),
+            TlsMode::VerifyAuthority,
+            "alone-old.crt",
             "TLS 1.3",
-            true,
         ),
         (
             "old",
             &TLS13,
             TlsMode::VerifyAuthority,
-            named("old.crt"),
+            "old.crt",
             "TLS 1.3",
-            true,
         ),
-        ("alone", &TLS13, TlsMode::Encrypt, None, "TLS 1.3", false),
-        ("expired", &TLS12, TlsMode::Encrypt, None, "TLS 1.2", false),
-        ("old", &TLS13, TlsMode::Encrypt, None, "TLS 1.3", false),
+        (
+            "alone",
+            &TLS13,
+            TlsMode::Encrypt,
+            "authority.crt",
+            "TLS 1.3",
+        ),
+        (
+            "expired",
+            &TLS12,
+            TlsMode::Encrypt,
+            "authority.crt",
+            "TLS 1.2",
+        ),
+        ("old", &TLS13, TlsMode::Encrypt, "authority.crt", "TLS 1.3"),
     ] {
-        let server = open_to_all(certificate, version).await;
-        let mut to = config(server.port, tls);
-        to.authority = authority;
+        let server = open_to_all(&made, certificate, version).await;
+        let to = trusting(made.file(file), server.port, tls);
         let session = open_within(&to, LIMIT).await.unwrap();
         let agreed = TlsReport {
             version: said.into(),
-            verified,
+            verified: tls != TlsMode::Encrypt,
         };
         assert_eq!(session.tls, Some(agreed), "{certificate} {tls:?}");
         assert!(server.inside.has(ROLE));
@@ -503,23 +537,20 @@ async fn a_certificate_that_passes_opens_the_session_and_the_report_says_how() {
 
 /// The human put it into the file, but that does not make it last for ever or fit every host.
 #[tokio::test]
-async fn a_self_signed_certificate_in_the_file_can_still_be_wrong() {
+async fn a_certificate_that_is_in_the_file_itself_can_still_be_wrong() {
+    let made = made();
     for (certificate, tls, said) in [
         (
             "alone-expired",
             TlsMode::VerifyAuthority,
             "expired on 2021-02-03",
         ),
-        ("old", TlsMode::VerifyFull, "can not be used"),
+        ("alone-old", TlsMode::VerifyFull, "names no host"),
     ] {
-        let server = open_to_all(certificate, &TLS13).await;
-        let mut to = config(server.port, tls);
-        to.authority = Some(MADE.file(&format!("{certificate}.crt")));
-        let error = refusal(&to).await;
-        assert!(matches!(
-            error.cause,
-            ConnectCause::UntrustedCertificate { .. }
-        ));
+        let server = open_to_all(&made, certificate, &TLS13).await;
+        let file = made.file(&format!("{certificate}.crt"));
+        let error = refusal(&trusting(file, server.port, tls)).await;
+        assert_eq!(error.cause, untrusted(Some("Nobody")));
         assert!(error.message.contains(said), "{}", error.message);
         assert_eq!(server.inside.bytes(), b"");
     }
@@ -527,23 +558,19 @@ async fn a_self_signed_certificate_in_the_file_can_still_be_wrong() {
 
 #[tokio::test]
 async fn a_certificate_file_that_can_not_be_used_is_named() {
-    let server = open_to_all("good", &TLS13).await;
+    let made = made();
+    let server = open_to_all(&made, "good", &TLS13).await;
     for (name, said) in [
         ("missing.crt", "does not exist"),
         ("empty.crt", "holds no certificate"),
         // The folder itself.
-        ("", "can not be read"),
+        ("", "cannot be read"),
     ] {
-        let mut to = config(server.port, TlsMode::VerifyFull);
-        to.authority = Some(MADE.file(name));
-        let error = refusal(&to).await;
+        let file = made.file(name);
+        let error = refusal(&trusting(file.clone(), server.port, TlsMode::VerifyFull)).await;
         assert_eq!(error.cause, untrusted(None));
         assert!(error.message.contains(said), "{}", error.message);
-        assert!(
-            error
-                .message
-                .contains(to.authority.unwrap().to_str().unwrap())
-        );
+        assert!(error.message.contains(file.to_str().unwrap()));
     }
     assert_nothing_leaked(&server);
 }
@@ -561,21 +588,20 @@ async fn a_password_goes_in_clear_text_only_to_a_server_that_proved_itself() {
     assert!(plain.outside.has(ROLE));
     assert!(!plain.outside.has(PASSWORD));
 
+    let made = made();
     for (tls, is_sent) in [
         (TlsMode::Encrypt, false),
         (TlsMode::VerifyAuthority, true),
         (TlsMode::VerifyFull, true),
     ] {
-        let server = Server::start(async |client: Client| {
-            let config = MADE.server("good", &TLS13);
-            client
-                .start_tls(config, b"")
-                .await?
-                .ask_for_clear_text()
-                .await
-        })
+        let server = Server::behind_tls(
+            made.server("good", &TLS13),
+            Vec::new(),
+            async |mut client: Client| client.ask_for_clear_text().await,
+        )
         .await;
-        let opened = open_within(&config(server.port, tls), LIMIT).await;
+        let to = trusting(made.file("authority.crt"), server.port, tls);
+        let opened = open_within(&to, LIMIT).await;
         assert_eq!(opened.is_ok(), is_sent, "{tls:?}");
         assert_eq!(server.inside.has(PASSWORD), is_sent, "{tls:?}");
         assert_nothing_leaked(&server);
@@ -585,6 +611,7 @@ async fn a_password_goes_in_clear_text_only_to_a_server_that_proved_itself() {
 /// An authority of the system gives a certificate to everybody, so without the name it proves nothing.
 #[tokio::test]
 async fn an_authority_of_the_system_alone_does_not_open_the_way_for_clear_text() {
+    let made = made();
     for (tls, file, may) in [
         (TlsMode::VerifyFull, Some("authority.crt"), true),
         (TlsMode::VerifyAuthority, Some("authority.crt"), true),
@@ -593,7 +620,7 @@ async fn an_authority_of_the_system_alone_does_not_open_the_way_for_clear_text()
         (TlsMode::Encrypt, None, false),
     ] {
         let mut to = config(1, tls);
-        to.authority = file.map(|file| MADE.file(file));
+        to.authority = file.map(|file| made.file(file));
         assert_eq!(
             Tls::of(&to).await.unwrap().proves_the_server(),
             may,

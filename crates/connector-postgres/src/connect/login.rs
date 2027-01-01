@@ -131,7 +131,7 @@ fn no_password(ignored: Option<&IgnoredFile>, places: &Places) -> ConnectError {
                 " {file} was not used, because other users of this computer have access to it. `chmod 600 {file}` \
                  changes that."
             ),
-            IgnoredWhy::NotReadable => format!(" {file} was not used, because it can not be read."),
+            IgnoredWhy::NotReadable => format!(" {file} was not used, because it cannot be read."),
         });
     }
     failure(ConnectCause::WrongPassword, message)

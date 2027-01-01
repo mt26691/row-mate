@@ -38,6 +38,10 @@ enum What {
         source: Pick,
         now: PasswordState,
     },
+    IsSaved {
+        source: Pick,
+        saved: bool,
+    },
     Open {
         source: Pick,
         text: &'static str,
@@ -144,6 +148,7 @@ fn what() -> impl Strategy<Value = What> {
         1 => any::<bool>().prop_map(|password| What::AddSource { password }),
         1 => pick().prop_map(|source| What::SetPassword { source }),
         1 => (pick(), password).prop_map(|(source, now)| What::PasswordIs { source, now }),
+        1 => (pick(), any::<bool>()).prop_map(|(source, saved)| What::IsSaved { source, saved }),
         2 => (pick(), words()).prop_map(|(source, text)| What::Open { source, text }),
         4 => (pick(), old(), prop::collection::vec((any::<Index>(), any::<Index>(), words()), 0..3))
             .prop_map(|(tab, old, edits)| What::Edit { tab, old, edits }),
@@ -250,6 +255,10 @@ impl World {
             What::PasswordIs { source, now } => Command::SourceChanged {
                 source: self.source(source),
                 change: SourceChange::Password(*now),
+            },
+            What::IsSaved { source, saved } => Command::SourceChanged {
+                source: self.source(source),
+                change: SourceChange::Saved(*saved),
             },
             What::Open { source, text } => Command::OpenTab {
                 source: self.source(source),
@@ -545,7 +554,11 @@ fn check_events(before: &Workspace, after: &Workspace, runs: &[RunId], applied: 
     for source in after.sources() {
         match before.source(source.id) {
             None => changes.push(Event::SourceAdded(source.id)),
-            Some(old) if old != source => changes.push(Event::SourceChanged(source.id)),
+            Some(old)
+                if old != source || before.is_saved(source.id) != after.is_saved(source.id) =>
+            {
+                changes.push(Event::SourceChanged(source.id));
+            }
             Some(_) => {}
         }
     }
