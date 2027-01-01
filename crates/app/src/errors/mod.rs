@@ -3,12 +3,14 @@
 //! | File | |
 //! | --- | --- |
 //! | `told` | which words stand there for which error |
+//! | `missing` | what the schema knows about a name that does not exist |
 //! | `foreign` | makes the text of a server safe to stand between ours |
 //!
 //! It stands in the lower half of a tab, alone or below the rows that had arrived. Where the error is in the text is
 //! known to the editor, see `editor::place`.
 
 pub(crate) mod foreign;
+mod missing;
 mod told;
 
 use crate::{
@@ -32,10 +34,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative,
 };
+use missing::Looked;
 use std::time::Duration;
 use tandem_core::{
     ConnectError, Event, PasswordState, Run, RunEnd, RunId, RunLimits, RunState, Source,
-    SourceConfig, TabId, Workspace,
+    SourceConfig, SourceId, TabId, Workspace,
 };
 use told::Told;
 
@@ -65,6 +68,8 @@ struct Shown {
     told: Told,
     /// How long it took to fail, and what had arrived.
     how_far: SharedString,
+    /// What the schema knows about a name that does not exist.
+    found: Option<Words>,
     said: Said,
     copied: Option<Task<()>>,
 }
@@ -72,6 +77,8 @@ struct Shown {
 /// What a screen reader says by itself, once.
 enum Said {
     NotYet,
+    /// Only what was found in the schema, because it came later than the error.
+    NotYetFound,
     Now {
         words: SharedString,
         _over: Task<()>,
@@ -109,10 +116,10 @@ impl Failure {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = [
-            cx.subscribe(&desk, |failure, _, event, cx| {
-                if matches!(event, Event::RunChanged { tab, .. } if *tab == failure.tab) {
-                    failure.follow(cx);
-                }
+            cx.subscribe(&desk, |failure, _, event, cx| match event {
+                Event::RunChanged { tab, .. } if *tab == failure.tab => failure.follow(cx),
+                Event::CatalogChanged(source) => failure.look_again(*source, cx),
+                _ => {}
             }),
             cx.subscribe_in(
                 &editor,
@@ -160,6 +167,7 @@ impl Failure {
                 run: run.id,
                 told: Told::of(run, source.map(|source| &**source))?,
                 how_far: progress::how_far(run, name).into(),
+                found: None,
                 said: Said::NotYet,
                 copied: None,
             })
@@ -167,8 +175,45 @@ impl Failure {
         if shown.is_some() || self.shown.is_some() {
             self.shown = shown;
             self.scroll = ScrollHandle::new();
+            self.look_for_the_name(cx);
             cx.notify();
         }
+    }
+
+    fn look_again(&mut self, source: SourceId, cx: &mut Context<Self>) {
+        let workspace = self.desk.read(cx).workspace();
+        let shown = self.shown.as_ref();
+        let run = shown.and_then(|shown| workspace.run(shown.run));
+        if run.is_some_and(|run| run.source == source && missing::is_about_a_name(run)) {
+            self.look_for_the_name(cx);
+        }
+    }
+
+    /// The server did not find a name, so the schema is read again. What was said stays until that is over.
+    fn look_for_the_name(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let desk = self.desk.read(cx);
+        let run = desk.workspace().run(shown.run);
+        let of = run.and_then(|run| Some((run, desk.workspace().source(run.source)?)));
+        let looked = match of {
+            Some((run, source)) => missing::look(run, source, desk.runtime()),
+            None => Looked::Nothing,
+        };
+        let found = match looked {
+            Looked::NotYet => return,
+            Looked::Nothing => None,
+            Looked::Said(words) => Some(words),
+        };
+        if shown.found == found {
+            return;
+        }
+        if found.is_some() && !matches!(shown.said, Said::NotYet) {
+            shown.said = Said::NotYetFound;
+        }
+        shown.found = found;
+        cx.notify();
     }
 
     /// A button that is switched off hears no keys, and then none would work in the tab any more.
@@ -207,17 +252,29 @@ impl Failure {
     /// nothing, and stays the same whatever is typed in the meantime.
     fn says(&mut self, cx: &mut Context<Self>) -> Option<SharedString> {
         let shown = self.shown.as_mut()?;
-        if let Said::NotYet = shown.said {
-            let told = &shown.told;
-            let said = told.said.as_ref().map(|(code, message)| {
-                let code = code.as_ref().map_or("", |code| code.as_str());
-                (code, foreign::short(message, SAID_MOST))
-            });
-            let said = said
-                .as_ref()
-                .map(|(code, message)| (*code, message.as_str()));
-            let place = self.editor.read(cx).error_says();
-            let words = text::announced(told.plain.as_ref(), said, place);
+        let found = shown.found.as_ref().map(as_one);
+        let words = match shown.said {
+            Said::NotYet => {
+                let told = &shown.told;
+                let said = told.said.as_ref().map(|(code, message)| {
+                    let code = code.as_ref().map_or("", |code| code.as_str());
+                    (code, foreign::short(message, SAID_MOST))
+                });
+                let said = said
+                    .as_ref()
+                    .map(|(code, message)| (*code, message.as_str()));
+                let place = self.editor.read(cx).error_says();
+                Some(text::announced(
+                    told.plain.as_ref(),
+                    said,
+                    place,
+                    found.as_deref(),
+                ))
+            }
+            Said::NotYetFound => found,
+            Said::Now { .. } | Said::Over => None,
+        };
+        if let Some(words) = words {
             let over = cx.spawn(async move |failure, cx| {
                 cx.background_executor().timer(SAID_FOR).await;
                 let _ = failure.update(cx, |failure, cx| {
@@ -234,7 +291,7 @@ impl Failure {
         }
         match &shown.said {
             Said::Now { words, .. } => Some(words.clone()),
-            Said::NotYet | Said::Over => None,
+            Said::NotYet | Said::NotYetFound | Said::Over => None,
         }
     }
 
@@ -267,16 +324,22 @@ impl Failure {
         let Told {
             plain, said, more, ..
         } = &shown.told;
-        let plain = plain.as_ref().map(|(what, then)| {
-            let all = SharedString::from(format!("{what} {then}"));
-            let strong = HighlightStyle {
-                font_weight: Some(FontWeight::SEMIBOLD),
-                ..HighlightStyle::default()
-            };
-            parts::said("error-plain", Role::Label, all.clone())
+        let ours = |id: &'static str, words: &Words| {
+            let all = SharedString::from(as_one(words));
+            let strong = (!words.0.is_empty()).then(|| {
+                let strong = HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..HighlightStyle::default()
+                };
+                (0..words.0.len(), strong)
+            });
+            parts::said(id, Role::Label, all.clone())
                 .flex_none()
-                .child(StyledText::new(all).with_highlights([(0..what.len(), strong)]))
-        });
+                .child(StyledText::new(all).with_highlights(strong))
+        };
+        let plain = plain.as_ref().map(|words| ours("error-plain", words));
+        let found = shown.found.as_ref();
+        let found = found.map(|words| ours("error-found", words));
         let said = said.as_ref().map(|(code, message)| {
             let all = match code {
                 Some(code) => format!("{code}: {message}"),
@@ -330,7 +393,8 @@ impl Failure {
                     .gap(px(10.))
                     .children(plain)
                     .children(said)
-                    .children(more),
+                    .children(more)
+                    .children(found),
             )
             .vertical_scrollbar(&self.scroll)
             .when(self.text.is_focused(window), |area| {
@@ -411,6 +475,14 @@ impl Failure {
                     .flex_1()
                     .min_w(px(240.)),
             )
+    }
+}
+
+/// The first half may be empty, if nothing in it is more important than the rest.
+fn as_one((what, then): &Words) -> String {
+    match what.is_empty() {
+        true => then.clone(),
+        false => format!("{what} {then}"),
     }
 }
 

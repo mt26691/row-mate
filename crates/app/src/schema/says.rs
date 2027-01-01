@@ -334,7 +334,7 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
 }
 
 /// The language writes names only inside of statements, and this is the one that it writes.
-fn written(name: &RelationRef, language: &dyn Language) -> String {
+pub(crate) fn written(name: &RelationRef, language: &dyn Language) -> String {
     let statement = language.build(&StatementWish::OpenTable(name.clone()));
     let before = "SELECT * FROM ";
     let name = statement.strip_prefix(before).unwrap_or(&statement);

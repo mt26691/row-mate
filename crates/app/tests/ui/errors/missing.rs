@@ -1,0 +1,188 @@
+//! A name that does not exist: the schema is read again, and what it knows stands below the server's words.
+
+use super::{by, told};
+use crate::{
+    editor::{a_tab_with, press},
+    support::Opened,
+};
+use gpui_kit::{ElementId, TestAppContext, test::TestWindowExt};
+use std::{sync::Arc, time::Duration};
+use tandem_core::{DatabaseCause, DatabaseError};
+use tandem_runtime::{CatalogScope, Function, Schema};
+use tandem_testkit::{Gate, schema_list, script, table};
+
+/// The catalog is told at most 30 times a second.
+const TOLD: Duration = Duration::from_millis(50);
+
+fn schema(name: &str, tables: &[&str]) -> Schema {
+    let tables = tables
+        .iter()
+        .map(|one| Arc::new(table(name, one, &[("id", "int8")])));
+    Schema {
+        relations: tables.collect(),
+        ..Schema::new(name)
+    }
+}
+
+/// `public` and `billing` are read, and then `text` fails at `at` with this code.
+fn fails(text: &str, at: Option<&str>, code: &str, cx: &mut TestAppContext) -> Opened {
+    let mut public = schema("public", &["orders"]);
+    public.functions = Ok(vec![Function {
+        name: "refund".into(),
+        arguments: "order_id bigint".into(),
+        returns: None,
+        comment: None,
+        extension: None,
+    }]);
+    let billing = schema("billing", &["Settled", "settlements"]);
+    let opened = a_tab_with(text, cx);
+    let list = schema_list(&[public.clone(), billing.clone()]);
+    opened.connector.set_catalog(list, vec![public, billing]);
+    for row in ["1", "1/public", "1/billing"] {
+        let arrow = ElementId::Name(format!("arrow/{row}").into());
+        opened.click(arrow, cx);
+        opened.pass(cx, TOLD);
+    }
+    let error = DatabaseError {
+        position: at.map(|at| text.find(at).unwrap()),
+        ..by(DatabaseCause::DoesNotExist, code, "it does not exist")
+    };
+    opened.connector.on(text, script().fail(error));
+    opened.look(cx, |window, cx| window.click("editor", cx));
+    press(&opened, &["secondary-enter"], cx);
+    opened.pass(cx, TOLD);
+    assert!(told(&opened, cx).is_some(), "the run has failed");
+    opened
+}
+
+/// What stands below the words of the server.
+fn found(opened: &Opened, cx: &mut TestAppContext) -> Option<String> {
+    opened.pass(cx, TOLD);
+    label(opened, "error-found", cx)
+}
+
+fn label(opened: &Opened, id: &'static str, cx: &mut TestAppContext) -> Option<String> {
+    opened.look(cx, |window, _| {
+        Some(window.try_find(id)?.label()?.to_owned())
+    })
+}
+
+#[gpui_kit::test]
+fn a_table_that_is_nowhere_was_looked_for_again(cx: &mut TestAppContext) {
+    let opened = fails("SELECT * FROM order_notes", Some("order_n"), "42P01", cx);
+    assert_eq!(
+        found(&opened, cx).as_deref(),
+        Some("Tandem has read the schema again. public does not have an order_notes now.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_table_of_another_schema_is_named_as_it_has_to_be_written(cx: &mut TestAppContext) {
+    for (text, at, says) in [
+        (
+            "SELECT * FROM settlements",
+            "settle",
+            "There is a settlements in billing. Write billing.settlements to use it.",
+        ),
+        (
+            "SELECT * FROM public.\"Settled\"",
+            "public",
+            "There is a Settled in billing. Write billing.\"Settled\" to use it.",
+        ),
+    ] {
+        let opened = fails(text, Some(at), "42P01", cx);
+        assert_eq!(found(&opened, cx).as_deref(), Some(says));
+    }
+}
+
+#[gpui_kit::test]
+fn a_schema_that_does_not_exist_is_named(cx: &mut TestAppContext) {
+    let opened = fails("SELECT * FROM biling.x", Some("biling"), "42P01", cx);
+    assert_eq!(
+        found(&opened, cx).as_deref(),
+        Some("Tandem has read the schema again. There is no schema biling now.")
+    );
+}
+
+#[gpui_kit::test]
+fn without_a_place_no_name_is_guessed(cx: &mut TestAppContext) {
+    let opened = fails("SELECT total(7)", None, "42P01", cx);
+    assert_eq!(
+        found(&opened, cx).as_deref(),
+        Some(
+            "The server did not say where in your statement the error is. The name may stand inside a function or a \
+             view that it uses."
+        )
+    );
+}
+
+#[gpui_kit::test]
+fn nothing_is_said_about_what_we_do_not_know(cx: &mut TestAppContext) {
+    for (text, at, code) in [
+        // A column is not looked for.
+        ("SELECT amont FROM orders", "amont", "42703"),
+        // There is one, but not for a text, and the server has a hint about that.
+        ("SELECT refund('a')", "refund", "42883"),
+        // It may be one of the server's own, which are not read.
+        ("SELECT lower(1)", "lower", "42883"),
+    ] {
+        let opened = fails(text, Some(at), code, cx);
+        assert_eq!(found(&opened, cx), None, "{text}");
+    }
+}
+
+#[gpui_kit::test]
+fn it_comes_when_the_schema_has_been_read_and_a_screen_reader_hears_only_that(
+    cx: &mut TestAppContext,
+) {
+    let opened = fails("SELECT * FROM order_notes", Some("order_n"), "42P01", cx);
+    let gate = Gate::new();
+    let public = CatalogScope::Schema("public".into());
+    opened
+        .connector
+        .on_catalog(public, script().hold(&gate).rows(1));
+    press(&opened, &["secondary-enter"], cx);
+    opened.pass(cx, TOLD);
+    assert_eq!(found(&opened, cx), None, "it is still being read");
+    let says = label(&opened, "error-announced", cx).unwrap();
+    assert!(says.contains("42P01 it does not exist."), "{says}");
+    assert!(!says.contains("Tandem has read"), "{says}");
+
+    gate.open();
+    let all = found(&opened, cx);
+    assert!(all.is_some_and(|all| all.starts_with("Tandem has read")));
+    assert_eq!(
+        label(&opened, "error-announced", cx).as_deref(),
+        Some("Tandem has read the schema again. public does not have an order_notes now.")
+    );
+}
+
+#[gpui_kit::test]
+fn it_goes_when_somebody_has_made_the_table(cx: &mut TestAppContext) {
+    let opened = fails("SELECT * FROM order_notes", Some("order_n"), "42P01", cx);
+    assert!(found(&opened, cx).is_some());
+    let public = schema("public", &["order_notes", "orders"]);
+    opened
+        .connector
+        .set_catalog(schema_list(std::slice::from_ref(&public)), vec![public]);
+    opened.look(cx, |_, cx| {
+        let desk = opened.desk.read(cx);
+        let source = desk.workspace().sources().next().unwrap().clone();
+        desk.runtime().catalogs().read_all_again(&source);
+    });
+    opened.pass(cx, TOLD);
+    assert_eq!(found(&opened, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_schema_that_could_not_be_read_again_says_nothing_about_now(cx: &mut TestAppContext) {
+    let opened = fails("SELECT * FROM order_notes", Some("order_n"), "42P01", cx);
+    opened.connector.on_catalog(
+        CatalogScope::Schema("public".into()),
+        script().fail(tandem_testkit::database_error("XX000", "broken")),
+    );
+    opened.pass(cx, Duration::from_secs(1));
+    press(&opened, &["secondary-enter"], cx);
+    opened.pass(cx, TOLD);
+    assert_eq!(found(&opened, cx), None);
+}

@@ -234,11 +234,72 @@ pub fn marked(line: usize, word: &str) -> String {
 pub const LINE_CHANGED: &str = "The line with the error has changed since.";
 pub const STATEMENT_CHANGED: &str = "The statement has changed since. Run sends it as it is now.";
 
+// A name that the server did not find.
+
+/// `Neither public nor billing has an order_notes now.` `schemas` are those that were read again.
+pub fn still_missing(name: &str, schemas: &[String]) -> Words {
+    let name = with_article(name);
+    words(
+        READ_AGAIN,
+        match schemas {
+            [only] => format!("{only} does not have {name} now."),
+            [one, other] => format!("Neither {one} nor {other} has {name} now."),
+            all => format!("None of {} has {name} now.", listed(all)),
+        },
+    )
+}
+
+pub fn no_such_schema(schema: &str) -> Words {
+    words(READ_AGAIN, format!("There is no schema {schema} now."))
+}
+
+/// `write` is the name as it has to stand in a statement, if it can be shown as it is.
+pub fn in_another_schema(name: &str, schemas: &[String], write: Option<&str>) -> Words {
+    let there = format!("There is {} in {}.", with_article(name), listed(schemas));
+    let there = match write {
+        Some(write) => format!("{there} Write {write} to use it."),
+        None => there,
+    };
+    words("", there)
+}
+
+pub fn no_place() -> Words {
+    words(
+        "",
+        "The server did not say where in your statement the error is. \
+         The name may stand inside a function or a view that it uses.",
+    )
+}
+
+const READ_AGAIN: &str = "Tandem has read the schema again.";
+
+fn with_article(name: &str) -> String {
+    let first = name.chars().next().map(|first| first.to_ascii_lowercase());
+    match first {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => format!("an {name}"),
+        _ => format!("a {name}"),
+    }
+}
+
+/// `public, billing and audit`, or only the first of very many.
+fn listed(names: &[String]) -> String {
+    let (names, more) = match names.len() {
+        0..=4 => (names, None),
+        all => (&names[..3], Some(format!("{} more", all - 3))),
+    };
+    let names: Vec<_> = names.iter().chain(&more).map(String::as_str).collect();
+    match names.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{} and {last}", before.join(", ")),
+        _ => names.concat(),
+    }
+}
+
 /// Once, for a screen reader. The server's text can be long, so only its beginning.
 pub fn announced(
     plain: Option<&Words>,
     said: Option<(&str, &str)>,
     place: Option<String>,
+    found: Option<&str>,
 ) -> String {
     let mut all = match plain {
         Some((what, then)) => format!("{what} {then}"),
@@ -249,6 +310,9 @@ pub fn announced(
     }
     if let Some(place) = place {
         all.push_str(&format!(" {place}."));
+    }
+    if let Some(found) = found {
+        all.push_str(&format!(" {found}"));
     }
     all
 }

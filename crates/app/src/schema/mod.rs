@@ -22,7 +22,7 @@ mod key;
 mod message;
 mod place;
 pub(crate) mod rows;
-mod says;
+pub(crate) mod says;
 #[cfg(test)]
 mod tests;
 mod typing;
@@ -998,9 +998,10 @@ impl Render for Tree {
                         .aria_label(text::FILTER)
                         .prefix(parts::small(IconName::Search).text_color(palette.text_3))
                         .suffix(
-                            parts::icon_button("schema-clear", IconName::Close, text::CLEAR).on_click(
-                                cx.listener(|tree, _, window, cx| tree.leave(window, cx)),
-                            ),
+                            parts::icon_button("schema-clear", IconName::Close, text::CLEAR)
+                                .on_click(
+                                    cx.listener(|tree, _, window, cx| tree.leave(window, cx)),
+                                ),
                         )
                         .px(px(8.))
                         .text_size(tokens::size::BODY),
