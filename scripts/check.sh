@@ -56,6 +56,6 @@ step tests '^test .* FAILED$|^error' cargo test --workspace --locked
 
 if [ -n "$SKIPPED" ]; then
   echo "INCOMPLETE after $SECONDS s: outside crates were not checked for known vulnerabilities. The rest passed."
-else
-  echo "Everything passed in $SECONDS s."
+  exit 2   # Not a fault, but not a pass either.
 fi
+echo "Everything passed in $SECONDS s."
