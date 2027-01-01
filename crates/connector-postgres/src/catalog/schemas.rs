@@ -1,0 +1,264 @@
+//! Which schemas there are, and what stands in the list of one.
+
+use std::collections::HashSet;
+
+use tandem_connector_api::{
+    DatabaseCause, DatabaseError, NoAccess, RelationKind, RunError, SchemaInfo, SchemaList,
+};
+use tokio_postgres::error::SqlState;
+
+use super::Entry;
+use super::ask::{Answers, Asker};
+use crate::language::quote_name;
+
+/// The schemas with the temporary tables of other sessions are not there for anybody else: the server refuses to read
+/// them, also to a superuser.
+const SCHEMAS: &str = r#"
+SELECT n.nspname,
+       n.oid OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema(),
+       t.tables,
+       d.description,
+       pg_catalog.has_schema_privilege(n.oid, 'USAGE'),
+       current_user,
+       pg_catalog.pg_get_userbyid(n.nspowner)
+FROM pg_catalog.pg_namespace AS n
+LEFT JOIN (
+    SELECT c.relnamespace AS schema, pg_catalog.count(*) AS tables
+    FROM pg_catalog.pg_class AS c
+    WHERE c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f}'::pg_catalog."char"[]) AND NOT c.relispartition
+    GROUP BY c.relnamespace
+) AS t ON t.schema OPERATOR(pg_catalog.=) n.oid
+LEFT JOIN pg_catalog.pg_description AS d
+       ON d.objoid OPERATOR(pg_catalog.=) n.oid
+      AND d.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_namespace'::pg_catalog.regclass
+WHERE NOT pg_catalog.pg_is_other_temp_schema(n.oid);
+
+SELECT p.name
+FROM pg_catalog.unnest(pg_catalog.current_schemas(false)) WITH ORDINALITY AS p (name, at)
+ORDER BY p.at;
+
+ROLLBACK
+"#;
+
+pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
+    let beginning = asker.begin().await?;
+    let mut answers = asker.ask(SCHEMAS).await?;
+    beginning.read().await?;
+    let mut schemas = Vec::new();
+    answers
+        .each(|row| {
+            let name = row.owned(0)?;
+            let has_access = row.is(4).unwrap_or(false);
+            let (role, owner) = (row.text(5)?, row.text(6)?);
+            schemas.push(SchemaInfo {
+                is_system: (name.starts_with("pg_") && !row.is(1)?) || name == "information_schema",
+                tables: row.number(2).unwrap_or(0),
+                comment: row.text(3).map(Into::into),
+                no_access: (!has_access).then(|| NoAccess {
+                    role: role.into(),
+                    owner: owner.into(),
+                    remedy: format!(
+                        "GRANT USAGE ON SCHEMA {} TO {};",
+                        quote_name(&name),
+                        quote_name(role)
+                    )
+                    .into(),
+                }),
+                name,
+            });
+            Some(())
+        })
+        .await?;
+    schemas.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+
+    let mut path = Vec::new();
+    answers
+        .each(|row| {
+            path.push(row.owned(0)?);
+            Some(())
+        })
+        .await?;
+    answers.finish().await?;
+    asker.expect_no_cancel()?;
+    // It is from a moment later, when another schema may exist.
+    path.retain(|name| {
+        let found = schemas.binary_search_by(|schema| schema.name.cmp(name));
+        found.is_ok_and(|at| schemas[at].no_access.is_none())
+    });
+    Ok(SchemaList { schemas, path })
+}
+
+/// What a schema shows at first sight.
+pub(super) struct Opened {
+    pub number: u32,
+    /// The types that take no NULL. A column of such a type takes none either, whatever is written at the column.
+    pub strict_domains: HashSet<u32>,
+    /// In no order.
+    pub tables: Vec<Entry>,
+}
+
+/// Begins the transaction in which everything else about the schema is read.
+pub(super) async fn open(asker: &Asker<'_>, name: &str) -> Result<Opened, RunError> {
+    // A zero byte would end the whole text. Nothing else in a name can end a string in which quotes are doubled, because
+    // the transaction begins with the setting that decides about that.
+    if name.contains('\0') {
+        return Err(does_not_exist(name));
+    }
+    let literal = format!("'{}'", name.replace('\'', "''"));
+    let beginning = asker.begin().await?;
+    let schema = asker.ask(&find(&literal)).await?;
+    let domains = asker.ask(STRICT_DOMAINS).await?;
+    let back = asker.ask("ROLLBACK TO domains").await?;
+    let tables = asker.ask(&list(&literal)).await?;
+    beginning.read().await?;
+    let number = read_schema(schema, name).await?;
+    let strict_domains = read_domains(domains).await?;
+    back.finish().await?;
+    let tables = read_list(tables).await?;
+    Ok(Opened {
+        number,
+        strict_domains,
+        tables,
+    })
+}
+
+fn find(literal: &str) -> String {
+    format!(
+        r#"
+SELECT n.oid, pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+FROM pg_catalog.pg_namespace AS n
+WHERE n.nspname OPERATOR(pg_catalog.=) {literal}::pg_catalog.text AND NOT pg_catalog.pg_is_other_temp_schema(n.oid)
+"#
+    )
+}
+
+/// Its number if it is open to the role, and otherwise why not.
+async fn read_schema(mut answers: Answers<'_>, name: &str) -> Result<u32, RunError> {
+    let mut schema = None;
+    let end = answers.each(|row| {
+        schema = Some((row.number(0)?, row.is(1).unwrap_or(false)));
+        Some(())
+    });
+    match end.await {
+        // The encoding of the database has no such letters, so nothing in there can have this name.
+        Err(RunError::Database(said)) if said.code == SqlState::UNTRANSLATABLE_CHARACTER.code() => {
+            return Err(does_not_exist(name));
+        }
+        end => end?,
+    }
+    match schema {
+        None => Err(does_not_exist(name)),
+        Some((_, false)) => Err(no_access(name)),
+        Some((number, true)) => Ok(number),
+    }
+}
+
+/// Also those that are made of such a domain. Behind a savepoint, because somebody can take away the right to read
+/// types, and that is no reason to show no tables.
+const STRICT_DOMAINS: &str = r#"
+SAVEPOINT domains;
+
+WITH RECURSIVE strict AS (
+    SELECT t.oid FROM pg_catalog.pg_type AS t
+    WHERE t.typtype OPERATOR(pg_catalog.=) 'd'::pg_catalog."char" AND t.typnotnull
+    UNION
+    SELECT t.oid FROM strict AS s JOIN pg_catalog.pg_type AS t ON t.typbasetype OPERATOR(pg_catalog.=) s.oid
+    WHERE t.typtype OPERATOR(pg_catalog.=) 'd'::pg_catalog."char"
+)
+SELECT s.oid FROM strict AS s
+"#;
+
+async fn read_domains(mut answers: Answers<'_>) -> Result<HashSet<u32>, RunError> {
+    let mut domains = HashSet::new();
+    let end = answers.each(|row| {
+        domains.insert(row.number(0)?);
+        Some(())
+    });
+    match end.await {
+        Err(RunError::Database(said)) if said.cause == Some(DatabaseCause::MissingPrivilege) => {}
+        end => end?,
+    }
+    Ok(domains)
+}
+
+/// A partition is only with its parent, also if that one is in another schema. Asked for by the name of the schema, so
+/// that nobody has to wait for its number first.
+fn list(literal: &str) -> String {
+    format!(
+        r#"
+SELECT c.oid, c.relname, c.relkind, {ROWS}
+FROM pg_catalog.pg_class AS c
+WHERE c.relnamespace OPERATOR(pg_catalog.=) (
+          SELECT n.oid FROM pg_catalog.pg_namespace AS n
+          WHERE n.nspname OPERATOR(pg_catalog.=) {literal}::pg_catalog.text
+      )
+  AND c.relkind OPERATOR(pg_catalog.=) ANY ('{{r,p,f,v,m}}'::pg_catalog."char"[])
+  AND NOT c.relispartition
+"#
+    )
+}
+
+async fn read_list(mut answers: Answers<'_>) -> Result<Vec<Entry>, RunError> {
+    let mut tables = Vec::new();
+    answers
+        .each(|row| {
+            tables.push(Entry {
+                number: row.number(0)?,
+                name: row.owned(1)?,
+                kind: match row.text(2)? {
+                    "v" => RelationKind::View,
+                    "m" => RelationKind::MaterializedView,
+                    "f" => RelationKind::ForeignTable,
+                    _ => RelationKind::Table,
+                },
+                rows: row.number(3),
+            });
+            Some(())
+        })
+        .await?;
+    Ok(tables)
+}
+
+/// How many rows the server believes a relation `c` has. It writes -1 as long as it has never counted. Something that
+/// is no number of rows is not known either, because the owner of a table can write anything there from 18 on.
+pub(super) const ROWS: &str = "\
+CASE WHEN c.relkind OPERATOR(pg_catalog.<>) 'v'::pg_catalog.\"char\"
+      AND c.reltuples OPERATOR(pg_catalog.>=) 0::pg_catalog.float4
+      AND c.reltuples OPERATOR(pg_catalog.<) 1e15::pg_catalog.float4
+     THEN c.reltuples::pg_catalog.int8 END";
+
+fn does_not_exist(name: &str) -> RunError {
+    ours(
+        SqlState::INVALID_SCHEMA_NAME,
+        format!("schema \"{name}\" does not exist"),
+        name,
+        DatabaseCause::DoesNotExist,
+    )
+}
+
+fn no_access(name: &str) -> RunError {
+    ours(
+        SqlState::INSUFFICIENT_PRIVILEGE,
+        format!("permission denied for schema {name}"),
+        name,
+        DatabaseCause::MissingPrivilege,
+    )
+}
+
+/// What the server says when a statement names such a schema.
+fn ours(code: SqlState, message: String, schema: &str, cause: DatabaseCause) -> RunError {
+    DatabaseError {
+        code: code.code().to_owned(),
+        message,
+        detail: None,
+        hint: None,
+        position: None,
+        schema: Some(schema.to_owned()),
+        table: None,
+        column: None,
+        constraint: None,
+        cause: Some(cause),
+        ran: false,
+    }
+    .into()
+}

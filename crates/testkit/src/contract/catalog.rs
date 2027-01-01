@@ -1,6 +1,7 @@
 //! What is written at [`Session::catalog`], at the types it speaks of, and at [`Language::build`].
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use tandem_connector_api::{
     CatalogPart, CatalogScope, CatalogSink, Connector, DatabaseCause, Function, KeyKind, KeyPart,
@@ -8,7 +9,9 @@ use tandem_connector_api::{
     SchemaList, Session, StatementClass, StatementWish, UserType,
 };
 
-use super::{Given, rule, run, still_works};
+use tokio::time::{sleep, timeout};
+
+use super::{Given, SOON, rule, run, still_works};
 use crate::{AtLimit, Collector};
 
 /// What the checks have to know about the schemas that the role of [`Given::login`] finds.
@@ -104,9 +107,49 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
                 .map(|one| one.name.as_str())
                 .collect();
             assert_eq!(columns, known, "{text} has other columns");
+            // A human and an agent see both next to each other.
+            for (one, known) in rows
+                .columns()
+                .unwrap_or_default()
+                .iter()
+                .zip(&relation.columns)
+            {
+                assert_eq!(
+                    one.type_name, known.type_name,
+                    "{text}: the type of {} is written in two ways",
+                    known.name
+                );
+            }
         }
     })
     .await;
+
+    if connector.capabilities().cancel {
+        rule("a reading that was cancelled is never a whole one", async {
+            let session = connect().await;
+            let whole = read_schema(&*session, &catalog.open).await.names();
+            // At many moments, because nobody knows from here what the connector is at.
+            for moment in 0..30 {
+                let scope = of(&catalog.open);
+                let reading = read(&*session, &scope);
+                let asked = async {
+                    sleep(Duration::from_millis(moment)).await;
+                    session.cancel().await;
+                };
+                let ends_soon = async { tokio::join!(reading, asked).0 };
+                let (end, parts) = timeout(SOON, ends_soon)
+                    .await
+                    .expect("it did not end after a cancel");
+                match end {
+                    Ok(()) => assert_eq!(put_together(parts).names(), whole, "it ended well"),
+                    Err(RunError::Database(_)) => {}
+                    Err(other) => panic!("expected what the server said, and got {other:?}"),
+                }
+                still_works(&*session, given).await;
+            }
+        })
+        .await;
+    }
 }
 
 /// Everything in one schema, put together from its pieces.
@@ -114,6 +157,19 @@ struct Found {
     relations: Vec<Relation>,
     functions: Listed<Function>,
     types: Listed<UserType>,
+}
+
+impl Found {
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .relations
+            .iter()
+            .map(|one| one.relation.name.clone())
+            .collect();
+        names.extend(self.functions.iter().flatten().map(|one| one.name.clone()));
+        names.extend(self.types.iter().flatten().map(|one| one.name.clone()));
+        names
+    }
 }
 
 #[derive(Default)]
@@ -146,6 +202,10 @@ async fn read_list(session: &dyn Session) -> SchemaList {
 async fn read_schema(session: &dyn Session, name: &str) -> Found {
     let (end, parts) = read(session, &CatalogScope::Schema(name.to_owned())).await;
     assert_eq!(end, Ok(()));
+    put_together(parts)
+}
+
+fn put_together(parts: Vec<CatalogPart>) -> Found {
     let (mut relations, mut functions, mut types) = (Vec::new(), None, None);
     for part in parts {
         let came_before = match part {

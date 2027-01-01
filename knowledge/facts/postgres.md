@@ -205,6 +205,30 @@ What libpq does. Checked with `psql` against a server of our own that asks for t
 - `psql` holds a semicolon while **any** parenthesis is open. In a function body it also counts columns called `begin`, `case` and `end`. It forgets that `E'a'` goes on with its escapes in the next line, which the server does not. (tested, all; `begin` and `case` only in the source, the server on 18)
 - `psql -f` leaves out empty lines inside a statement and comments in front with `--`, but sends comments in front with `/* */`, and the semicolon. (tested, all)
 
+## Reading the catalog
+
+Checked with `connector-postgres/src/catalog/tests/`, and by hand with `psql` on all five versions. What we read of `pg_catalog` and of a schema of difficult objects is the same as in `\d+` (`described.rs`).
+
+- **`pg_get_expr(…, table)` and `pg_get_indexdef` take a lock on the table for a moment**, also `pg_get_indexdef` for a plain column. So they wait as long as somebody has the table to himself (`ACCESS EXCLUSIVE`), and also behind somebody who only waits for that. `pg_partition_tree` too. With 0 in place of the table `pg_get_expr` takes none; that is enough for ordinary defaults and for the bounds of partitions, and fails for what names a column, such as a generated one. `format_type`, `pg_get_constraintdef` of a primary key, `has_table_privilege` and `pg_partition_root` do not wait. (tested, all)
+- **These functions look at the present, and not at the moment that the transaction sees.** Behind a dropped function or type, `pg_get_expr` ends the transaction with `XX000 cache lookup failed`. A dropped table or index gives NULL, a dropped type `???` from `format_type` and `oidvectortypes`, a dropped function NULL from `pg_get_function_result`, which then looks like a procedure, and a dropped column `"?dropped?column?"`. (tested, all)
+- `reltuples` is -1 until `VACUUM`, `ANALYZE` or the making of an index has counted, and 0 for an empty table that was counted. (tested, all)
+- `atttypid` of a column can be a domain that takes no NULL, while `attnotnull` is false. `\d+` does not show it. From 18 on, `NOT NULL … NOT VALID` sets `attnotnull` although old rows can hold NULL. (tested, all; 18 and 19)
+- `COMMENT ON COLUMN t.ctid` works, so `pg_description.objsubid` can be below 0. No index can have such a column. (tested, all; the index on 15, 18 and 19)
+- A foreign key to a partitioned table has one more row in `pg_constraint` for each partition, with `conparentid`. (tested, all)
+- The server writes `CASE` over several lines if `pg_get_expr` is asked to write nicely, as `\d+` does. (tested, all)
+- `pg_get_expr` gives all expressions of a partition key as one text with commas between them, and no function gives one of them. (tested, all)
+- 19 has the same columns in `pg_class`, `pg_attribute`, `pg_index`, `pg_constraint`, `pg_proc`, `pg_type`, `pg_partitioned_table`, `pg_inherits` and `pg_attrdef` as 18. 18 added `conenforced` and `conperiod`, and took `attcacheoff` away. (tested)
+- **19 refuses `SET standard_conforming_strings = off`** with `0A000`. (tested)
+- The words that are no name without quotes are the same in 16 to 19, and 15 lacks only `system_user` (`pg_get_keywords()`, codes R and T). Behind a dot every word can stand: `public.user` works. But `FROM user` is the name of the role, without an error. (tested, all)
+- Every character behind ASCII can begin a name without quotes, also a space that only looks like one. In UTF-8 the server makes small letters only of A to Z. (tested, all)
+- A new keyword can change what `quote_ident` and `\d+` write: `json` is quoted from 17 on. It is a name all the same. (tested, all)
+- `id = 'a'::text` for a number has the code `42883` of a function that does not exist. Only the place that the position shows tells them apart. (tested, all)
+- The server reads a whole text with the `client_encoding` from before it, so a `SET` in front does not count for a name in the same text. (tested, all)
+- With `client_encoding = UTF8` the names of a `LATIN1` database arrive right, and a name that it cannot write is one that does not exist. In a `SQL_ASCII` database a single name that is not UTF-8 ends every question that returns it, with `22021`. (tested, all; `SQL_ASCII` by hand on 18)
+- On a replica the whole reading works as on its primary. (by hand, 18)
+- Somebody who may not read `pg_type` or `pg_proc`, because the right was taken from `PUBLIC`, still gets everything about tables. But `run` asks `pg_type` for the names of domains, so no statement works for him without `pg_type`. (tested, all)
+- **5,000 tables with 20 columns, one of them with 402 partitions, and 1,000 functions:** the first 100 tables are there after 40 to 90 ms and all after 0.6 to 1.0 s, with 21 texts. The server works 0.5 to 0.8 s for that. 50 ms away it is 140 to 160 ms and 0.8 to 1.1 s. Measured by `how_long_5_000_tables_take` in a debug build, on a machine with four cores and other work on it; the work of the server is from `/proc/<pid>/schedstat`. (tested, all)
+
 ## Servers for testing
 
 `scripts/dev-env.sh pg` installs and starts PostgreSQL 15 to 19 on `127.0.0.1:5515` to `5519`, user `postgres`, no password. `scripts/dev-pg.sh up` and `down` start and stop them. Each test creates its own database and drops it. (tested)
