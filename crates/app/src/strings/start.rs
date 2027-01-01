@@ -16,7 +16,3 @@ pub const NONE_FOUND: &str = "~/.pgpass and ~/.pg_service.conf name none that Ta
 pub fn add(name: &str) -> String {
     format!("{ADD} {name}")
 }
-
-pub const CHOOSE: &str = "Choose a source to start";
-pub const CHOOSE_WHERE: &str =
-    "Your sources are in the sidebar. Nothing connects until you run a statement.";

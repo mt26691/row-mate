@@ -18,8 +18,8 @@ use odd::{Odd, Way};
 use support::{App, FakeStore, MARKER, Mood};
 use tandem_core::{
     ClosedTab, Command, ConnectCause, ConnectError, DatabaseError, Effect, Environment, GroupName,
-    PasswordState, PostgresConfig, Secret, Source, SourceConfig, SourceId, StoredWorkspace, Tab,
-    Timestamp, TlsMode,
+    KeepPassword, PasswordAnswer, PasswordChange, PasswordState, PostgresConfig, Secret, Source,
+    SourceConfig, SourceId, StoredWorkspace, Tab, Timestamp, TlsMode,
 };
 use tandem_runtime::{CatalogScope, Reading};
 use tandem_testkit::connector_api::Schema;
@@ -142,7 +142,9 @@ async fn use_the_catalog(app: &mut App) {
         let mut all = view.contents.values().map(|one| &one.reading);
         all.all(|reading| !matches!(reading, Reading::UnderWay { .. }))
     };
-    app.until(|_| is_over()).await;
+    // Somebody may be asked for a password, and does not answer.
+    let long = Duration::from_secs(300);
+    let _ = timeout(long, app.until(|_| is_over())).await;
     let _ = catalogs.search(&[source], MARKER).await;
 }
 
@@ -192,6 +194,75 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
     while app.hear().await.is_some() {}
 }
 
+fn change(host: &str, password: PasswordChange) -> Command {
+    let SourceConfig::Postgres(mut config) = source().config;
+    config.host = host.into();
+    Command::ChangeSource {
+        source: source().id,
+        name: MARKER.into(),
+        environment: Environment::Local,
+        config: SourceConfig::Postgres(config),
+        password,
+    }
+}
+
+/// Everything that can happen to a password: refused, typed, tried, stored, tested, forgotten and removed.
+async fn use_passwords(keychain: Mood, broken: bool) {
+    let fake = FakeConnector::new();
+    fake.demand_password(&format!("{MARKER}-right"));
+    fake.on(&statement(), rows());
+    let store = Arc::new(FakeStore::holding(source()));
+    let old = Secret::new(MARKER);
+    store.passwords.lock().unwrap().insert(source().id, old);
+    let mut app = App::with(Arc::new(fake.clone()), store.clone());
+    let id = source().id;
+    let tab = app.tab(&statement());
+    let run = app.run(tab);
+    app.until_asked(id).await;
+    store.set_keychain(keychain);
+    if broken {
+        fake.on_connect(script().panic());
+    }
+    for (password, keep) in [
+        ("wrong", KeepPassword::InKeychain),
+        ("right", KeepPassword::ThisSession),
+    ] {
+        if app.end(run).is_none() && app.workspace.password_question(id).is_some() {
+            let password = Secret::new(format!("{MARKER}-{password}"));
+            app.answer(id, PasswordAnswer::Use { password, keep });
+            app.listen_for(Duration::from_secs(1)).await;
+        }
+    }
+    app.until_over(run).await;
+    if app.password(id) != PasswordState::NotGiven {
+        app.press(Command::StorePassword { source: id });
+        app.listen_for(Duration::from_secs(1)).await;
+    }
+    for host in [MARKER, "elsewhere"] {
+        let SourceConfig::Postgres(mut to) = source().config;
+        to.host = host.into();
+        let of = app.workspace.source(id).unwrap().clone();
+        let tested = app.runtime().test_change(of, SourceConfig::Postgres(to));
+        let tested = format!("{:?}", tested.await);
+        assert!(!tested.contains(MARKER), "{tested}");
+    }
+    let new = || PasswordChange::New(Secret::new(MARKER));
+    app.press(change("elsewhere", PasswordChange::Keep));
+    app.press(change("elsewhere", new()));
+    app.press(change("elsewhere", PasswordChange::Forget));
+    app.press(Command::RemoveSource {
+        source: id,
+        leave_password: false,
+    });
+    app.listen_for(Duration::from_secs(1)).await;
+    app.press(Command::CloseTab { tab });
+    app.runtime().closer().close().await;
+    while app.hear().await.is_some() {}
+    // A command can be logged by whoever gets it.
+    let heard = format!("{:?}", app.heard);
+    assert!(!heard.contains(MARKER), "{heard}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_leaks_into_the_log_or_a_panic() {
     let seen = Seen::default();
@@ -230,6 +301,11 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         use_everything(&that_does(rows().hang()), Some(way), Mood::Works).await;
     }
 
+    for keychain in [Mood::Works, Mood::Refuses, Mood::Panics] {
+        use_passwords(keychain.clone(), false).await;
+        use_passwords(keychain, true).await;
+    }
+
     let seen = String::from_utf8(seen.0.lock().unwrap().clone()).unwrap();
     for expected in [
         "a run ended",
@@ -238,6 +314,7 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         "sources were not saved",
         "the tabs were not saved",
         "the last changes of the tabs were not saved",
+        "the keychain did not do what it was asked for",
         "is given up",
         "read a part of the catalog",
         "could not read the catalog",

@@ -9,7 +9,8 @@ use arrow::array::{
     TimestampMicrosecondArray,
 };
 use gpui_kit::{
-    ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px, test::TestWindowExt,
+    ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px,
+    test::{TestQueryExt, TestWindowExt},
 };
 use std::{sync::Arc, time::Duration};
 use tandem_core::{Command, RunLimits, RunTarget, TextEdit, TextRange};
@@ -401,17 +402,24 @@ fn a_click_makes_a_cell_active(cx: &mut TestAppContext) {
     assert_eq!(active(&opened, cx), Some((2, 2)));
 }
 
-/// Copying and a menu come with S6. Until then nothing may hint at them.
+/// Copying and a menu of its own come with S6. Until then nothing may hint at them, and the key opens the menu of the
+/// tab, as everywhere in it.
 #[gpui_kit::test]
 fn a_right_click_opens_nothing(cx: &mut TestAppContext) {
     let opened = run(script().rows(50), cx);
     press(&opened, &["f6"], cx);
     opened.look(cx, |window, cx| {
         window.right_click(cell(3, 2), cx);
-        window.press("shift-f10", cx);
         assert!(window.try_find("popup-menu").is_none());
         assert!(has_focus(window, "table"));
     });
+    press(&opened, &["shift-f10"], cx);
+    opened.look(cx, |window, _| {
+        let entries = window.find_all_by_role(Role::MenuItem);
+        assert_eq!(entries[0].label(), Some("Rename"));
+    });
+    press(&opened, &["escape"], cx);
+    opened.look(cx, |window, _| assert!(has_focus(window, "table")));
 }
 
 #[gpui_kit::test]

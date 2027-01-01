@@ -9,6 +9,7 @@ mod editor;
 mod errors;
 mod grid;
 mod opening;
+mod panels;
 mod sidebar;
 mod sources;
 mod start;

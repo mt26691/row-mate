@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tandem_core::{
-    Command, ConnectCause, DatabaseCause, DatabaseError, Effect, Environment, PasswordChange,
-    PasswordState, PostgresConfig, RunEnd, RunError, RunTarget, Source, SourceConfig, SourceId,
-    TabId, TextEdit, TextRange, Timestamp,
+    Command, ConnectCause, DatabaseCause, DatabaseError, Environment, KeepPassword, PasswordAnswer,
+    PasswordChange, PasswordState, PostgresConfig, RunEnd, RunError, RunTarget, Secret, Source,
+    SourceChange, SourceConfig, SourceId, TabId, TextEdit, TextRange, Timestamp,
 };
 use tandem_runtime::{
     Cached, CatalogScope, CatalogView, Catalogs, Reading, Relation, Thing, WhyNot,
@@ -18,7 +18,7 @@ use tandem_testkit::{
 use tokio::time::{Instant, sleep};
 
 use crate::odd::{Odd, Way};
-use crate::support::{App, FakeStore, Lock, config, limits, stored};
+use crate::support::{App, FakeStore, Lock, Mood, config, limits, stored};
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -329,14 +329,123 @@ async fn an_error_takes_nothing_away_and_says_why() {
 #[tokio::test(start_paused = true)]
 async fn no_connection_is_an_error_too() {
     let fake = shop();
-    fake.demand_password("secret");
+    fake.on_connect(script().fail(connect_error(ConnectCause::ClosedPort)));
     let mut app = App::new(&fake);
     app.open(SCHEMAS);
     app.open(of("public"));
     let view = settle(&mut app).await;
-    let wrong = RunError::Connect(connect_error(ConnectCause::WrongPassword));
-    assert_eq!(view.schemas.reading, Reading::Failed(wrong.clone()));
-    assert_eq!(view.contents["public"].reading, Reading::Failed(wrong));
+    let closed = RunError::Connect(connect_error(ConnectCause::ClosedPort));
+    assert_eq!(view.schemas.reading, Reading::Failed(closed.clone()));
+    assert_eq!(view.contents["public"].reading, Reading::Failed(closed));
+}
+
+fn typed(password: &str) -> PasswordAnswer {
+    PasswordAnswer::Use {
+        password: Secret::new(password),
+        keep: KeepPassword::ThisSession,
+    }
+}
+
+fn times_asked(app: &App) -> usize {
+    let asked = |command: &Command| {
+        matches!(
+            command,
+            Command::SourceChanged {
+                change: SourceChange::Question(Some(question)),
+                ..
+            } if !question.answered
+        )
+    };
+    let heard = app.heard.iter();
+    heard.filter(|(_, command)| asked(command)).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tree_and_the_runs_share_one_question() {
+    let fake = shop();
+    fake.demand_password("right");
+    let mut app = App::new(&fake);
+    let source = app.source().id;
+    app.open(SCHEMAS);
+    app.open(of("public"));
+    let question = app.until_asked(source).await;
+    assert_eq!(question.run, None, "it stands in no tab");
+    let tab = app.tab("SELECT 1");
+    let run = app.run(tab);
+    app.listen_for(HOUR).await;
+    assert!(
+        !is_quiet(&app.view()),
+        "somebody is asked, for as long as it takes"
+    );
+    assert_eq!((times_asked(&app), fake.connections()), (1, 0));
+    app.answer(source, typed("right"));
+    assert!(matches!(app.until_over(run).await, RunEnd::Succeeded(_)));
+    let view = settle(&mut app).await;
+    assert_eq!(tables(&view, "public"), ["customers", "orders"]);
+    assert_eq!((times_asked(&app), fake.connections()), (1, 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn who_does_not_want_to_connect_is_not_asked_again_by_itself() {
+    let fake = shop();
+    let mut app = opened(&fake, &["public"]).await;
+    let (source, before) = (app.source().id, app.view());
+    fake.lose_connections();
+    fake.demand_password("right");
+    app.read_again(of("public"));
+    app.open(of("billing"));
+    app.until_asked(source).await;
+    app.answer(source, PasswordAnswer::DoNotConnect);
+    let view = settle(&mut app).await;
+    assert_eq!(view.contents["public"], before.contents["public"]);
+    assert_eq!(view.contents["billing"], Cached::default());
+    app.listen_for(HOUR).await;
+    assert_eq!(times_asked(&app), 1);
+
+    app.open(of("billing"));
+    app.until_asked(source).await;
+    app.answer(source, typed("right"));
+    let view = settle(&mut app).await;
+    assert_eq!(tables(&view, "billing"), ["invoices"]);
+}
+
+/// The server could take away what the old one was good for, and the human wants to know that the new one works.
+#[tokio::test(start_paused = true)]
+async fn another_password_needs_another_connection() {
+    let set = |source| Command::SetPassword {
+        source,
+        password: Secret::new("new"),
+    };
+    let forget = |source| Command::ChangeSource {
+        source,
+        name: "stored".into(),
+        environment: Environment::Local,
+        config: config(),
+        password: PasswordChange::Forget,
+    };
+    for command in [set as fn(SourceId) -> Command, forget] {
+        let (fake, gate) = (shop(), Gate::new());
+        let mut app = opened(&fake, &["public"]).await;
+        let (source, before) = (app.source().id, app.view());
+        app.press(command(source));
+        app.listen_for(Duration::from_secs(1)).await;
+        assert_eq!((fake.connections(), fake.open_sessions()), (1, 0));
+        assert_eq!(app.view(), before, "it is the same database");
+
+        // What is being read is read to its end, and what waits behind it comes with the new one.
+        fake.on_catalog(of("public"), script().rows(1).hold(&gate));
+        app.read_again(of("public"));
+        app.open(of("billing"));
+        gate.reached().await;
+        app.press(command(source));
+        app.listen_for(Duration::from_secs(1)).await;
+        assert_eq!((fake.connections(), fake.open_sessions()), (2, 1));
+        gate.open();
+        let view = settle(&mut app).await;
+        assert!(age(&view.contents["public"]) > age(&before.contents["public"]));
+        assert_eq!(tables(&view, "billing"), ["invoices"]);
+        assert_eq!((fake.connections(), fake.open_sessions()), (3, 1));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -739,22 +848,58 @@ async fn what_the_old_host_still_sends_never_arrives() {
     assert_eq!(fake.open_sessions(), 1);
 }
 
+/// Such as an agent, which has looked at the sources a moment ago and works on another thread.
+#[tokio::test(start_paused = true)]
+async fn nobody_brings_back_the_old_host() {
+    let fake = shop();
+    let mut app = opened(&fake, &["public"]).await;
+    let old = app.source();
+    change(&mut app, "stored", "db.example.com");
+    open_all(&mut app, &["public"]).await;
+    let (known, count) = (app.view(), fake.catalogs().len());
+    app.catalogs().open(&old, of("billing"));
+    app.catalogs().read_again(&old, of("public"));
+    app.catalogs().read_all_again(&old);
+    app.listen_for(HOUR).await;
+    assert_eq!(fake.catalogs().len(), count);
+    assert_eq!(app.view(), known);
+    assert_eq!(*app.catalogs().view(&old), CatalogView::default());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_source_that_goes_takes_everything_with_it() {
     let (fake, gate) = (shop(), Gate::new());
-    let mut app = opened(&fake, &["public"]).await;
-    fake.on_catalog(of("billing"), script().hold(&gate));
-    app.open(of("billing"));
-    gate.reached().await;
-    let source = app.source();
-    let remove = Effect::RemoveSource {
+    let store = Arc::new(FakeStore::holding(stored(1, PasswordState::NotGiven)));
+    let mut app = App::with(Arc::new(fake.clone()), store.clone());
+    open_all(&mut app, &["public"]).await;
+    let (source, known) = (app.source(), app.view());
+    let remove = Command::RemoveSource {
         source: source.id,
         leave_password: false,
     };
-    app.runtime.as_mut().unwrap().carry_out(vec![remove]);
-    sleep(Duration::from_secs(1)).await;
-    assert_eq!(*app.view(), CatalogView::default());
+    // The keychain does not let go of the password, so the source stays, and what is known of it.
+    store.set_keychain(Mood::Refuses);
+    app.press(remove.clone());
+    app.listen_for(Duration::from_secs(1)).await;
+    assert!(app.workspace.source(source.id).is_some());
+    assert_eq!((app.view(), fake.open_sessions()), (known, 0));
+
+    store.set_keychain(Mood::Works);
+    fake.on_catalog(of("billing"), script().hold(&gate));
+    app.open(of("billing"));
+    gate.reached().await;
+    app.press(remove);
+    app.until(|app| app.workspace.source(source.id).is_none())
+        .await;
+    app.listen_for(Duration::from_secs(1)).await;
+    assert_eq!(*app.catalogs().view(&source), CatalogView::default());
     assert_eq!(fake.open_sessions(), 0);
+    // Somebody had it in his hands still.
+    let count = fake.connections();
+    app.catalogs().open(&source, SCHEMAS);
+    app.listen_for(HOUR).await;
+    assert_eq!(fake.connections(), count);
+    assert_eq!(*app.catalogs().view(&source), CatalogView::default());
 }
 
 #[tokio::test(start_paused = true)]
@@ -985,7 +1130,7 @@ async fn filtering_5_000_tables_takes_under_100_ms() {
     let app = opened(&fake, &["public"]).await;
     let mut times = Vec::new();
     for (text, count) in [
-        ("o", 1_250),
+        ("o", 2_500),
         ("PAY", 1_250),
         ("hàng 9", 260),
         ("paymet", 0),

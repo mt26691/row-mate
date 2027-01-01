@@ -90,7 +90,10 @@ fn the_row_above_the_text_names_the_source_and_its_environment(cx: &mut TestAppC
         .open(cx);
     opened.look(cx, |window, cx| window.click(("source", 1u64), cx));
     opened.look(cx, |window, _| {
-        assert_eq!(window.find("editor-source").label(), Some("orders-primary"));
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: orders-primary, Production")
+        );
         let environment = window.find("editor-environment");
         assert_eq!(environment.label(), Some("Production"));
         assert!(environment.visible());

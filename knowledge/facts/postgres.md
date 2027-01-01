@@ -163,6 +163,8 @@ Checked with the raw protocol, with `connect/tests/`, and on servers of our own 
 `tokio-postgres` 0.7.19 and `rustls` 0.23.49:
 
 - The driver sends the password in clear text to every server that asks, whatever `SslMode` says, and tries the next address of a host after **any** error, so a wrong password counts twice. (source, `connect_raw.rs`, `connect.rs`)
+- If the server asks for a password and the driver has none, the driver gives up by itself, and the error has no SQLSTATE. A refused one has `28P01`. So "there was none" and "it was wrong" can be told apart. (tested, 18)
+- A connection that is given up while it is being opened, at any moment of the first 10 ms, leaves no session on the server. (tested, all, `desktop/tests/connections.rs`)
 - `Connection` used as a future logs the text of every notice at info level. Driven with `poll_message` it does not. (tested)
 - At debug level the driver logs the text of every statement. (source, and tested)
 - `prepare` asks the server for every type that it does not know, one after the other, with statements of its own that a `DEALLOCATE ALL` of the human removes for good. It asks for none if `RowDescription` says `text`. (source, `prepare.rs`; tested, all)

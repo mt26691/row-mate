@@ -97,7 +97,10 @@ impl Grid {
     ) -> Self {
         let events = [
             cx.subscribe_in(&desk, window, |grid, _, event, window, cx| match event {
-                Event::RunChanged { tab, .. } if *tab == grid.tab => grid.follow(window, cx),
+                // On another source there is no run any more.
+                Event::RunChanged { tab, .. } | Event::TabChanged(tab) if *tab == grid.tab => {
+                    grid.follow(window, cx);
+                }
                 // Whether the rows are still those of the text.
                 Event::TabEdited { tab, .. } if *tab == grid.tab => grid.follow_text(window, cx),
                 _ => {}

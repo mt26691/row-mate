@@ -275,8 +275,11 @@ impl App {
         picture
     }
 
-    /// The same for a window with a clock in it, which never stays as it is.
-    pub fn photograph_moving(&mut self, name: &str) {
+    /// The same while a statement works. Its time changes ten times a second, and on a busy machine two pictures take
+    /// longer than that, so none would be like the one before.
+    pub fn photograph_at_work(&mut self, name: &str) {
+        // What the driver has found is on the display one frame later.
+        thread::sleep(Duration::from_millis(100));
         let picture = Picture::of_window(&self.window());
         picture.save(&from_script("TANDEM_PROOF_PICTURES").join(format!("{name}.png")));
     }

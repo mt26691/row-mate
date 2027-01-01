@@ -139,7 +139,13 @@ impl Catalogs {
         self.let_go(old);
     }
 
-    /// The source is gone. So is everything that was read, and the connection for it.
+    /// The connection to this source is not wanted any more: the password is another one. What is read now is read to its
+    /// end, and what is known stays.
+    pub(crate) fn hang_up(&self, source: SourceId) {
+        self.look(|state| state.hang_up(source));
+    }
+
+    /// The source is gone. So is everything that was read, and the connection for it. It never comes back.
     pub(crate) fn forget(&self, source: SourceId) {
         let old = self.change(|state| state.forget(source));
         self.let_go(old);

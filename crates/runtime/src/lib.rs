@@ -33,9 +33,11 @@
 mod answers;
 mod catalog;
 mod connectors;
+mod disk;
 mod effects;
 mod guard;
 mod ids;
+mod news;
 mod passwords;
 mod pending;
 mod results;

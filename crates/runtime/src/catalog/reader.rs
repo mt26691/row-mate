@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use tandem_connector_api::{
     CatalogPart, CatalogScope, CatalogSink, Connector, Schema, SchemaList, Timestamp,
 };
-use tandem_core::{RunError, Source};
+use tandem_core::RunError;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::time::{Instant, sleep, timeout};
@@ -14,7 +14,7 @@ use super::state::{Content, Of, Started};
 use super::{Catalogs, names};
 use crate::Pending;
 use crate::guard::{Broke, guard};
-use crate::passwords::Passwords;
+use crate::passwords::{NotConnected, Ticket};
 use crate::run::CANCEL_PATIENCE;
 use crate::runtime::no_answer;
 use crate::sessions::Link;
@@ -26,10 +26,13 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// A session that nobody used for this long is closed (ADR 6).
 const IDLE: Duration = Duration::from_secs(600);
 
-/// One scope that is to be read.
-pub(crate) struct Order {
-    pub source: Arc<Source>,
-    pub scope: CatalogScope,
+pub(crate) enum Order {
+    Read {
+        ticket: Ticket,
+        scope: CatalogScope,
+    },
+    /// The connection that is open now is not wanted any more.
+    HangUp,
 }
 
 /// Reads for one source, one thing after the other, in a session of its own.
@@ -37,7 +40,6 @@ pub(crate) struct Reader {
     pub of: Of,
     pub catalogs: Catalogs,
     pub connector: Arc<dyn Connector>,
-    pub passwords: Arc<Passwords>,
 }
 
 impl Reader {
@@ -46,6 +48,9 @@ impl Reader {
     pub async fn work(self, mut orders: UnboundedReceiver<Order>) {
         let (mut waiting, mut link) = (VecDeque::new(), None);
         loop {
+            while let Ok(order) = orders.try_recv() {
+                keep(order, &mut waiting);
+            }
             let order = match waiting.pop_front() {
                 Some(order) => order,
                 None => match timeout(IDLE, orders.recv()).await {
@@ -57,29 +62,36 @@ impl Reader {
                     }
                 },
             };
+            let Order::Read { ticket, scope } = order else {
+                link = None;
+                continue;
+            };
             tokio::select! {
                 biased;
                 // First, so that nothing is sent to a server that the human has just left.
                 () = until_the_end(&mut orders, &mut waiting) => return,
-                () = self.read(&order, &mut link) => {}
+                () = self.read(&ticket, &scope, &mut link) => {}
             }
         }
     }
 
-    async fn read(&self, order: &Order, link: &mut Option<Link>) {
-        let scope = &order.scope;
+    async fn read(&self, ticket: &Ticket, scope: &CatalogScope, link: &mut Option<Link>) {
         let Some(started) = self.catalogs.look(|state| state.start(self.of, scope)) else {
             return;
         };
         let clock = Instant::now();
-        let (read, at) = self.ask_twice(order, &started, link).await;
+        let (read, at) = self.ask_twice(ticket, scope, &started, link).await;
+        let source = self.of.source;
         match &read {
             Ok(read) => {
                 let (things, took) = (read.count(), clock.elapsed());
-                tracing::info!(source = %order.source.id, things, ?took, "read a part of the catalog");
+                tracing::info!(%source, things, ?took, "read a part of the catalog");
             }
-            Err(error) => {
-                tracing::warn!(source = %order.source.id, ?error, "could not read the catalog");
+            Err(NotConnected::Failed(error)) => {
+                tracing::warn!(%source, ?error, "could not read the catalog");
+            }
+            Err(NotConnected::Ended(reason)) => {
+                tracing::info!(%source, ?reason, "did not connect for the catalog");
             }
         }
         let end = read.map(|read| read.compare(&started));
@@ -91,34 +103,35 @@ impl Reader {
     /// A session can have died long ago, and nobody would know before the next question.
     async fn ask_twice(
         &self,
-        order: &Order,
+        ticket: &Ticket,
+        scope: &CatalogScope,
         started: &Started,
         link: &mut Option<Link>,
-    ) -> (Result<Read, RunError>, Timestamp) {
+    ) -> (Result<Read, NotConnected>, Timestamp) {
         loop {
             let is_new = link.is_none();
             let open = match link.take() {
                 Some(open) => Ok(open),
-                None => Link::open(&order.source, &self.connector, &self.passwords).await,
+                None => Link::open(ticket, &self.connector).await,
             };
             // What it shows is from this moment or later.
             let at = SystemTime::now().into();
             let open = match open {
                 Ok(open) => open,
-                Err(error) => return (Err(error), at),
+                Err(why) => return (Err(why), at),
             };
-            let end = self.ask(&open, &order.scope, started).await;
+            let end = self.ask(&open, scope, started).await;
             match &end {
                 Ok(_) | Err(RunError::Database(_)) => *link = Some(open),
                 Err(RunError::ConnectionLost) if !is_new => {
                     drop(open);
-                    self.show(&order.scope, started, || None);
+                    self.show(scope, started, || None);
                     continue;
                 }
                 // Only this session is in a state that nobody knows.
                 Err(_) => {}
             }
-            return (end, at);
+            return (end.map_err(NotConnected::Failed), at);
         }
     }
 
@@ -185,7 +198,15 @@ impl Reader {
 /// Keeps what is ordered in the meantime.
 async fn until_the_end(orders: &mut UnboundedReceiver<Order>, waiting: &mut VecDeque<Order>) {
     while let Some(order) = orders.recv().await {
-        waiting.push_back(order);
+        keep(order, waiting);
+    }
+}
+
+/// To hang up comes first, so that everything that still waits gets a new connection.
+fn keep(order: Order, waiting: &mut VecDeque<Order>) {
+    match order {
+        Order::Read { .. } => waiting.push_back(order),
+        Order::HangUp => waiting.push_front(order),
     }
 }
 

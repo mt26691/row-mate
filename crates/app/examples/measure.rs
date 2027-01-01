@@ -43,6 +43,11 @@ const SELECT_ALL: &str = if cfg!(target_os = "macos") {
 } else {
     "ctrl-a"
 };
+const NEW_TAB: &str = if cfg!(target_os = "macos") {
+    "cmd-t"
+} else {
+    "ctrl-t"
+};
 const LAST_ROW: &str = if cfg!(target_os = "macos") {
     "cmd-end"
 } else {
@@ -130,7 +135,7 @@ fn table(count: usize, rows: u64) -> Script {
 async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
     cx.update(tandem_app::init)?;
     let window = cx.update(|cx| {
-        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
+        gpui_kit::open_window(window_options(None, cx), cx, |window, cx| {
             Shell::open(ready(Ok(wiring)), window, cx)
         })
     });
@@ -180,9 +185,21 @@ async fn typing(hand: &mut Hand) -> Outcome<()> {
             "the same, and it opens a comment or closes it",
             ["*", "backspace"],
         ),
+        ("the same, with 60 tabs", ["x", "backspace"]),
     ] {
-        if keys[0] == "*" {
-            hand.key("/")?;
+        match what {
+            _ if keys[0] == "*" => hand.key("/")?,
+            "the same, with 60 tabs" => {
+                hand.key("backspace")?;
+                for _ in 1..60 {
+                    hand.key(NEW_TAB)?;
+                }
+                // From the last one to the first.
+                hand.key("ctrl-tab")?;
+                hand.draw()?;
+                hand.pause(Duration::from_millis(500)).await;
+            }
+            _ => {}
         }
         let mut times = Vec::new();
         for key in keys.into_iter().cycle().take(200) {

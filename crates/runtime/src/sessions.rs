@@ -1,28 +1,43 @@
+#[cfg(test)]
+mod tests;
+
 use std::sync::Arc;
 
 use tandem_connector_api::{
     CatalogScope, CatalogSink, Connector, RowSink, RunSummary, Session, Statement,
 };
-use tandem_core::{RunError, RunLimits, Secret, Source, SourceConfig, SourceId};
-use tokio::runtime::Handle;
-use tokio::sync::Mutex;
+use tandem_core::{Command, RunError, RunLimits, SourceConfig, SourceId, TabId};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
-use crate::Pending;
-use crate::guard::{Broke, guard, guarded};
-use crate::passwords::Passwords;
+use crate::guard::guarded;
+use crate::news::News;
+use crate::passwords::{NotConnected, Ticket};
 
 /// The place for the one session of a tab. A run holds the lock for as long as it uses the session, so the next one
 /// waits until the last has left.
-pub(crate) type Seat = Arc<Mutex<Seated>>;
+///
+/// Whatever happens to the session is told while the lock is held. So the last thing that is told about a tab is true.
+pub(crate) struct Seat {
+    tab: TabId,
+    place: Arc<Mutex<Place>>,
+    /// How often the session of this tab was not wanted any more. One that was opened for a run from before is closed.
+    ends: watch::Sender<u64>,
+    news: News,
+}
 
-/// Empty until the tab runs something for the first time, and while a run has the session.
 #[derive(Default)]
-pub(crate) struct Seated(Option<Open>);
+struct Place {
+    /// Empty until the tab runs something for the first time, and while a run uses the session.
+    open: Option<Open>,
+    /// The interface believes that there is one.
+    is_told: bool,
+}
 
-/// A session, and where it leads.
-pub(crate) struct Open {
+struct Open {
+    /// Where it leads.
     to: (SourceId, SourceConfig),
-    pub link: Link,
+    since: u64,
+    link: Link,
 }
 
 /// A session that several tasks use. When the last one drops it, the connection closes.
@@ -31,45 +46,149 @@ pub(crate) struct Open {
 #[derive(Clone)]
 pub(crate) struct Link(Option<Arc<dyn Session>>);
 
-impl Seated {
-    /// Keeps the session of this tab, or opens one if there is none or it leads somewhere else.
-    pub async fn connect(
-        &mut self,
-        source: &Source,
-        connector: &Arc<dyn Connector>,
-        passwords: &Passwords,
-    ) -> Result<(), RunError> {
-        let to = (source.id, source.config.clone());
-        if self.0.as_ref().is_some_and(|open| open.to == to) {
-            return Ok(());
+impl Seat {
+    pub fn new(tab: TabId, news: News) -> Self {
+        Self {
+            tab,
+            place: Arc::default(),
+            ends: watch::Sender::new(0),
+            news,
         }
-        self.0 = None;
-        let link = Link::open(source, connector, passwords).await?;
-        self.0 = Some(Open { to, link });
-        Ok(())
     }
 
-    /// For a run. It brings the session back with [`Self::put_back`], and only if it knows what state it is in. So
-    /// one that was given up is never used again, however the run ended.
-    pub fn take(&mut self) -> Option<Open> {
-        self.0.take()
+    /// For a run that is ordered now: it does not use what was open when [`Self::end`] was called the last time.
+    pub fn since(&self) -> u64 {
+        *self.ends.borrow()
     }
 
-    pub fn put_back(&mut self, open: Open) {
-        self.0 = Some(open);
+    /// Nobody wants the session of this tab any more, and that counts at once. The rest closes it, as soon as the run
+    /// has ended that may still use it, and tells that it is gone.
+    pub fn end(self: &Arc<Self>) -> impl Future<Output = ()> + Send + use<> {
+        self.ends.send_modify(|ends| *ends += 1);
+        let seat = self.clone();
+        async move { seat.take().await.close_unwanted() }
+    }
+
+    pub async fn take(self: &Arc<Self>) -> Taken {
+        Taken {
+            place: self.place.clone().lock_owned().await,
+            seat: self.clone(),
+        }
+    }
+
+    fn is_wanted(&self, open: &Open) -> bool {
+        open.since >= *self.ends.borrow()
+    }
+
+    fn tell(&self, open: bool) {
+        let tab = self.tab;
+        self.news.tell(Command::SessionChanged { tab, open });
+    }
+}
+
+/// The seat of a tab, for one alone.
+pub(crate) struct Taken {
+    seat: Arc<Seat>,
+    place: OwnedMutexGuard<Place>,
+}
+
+impl Taken {
+    /// Keeps the session of this tab, or opens one if there is none, if it leads somewhere else, or if it is older than
+    /// this.
+    pub async fn connect(
+        mut self,
+        since: u64,
+        ticket: &Ticket,
+        connector: &Arc<dyn Connector>,
+    ) -> Result<InUse, NotConnected> {
+        let source = ticket.source();
+        let to = (source.id, source.config.clone());
+        let fits = |open: &Open| open.to == to && open.since >= since;
+        if !self.place.open.as_ref().is_some_and(fits) {
+            self.close();
+            let link = Link::open(ticket, connector).await?;
+            self.place.open = Some(Open { to, since, link });
+            self.place.is_told = true;
+            self.seat.tell(true);
+            // Nothing is said about the run before the interface knows of its connection.
+            self.seat.news.passed_on().await;
+        }
+        self.start()
+    }
+
+    fn start(mut self) -> Result<InUse, NotConnected> {
+        let open = self.place.open.take();
+        let open = open.ok_or(NotConnected::Failed(RunError::Broken))?;
+        Ok(InUse {
+            open: Some(open),
+            taken: self,
+        })
+    }
+
+    fn close_unwanted(mut self) {
+        // A later run can be faster, and has closed the old one itself.
+        if let Some(open) = &self.place.open
+            && self.seat.is_wanted(open)
+        {
+            return;
+        }
+        // Also if there was none: somebody asked for it.
+        self.place.is_told = true;
+        self.close();
+    }
+
+    fn close(&mut self) {
+        self.place.open = None;
+        if self.place.is_told {
+            self.place.is_told = false;
+            self.seat.tell(false);
+        }
+    }
+}
+
+/// The session of a tab while a run has it. Closes with this, unless the run brings it back with [`Self::leave`]: it
+/// does so only if it knows what state the session is in. So one that was given up is never used again, however the run
+/// ended.
+pub(crate) struct InUse {
+    open: Option<Open>,
+    taken: Taken,
+}
+
+impl InUse {
+    pub fn link(&self) -> Link {
+        Link(self.open.as_ref().and_then(|open| open.link.0.clone()))
+    }
+
+    /// Returns when nobody wants the session any more.
+    pub async fn is_unwanted(&self) {
+        let Some(open) = &self.open else { return };
+        let mut ends = self.taken.seat.ends.subscribe();
+        // The only error is that the sender is gone, and we hold it.
+        let _ = ends.wait_for(|ends| open.since < *ends).await;
+    }
+
+    pub fn leave(mut self) {
+        let open = self.open.take();
+        // Whoever ended it can have been here before it was opened, and does not come again.
+        self.taken.place.open = open.filter(|open| self.taken.seat.is_wanted(open));
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.open = None;
+        if self.taken.place.open.is_none() {
+            self.taken.close();
+        }
     }
 }
 
 impl Link {
     pub async fn open(
-        source: &Source,
+        ticket: &Ticket,
         connector: &Arc<dyn Connector>,
-        passwords: &Passwords,
-    ) -> Result<Self, RunError> {
-        let password = passwords.find(source).await?;
-        let session = connect(connector.clone(), source.config.clone(), password).await?;
-        tracing::info!(source = %source.id, "connected");
-        Ok(Self(Some(session)))
+    ) -> Result<Self, NotConnected> {
+        Ok(Self(Some(ticket.connect(connector).await?)))
     }
 
     pub async fn catalog(
@@ -108,15 +227,4 @@ impl Drop for Link {
         // This can run code of the connector.
         let _ = guarded(|| drop(session));
     }
-}
-
-/// In a task of its own, so that the run can still be cancelled if the connector keeps its thread.
-async fn connect(
-    connector: Arc<dyn Connector>,
-    to: SourceConfig,
-    password: Option<Secret>,
-) -> Result<Arc<dyn Session>, RunError> {
-    let work = guard(async move { connector.connect(&to, password.as_ref()).await });
-    let connected = Pending::start(&Handle::current(), || Err(Broke), work).await;
-    Ok(connected.map_err(|Broke| RunError::Broken)??)
 }

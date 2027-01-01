@@ -6,18 +6,24 @@ use tandem_connector_api::{
     CatalogScope, CatalogView, Known, Reading, Schema, SchemaList, StatementClass, Timestamp,
     TransactionStep,
 };
-use tandem_core::{DatabaseCause, DatabaseError, RunEnd, RunError, Source, SourceId, TabId};
+use tandem_core::{
+    DatabaseCause, DatabaseError, RunEnd, RunError, Source, SourceConfig, SourceId, TabId,
+};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use super::AfterRun;
 use super::reader::Order;
 use crate::effects::Work;
+use crate::passwords::NotConnected;
 
 /// What is known, and what is wanted. Every change takes a moment only, and is complete.
 pub(super) struct State {
     entries: HashMap<SourceId, Entry>,
     /// Tabs in which somebody has begun a transaction. What it changes can be seen by others when it ends.
     transactions: HashMap<TabId, Transaction>,
+    /// Where the sources lead that were changed or removed since the start, and `None` for one that is gone. Whoever
+    /// still has an older one in his hands must not bring us back to its server.
+    leads_to: HashMap<SourceId, Option<SourceConfig>>,
     changed: BTreeSet<SourceId>,
     /// Tells the entries of one source apart.
     last_number: u64,
@@ -106,6 +112,7 @@ impl State {
         Self {
             entries: HashMap::new(),
             transactions: HashMap::new(),
+            leads_to: HashMap::new(),
             changed: BTreeSet::new(),
             last_number: 0,
             work,
@@ -125,26 +132,48 @@ impl State {
     }
 
     pub fn want(&mut self, source: &Arc<Source>, scope: &CatalogScope, why: Why) {
-        self.entry(source).want(scope, why);
+        if let Some(mut entry) = self.entry(source) {
+            entry.want(scope, why);
+        }
     }
 
     pub fn want_all(&mut self, source: &Arc<Source>) {
-        let mut entry = self.entry(source);
-        entry.want(&CatalogScope::Schemas, Why::Asked);
-        entry.want_contents(Why::Asked);
+        if let Some(mut entry) = self.entry(source) {
+            entry.want(&CatalogScope::Schemas, Why::Asked);
+            entry.want_contents(Why::Asked);
+        }
     }
 
     /// Returns what nobody needs any more. To free it takes a while.
     pub fn source_is(&mut self, source: &Arc<Source>) -> Option<Arc<CatalogView>> {
+        let config = Some(source.config.clone());
+        self.leads_to.insert(source.id, config);
+        self.adopt(source)
+    }
+
+    pub fn forget(&mut self, source: SourceId) -> Option<Arc<CatalogView>> {
+        self.leads_to.insert(source, None);
+        self.drop_entry(source)
+    }
+
+    pub fn hang_up(&mut self, source: SourceId) {
+        let entry = self.entries.get(&source);
+        if let Some(orders) = entry.and_then(|entry| entry.orders.as_ref()) {
+            // Without a reader there is no connection either.
+            let _ = orders.send(Order::HangUp);
+        }
+    }
+
+    fn adopt(&mut self, source: &Arc<Source>) -> Option<Arc<CatalogView>> {
         let entry = self.entries.get_mut(&source.id)?;
         if entry.source.config == source.config {
             entry.source = source.clone();
             return None;
         }
-        self.forget(source.id)
+        self.drop_entry(source.id)
     }
 
-    pub fn forget(&mut self, source: SourceId) -> Option<Arc<CatalogView>> {
+    fn drop_entry(&mut self, source: SourceId) -> Option<Arc<CatalogView>> {
         self.transactions.retain(|_, one| one.source != source);
         let entry = self.entries.remove(&source)?;
         self.changed.insert(source);
@@ -223,22 +252,26 @@ impl State {
         changed
     }
 
-    /// The one of this source as it is now. A new one is empty.
-    fn entry(&mut self, source: &Arc<Source>) -> Open<'_> {
-        self.source_is(source);
+    /// A new one is empty. `None` if the source leads somewhere else by now.
+    fn entry(&mut self, source: &Arc<Source>) -> Option<Open<'_>> {
+        let now = self.leads_to.get(&source.id);
+        if now.is_some_and(|now| now.as_ref() != Some(&source.config)) {
+            return None;
+        }
+        self.adopt(source);
         let entry = self.entries.entry(source.id).or_insert_with(|| {
             self.last_number += 1;
             Entry::new(self.last_number, source.clone())
         });
-        Open {
+        Some(Open {
             entry,
             work: &self.work,
             changed: &mut self.changed,
             closed: self.closed,
-        }
+        })
     }
 
-    /// `None` if it has gone since.
+    /// The one that a reader works for. `None` if it has gone since.
     fn of(&mut self, of: Of) -> Option<Open<'_>> {
         self.existing(of.source, |entry| entry.number == of.number)
     }
@@ -283,7 +316,7 @@ impl State {
         &mut self,
         of: Of,
         scope: &CatalogScope,
-        end: Result<Content, RunError>,
+        end: Result<Content, NotConnected>,
         at: Timestamp,
     ) {
         let Some(mut entry) = self.of(of) else {
@@ -309,7 +342,9 @@ impl State {
                 });
                 cached.reading = Reading::Idle;
             }
-            Err(error) => entry.failed(scope, error),
+            Err(NotConnected::Failed(error)) => entry.failed(scope, error),
+            // Somebody did not want to connect, so nobody does it for a change that came meanwhile.
+            Err(NotConnected::Ended(_)) => return entry.was_not_read(scope),
         }
         if again {
             entry.want(scope, Why::Changed);
@@ -425,6 +460,17 @@ impl Open<'_> {
         view.schemas.reading = Reading::Idle;
     }
 
+    fn was_not_read(&mut self, scope: &CatalogScope) {
+        let view = self.change();
+        match scope {
+            CatalogScope::Schemas => view.schemas.reading = Reading::Idle,
+            CatalogScope::Schema(name) => {
+                let cached = view.contents.entry(name.clone()).or_default();
+                cached.reading = Reading::Idle;
+            }
+        }
+    }
+
     fn failed(&mut self, scope: &CatalogScope, error: RunError) {
         let CatalogScope::Schema(name) = scope else {
             self.change().schemas.reading = Reading::Failed(error);
@@ -455,7 +501,9 @@ fn does_not_exist(error: &DatabaseError) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use tandem_core::{Environment, PasswordState, PostgresConfig, SourceConfig, TlsMode};
+    use tandem_core::{
+        CancelReason, Environment, PasswordState, PostgresConfig, SourceConfig, TlsMode,
+    };
 
     use super::*;
 
@@ -509,5 +557,30 @@ mod tests {
         let end = Ok(Content::Schema(read()));
         state.finish(of_new, &public, end, Timestamp::from_micros(2));
         assert!(state.view(&new).contents["public"].known.is_some());
+    }
+
+    /// A statement in another tab can change something while the human is asked for the password.
+    #[test]
+    fn nobody_is_asked_again_for_a_change_after_he_did_not_want_to_connect() {
+        let (to_us, mut work) = mpsc::unbounded_channel();
+        let mut state = State::new(to_us);
+        let shop = source("localhost");
+        for scope in [CatalogScope::Schemas, CatalogScope::Schema("public".into())] {
+            state.want(&shop, &scope, Why::Opened);
+            let Ok(Work::Read(wish)) = work.try_recv() else {
+                panic!("nothing was ordered");
+            };
+            let of = Of {
+                source: wish.source.id,
+                number: 1,
+            };
+            assert!(state.start(of, &scope).is_some());
+            let mut entry = state.entry(&shop).unwrap();
+            entry.want(&scope, Why::Changed);
+            let end = Err(NotConnected::Ended(CancelReason::NoPassword));
+            state.finish(of, &scope, end, Timestamp::from_micros(1));
+            assert!(work.try_recv().is_err(), "{scope:?}");
+            assert!(state.entries[&shop.id].was_never_asked_for(&scope));
+        }
     }
 }

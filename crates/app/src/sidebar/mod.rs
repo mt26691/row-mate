@@ -1,4 +1,4 @@
-//! The sources, on the left of the window.
+//! The sources. Where that stands and how wide it is, `shell` decides.
 
 use crate::{
     desk::Desk,
@@ -8,9 +8,9 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, TestSupportExt, Window,
+    App, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     assets::IconName,
     base,
     component::{h_flex, v_flex},
@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use tandem_core::{Environment, Event, Source, SourceId};
 
 /// The kit's buttons have 1, which cuts off `g` and everything above and below a Vietnamese vowel.
@@ -27,8 +27,10 @@ const ROW_LINE: f32 = 1.5;
 pub struct Sidebar {
     desk: Entity<Desk>,
     tabs: Entity<Tabs>,
-    /// Of every source that was drawn.
+    /// Of every source.
     rows: BTreeMap<SourceId, FocusHandle>,
+    add: FocusHandle,
+    around: FocusHandle,
     scroll: ScrollHandle,
     _changes: [Subscription; 2],
 }
@@ -38,13 +40,16 @@ impl Sidebar {
         let changes = [
             cx.observe(&tabs, |_, _, cx| cx.notify()),
             cx.subscribe(&desk, |_, _, event, cx| match event {
-                Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
-                Event::TabOpened(_) | Event::TabEdited { .. } | Event::RunChanged { .. } => {}
-                // The workspace refuses what leads to these until the interface can show them.
-                Event::SourceRemoved(_)
+                Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
+                    cx.notify();
+                }
+                // Which source is chosen changes with some of them, and the tabs say so.
+                Event::TabOpened(_)
                 | Event::TabChanged(_)
                 | Event::TabClosed(_)
                 | Event::LayoutChanged
+                | Event::TabEdited { .. }
+                | Event::RunChanged { .. }
                 | Event::CatalogChanged(_)
                 | Event::StorageChanged => {}
             }),
@@ -53,9 +58,47 @@ impl Sidebar {
             desk,
             tabs,
             rows: BTreeMap::new(),
+            add: cx.focus_handle(),
+            around: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             _changes: changes,
         }
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.around.contains_focused(window, cx)
+    }
+
+    /// To the source that is chosen, which may not have been drawn yet.
+    pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sources = self.sources(cx);
+        let stop = self.stop(&sources, window, cx);
+        let row = stop.and_then(|source| self.rows.get(&source));
+        row.unwrap_or(&self.add).clone().focus(window, cx);
+        cx.notify();
+    }
+
+    /// All of them, each with a handle for the focus.
+    fn sources(&mut self, cx: &mut Context<Self>) -> Vec<Arc<Source>> {
+        let sources: Vec<_> = self.desk.read(cx).workspace().sources().cloned().collect();
+        self.rows
+            .retain(|id, _| sources.iter().any(|source| source.id == *id));
+        for source in &sources {
+            self.rows
+                .entry(source.id)
+                .or_insert_with(|| cx.focus_handle());
+        }
+        sources
+    }
+
+    /// Where Tab gets into the list.
+    fn stop(&self, sources: &[Arc<Source>], window: &Window, cx: &App) -> Option<SourceId> {
+        let mut rows = self.rows.iter();
+        let focused = rows.find(|(_, row)| row.is_focused(window));
+        focused
+            .map(|(id, _)| *id)
+            .or(self.tabs.read(cx).chosen(cx))
+            .or(sources.first().map(|source| source.id))
     }
 
     /// The arrow keys go through the list, so that Tab can leave it with one press.
@@ -134,29 +177,25 @@ impl Sidebar {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let sources: Vec<_> = self.desk.read(cx).workspace().sources().cloned().collect();
-        self.rows
-            .retain(|id, _| sources.iter().any(|source| source.id == *id));
-        for source in &sources {
-            self.rows
-                .entry(source.id)
-                .or_insert_with(|| cx.focus_handle());
-        }
+        let sources = self.sources(cx);
         let chosen = self.tabs.read(cx).chosen(cx);
-        let focused = self.rows.iter().find(|(_, row)| row.is_focused(window));
-        let focused = focused.map(|(id, _)| *id);
-        let stop = focused
-            .or(chosen)
-            .or(sources.first().map(|source| source.id));
+        let stop = self.stop(&sources, window, cx);
 
         v_flex()
             .id("sidebar")
             .test_support()
-            .flex_none()
-            .w(px(256.))
-            .h_full()
-            .border_r_1()
-            .border_color(palette.line)
+            .track_focus(&self.around)
+            // A press beside the sources means the sidebar too.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|side, _, window, cx| {
+                    if !window.default_prevented() {
+                        window.prevent_default();
+                        side.take_focus(window, cx);
+                    }
+                }),
+            )
+            .size_full()
             .bg(palette.chrome)
             .child(
                 h_flex()
@@ -177,11 +216,11 @@ impl Render for Sidebar {
                             .child(text::SOURCES),
                     )
                     .child(
-                        parts::icon_button("sidebar-add", IconName::Plus, text::ADD).on_click(
-                            cx.listener(|side, _, window, cx| {
+                        parts::icon_button("sidebar-add", IconName::Plus, text::ADD)
+                            .track_focus(&self.add)
+                            .on_click(cx.listener(|side, _, window, cx| {
                                 side.tabs.update(cx, |tabs, cx| tabs.add(None, window, cx));
-                            }),
-                        ),
+                            })),
                     ),
             )
             .when(sources.is_empty(), |side| side.child(none_yet(palette)))

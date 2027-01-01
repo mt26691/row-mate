@@ -1,8 +1,7 @@
-//! What stands in the window before the first tab: how to get a source, or which one to take.
+//! What stands in the window before there is a source: how to get one.
 
 use super::Found;
 use crate::{
-    desk::Desk,
     parts::{self, Tone},
     strings::{form as form_text, start as text},
     theme::{
@@ -20,7 +19,6 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative,
 };
-use tandem_core::Event;
 use tandem_runtime::FoundSource;
 
 pub enum StartEvent {
@@ -29,29 +27,19 @@ pub enum StartEvent {
 }
 
 pub struct Start {
-    desk: Entity<Desk>,
     found: Entity<Found>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _found: Subscription,
 }
 
 impl EventEmitter<StartEvent> for Start {}
 
 impl Start {
-    pub fn new(desk: Entity<Desk>, found: Entity<Found>, cx: &mut Context<Self>) -> Self {
-        let subscriptions = [
-            cx.observe(&found, |_, _, cx| cx.notify()),
-            cx.subscribe(&desk, |_, _, event, cx| {
-                if let Event::SourceAdded(_) = event {
-                    cx.notify();
-                }
-            }),
-        ];
+    pub fn new(found: Entity<Found>, cx: &mut Context<Self>) -> Self {
         Self {
-            desk,
-            found,
             focus: cx.focus_handle(),
-            _subscriptions: subscriptions,
+            _found: cx.observe(&found, |_, _, cx| cx.notify()),
+            found,
         }
     }
 
@@ -113,15 +101,6 @@ impl Focusable for Start {
 impl Render for Start {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        if self.desk.read(cx).workspace().sources().next().is_some() {
-            return start_screen(
-                text::CHOOSE,
-                text::CHOOSE_WHERE.into(),
-                Vec::new(),
-                &self.focus,
-                palette,
-            );
-        }
         let found = self.found.read(cx);
         let nothing = found.sources().is_empty();
         let note = match (nothing, found.is_looking()) {

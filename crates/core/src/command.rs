@@ -66,9 +66,11 @@ pub enum Command {
         source: SourceId,
         answer: PasswordAnswer,
     },
-    /// What the form of a source says now. Closes no connection, see [`SessionState`](crate::SessionState). The name and
-    /// the environment count at once. The group stays: [`Self::SetGroup`] has that, so that a form which was open for a
-    /// while does not bring back a group that was renamed meanwhile.
+    /// What the form of a source says now. If it leads to [another login](crate::SourceConfig::is_same_login), the
+    /// source has no password any more, unless a new one comes with it. Closes no connection, see
+    /// [`SessionState`](crate::SessionState). The name and the environment count at once. The group stays:
+    /// [`Self::SetGroup`] has that, so that a form which was open for a while does not bring back a group that was
+    /// renamed meanwhile.
     ///
     /// Copying a source needs no command of its own. It is [`Self::AddSource`] with what the human left in the form and
     /// with the group, but without the password, because that could go to another host.
@@ -211,12 +213,19 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceChange {
     Password(PasswordState),
+    /// [`Effect::ForgetPassword`] has arrived. Once for each, and at once, whatever the keychain then says. Everything
+    /// that was told before is about a password that is not wanted any more, so none of it is believed until this comes.
+    Forgotten,
+    /// The keychain did not let go of a password that nobody uses any more. It is never read again, and it goes when
+    /// another one is stored or the source is removed.
+    PasswordLeftBehind,
     /// What came of [`Effect::SaveSource`] or [`Effect::SaveSources`].
     Saved(bool),
     /// Somebody waits for a password, or nobody does any more. Comes again with another run if the one it named has
     /// ended and others still wait.
     Question(Option<PasswordQuestion>),
-    /// What came of [`Effect::RemoveSource`]. After an error the source is still there, and so is its password.
+    /// What came of [`Effect::RemoveSource`]. After an error the source is still there. So is its password if it was the
+    /// keychain that refused. If the disk did, the password is gone by then, and [`Self::Password`] has said so.
     Removed(Result<(), StoreError>),
 }
 
@@ -306,9 +315,14 @@ pub enum Effect {
         source: SourceId,
         answer: PasswordAnswer,
     },
-    /// Forget it, and take it out of the keychain. Answer with [`SourceChange::Password`]: if the keychain refuses, it
-    /// still has the password.
-    ForgetPassword { source: SourceId },
+    /// The source has none any more, or is another server or role now. Answer with [`SourceChange::Forgotten`], and take it
+    /// out of the keychain. Nobody reads it there again, also if the keychain keeps it: never answer with `InKeychain`,
+    /// or the old password goes to the new host.
+    ForgetPassword {
+        source: SourceId,
+        /// As far as is known. If so, and the keychain refuses, say [`SourceChange::PasswordLeftBehind`].
+        may_be_stored: bool,
+    },
     /// Take the password out of the keychain, then the source off the disk, then forget everything that is held for
     /// it: its password, its catalog and the session for that. Answer with [`SourceChange::Removed`]. If the first step
     /// fails, leave the rest, unless `leave_password` says otherwise.

@@ -10,9 +10,12 @@
 //! Arguments, in any order:
 //!
 //! - `sources`: there are four. Otherwise there is none yet.
+//! - `six`, `twelve`, `sixty`: so many tabs of an earlier session. `closed`: some that were closed then. All of them
+//!   need `sources`, and nothing of them is stored.
+//! - `split`: two of them stand on the right side. `set-aside`: the file of that session was damaged.
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
-//! - `no-keychain`, `no-disk`: what refuses a source that is saved.
+//! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -47,16 +50,25 @@
 //! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go. Go back
 //! to its tab before `late` has its rows, and not one of them has room.
 
+// The tests use more of it.
+#[allow(dead_code)]
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
 use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
-use std::{env, error::Error, future::pending, sync::Arc, time::Duration};
+use std::{
+    env,
+    error::Error,
+    future::pending,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use store::MemoryStore;
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
-    ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, PasswordState,
-    PostgresConfig, Secret, Source, SourceConfig, SourceId, TlsMode,
+    ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, NoRun,
+    PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source, SourceConfig,
+    SourceId, Stored, StoredWorkspace, Tab, TabId, TlsMode,
 };
 use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
@@ -152,7 +164,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let closer = runtime.closer();
     let wiring = Wiring {
-        stored: sources.into(),
+        stored: Stored {
+            sources: sources.into(),
+            workspace: earlier(&asked),
+            set_aside: asked("set-aside").then(|| SetAside {
+                path: "/home/linh/.local/share/tandem/tandem-damaged-1.db".into(),
+                last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
+            }),
+        },
         runtime,
         answers,
         ids,
@@ -177,6 +196,82 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || workers.finish(&closer),
     )?;
     Ok(())
+}
+
+/// Tabs as they come back after a restart. The words in their statements say what a run does.
+fn earlier(asked: &impl Fn(&str) -> bool) -> StoredWorkspace {
+    const TABS: [(u64, &str, &str); 12] = [
+        (
+            1,
+            "orders by status",
+            "SELECT id, customer, status\nFROM orders\nORDER BY id DESC;",
+        ),
+        (1, "attempts for 8841", "SELECT pg_sleep(600);"),
+        (1, "refunds today", "SELECT * FROM refunds;"),
+        (1, "failed captures", "SELECT amont FROM captures;"),
+        (1, "payments", "SELECT * FROM payments;"),
+        (3, "payments", "SELECT * FROM payments;"),
+        (1, "", "-- Đối soát hoàn tiền trong ngày\nSELECT 1;"),
+        (1, "captures per minute", ""),
+        (1, "customers", ""),
+        (3, "slow statements", ""),
+        (1, "đơn hoàn nhiều lần", "SELECT deaf;"),
+        (4, "feature flags", ""),
+    ];
+    const CLOSED: [(u64, &str, u64); 6] = [
+        (1, "refunds of yesterday", 20),
+        (2, "release stuck orders", 70),
+        (1, "customers by city", 400),
+        (3, "lock waits", 2 * 60 * 60),
+        (4, "lý do hoàn tiền", 26 * 60 * 60),
+        (1, "hoàn tiền tháng 12", 300 * 60 * 60),
+    ];
+    let tab = |number: usize, source, name: &str, text: &str| {
+        let number = 1_000 + number as u64;
+        Arc::new(Tab {
+            id: TabId::new(number),
+            source: SourceId::new(source),
+            title: (!name.is_empty()).then(|| name.into()),
+            from_text: None,
+            side: Side::Left,
+            text: text.into(),
+            revision: Revision::FIRST,
+            // Otherwise it says that nothing ever ran there.
+            run: (!text.is_empty()).then(|| RunId::new(number)),
+            no_run: NoRun::Never,
+        })
+    };
+    let many = [("six", 6), ("twelve", 12), ("sixty", 60)];
+    let many = many.into_iter().find(|(name, _)| asked(name));
+    let mut stored = StoredWorkspace::default();
+    for at in 0..many.map_or(0, |(_, many)| many) {
+        let (source, name, text) = TABS[at % TABS.len()];
+        let name = match at / TABS.len() {
+            _ if name.is_empty() => String::new(),
+            0 => name.to_owned(),
+            again => format!("{name} {}", again + 1),
+        };
+        stored.tabs.push(tab(at, source, &name, text));
+    }
+    if asked("split") {
+        for at in [3, 1] {
+            Arc::make_mut(&mut stored.tabs[at]).side = Side::Right;
+            stored.layout.right = Some(stored.tabs[at].id);
+        }
+    }
+    stored.layout.left = stored.tabs.first().map(|tab| tab.id);
+    if asked("closed") {
+        let closed = CLOSED.iter().enumerate().map(|(at, (source, name, ago))| {
+            let closed_at = SystemTime::now() - Duration::from_secs(*ago);
+            ClosedTab {
+                tab: tab(500 + at, *source, name, "SELECT 1;"),
+                closed_at: closed_at.into(),
+                index: 0,
+            }
+        });
+        stored.closed = closed.collect();
+    }
+    stored
 }
 
 fn trouble(asked: &impl Fn(&str) -> bool) -> Option<Trouble> {

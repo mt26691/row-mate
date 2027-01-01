@@ -1,137 +1,142 @@
+//! The passwords of this session, and the question for one that is missing.
+
+mod keychain;
+mod login;
+mod ticket;
+
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use tandem_core::{
-    Command, ConnectCause, ConnectError, PasswordState, Secret, Source, SourceChange, SourceId,
-    SourceStore,
+    PasswordAnswer, RunId, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError,
 };
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::task::JoinHandle;
+use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 
-use crate::answers::Reply;
-use crate::guard::blocking;
+pub(crate) use self::login::NotConnected;
+pub(crate) use self::ticket::Ticket;
 
-/// The passwords of this session. One that the human gives works at once, whatever the keychain says about it and
-/// however long that takes.
+use self::keychain::{Errand, Keychain};
+use self::login::{Login, Using};
+use crate::catalog::Catalogs;
+use crate::disk::Disk;
+use crate::news::News;
+
+/// Everything here is ordered in the order of the effects, and waits for nothing.
 pub(crate) struct Passwords {
-    held: Arc<Held>,
-    saving: UnboundedSender<Given>,
+    /// One for each source that needed a password or got one.
+    logins: HashMap<SourceId, (Arc<Login>, UnboundedSender<Errand>)>,
+    /// One for each login.
+    keychains: JoinSet<()>,
     store: Arc<dyn SourceStore>,
-    reply: Reply,
-}
-
-/// The lock is taken for moments only, and never on the interface thread.
-#[derive(Default)]
-struct Held(Mutex<HashMap<SourceId, Given>>);
-
-#[derive(Clone)]
-struct Given {
-    source: SourceId,
-    password: Secret,
-    /// Tells two passwords of one source apart.
-    number: u64,
+    disk: Disk,
+    news: News,
+    catalogs: Catalogs,
 }
 
 impl Passwords {
-    /// The task ends after this value, once the keychain has answered for every password.
-    pub fn new(store: Arc<dyn SourceStore>, reply: Reply) -> (Self, JoinHandle<()>) {
-        let (saving, waiting) = mpsc::unbounded_channel();
-        let held = Arc::new(Held::default());
-        let task = save(store.clone(), held.clone(), waiting, reply.clone());
-        let passwords = Self {
-            held,
-            saving,
+    pub fn new(store: Arc<dyn SourceStore>, disk: Disk, news: News, catalogs: Catalogs) -> Self {
+        Self {
+            logins: HashMap::new(),
+            keychains: JoinSet::new(),
             store,
-            reply,
-        };
-        (passwords, tokio::spawn(task))
+            disk,
+            news,
+            catalogs,
+        }
     }
 
-    /// What comes of it is told as [`SourceChange::Password`].
-    pub fn save(&self, source: SourceId, password: Secret) {
-        let given = Given {
+    /// Without a run, it is for the catalog. Take it in the moment in which the work is ordered.
+    pub fn ticket(&mut self, source: Arc<Source>, run: Option<RunId>) -> Ticket {
+        let (login, errands) = self.of(source.id);
+        let number = login.change(|login| {
+            login.source_is(&source.config);
+            login.number()
+        });
+        Ticket {
+            login,
+            errands,
             source,
-            password,
-            number: self.reply.ids.next().number(),
+            run,
+            number,
+        }
+    }
+
+    /// Before anything else is ordered for a source that has changed.
+    pub fn source_is(&mut self, source: &Source) {
+        if let Some((login, _)) = self.logins.get(&source.id) {
+            login.change(|login| login.source_is(&source.config));
+        }
+    }
+
+    /// Works at once, whatever the keychain says about it and however long that takes.
+    pub fn save(&mut self, source: SourceId, password: Secret) {
+        let (login, errands) = self.of(source);
+        let save = login.change(|login| login.given(password.clone()));
+        let _ = errands.send(Errand::Save(save, password));
+    }
+
+    pub fn store_again(&mut self, source: SourceId) {
+        let (login, errands) = self.of(source);
+        if let Some((save, password)) = login.change(|login| login.held()) {
+            let _ = errands.send(Errand::Save(save, password));
+        }
+    }
+
+    pub fn answer(&mut self, source: SourceId, answer: PasswordAnswer) {
+        let (login, _) = self.of(source);
+        login.change(|login| login.answer(answer));
+    }
+
+    pub fn forget(&mut self, source: SourceId, may_be_stored: bool) {
+        let (login, errands) = self.of(source);
+        login.change(|login| login.forget(may_be_stored));
+        let _ = errands.send(Errand::Forget);
+    }
+
+    /// Takes the source off the disk too.
+    pub fn remove_source(&mut self, source: SourceId, leave_password: bool) {
+        let (_, errands) = self.of(source);
+        let _ = errands.send(Errand::RemoveSource { leave_password });
+    }
+
+    /// The one with which `of` connects, if `to` is the same login. Otherwise there is none.
+    pub fn find(
+        &mut self,
+        of: &Source,
+        to: &SourceConfig,
+        answer: oneshot::Sender<Result<Option<Secret>, StoreError>>,
+    ) {
+        let (login, errands) = self.of(of.id);
+        let found = match login.look(|login| login.for_another_try(of, to)) {
+            Using::Keychain => return drop(errands.send(Errand::Read(answer))),
+            Using::Held(password) | Using::Typed(password, _) => Some(password),
+            Using::Nothing => None,
         };
-        self.held.lock().insert(source, given.clone());
-        // The task listens for as long as this exists.
-        let _ = self.saving.send(given);
+        let _ = answer.send(Ok(found));
     }
 
-    /// For a new connection. `None` if we hold none, and then the connector looks for one itself.
-    ///
-    /// The keychain may wait for a human, so this can take a minute.
-    pub async fn find(&self, source: &Source) -> Result<Option<Secret>, ConnectError> {
-        let held = self.held.password(source.id);
-        if held.is_some() || source.password != PasswordState::InKeychain {
-            return Ok(held);
-        }
-        let (id, store) = (source.id, self.store.clone());
-        let found = blocking(move || store.password(id)).await;
-        // The human may have given one in the meantime.
-        if let Some(held) = self.held.password(id) {
-            return Ok(Some(held));
-        }
-        match found {
-            Ok(Ok(Some(password))) => Ok(Some(password)),
-            Ok(Ok(None)) => {
-                // Somebody removed it there, and whoever looks at the source should know.
-                self.reply
-                    .send(password_is(id, PasswordState::NotGiven))
-                    .await;
-                Ok(None)
-            }
-            // Trying without one would end as "wrong password", and the human would look for the fault there.
-            Ok(Err(_)) | Err(_) => Err(ConnectError {
-                cause: ConnectCause::Other,
-                code: None,
-                message: "The keychain did not hand over the password of this source.".to_owned(),
-            }),
-        }
-    }
-}
-
-impl Held {
-    fn lock(&self) -> MutexGuard<'_, HashMap<SourceId, Given>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Returns once the keychain has answered for everything. Nobody may hold a ticket any more.
+    pub async fn close(mut self) {
+        self.logins.clear();
+        while self.keychains.join_next().await.is_some() {}
     }
 
-    fn password(&self, source: SourceId) -> Option<Secret> {
-        self.lock().get(&source).map(|given| given.password.clone())
-    }
-
-    fn is_newest(&self, given: &Given) -> bool {
-        self.lock()
-            .get(&given.source)
-            .is_some_and(|held| held.number == given.number)
-    }
-}
-
-/// One after the other, because the last password of a source has to win.
-async fn save(
-    store: Arc<dyn SourceStore>,
-    held: Arc<Held>,
-    mut waiting: UnboundedReceiver<Given>,
-    reply: Reply,
-) {
-    while let Some(given) = waiting.recv().await {
-        let (store, wanted) = (store.clone(), given.clone());
-        let saved = blocking(move || store.save_password(wanted.source, &wanted.password)).await;
-        // Nobody asks about an older one any more, and its answer would be taken for that of the newer one.
-        if held.is_newest(&given) {
-            let state = match saved {
-                Ok(Ok(())) => PasswordState::InKeychain,
-                Ok(Err(_)) | Err(_) => PasswordState::OnlyThisSession,
+    fn of(&mut self, id: SourceId) -> (Arc<Login>, UnboundedSender<Errand>) {
+        let found = self.logins.entry(id).or_insert_with(|| {
+            let login = Arc::new(Login::new(id, self.news.clone()));
+            let (errands, waiting) = mpsc::unbounded_channel();
+            let keychain = Keychain {
+                login: login.clone(),
+                store: self.store.clone(),
+                disk: self.disk.clone(),
+                news: self.news.clone(),
+                catalogs: self.catalogs.clone(),
             };
-            reply.send(password_is(given.source, state)).await;
-        }
-    }
-}
-
-fn password_is(source: SourceId, state: PasswordState) -> Command {
-    Command::SourceChanged {
-        source,
-        change: SourceChange::Password(state),
+            self.keychains.spawn(keychain.work(waiting));
+            (login, errands)
+        });
+        found.clone()
     }
 }
