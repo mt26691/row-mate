@@ -1,5 +1,6 @@
 use tandem_connector_api::{
-    Answer, Language, QuickLook, StatementClass, StatementSpan, TextRange, TransactionStep,
+    Answer, Language, QuickLook, StatementClass, StatementSpan, StatementWish, TextRange,
+    TransactionStep,
 };
 
 /// Just enough SQL for tests of an editor: every semicolon ends a statement, also in strings and comments, and the
@@ -64,6 +65,27 @@ impl Language for FakeLanguage {
             class,
             missing_where,
         }
+    }
+
+    fn build(&self, wish: &StatementWish) -> String {
+        match wish {
+            StatementWish::OpenTable(table) => {
+                let schema = table.schema.as_deref().map(|name| quoted(name) + ".");
+                let name = quoted(&table.name);
+                format!("SELECT * FROM {}{name};", schema.unwrap_or_default())
+            }
+        }
+    }
+}
+
+/// In quotes unless it is small letters, digits and `_`.
+fn quoted(name: &str) -> String {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    let starts_well = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
+    if starts_well && name.chars().all(plain) {
+        name.to_owned()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
     }
 }
 

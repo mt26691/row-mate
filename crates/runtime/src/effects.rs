@@ -117,6 +117,16 @@ impl Effects {
             Effect::EndPause { run } => self.order(run, Order::EndPause),
             Effect::CancelRun { run, reason } => self.order(run, Order::Cancel(reason)),
             Effect::DropResult { run } => self.results.drop_result(run),
+            // The workspace refuses every command that leads to one of these.
+            Effect::SaveSources(_)
+            | Effect::StorePassword { .. }
+            | Effect::AnswerPassword { .. }
+            | Effect::ForgetPassword { .. }
+            | Effect::RemoveSource { .. }
+            | Effect::EndSession { .. }
+            | Effect::SaveWorkspace(_) => {
+                tracing::error!("asked for something that is not built");
+            }
         }
     }
 

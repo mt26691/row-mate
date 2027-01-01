@@ -402,14 +402,28 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 → T205 | T206 | T210 | T212 → T207 | T208 | T209 → T213 → T211`
+`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
-**T201 · Types for tab life, catalog and layout** · `todo`
-`core`, `connector-api` · all of S2 · after S1
-- **`core`:** `WorkspaceId` (C7 in `FEATURES.md`), `ClosedTab`, `Layout`, `StorageState`; the commands `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `SetTabSource`, `ChangeSource`, `CopySource`, `RemoveSource`, `SetLayout`, `SourceChanged`, `CatalogChanged`, `StorageChanged`.
-- **`connector-api`:** `CatalogScope`, `CatalogView`, `Relation`, `Column`, `Key`, `Index`, and `StatementWish` with "open a table".
+**T201 · Types for tab life, catalog and layout** · `done`
+`core`, `connector-api` · all of S2, with the groups of SRC-8 · after S1
+- **`core`:** `WorkspaceId` (C7 in `FEATURES.md`), `Stored` with `StoredSources` and `StoredWorkspace`, `ClosedTab`, `NoRun`, `Layout`, `StorageState`, `SetAside`, `GroupName`, `PasswordQuestion`, `SessionState`, `Removal`; the trait `WorkspaceStore`; the commands `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `SetTabSource`, `EndSession`, `SetLayout`, `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `StorePassword`, `AnswerPassword`, `SessionChanged`, `CatalogChanged`, `StorageChanged`.
+- **`connector-api`:** `Session::catalog` with `CatalogScope`, `CatalogPart` and `CatalogSink`; `CatalogView`, `Relation`, `Column`, `Key`, `Index`, `Partitions`; `Language::build` with `StatementWish`.
+- **Changed on the way:** there is no `CopySource`, because a copy is `AddSource` without the password. `EndSession`, `SessionChanged`, `StorePassword` and `AnswerPassword` are new, because the design needs them.
+- **Nobody has this yet,** all of it in `runtime`: saving after 500 ms with `StorageChanged` and "Try saving again" (best with T203); the password question, removing, forgetting, `SessionChanged`, `EndSession`, `SaveSources` and testing a changed source with the password it has (T214). Until then `effects.rs` logs an error, and the workspace refuses what leads there.
+- **For T202:** `apply` answers `NotBuilt`; remove the variant with the last command. `Workspace::new` has to turn the run that a stored tab names into `NoRun::Restarted`, and every change of tabs or layout ends with one `SaveWorkspace`. `Tab::from_text` may look only at the beginning of the text, or a key takes longer than 1 ms. Let the revision of a restored tab jump ahead: up to 500 ms of typing can be lost, and an agent could hold the same number for another text. `SetGroup` and `RenameGroup` change unreadable sources too. Renaming a group also renames it in `Layout::folded`, but joining two or emptying one leaves the old name there, so that Undo brings the group back folded as it was.
+- **For T203:** `Store::stored` is what the app starts with, and `set_aside` belongs there. `group` needs a column. What stands there and cannot be a `GroupName` is no group, and never a reason to lose the source. `save_sources` is one transaction, and writes only the group of a source that it cannot read. A full disk is `StoreError::DiskFull`, which nothing reports yet. In `save_workspace`, compare tabs with `Arc::ptr_eq` first.
+- **For T204:** `contract::check_catalog` is the definition of done, on 15 to 19. Report `DatabaseCause::DoesNotExist` for what a statement or a schema names and nobody finds. `PostgresLanguage::build` quotes every name; it should quote only where that is needed.
+- **For T205:** key the cache by source and config. A catalog that waits for a password is a question with `run: None`, and after "do not connect" its `Reading` is `Idle`. Cloning a `Schema` copies no table, so build the partial view after each piece, and send `CatalogChanged` at most 30 times a second. `app` needs `Language::build` from you. `FakeConnector::set_catalog` and `on_catalog` stand in for a server.
+- **For T206:** whether a tab was visited since its run ended, and so the mark "done, failed, no answer", is state of the interface and is not stored. `Tab::name` is `None` if nothing names it, then show the name of its source. "payments 2" is made when it is drawn: count by id, so that moving a tab renames none.
+- **For T207:** a tab is unchanged if it has the same source and the text of `build`. If its `run` is `None`, run it again.
+- **For T208:** take `Workspace::layout`, change it and send it in the same moment. `Panel::shown` is what the human wants; what a narrow window hides is not stored. Where a window position counts from differs by system, see `facts/gpui-kit.md`.
+- **For T209:** "Close both connections" is `EndSession` for each tab whose `Workspace::session` is `Outdated`.
+- **For T212:** it adds to `Language` too. Besides `PostgresLanguage` and `FakeLanguage`, two stand-ins implement it, in `testkit/tests/contract.rs` and `runtime/tests/runtime/odd.rs`.
+- **For T213:** `SetGroup` and `RenameGroup` alone change them, so a form that was open for a while does not bring an old one back. "Ungroup" is `SetGroup` with `Workspace::in_group` and no group. For Undo, keep that list and the old name from before the change, and send them as one `SetGroup`; it works the same for a join. No command folds or unfolds for you: "a source that you add or move unfolds its group" is a `SetLayout` of yours. Ask `GroupName::is_same`, not `==`. The design wants "test 2" before "test 10", and nothing in `core` sorts like that.
+- **Measured:** looking at all names of 5,000 tables with 20 columns each, lower case and all, takes a debug build less than 50 ms; the test stops there.
+- **Not in here:** checks, triggers and sizes of tables (S3, S11), and the height of the editor in a tab, which no document asks to keep.
 
 **T202 · Tabs open, move, close and come back** · `todo`
 `core` · TAB-1, SRC-2 · after T201
@@ -418,6 +432,10 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T203 · Typed text is on disk after half a second** · `todo`
 `store` · TAB-2, APP-5 · after T201
 - **Done when:** killing the process one second after a change loses nothing. A damaged file is set aside and kept. A read-only folder is reported, and reported again when it works. A change of format keeps a copy.
+
+**T214 · The runtime asks for passwords, removes sources and lets sessions go** · `todo`
+`runtime` · SRC-2, SRC-3 · after T202, T203
+- **Done when:** ten runs that need one password ask once, and one answer lets all of them go on or ends them. A wrong password asks again and says why. What was typed goes to the keychain only after the server has taken it. Removing takes the password out of the keychain first, and if that fails the source stays. Closing a tab, giving it another source and `EndSession` leave no connection on the server. `SessionChanged` is true in both directions. A changed source is tested with the password it has.
 
 **T204 · The catalog is read by schema** · `todo`
 `connector-postgres`, module `catalog` · SCH-1 · after T201

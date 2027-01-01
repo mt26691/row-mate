@@ -27,6 +27,7 @@ fn add(app: &mut App, password: Option<&str>) -> SourceId {
         environment: Environment::Local,
         config: config(),
         password: password.map(Secret::new),
+        group: None,
     };
     match app.press(add) {
         Reply::SourceAdded(source) => source,

@@ -8,7 +8,7 @@ mod split;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use tandem_connector_api::{Language, QuickLook, StatementSpan};
+use tandem_connector_api::{Language, QuickLook, StatementSpan, StatementWish};
 
 /// SQL as PostgreSQL 15 to 19 reads it, in UTF-8 and with `standard_conforming_strings` on. A session can lose both, so
 /// whoever sends a text sets them directly before it, see `read.rs`.
@@ -25,4 +25,19 @@ impl Language for PostgresLanguage {
     fn quick_look(&self, statement: &str) -> QuickLook {
         look::look(statement)
     }
+
+    /// Quotes every name, also where it is not needed. That is always right, and not yet how a human would write it.
+    fn build(&self, wish: &StatementWish) -> String {
+        match wish {
+            StatementWish::OpenTable(table) => {
+                let schema = table.schema.as_deref().map(|name| quoted(name) + ".");
+                let name = quoted(&table.name);
+                format!("SELECT * FROM {}{name};", schema.unwrap_or_default())
+            }
+        }
+    }
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }

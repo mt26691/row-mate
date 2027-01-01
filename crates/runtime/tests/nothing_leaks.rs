@@ -62,6 +62,7 @@ fn source() -> Source {
             authority: Some(MARKER.into()),
         }),
         password: PasswordState::InKeychain,
+        group: None,
     }
 }
 
@@ -118,6 +119,7 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
         environment: Environment::Local,
         config: source().config,
         password: Some(password()),
+        group: None,
     });
     let (runtime, to) = (app.runtime(), source().config);
     let text = statement().as_str().into();

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Hidden, Secret, SourceId};
+use crate::{ConnectError, GroupName, Hidden, RunId, Secret, SourceId};
 
 /// One database, or later one Google Cloud project, as it is stored: without its password.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +16,9 @@ pub struct Source {
     pub environment: Environment,
     pub config: SourceConfig,
     pub password: PasswordState,
+    /// Only for finding it. Everything that has to be safe looks at `environment`.
+    #[serde(default)]
+    pub group: Option<GroupName>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -92,18 +95,142 @@ pub enum PasswordState {
     InKeychain,
     /// The keychain refused it. It works until the app ends, and is asked for again after that.
     OnlyThisSession,
+    /// The same, because the human wanted it like that. Nothing is wrong, so nothing offers to store it.
+    OnlyThisSessionByChoice,
+}
+
+/// How long a password that the human gives is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepPassword {
+    InKeychain,
+    /// In memory, until the app ends. One that the keychain has for this source goes, or the next start would use it.
+    ThisSession,
+}
+
+/// What becomes of the password when a source is changed. The interface never learns a stored one, so it can only say
+/// what to do with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasswordChange {
+    /// The one that the source has stays, wherever it is, also if the host is another one now.
+    Keep,
+    /// From now on there is none.
+    Forget,
+    /// Goes to the keychain.
+    New(Secret),
+}
+
+/// What Tandem has to ask the human before it can connect to a source. There is one for each source, however many wait
+/// for it: their runs stay [`Queued`](crate::RunState::Queued), and go on or end together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordQuestion {
+    pub why: PasswordNeed,
+    /// The run that waits for the longest time. The question stands in its tab, and every other tab points there.
+    /// `None` if it is the catalog that waits.
+    pub run: Option<RunId>,
+    /// An answer is being tried, and nobody can give another one until the server has replied.
+    pub answered: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasswordNeed {
+    /// The server asks for one, and neither we nor the connector have any. The error can say why a file with passwords
+    /// was not used.
+    Missing(ConnectError),
+    /// The server did not take the one we had, or the one that was just typed.
+    Refused(ConnectError),
+    /// The keychain has one and does not hand it over. Nothing was sent.
+    NotHandedOver,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasswordAnswer {
+    /// Kept only once the server has taken it, so that no wrong one is stored.
+    Use {
+        password: Secret,
+        keep: KeepPassword,
+    },
+    AskKeychainAgain,
+    /// For all that wait. Their statements are not sent, and they end as [`NoPassword`](crate::CancelReason::NoPassword).
+    DoNotConnect,
+}
+
+/// Whether the connection of a tab is the one that its source describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    Current,
+    /// The config or the password of the source was changed since it was opened. The next run does not use it any more.
+    /// Another name, environment or group changes nothing here.
+    Outdated,
+}
+
+/// How far the removal of a source is. Until it is done, the source stays where it is and nothing runs on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// The keychain may be asking the human.
+    UnderWay,
+    /// Nothing was removed.
+    Failed(StoreError),
+}
+
+/// What [`SourceStore::sources`] found, or some of it to be saved. Both lists are in the order of the ids, and that is
+/// the order in which the sources were added.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredSources {
+    pub readable: Vec<Source>,
+    /// Said aloud, or the human looks for a source that seems to be lost.
+    pub unreadable: Vec<UnreadableSource>,
+}
+
+impl From<Vec<Source>> for StoredSources {
+    fn from(readable: Vec<Source>) -> Self {
+        Self {
+            readable,
+            unreadable: Vec::new(),
+        }
+    }
+}
+
+/// A stored source that this version does not understand, such as one of a newer kind. It can be removed like any other,
+/// and its group can change. The rest of it stays stored as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableSource {
+    pub id: SourceId,
+    pub name: Hidden<String>,
+    /// If that is understood.
+    pub environment: Option<Environment>,
+    /// Not for showing, because these sources stand apart. But what happens to a group happens to them too, or a newer
+    /// Tandem would bring back a name that the human has given up.
+    pub group: Option<GroupName>,
+    pub why: Unreadable,
+}
+
+/// The first part that is not understood. Nothing is guessed in its place: a source with less TLS than it was stored
+/// with would be dangerous.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    Environment,
+    /// Its kind, or how to reach it.
+    Config,
+    PasswordState,
 }
 
 /// Where sources and passwords are kept. `store` implements it and `runtime` calls it, and neither knows the other.
 ///
 /// Every call may block, so never call it on the UI thread.
 pub trait SourceStore: Send + Sync {
-    fn sources(&self) -> Result<Vec<Source>, StoreError>;
+    fn sources(&self) -> Result<StoredSources, StoreError>;
     /// Adds the source, or replaces the one with the same id.
     fn save_source(&self, source: &Source) -> Result<(), StoreError>;
+    /// The same for several, all or none. Of those that this version cannot read, only the group is written.
+    fn save_sources(&self, sources: &StoredSources) -> Result<(), StoreError>;
     fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError>;
     /// `None` if the keychain works and has none for this source.
     fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError>;
+    /// Fine if the keychain works and has none.
+    fn remove_password(&self, source: SourceId) -> Result<(), StoreError>;
+    /// Leaves the password alone. Remove that first: if only one of the two works, a source without its password can be
+    /// seen and repaired, and a password without its source is never found again.
+    fn remove_source(&self, source: SourceId) -> Result<(), StoreError>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
@@ -114,4 +241,9 @@ pub enum StoreError {
     NotReadable,
     #[error("the data folder cannot be written")]
     NotWritable,
+    #[error("the disk is full")]
+    DiskFull,
+    /// Goes with the last thing that `store` cannot do yet.
+    #[error("this version cannot do that yet")]
+    NotBuilt,
 }

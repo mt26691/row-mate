@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use tandem_core::{PasswordState, Source, SourceId};
+use tandem_core::{
+    PasswordState, Source, SourceId, Stored, StoredSources, Unreadable, UnreadableSource,
+};
 use tandem_runtime::Ids;
 
 use crate::support::stored;
@@ -27,7 +29,7 @@ impl Drop for Folder {
 }
 
 fn open(folder: &Path, sources: &[Source]) -> Ids {
-    Ids::open(folder, sources).unwrap()
+    Ids::open(folder, &sources.to_vec().into()).unwrap()
 }
 
 /// As if this start had made it, and the next one finds it.
@@ -80,11 +82,33 @@ fn a_count_that_is_behind_its_sources_catches_up() {
     assert!(new.id > far.id);
 }
 
+/// Otherwise a new source would get the id of one that only a newer version can read, and replace it.
+#[test]
+fn a_source_that_this_version_cannot_read_has_its_number_too() {
+    let folder = Folder::new("unreadable");
+    let hidden = SourceId::new(9 << 32);
+    let stored = Stored {
+        sources: StoredSources {
+            readable: Vec::new(),
+            unreadable: vec![UnreadableSource {
+                id: hidden,
+                name: "reports-archive".into(),
+                environment: None,
+                group: None,
+                why: Unreadable::Config,
+            }],
+        },
+        ..Stored::default()
+    };
+    let new = made_by(&Ids::open(&folder.0, &stored).unwrap());
+    assert!(new.id > hidden);
+}
+
 #[test]
 fn a_folder_that_cannot_be_written_is_an_error() {
     let folder = Folder::new("gone");
     let missing = folder.0.join("missing");
-    assert!(Ids::open(&missing, &[]).is_err());
+    assert!(Ids::open(&missing, &Stored::default()).is_err());
     fs::create_dir_all(folder.0.join("starts")).unwrap();
-    assert!(Ids::open(&folder.0, &[]).is_err());
+    assert!(Ids::open(&folder.0, &Stored::default()).is_err());
 }

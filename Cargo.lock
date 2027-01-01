@@ -7939,7 +7939,10 @@ dependencies = [
  "proptest",
  "ropey",
  "serde",
+ "serde_json",
  "thiserror 2.0.30",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]

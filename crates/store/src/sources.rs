@@ -1,29 +1,41 @@
 use rusqlite::{Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tandem_core::{Secret, Source, SourceId, SourceStore, StoreError};
+use tandem_core::{
+    Hidden, Secret, Source, SourceId, SourceStore, StoreError, StoredSources, Unreadable,
+    UnreadableSource,
+};
 
 use crate::Store;
 use crate::keychain::Fault;
 
 impl SourceStore for Store {
-    /// Leaves out a source that this version cannot read, such as one of a newer kind, and logs its id. It stays stored.
-    fn sources(&self) -> Result<Vec<Source>, StoreError> {
+    fn sources(&self) -> Result<StoredSources, StoreError> {
         let stored = self.database.read(|data| {
-            data.prepare("SELECT id, name, environment, config, password_state FROM source")?
-                .query_map([], |row| Ok((id(row)?, source(row)?)))?
+            // A later source has the larger id. Negative ones are the largest, see `id`.
+            let all = "SELECT id, name, environment, config, password_state FROM source ORDER BY id < 0, id";
+            data.prepare(all)?
+                .query_map([], source)?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })?;
-        let readable = stored.into_iter().filter_map(|(id, source)| {
-            if source.is_none() {
-                tracing::warn!(%id, "this version cannot read a source");
+        let mut sources = StoredSources::default();
+        for source in stored {
+            match source {
+                Ok(source) => sources.readable.push(source),
+                Err(source) => {
+                    tracing::warn!(id = %source.id, why = ?source.why, "this version cannot read a source");
+                    sources.unreadable.push(source);
+                }
             }
-            source
-        });
-        Ok(readable.collect())
+        }
+        Ok(sources)
     }
 
     fn save_source(&self, source: &Source) -> Result<(), StoreError> {
+        // There is no column for it yet, and nobody would notice that it is gone.
+        if source.group.is_some() {
+            return Err(StoreError::NotBuilt);
+        }
         let text = || {
             Ok::<_, serde_json::Error>((
                 word(&source.environment)?,
@@ -55,6 +67,10 @@ impl SourceStore for Store {
         })
     }
 
+    fn save_sources(&self, _sources: &StoredSources) -> Result<(), StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
     fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
         self.keychain
             .save(self.account(source), password.clone())
@@ -65,6 +81,14 @@ impl SourceStore for Store {
         self.keychain
             .find(self.account(source))
             .map_err(|fault| refused(source, fault))
+    }
+
+    fn remove_password(&self, _source: SourceId) -> Result<(), StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
+    fn remove_source(&self, _source: SourceId) -> Result<(), StoreError> {
+        Err(StoreError::NotBuilt)
     }
 }
 
@@ -84,22 +108,37 @@ fn id(row: &Row<'_>) -> rusqlite::Result<SourceId> {
     Ok(SourceId::new(row.get::<_, i64>("id")?.cast_unsigned()))
 }
 
-/// `None` if this version does not know what is written there. Nothing is guessed, because a source with less TLS than
-/// it was stored with would be dangerous.
-fn source(row: &Row<'_>) -> rusqlite::Result<Option<Source>> {
-    let [environment, config, password] =
-        ["environment", "config", "password_state"].map(|column| row.get::<_, String>(column));
-    let (environment, config, password) = (environment?, config?, password?);
-    let (id, name) = (id(row)?, row.get::<_, String>("name")?.into());
-    Ok((|| {
-        Some(Source {
-            id,
-            name,
-            environment: from_word(environment)?,
-            config: serde_json::from_str(&config).ok()?,
-            password: from_word(password)?,
-        })
-    })())
+/// The other one if this version does not know what is written there. Nothing is guessed, because a source with less TLS
+/// than it was stored with would be dangerous.
+fn source(row: &Row<'_>) -> rusqlite::Result<Result<Source, UnreadableSource>> {
+    let [name, environment, config, password] = ["name", "environment", "config", "password_state"]
+        .map(|column| row.get::<_, String>(column));
+    let (id, name) = (id(row)?, Hidden::from(name?));
+    let environment = from_word(environment?);
+    let config = serde_json::from_str(&config?).ok();
+    let password = from_word(password?);
+    let why = match (environment, config, password) {
+        (Some(environment), Some(config), Some(password)) => {
+            return Ok(Ok(Source {
+                id,
+                name,
+                environment,
+                config,
+                password,
+                group: None,
+            }));
+        }
+        (None, _, _) => Unreadable::Environment,
+        (_, None, _) => Unreadable::Config,
+        (_, _, None) => Unreadable::PasswordState,
+    };
+    Ok(Err(UnreadableSource {
+        id,
+        name,
+        environment,
+        group: None,
+        why,
+    }))
 }
 
 /// The name that `serde` gives a variant without fields.

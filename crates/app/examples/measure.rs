@@ -72,7 +72,7 @@ fn main() -> Outcome<()> {
     let (runtime, answers) = Runtime::start(workers.handle(), parts);
     runtime.keep_results_within(4 << 30);
     let wiring = Wiring {
-        sources: vec![source()],
+        stored: vec![source()].into(),
         runtime,
         answers,
         ids,
@@ -347,5 +347,6 @@ fn source() -> Source {
             authority: None,
         }),
         password: PasswordState::NotGiven,
+        group: None,
     }
 }

@@ -353,7 +353,9 @@ impl SourceForm {
             None | Some(PasswordState::NotGiven) => None,
             Some(PasswordState::Saving) => Some(text::PASSWORD_SAVING),
             Some(PasswordState::InKeychain) => Some(text::PASSWORD_IN_KEYCHAIN),
-            Some(PasswordState::OnlyThisSession) => Some(text::PASSWORD_THIS_SESSION),
+            Some(PasswordState::OnlyThisSession | PasswordState::OnlyThisSessionByChoice) => {
+                Some(text::PASSWORD_THIS_SESSION)
+            }
         };
         let refused = state == Some(PasswordState::OnlyThisSession);
         let store = match refused {

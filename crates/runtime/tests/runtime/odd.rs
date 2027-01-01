@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Capabilities, ColumnKind, ConnectError, Connector, Extent, Flow, FoundSources,
-    Language, QuickLook, RowSink, RunError, RunLimits, RunSummary, Secret, Session, SourceConfig,
-    SourceDraft, SourceReport, Statement, StatementSpan, TextRange,
+    AddressError, Capabilities, CatalogScope, CatalogSink, ColumnKind, ConnectError, Connector,
+    Extent, Flow, FoundSources, Language, QuickLook, RowSink, RunError, RunLimits, RunSummary,
+    Secret, Session, SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan,
+    StatementWish, TextRange,
 };
 use tandem_testkit::arrow::array::{ArrayRef, Float64Array, Int64Array};
 use tandem_testkit::{FakeConnector, FakeLanguage, column, records};
@@ -227,6 +228,14 @@ impl Session for OddSession {
         })
     }
 
+    async fn catalog(
+        &self,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        self.inner.catalog(scope, found).await
+    }
+
     async fn cancel(&self) {
         match &self.way {
             Way::PanicsInCancel => panic!("{MARKER}"),
@@ -273,5 +282,9 @@ impl Language for OddLanguage {
 
     fn quick_look(&self, statement: &str) -> QuickLook {
         FakeLanguage.quick_look(statement)
+    }
+
+    fn build(&self, wish: &StatementWish) -> String {
+        FakeLanguage.build(wish)
     }
 }

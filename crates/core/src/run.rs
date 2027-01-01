@@ -182,4 +182,6 @@ pub enum CancelReason {
     ModeLowered,
     ClientRevoked,
     TabClosed,
+    /// The human was asked for the password of the source and did not want to connect.
+    NoPassword,
 }
