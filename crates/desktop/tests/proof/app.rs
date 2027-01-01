@@ -228,6 +228,15 @@ impl App {
         fs::read_to_string(data(&self.home).join("tandem.log")).unwrap()
     }
 
+    /// For what the window does not show.
+    pub fn wait_for_log(&mut self, text: &str) {
+        let file = data(&self.home).join("tandem.log");
+        self.wait(text, || {
+            let log = fs::read_to_string(&file).ok()?;
+            log.contains(text).then_some(())
+        });
+    }
+
     pub fn stderr(&self) -> String {
         fs::read_to_string(self.home.join(format!("stderr-{}", self.number))).unwrap()
     }

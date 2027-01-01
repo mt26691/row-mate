@@ -192,13 +192,21 @@ fn nothing_that_a_person_typed_is_in_the_log_or_the_terminal() {
         }
         app.drive("click id:form-save");
         app.until("id:form-added");
+        app.drive("click id:form-open");
+        app.until("id:editor");
+        app.drive(&format!("type SELECT '{MARKER}'"));
+        app.drive("key secondary-enter");
+        // The other one still waits for its server when the person quits.
+        if host == MARKER {
+            app.wait_for_log("a run ended");
+        }
     }
     app.press("ctrl+q");
     assert!(app.end().success(), "{}", app.stderr());
 
     let log = app.log();
     // Otherwise it holds nothing because nothing was done.
-    for written in ["not connected", "the keychain refused", "end took="] {
+    for written in ["the keychain refused", "a run ended", "end took="] {
         assert!(log.contains(written), "no `{written}`: {log}");
     }
     for (place, text) in [("log", &log), ("terminal", &app.stderr())] {
