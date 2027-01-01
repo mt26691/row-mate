@@ -408,6 +408,41 @@ async fn while_the_parser_is_busy_nothing_is_said() {
     .await;
 }
 
+/// The tree says that a value is compared with a column of a table. If nothing is read from that table, this can be a tree
+/// that we misunderstand, and what we know from earlier statements must not hide that.
+#[tokio::test]
+async fn a_value_is_shown_only_beside_a_table_that_is_read() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let numbers = ask(
+            &desk.session,
+            "SELECT unnest(ARRAY['users', 'orders']::regclass[]::oid[])",
+        )
+        .await;
+        assert!(desk.look("select id from orders").await.is_some());
+
+        ask(&desk.session, "BEGIN READ ONLY").await;
+        let text = "select id from users where id = $1";
+        let tree = fetch(&desk.session, text, Whose::Agent).await;
+        let tree = tree.unwrap().text;
+        ask(&desk.session, "ROLLBACK").await;
+        let compared = |facts: &StatementFacts| facts.parameters[&1] != ParameterUse::Other;
+        assert!(compared(&desk.look_at_tree(tree.clone(), 1).await));
+        // Nothing is read from a view that the server has already put its query in the place of.
+        let hidden = tree
+            .replace(
+                &format!(":relid {}", numbers[0]),
+                &format!(":relid {}", numbers[1]),
+            )
+            .replace(":relkind r", ":relkind v")
+            .replace(":inFromCl true", ":inFromCl false");
+        assert_ne!(tree, hidden);
+        let facts = desk.look_at_tree(hidden, 1).await;
+        assert!(!compared(&facts), "{facts:?}");
+    })
+    .await;
+}
+
 /// Each column of the result carries the masks of all columns that it was made of.
 #[tokio::test]
 async fn too_many_steps_end_as_not_known() {

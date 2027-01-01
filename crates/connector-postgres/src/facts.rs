@@ -372,7 +372,7 @@ fn facts(seen: Seen, objects: &Objects, columns: usize) -> StatementFacts {
         _ => Outputs::NotKnown,
     };
     let parameters = seen.parameters.iter();
-    let parameters = parameters.map(|(number, used)| (*number, parameter(used, objects)));
+    let parameters = parameters.map(|(number, used)| (*number, parameter(used, &seen, objects)));
     let fills = seen.fills.iter();
     let fills = fills.map(|((relation, column), marks)| {
         (objects.column_ref(*relation, *column), output(marks, name))
@@ -413,10 +413,11 @@ fn facts(seen: Seen, objects: &Objects, columns: usize) -> StatementFacts {
     }
 }
 
-fn parameter(used: &Parameter, objects: &Objects) -> ParameterUse {
+fn parameter(used: &Parameter, seen: &Seen, objects: &Objects) -> ParameterUse {
     let mut columns = BTreeSet::new();
     for (relation, column) in &used.compared_with {
-        if objects.is_masked(*relation, *column) {
+        // `objects` can know a table from earlier, from which this statement reads nothing.
+        if !seen.relations.contains(relation) || objects.is_masked(*relation, *column) {
             return ParameterUse::Other;
         }
         columns.insert(objects.column_ref(*relation, *column));

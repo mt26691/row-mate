@@ -348,7 +348,7 @@ class Walk:
         for a, b in (args, args[::-1]):
             while isinstance(a, dict) and a[''] == 'RELABELTYPE': a = a['arg']
             if not isinstance(a, dict) or a[''] != 'VAR' or num(a['vartype']) in JSON or num(a['varlevelsup']) >= len(scopes): continue
-            rels = scopes[-1 - num(a['varlevelsup'])]['rel']; rel = rels[num(a['varno']) - 1] if 0 < num(a['varno']) <= len(rels) else 0
+            q = scopes[-1 - num(a['varlevelsup'])]; rel = q['rel'][num(a['varno']) - 1] if 0 < num(a['varno']) <= len(q['rt']) else 0
             if rel:
                 for x in self.flat([b]):
                     if x[''] == 'PARAM' and x['paramkind'] == '0': self.seen.add(id(x)); self.f.params.setdefault(num(x['paramid']), set()).add((rel, num(a['varattno'])))
@@ -507,6 +507,8 @@ def analyse(trees, cat):
                 w.f.marks = [t for _, t in sorted(out.items())]
                 w.f.outputs = [(kind(t) + ' ' + ','.join(sorted({c for c, _ in t}))).strip() for _, t in sorted(out.items())]
                 if any(ODD in t for t in out.values()): w.unknown('a column we could not follow')
+        for used in w.f.params.values():                                   # a table that is named, and from which nothing is read
+            if any(u != 'other' and u[0] not in w.f.relations for u in used): used.add('other')
     except Exception as e:                                                 # whatever goes wrong means: not known
         w.f.unknown.add(f'tree: {type(e).__name__} {e}'); w.f.outputs = w.f.marks = None
     return w.f
