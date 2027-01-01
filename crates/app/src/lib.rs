@@ -2,17 +2,40 @@
 //!
 //! | Folder | One file per screen with |
 //! | --- | --- |
-//! | `shell` | how it looks and reacts |
 //! | `commands` | what can be done there, with names and keys |
 //! | `strings` | its texts |
-//! | `theme` | not per screen: colours, sizes and type from `design/tokens.json` |
+//!
+//! | Folder of a screen | Shows |
+//! | --- | --- |
+//! | `shell` | the window around everything, and the start screen |
+//! | `sidebar` | the sources |
+//! | `tabs` | the tab bar, and what is below it in one tab |
+//! | `editor` | the upper half of a SQL tab |
+//! | `grid` | the lower half |
+//! | `status` | the bar at the bottom |
+//!
+//! | For all of them | Holds |
+//! | --- | --- |
+//! | `desk` | the workspace and the runtime. Every command goes through it. |
+//! | `parts` | small pieces that several screens share |
+//! | `theme` | colours, sizes and type from `design/tokens.json` |
 
+mod assets;
 pub mod commands;
+pub mod desk;
+pub mod editor;
+pub mod grid;
+pub mod parts;
 pub mod shell;
+pub mod sidebar;
+pub mod status;
 pub mod strings;
+pub mod tabs;
 pub mod theme;
 
+use desk::{Desk, Wiring};
 use gpui_kit::{App, QuitMode};
+use shell::Shell;
 use std::{cell::RefCell, rc::Rc};
 
 /// Why there is no window.
@@ -36,12 +59,22 @@ pub fn init(cx: &mut App) -> Result<(), StartError> {
     Ok(())
 }
 
+/// A window that has no sources and cannot add one. **For as long as `desktop` has nothing else to hand over:** T112
+/// calls [`run_with`] and removes this.
+pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
+    start(None, before_exit)
+}
+
 /// Opens the window and returns when the app quits. `before_exit` runs in any case: on macOS the process ends inside
 /// this call and nothing after it is reached.
-pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
+pub fn run_with(wiring: Wiring, before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
+    start(Some(wiring), before_exit)
+}
+
+fn start(wiring: Option<Wiring>, before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
     let failure = Rc::new(RefCell::new(None));
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run({
             let failure = failure.clone();
@@ -54,7 +87,7 @@ pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
                     async {}
                 })
                 .detach();
-                if let Err(error) = open(failure.clone(), cx) {
+                if let Err(error) = open(wiring, failure.clone(), cx) {
                     stop(error, &failure, cx);
                 }
             }
@@ -64,13 +97,16 @@ pub fn run(before_exit: impl FnOnce() + 'static) -> Result<(), StartError> {
 
 type Failure = Rc<RefCell<Option<StartError>>>;
 
-fn open(failure: Failure, cx: &mut App) -> Result<(), StartError> {
+fn open(wiring: Option<Wiring>, failure: Failure, cx: &mut App) -> Result<(), StartError> {
     // GPUI then runs without showing anything, and the app would never end.
     if cfg!(target_os = "linux") && cx.displays().is_empty() {
         return Err(StartError::NoDisplay);
     }
     init(cx)?;
-    let window = gpui_kit::open_window(shell::window_options(cx), cx, shell::Shell::open);
+    let desk = wiring.map(|wiring| Desk::new(wiring, cx));
+    let window = gpui_kit::open_window(shell::window_options(cx), cx, |window, cx| {
+        Shell::open(desk, window, cx)
+    });
     cx.spawn(async move |cx| match window.await {
         Ok(_) => {
             tracing::info!("window open");

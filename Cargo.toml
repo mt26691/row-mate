@@ -19,6 +19,7 @@ tandem-runtime = { path = "crates/runtime" }
 tandem-store = { path = "crates/store" }
 tandem-mcp = { path = "crates/mcp" }
 tandem-app = { path = "crates/app" }
+tandem-testkit = { path = "crates/testkit" }
 
 arrow = { version = "=60.3.0", default-features = false }
 async-trait = "=0.1.96"

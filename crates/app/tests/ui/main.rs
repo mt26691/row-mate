@@ -4,5 +4,12 @@
 
 #![cfg(test)]
 
+mod desk;
+mod editor;
+mod grid;
+mod sidebar;
 mod start;
+mod status;
 mod support;
+mod tabs;
+mod window;

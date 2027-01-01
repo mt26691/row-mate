@@ -1,0 +1,63 @@
+//! What is below the bar in a SQL tab: the editor, and under it the results.
+
+use crate::{desk::Desk, editor::Editor, grid::Grid, theme};
+use gpui_kit::{
+    App, AppContext, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render,
+    Styled, Window,
+    component::resizable::{resizable_panel, v_resizable},
+    div, px,
+};
+use tandem_core::{Environment, TabId};
+
+pub struct Pane {
+    desk: Entity<Desk>,
+    tab: TabId,
+    editor: Entity<Editor>,
+    grid: Entity<Grid>,
+}
+
+impl Pane {
+    pub fn new(
+        desk: Entity<Desk>,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            editor: cx.new(|cx| Editor::new(desk.clone(), tab, window, cx)),
+            grid: cx.new(|cx| Grid::new(desk.clone(), tab, window, cx)),
+            desk,
+            tab,
+        }
+    }
+}
+
+impl Focusable for Pane {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.focus_handle(cx)
+    }
+}
+
+impl Render for Pane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let workspace = self.desk.read(cx).workspace();
+        let source = workspace
+            .tab(self.tab)
+            .and_then(|tab| workspace.source(tab.source));
+        let edge = match source.map(|source| source.environment) {
+            Some(Environment::Production) => palette.production.into(),
+            _ => gpui_kit::transparent_black(),
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .border_l(px(3.))
+            .border_color(edge)
+            .child(
+                v_resizable(("work", self.tab.number()))
+                    .child(resizable_panel().size(px(300.)).child(self.editor.clone()))
+                    .child(resizable_panel().child(self.grid.clone())),
+            )
+    }
+}

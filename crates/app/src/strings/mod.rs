@@ -2,5 +2,10 @@
 //!
 //! How to write them: "Words" in `design/DESIGN.md`.
 
+pub mod editor;
+pub mod grid;
+pub mod sources;
 pub mod start;
+pub mod status;
+pub mod tabs;
 pub mod window;

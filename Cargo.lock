@@ -7863,7 +7863,9 @@ dependencies = [
  "serde_json",
  "tandem-core",
  "tandem-runtime",
+ "tandem-testkit",
  "thiserror 2.0.30",
+ "tokio",
  "tracing",
 ]
 

@@ -28,3 +28,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+tandem-testkit.workspace = true
+tokio = { workspace = true, features = ["rt", "test-util"] }

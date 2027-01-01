@@ -1,13 +1,20 @@
-//! The window: title bar and what is below it. Each part of it has a file here and renders itself.
+//! The window: title bar, sidebar, tabs and status bar. Each of them has a folder of its own and draws itself.
 
 mod start;
 
-use crate::{strings::window as text, theme};
+pub(crate) use start::start;
+
+use crate::{
+    desk::Desk, sidebar::Sidebar, status::Status, strings::window as text, tabs::Tabs, theme,
+};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, Size, Styled, Subscription, TestSupportExt, Window,
-    WindowBounds, WindowDecorations, WindowOptions, component::TitleBar, div, point, px, relative,
-    size,
+    WindowBounds, WindowDecorations, WindowOptions,
+    component::{TitleBar, h_flex, v_flex},
+    div, point,
+    prelude::FluentBuilder,
+    px, relative, size,
 };
 use theme::tokens;
 
@@ -34,14 +41,32 @@ pub fn window_options(cx: &App) -> WindowOptions {
 /// The content of the one window.
 pub struct Shell {
     focus: FocusHandle,
+    parts: Option<Parts>,
     _appearance: Subscription,
 }
 
+/// What stands below the title bar.
+struct Parts {
+    sidebar: Entity<Sidebar>,
+    tabs: Entity<Tabs>,
+    status: Entity<Status>,
+}
+
 impl Shell {
-    pub fn open(window: &mut Window, cx: &mut App) -> Entity<Self> {
+    /// Without a desk there is nothing to work with, and the window says so. T112 always has one.
+    pub fn open(desk: Option<Entity<Desk>>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let appearance = theme::follow_system(window, cx);
+        let parts = desk.map(|desk| {
+            let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
+            Parts {
+                sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), cx)),
+                status: cx.new(|cx| Status::new(desk, tabs.clone(), cx)),
+                tabs,
+            }
+        });
         let shell = cx.new(|cx| Self {
             focus: cx.focus_handle(),
+            parts,
             _appearance: appearance,
         });
         shell.focus_handle(cx).focus(window, cx);
@@ -50,21 +75,21 @@ impl Shell {
 }
 
 impl Focusable for Shell {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.parts {
+            Some(parts) => parts.tabs.focus_handle(cx),
+            None => self.focus.clone(),
+        }
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        div()
+        v_flex()
             .id("shell")
             .test_support()
-            .track_focus(&self.focus)
             .size_full()
-            .flex()
-            .flex_col()
             .bg(palette.canvas)
             .text_color(palette.text)
             .text_size(tokens::size::UI)
@@ -75,6 +100,18 @@ impl Render for Shell {
                     .bg(palette.chrome)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(text::TITLE)),
             )
-            .child(start::start(palette))
+            .map(|shell| match &self.parts {
+                Some(parts) => Tabs::handle_commands(&parts.tabs, shell)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .items_stretch()
+                            .child(parts.sidebar.clone())
+                            .child(parts.tabs.clone()),
+                    )
+                    .child(parts.status.clone()),
+                None => shell.child(start(false, &self.focus, palette)),
+            })
     }
 }
