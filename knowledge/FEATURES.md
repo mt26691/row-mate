@@ -127,7 +127,7 @@ In their own database within two minutes: a form, a pasted URL, or a pick from `
 
 ### SRC-2 Change, copy and remove a source (Phase 1)
 
-- **Rules:** A new host, role or password applies to new sessions. A copy starts with the default agent mode. Removing lists what uses the source and deletes its passwords. Its tabs keep their text: "Source removed. Choose another." A password that Tandem does not have is asked for when the source is used, and goes to the keychain† or is kept until the app quits. A source that this version cannot read is listed, never changed, and can only be removed.
+- **Rules:** A new host, role or password applies to new sessions. With another host, port or role the stored password is forgotten, as in a copy, or it would go to a server that never had it; the form says so before you save. A copy starts with agent mode Off. Removing lists what uses the source and deletes its passwords. Its tabs keep their text: "Source removed. Choose another." A password that Tandem does not have is asked for when the source is used, and goes to the keychain† or is kept until the app quits. A source that this version cannot read is listed, never changed, and can only be removed.
 - **Fails:** An open transaction is asked about first: "Roll back and remove".
 - **Check:** Remove a source with two open tabs: both work on another source, and the keychain entry is gone.
 
@@ -141,7 +141,7 @@ The laptop slept or the VPN dropped. The next run should simply work.
 
 ### SRC-4 Mark environments (Phase 1)
 
-Production brings the pane edge, the label, manual commit (RUN-4) and agent mode Read.
+Production brings the pane edge, the label, manual commit (RUN-4) and agent mode Off.
 
 - **Rules:** A host or label containing `prod` preselects Production†. Relabelling to Production applies all of this at once and cancels waiting requests the mode forbids. Any source can be "Read-only for me"†, which refuses the human's writes too.
 - **Check:** Relabel Staging as Production while a write waits for approval: it can no longer be run.
@@ -490,7 +490,7 @@ A folder in Saved: active sessions, who blocks whom, long transactions, largest 
 
 ### AGT-4 Agent modes (Phase 2)
 
-- **Rules:** Set per source, from its menu. Going above Read on production needs a separate switch that names the source. A lower mode applies at once and cancels what it forbids. In Draft the human runs the tab with their own role, and the agent may read that result, masked†. Off removes the source, its tabs and its results from every answer.
+- **Rules:** Set per source, from its menu. Every source starts at Off†, also a new one, a copy, and one that becomes production. Draft on production asks first. Going above Read on production needs a separate switch that names the source. A lower mode applies at once and cancels what it forbids. In Draft the human runs the tab with their own role, and the agent may read that result, masked†. Off removes the source, its tabs and its results from every answer.
 - **Agent:** Sees its mode. No tool asks for another.
 - **Check:** With Off, no tool output contains the source's name or id, even while its tab is in front.
 

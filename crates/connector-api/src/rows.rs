@@ -16,7 +16,7 @@ pub trait RowSink: Send {
     /// and our memory does not grow. `Stop` means that no more fit.
     async fn rows(&mut self, batch: RowBatch) -> Flow;
 
-    /// The limit is reached and at least one more row exists. `GoOn` means as many again.
+    /// The limit is reached and at least one more row exists. `GoOn` means one page more, see `RunLimits::page`.
     ///
     /// The connector waits at most `left`, the time the server lets it. Then it drops this future and ends the read.
     async fn limit_reached(&mut self, left: Duration) -> Flow;

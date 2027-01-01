@@ -579,6 +579,26 @@ fn after_a_minute_only_a_rerun_gets_more(cx: &mut TestAppContext) {
     assert_eq!(opened.connector.statements(), ["SELECT 1", "SELECT 1"]);
 }
 
+/// Or every rerun would double what the next "Load more" brings.
+#[gpui_kit::test]
+fn load_more_brings_500_rows_also_after_a_rerun(cx: &mut TestAppContext) {
+    let opened = run(script().rows(10_000), cx);
+    let mut said = Vec::new();
+    for button in ["load-more", "rerun", "load-more", "rerun", "load-more"] {
+        if button == "rerun" {
+            opened.pass(cx, SECOND * 61);
+        }
+        opened.look(cx, |window, cx| window.click(button, cx));
+        arrive(&opened, cx);
+        said.extend(says(&opened, "run-state", cx));
+    }
+    let expected = ["1,000", "1,500", "2,000", "2,500", "3,000"];
+    assert_eq!(
+        said,
+        expected.map(|rows| format!("{rows} rows, more available"))
+    );
+}
+
 /// A rerun must send the statement of the rows, also when the text around it is another one now.
 #[gpui_kit::test]
 fn a_rerun_sends_the_same_statement_or_nothing(cx: &mut TestAppContext) {

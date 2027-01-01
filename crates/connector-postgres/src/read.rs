@@ -185,7 +185,7 @@ impl Run<'_> {
                 (columns::named(columns, names), batch)
             };
             rows.columns(columns);
-            let read = self.read(&mut answer, batch, limits.max_rows(), rows).await;
+            let read = self.read(&mut answer, batch, limits, rows).await;
             if matches!(read, Err(Fault::Unreadable)) {
                 self.stop(&mut answer).await?;
             }
@@ -302,10 +302,10 @@ impl Run<'_> {
         &self,
         answer: &mut Answer,
         mut batch: Batch,
-        step: u64,
+        limits: RunLimits,
         rows: &mut dyn RowSink,
     ) -> Result<Extent, Fault> {
-        let mut left = step;
+        let mut left = limits.max_rows();
         loop {
             let filled = answer.fill(&mut batch, left).await;
             left -= batch.rows();
@@ -338,7 +338,7 @@ impl Run<'_> {
                 return Ok(Extent::Limit);
             }
             batch.push(&next)?;
-            left = step;
+            left = limits.page();
         }
     }
 

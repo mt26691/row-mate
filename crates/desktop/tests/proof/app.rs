@@ -275,6 +275,12 @@ impl App {
         picture
     }
 
+    /// The same for a window with a clock in it, which never stays as it is.
+    pub fn photograph_moving(&mut self, name: &str) {
+        let picture = Picture::of_window(&self.window());
+        picture.save(&from_script("TANDEM_PROOF_PICTURES").join(format!("{name}.png")));
+    }
+
     /// Presses a key through the display, the way a keyboard does, and not through the driver.
     pub fn press(&mut self, key: &str) {
         self.take_keyboard();

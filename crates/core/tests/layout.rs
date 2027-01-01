@@ -56,12 +56,39 @@ fn what_is_missing_is_as_at_first_and_what_is_unknown_is_skipped() {
     assert_eq!(layout.sidebar, Layout::default().sidebar);
 }
 
+#[test]
+fn what_cannot_be_read_is_as_at_first_and_costs_nothing_else() {
+    let damaged = [
+        ("window", r#"{ "x": 1 }"#),
+        ("window", "7"),
+        ("sidebar", r#"{ "shown": false }"#),
+        ("sidebar", "null"),
+        ("agent_panel", r#"{ "shown": 1, "width": 300 }"#),
+        ("divider", "500.5"),
+        ("divider", r#""half""#),
+        ("divider", "18446744073709551615"),
+        ("right", "-1"),
+        ("right", r#"{}"#),
+        ("focused", r#""Top""#),
+        ("folded", r#""prod""#),
+        ("folded", "[1, null, {}]"),
+    ];
+    for (field, value) in damaged {
+        let layout = read(&format!(r#"{{ "{field}": {value}, "left": 7 }}"#));
+        let expected = Layout {
+            left: Some(TabId::new(7)),
+            ..Layout::default()
+        };
+        assert_eq!(layout, expected, "{field}: {value}");
+    }
+}
+
 /// The rest of the layout is worth more than one name.
 #[test]
 fn a_folded_group_that_cannot_be_is_left_out_alone() {
     let long = "x".repeat(41);
     let layout = read(&format!(
-        r#"{{ "folded": ["Prod", "", "a\nb", "{long}", "gone"], "divider": 300 }}"#
+        r#"{{ "folded": ["Prod", "", "a\nb", "{long}", 5, "gone"], "divider": 300 }}"#
     ));
     assert_eq!(layout.divider.get(), 300);
     assert_eq!(layout.folded.len(), 2, "{:?}", layout.folded);

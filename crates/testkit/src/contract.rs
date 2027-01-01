@@ -97,12 +97,28 @@ pub async fn check(connector: &dyn Connector, given: &Given) {
     })
     .await;
 
-    rule("`GoOn` at the limit means as many again", async {
+    rule("`GoOn` at the limit means one page more", async {
         let session = connect().await;
         let rows = expect_end(&*session, &count(25), 10, Collector::new(), Extent::All).await;
         assert_counted(&rows, 25);
-        let asked_after: Vec<u64> = rows.asked().iter().map(|(rows, _)| *rows).collect();
-        assert_eq!(asked_after, [10, 20]);
+        let asked_after =
+            |rows: &Collector| -> Vec<u64> { rows.asked().iter().map(|(rows, _)| *rows).collect() };
+        assert_eq!(asked_after(&rows), [10, 20]);
+
+        let larger_at_first = RunLimits::rows(10).with_another_page(20);
+        let mut rows = Collector::new();
+        let statement = Statement {
+            text: count(45).into(),
+        };
+        let end = session.run(&statement, larger_at_first, &mut rows).await;
+        assert_eq!(
+            end,
+            Ok(RunSummary {
+                extent: Extent::All
+            })
+        );
+        assert_counted(&rows, 45);
+        assert_eq!(asked_after(&rows), [30, 40]);
     })
     .await;
 
