@@ -15,7 +15,7 @@ use super::super::tls::Tls;
 use super::super::way::{Address, Way, reach};
 use super::super::{Deadline, LIMIT, open};
 use super::certificates::{AUTHORITY, Certificates, Version, made};
-use super::server::{Client, Server, refuse, request, welcome};
+use super::server::{Client, Server, message, refuse, request, welcome};
 use crate::PostgresConnector;
 use crate::session::PostgresSession;
 use crate::sources::Places;
@@ -871,6 +871,26 @@ async fn a_refused_role_is_told_from_a_refused_address() {
     .await;
     let error = refusal_of(&without_role, TlsMode::Off).await;
     assert_eq!(error.cause, ConnectCause::WrongPassword);
+
+    // Where nothing was bound to a certificate, nobody is accused of reading along.
+    let md5 = message(b'R', b"\0\0\0\x05salt");
+    let scram = message(b'R', b"\0\0\0\x0aSCRAM-SHA-256\0\0");
+    for asked in [md5, scram] {
+        let server = Server::start(move |mut client: Client| {
+            let asked = asked.clone();
+            async move {
+                client.listen_to_start().await?;
+                client.say(&asked).await?;
+                client.listen_to_message().await?;
+                client.say(&refuse("28000", b"no such role")).await?;
+                client.listen().await
+            }
+        })
+        .await;
+        let error = refusal_of(&server, TlsMode::Off).await;
+        assert_eq!(error.cause, ConnectCause::WrongPassword);
+        assert_eq!(error.message, "no such role");
+    }
 
     // What PostgreSQL says if it asks an LDAP server and that one says no.
     let made = made();

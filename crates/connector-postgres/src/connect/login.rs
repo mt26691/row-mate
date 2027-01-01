@@ -8,7 +8,7 @@ use tokio_postgres::Config;
 use tokio_postgres::config::{SslMode, SslNegotiation};
 use tokio_postgres::error::{DbError, SqlState};
 
-use super::doorman::{ACCEPTED, CLEAR_TEXT, Doorman, NOT_ASKED, Progress, Stop};
+use super::doorman::{Doorman, NOT_ASKED, Progress, SASL, SASL_CONTINUE, Stop};
 use super::way::{Line, Ready, Way, broken, hung_up, not_postgres};
 use super::{Deadline, failure, one_line, other};
 use crate::session::PostgresSession;
@@ -32,11 +32,15 @@ pub(super) async fn log_in(
         progress.clone(),
     ));
 
+    let is_encrypted = tls.is_some();
     let logged_in = async {
         config(to, &password)
             .connect_raw(line, Ready)
             .await
-            .map_err(|error| explain(&error, &progress, password.ignored.as_ref(), places))
+            .map_err(|error| {
+                let reached = (progress.request(), is_encrypted);
+                explain(&error, reached, password.ignored.as_ref(), places)
+            })
     };
     let (client, connection) = by
         .keep("The server did not finish the login", logged_in)
@@ -112,14 +116,17 @@ fn check_settings<'a>(
     Ok(())
 }
 
+/// What the server asked for last, and whether that was inside TLS.
+type Reached = (u32, bool);
+
 fn explain(
     error: &tokio_postgres::Error,
-    progress: &Progress,
+    reached: Reached,
     ignored: Option<&IgnoredFile>,
     places: &Places,
 ) -> ConnectError {
     if let Some(error) = error.as_db_error() {
-        return refused(error, progress);
+        return refused(error, reached);
     }
     let broke = error
         .source()
@@ -160,25 +167,25 @@ fn no_password(ignored: Option<&IgnoredFile>, places: &Places) -> ConnectError {
 }
 
 /// Only codes decide, and how far the login got. The text is in the language of the server.
-fn refused(error: &DbError, progress: &Progress) -> ConnectError {
+fn refused(error: &DbError, reached: Reached) -> ConnectError {
     let mut message = said(error);
     let code = error.code();
     let cause = if *code == SqlState::INVALID_PASSWORD {
         ConnectCause::WrongPassword
     } else if *code == SqlState::INVALID_AUTHORIZATION_SPECIFICATION {
-        match progress.request() {
+        match reached {
             // A rule about the address, the role and the encryption together. Another password does not help.
-            NOT_ASKED => ConnectCause::Other,
-            // The role does not exist or may not log in, or LDAP and the like did not take the password.
-            ACCEPTED | CLEAR_TEXT => ConnectCause::WrongPassword,
-            // SCRAM has its own code for a wrong password. This is about what the login was bound to.
-            _ => {
+            (NOT_ASKED, _) => ConnectCause::Other,
+            // SCRAM has its own code for a wrong password. This is about the certificate that the login was bound to.
+            (SASL | SASL_CONTINUE, true) => {
                 message.push_str(
                     "\nThe server has another certificate than the one that arrived here. Somebody in between may be \
                      reading along. Your password was not sent.",
                 );
                 ConnectCause::Other
             }
+            // The role does not exist or may not log in, or LDAP and the like did not take the password.
+            _ => ConnectCause::WrongPassword,
         }
     } else if *code == SqlState::INVALID_CATALOG_NAME {
         ConnectCause::UnknownDatabase

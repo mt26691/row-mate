@@ -128,10 +128,10 @@ pub(super) const NOT_ASKED: u32 = u32::MAX;
 // What a message of the kind `R` can say.
 
 /// It took the password, or needed none. What follows is about the role and the database.
-pub(super) const ACCEPTED: u32 = 0;
+const ACCEPTED: u32 = 0;
 /// Servers that pass the password on ask like this too, for example to LDAP.
-pub(super) const CLEAR_TEXT: u32 = 3;
+const CLEAR_TEXT: u32 = 3;
 const MD5: u32 = 5;
-const SASL: u32 = 10;
-const SASL_CONTINUE: u32 = 11;
+pub(super) const SASL: u32 = 10;
+pub(super) const SASL_CONTINUE: u32 = 11;
 const SASL_FINAL: u32 = 12;
