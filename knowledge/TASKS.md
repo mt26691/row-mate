@@ -485,6 +485,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T208 · Panels, split and window return as they were** · `todo` · **UI**
 `app`, module `shell` · APP-1, APP-5 · after T203, T206
 - **Done when:** a stored position outside every screen still gives a visible window. Below 1400 px a split hides panels in the order of `DESIGN.md`. The storage banner appears and goes.
+- **For T207:** `Sidebar` fills the width that `shell` gives it, which is 200 to 400 px and changes while you look at it, so cut by the width that is there. It has no line at its right end: `shell` draws the edge. Keep `take_focus` and `has_focus`, because `⌘1` and a window that gets too narrow use them, and keep everything that can have the focus inside of `around`. In a narrow window with a split the sidebar lies over the left side and goes as soon as the focus is in a tab. So opening something has to move the focus there, and a menu of the sidebar has to give it back to the sidebar. `Esc` that the tree uses for itself needs `stop_propagation`, or the sidebar goes.
 
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206

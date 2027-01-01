@@ -35,6 +35,11 @@ impl MemoryStore {
         self.keychain_is_locked.store(locked, Ordering::Relaxed);
     }
 
+    /// The tabs and the layout as they are on the disk now.
+    pub fn saved(&self) -> Option<StoredWorkspace> {
+        self.kept().workspace.clone()
+    }
+
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept
             .lock()

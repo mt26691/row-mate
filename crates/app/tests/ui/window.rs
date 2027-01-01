@@ -51,7 +51,7 @@ fn the_kit_and_our_screens_change_theme_together(cx: &mut TestAppContext) {
 fn the_window_has_its_name_and_smallest_size(cx: &mut TestAppContext) {
     cx.update(|cx| {
         tandem_app::init(cx).unwrap();
-        let options = shell::window_options(cx);
+        let options = shell::window_options(None, cx);
         assert_eq!(options.window_min_size, Some(shell::SMALLEST));
         assert_eq!(options.titlebar.unwrap().title.unwrap(), "Tandem");
     });

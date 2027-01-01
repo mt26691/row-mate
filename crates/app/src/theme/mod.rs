@@ -45,6 +45,12 @@ pub fn shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(6.), color).blur_radius(px(18.))]
 }
 
+/// What stands over a neighbour that has its place beside it at other times. It is `.t-above` of the mockups.
+pub fn over() -> Vec<BoxShadow> {
+    let color = hsla(0., 0., 0., 0.24);
+    vec![BoxShadow::new(px(0.), px(0.), color).blur_radius(px(18.))]
+}
+
 /// Light or dark as the system says, also when it changes while the window is open.
 pub fn follow_system(window: &mut Window, cx: &mut App) -> Subscription {
     Theme::sync_system_appearance(Some(window), cx);

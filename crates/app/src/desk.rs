@@ -20,7 +20,9 @@
 
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
-use tandem_core::{Actor, Applied, Command, Envelope, Event, Rejection, Reply, Stored, Workspace};
+use tandem_core::{
+    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Stored, Workspace,
+};
 use tandem_runtime::{Answers, Ids, Runtime};
 
 /// How many answers of the runtime are applied before a key press gets its turn.
@@ -97,6 +99,17 @@ impl Desk {
     /// Sends a command of the human. What comes of it later, such as rows, arrives as [`Event`]s.
     pub fn send(&mut self, command: Command, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
         self.apply(self.ids.envelope(Actor::Human, command), cx)
+    }
+
+    /// Changes the layout as it is at this moment. Nothing is sent if it stays the same.
+    pub fn change_layout(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
+        let before = self.workspace.layout();
+        let mut layout = before.clone();
+        change(&mut layout);
+        if layout != *before {
+            // Refused only if it names a tab that is not there, and whoever changes that has just looked.
+            let _ = self.send(Command::SetLayout(layout), cx);
+        }
     }
 
     pub fn workspace(&self) -> &Workspace {

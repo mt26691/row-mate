@@ -28,9 +28,9 @@ use tandem_app::{
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    ClosedTab, Command, Environment, NoRun, PasswordState, PostgresConfig, Rejection, Reply,
-    Revision, RunId, Side, Source, SourceConfig, SourceId, Stored, StoredWorkspace, Tab, TabId,
-    TlsMode,
+    ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
+    Reply, Revision, RunId, Side, Source, SourceConfig, SourceId, Stored, StoredWorkspace, Tab,
+    TabId, TlsMode, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -88,6 +88,22 @@ impl Given {
         self
     }
 
+    /// The tab that was given last was on the right side. The first one there is on top.
+    pub fn on_the_right(mut self) -> Self {
+        let tab = self.stored.tabs.last_mut().unwrap();
+        Arc::make_mut(tab).side = Side::Right;
+        let layout = &mut self.stored.layout;
+        layout.left = layout.left.filter(|left| *left != tab.id);
+        layout.right.get_or_insert(tab.id);
+        self
+    }
+
+    /// How the window was left.
+    pub fn layout(mut self, change: impl FnOnce(&mut Layout)) -> Self {
+        change(&mut self.stored.layout);
+        self
+    }
+
     fn stored_tab(&self, source: u64, name: &str, text: &str) -> Arc<Tab> {
         let number = 1001 + (self.stored.tabs.len() + self.stored.closed.len()) as u64;
         let tab = Tab {
@@ -135,7 +151,8 @@ impl Given {
     /// Opens the window as after a start.
     pub fn open(self, cx: &mut TestAppContext) -> Opened {
         let (wiring, tokio) = self.wiring();
-        let (window, shell) = open_window(ready(Ok(wiring)), cx);
+        let place = self.stored.layout.window.clone();
+        let (window, shell) = open_window_at(place, ready(Ok(wiring)), cx);
         let desk = shell.read_with(cx, |shell, _| shell.desk().unwrap().clone());
         self.opened(window, desk, tokio, cx)
     }
@@ -151,7 +168,7 @@ impl Given {
         cx.update(tandem_app::init).unwrap();
         let desk = cx.update(|cx| Desk::new(wiring, cx));
         let shown = desk.clone();
-        let (window, _) = place(cx, |window, cx| view(shown, window, cx));
+        let (window, _) = place(None, cx, |window, cx| view(shown, window, cx));
         self.opened(window, desk, tokio, cx)
     }
 
@@ -175,20 +192,29 @@ impl Given {
     }
 }
 
-/// The app's own window, as `tandem_app::run_with` opens it.
+/// The app's own window, as `tandem_app::run_with` opens it when the data takes its time.
 pub fn open_window(
     wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    open_window_at(None, wiring, cx)
+}
+
+fn open_window_at(
+    at: Option<WindowPlace>,
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(tandem_app::init).unwrap();
-    place(cx, |window, cx| Shell::open(wiring, window, cx))
+    place(at, cx, |window, cx| Shell::open(wiring, window, cx))
 }
 
 fn place<V: 'static + Render>(
+    at: Option<WindowPlace>,
     cx: &mut TestAppContext,
     view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> (AnyWindowHandle, Entity<V>) {
-    let window = cx.update(|cx| gpui_kit::open_window(window_options(cx), cx, view));
+    let window = cx.update(|cx| gpui_kit::open_window(window_options(at.as_ref(), cx), cx, view));
     cx.run_until_parked();
     cx.foreground_executor().block_test(window).unwrap()
 }
@@ -241,6 +267,20 @@ impl Opened {
         let result = act(cx, self);
         self.stuck.set(false);
         result
+    }
+
+    /// As if the human had pulled at the edge of the window.
+    pub fn resize(&self, cx: &mut TestAppContext, width: f32, height: f32) {
+        let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height));
+        VisualTestContext::from_window(self.window, cx).simulate_resize(size);
+        self.settle(cx);
+    }
+
+    /// As if the human had closed it.
+    pub fn close_window(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.remove_window())
+            .unwrap();
+        self.settle(cx);
     }
 
     /// As if the human had gone to the window of another program.

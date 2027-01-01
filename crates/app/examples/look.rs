@@ -12,9 +12,10 @@
 //! - `sources`: there are four. Otherwise there is none yet.
 //! - `six`, `twelve`, `sixty`: so many tabs of an earlier session. `closed`: some that were closed then. All of them
 //!   need `sources`, and nothing of them is stored.
+//! - `split`: two of them stand on the right side. `set-aside`: the file of that session was damaged.
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
-//! - `no-keychain`, `no-disk`: what refuses a source that is saved.
+//! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -49,6 +50,8 @@
 //! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go. Go back
 //! to its tab before `late` has its rows, and not one of them has room.
 
+// The tests use more of it.
+#[allow(dead_code)]
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
@@ -64,8 +67,8 @@ use store::MemoryStore;
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
     ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, NoRun,
-    PasswordState, PostgresConfig, Revision, RunId, Secret, Side, Source, SourceConfig, SourceId,
-    Stored, StoredWorkspace, Tab, TabId, TlsMode,
+    PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source, SourceConfig,
+    SourceId, Stored, StoredWorkspace, Tab, TabId, TlsMode,
 };
 use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
@@ -164,7 +167,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         stored: Stored {
             sources: sources.into(),
             workspace: earlier(&asked),
-            set_aside: None,
+            set_aside: asked("set-aside").then(|| SetAside {
+                path: "/home/linh/.local/share/tandem/tandem-damaged-1.db".into(),
+                last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
+            }),
         },
         runtime,
         answers,
@@ -246,6 +252,12 @@ fn earlier(asked: &impl Fn(&str) -> bool) -> StoredWorkspace {
             again => format!("{name} {}", again + 1),
         };
         stored.tabs.push(tab(at, source, &name, text));
+    }
+    if asked("split") {
+        for at in [3, 1] {
+            Arc::make_mut(&mut stored.tabs[at]).side = Side::Right;
+            stored.layout.right = Some(stored.tabs[at].id);
+        }
     }
     stored.layout.left = stored.tabs.first().map(|tab| tab.id);
     if asked("closed") {

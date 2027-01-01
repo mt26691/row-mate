@@ -11,6 +11,7 @@ pub mod progress;
 pub mod sources;
 pub mod start;
 pub mod status;
+pub mod storage;
 pub mod tabs;
 pub mod trouble;
 pub mod window;

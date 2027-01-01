@@ -135,7 +135,7 @@ fn table(count: usize, rows: u64) -> Script {
 async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
     cx.update(tandem_app::init)?;
     let window = cx.update(|cx| {
-        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
+        gpui_kit::open_window(window_options(None, cx), cx, |window, cx| {
             Shell::open(ready(Ok(wiring)), window, cx)
         })
     });

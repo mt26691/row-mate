@@ -1,22 +1,35 @@
 //! The window: title bar, sidebar, tabs and status bar. Each of them has a folder of its own and draws itself.
 //!
-//! The window is there before the data is. `opening` has what stands in it until then, and if the data never comes.
+//! | File | |
+//! | --- | --- |
+//! | `fit` | what has room beside what |
+//! | `place` | where the window opens, and where it was |
+//! | `storage` | the line that says that nothing is being saved |
+//! | `opening` | what stands in the window until the data is there, and if it never comes |
 
+pub mod fit;
 mod opening;
+mod place;
+mod storage;
 
 use crate::{
+    commands::window as commands,
     desk::{Desk, NoWiring, Wiring},
+    parts::edge,
     sidebar::Sidebar,
     status::Status,
     strings::window as text,
     tabs::Tabs,
     theme,
 };
+use fit::Fit;
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, Size, Styled, Subscription, Task, TestSupportExt,
-    Window, WindowBounds, WindowDecorations, WindowOptions,
-    component::{TitleBar, h_flex, v_flex},
+    AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Size,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
+    WindowDecorations, WindowOptions,
+    base::ResizeHandle,
+    component::{TitleBar, h_flex, tooltip::Tooltip, v_flex},
     div, point,
     prelude::FluentBuilder,
     px, relative, size,
@@ -24,7 +37,10 @@ use gpui_kit::{
 use std::{
     pin::Pin,
     task::{self, Poll, Waker},
+    time::Duration,
 };
+use storage::Storage;
+use tandem_core::{Event, Layout, WindowPlace};
 use theme::tokens;
 
 pub use opening::SAYS_SO_AFTER;
@@ -34,14 +50,19 @@ pub const SMALLEST: Size<Pixels> = size(px(1240.), px(680.));
 const FIRST: Size<Pixels> = size(px(1440.), px(900.));
 const TITLE_BAR: Pixels = px(40.);
 
-pub fn window_options(cx: &App) -> WindowOptions {
+/// While a window is moved, or fills the screen, several things are told one after the other, and only together they are
+/// right.
+const IS_THERE_AFTER: Duration = Duration::from_millis(250);
+
+/// `place` is where the window was. Without one it opens in the middle of the screen.
+pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
     let mut options = TitleBar::window_options();
     if let Some(titlebar) = &mut options.titlebar {
         titlebar.title = Some(text::TITLE.into());
         // Centres the three buttons of macOS in our bar, which is higher than the kit's.
         titlebar.traffic_light_position = Some(point(px(12.), px(13.)));
     }
-    options.window_bounds = Some(WindowBounds::centered(None, FIRST, cx));
+    (options.display_id, options.window_bounds) = place::open_at(place, cx);
     options.window_min_size = Some(SMALLEST);
     options.app_id = Some("tandem".into());
     // Without this, Linux puts its own title bar above ours. Where that cannot be had, GPUI takes the system's.
@@ -53,7 +74,15 @@ pub fn window_options(cx: &App) -> WindowOptions {
 pub struct Shell {
     focus: FocusHandle,
     inside: Inside,
-    _appearance: Subscription,
+    place: WindowPlace,
+    moves: Option<Moves>,
+    _changes: [Subscription; 3],
+}
+
+/// The window is being moved.
+struct Moves {
+    to: WindowPlace,
+    _until: Task<()>,
 }
 
 /// What stands below the title bar.
@@ -72,9 +101,52 @@ enum Inside {
 
 struct Parts {
     desk: Entity<Desk>,
+    storage: Entity<Storage>,
     sidebar: Entity<Sidebar>,
     tabs: Entity<Tabs>,
     status: Entity<Status>,
+    /// The person wants to see the sidebar although there is no room for it. Then it lies over the left side.
+    called: bool,
+    /// Around the tabs.
+    centre: FocusHandle,
+    /// Of the edge of the sidebar.
+    edge: FocusHandle,
+    _events: [Subscription; 2],
+}
+
+/// Where the sidebar is, and how wide.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Beside(f32),
+    Over(f32),
+    Hidden,
+}
+
+#[derive(Clone, Copy)]
+struct SidebarEdge;
+
+impl edge::Moves for SidebarEdge {
+    const ID: &'static str = "sidebar-edge";
+}
+
+impl Parts {
+    fn side(&self, window: &Window, cx: &App) -> Side {
+        let layout = self.layout(cx);
+        match Fit::now(window, layout).sidebar {
+            Some(width) => Side::Beside(width),
+            None if self.called => Side::Over(fit::wide(layout.sidebar)),
+            None => Side::Hidden,
+        }
+    }
+
+    fn layout<'a>(&self, cx: &'a App) -> &'a Layout {
+        self.desk.read(cx).workspace().layout()
+    }
+}
+
+/// What is left to do when the window is there.
+pub(crate) fn opened(place: Option<&WindowPlace>, window: &Window, cx: &App) {
+    place::fill(place, window, cx);
 }
 
 impl Shell {
@@ -85,13 +157,27 @@ impl Shell {
         cx: &mut App,
     ) -> Entity<Self> {
         let appearance = theme::follow_system(window, cx);
+        let place = place::opened(window, cx);
         let shell = cx.new(|cx| Self {
             focus: cx.focus_handle(),
             inside: Inside::Waiting {
                 slow: false,
                 _for: None,
             },
-            _appearance: appearance,
+            place,
+            moves: None,
+            _changes: [
+                appearance,
+                cx.observe_window_bounds(window, |shell: &mut Self, window, cx| {
+                    shell.follow(window, cx);
+                    shell.moved(window, cx);
+                }),
+                cx.on_release(|shell: &mut Self, cx| {
+                    if let Some(moves) = shell.moves.take() {
+                        shell.keep(moves.to, cx);
+                    }
+                }),
+            ],
         });
         shell.focus_handle(cx).focus(window, cx);
         shell.update(cx, |shell, cx| shell.wait(Box::pin(wiring), window, cx));
@@ -147,16 +233,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.inside = match wiring {
-            Ok(wiring) => {
-                let desk = Desk::new(wiring, cx);
-                let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
-                Inside::Work(Parts {
-                    sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), cx)),
-                    status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
-                    tabs,
-                    desk,
-                })
-            }
+            Ok(wiring) => Inside::Work(self.parts(wiring, window, cx)),
             Err(why) => Inside::Refused {
                 why,
                 quit: cx.focus_handle(),
@@ -165,6 +242,267 @@ impl Shell {
         self.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
+
+    fn parts(&self, wiring: Wiring, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let desk = Desk::new(wiring, cx);
+        let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
+        let centre = cx.focus_handle();
+        let events = [
+            cx.subscribe_in(&desk, window, |shell, _, event, window, cx| {
+                if matches!(event, Event::LayoutChanged) {
+                    shell.follow(window, cx);
+                }
+            }),
+            cx.on_focus_in(&centre, window, |shell, window, cx| {
+                let Inside::Work(parts) = &mut shell.inside else {
+                    return;
+                };
+                parts.called = false;
+                // The press was for something that takes no focus.
+                if parts.centre.is_focused(window) {
+                    parts.tabs.read(cx).focus_handle(cx).focus(window, cx);
+                }
+                cx.notify();
+            }),
+        ];
+        Parts {
+            storage: cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx)),
+            sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), cx)),
+            status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
+            tabs,
+            desk,
+            called: false,
+            centre,
+            edge: cx.focus_handle().tab_stop(true).tab_index(2),
+            _events: events,
+        }
+    }
+
+    // ------------------------------------------------------------ the sidebar
+
+    /// After the width of the window or the layout has changed.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &mut self.inside else {
+            return;
+        };
+        match parts.side(window, cx) {
+            // Called once is not called for the next time that there is no room.
+            Side::Beside(_) => parts.called = false,
+            Side::Over(_) => {}
+            Side::Hidden => {
+                let edge = parts.edge.is_focused(window);
+                if edge || parts.sidebar.read(cx).has_focus(window, cx) {
+                    parts
+                        .tabs
+                        .update(cx, |tabs, cx| tabs.take_focus(window, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Goes to the sidebar, or hides it if the focus is there.
+    fn turn_sidebar(&mut self, _: &commands::Sidebar, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &self.inside else {
+            return;
+        };
+        let seen = parts.side(window, cx) != Side::Hidden;
+        match seen && parts.sidebar.read(cx).has_focus(window, cx) {
+            true => self.show_sidebar(false, window, cx),
+            false => {
+                self.show_sidebar(true, window, cx);
+                if let Inside::Work(parts) = &self.inside {
+                    parts
+                        .sidebar
+                        .update(cx, |sidebar, cx| sidebar.take_focus(window, cx));
+                }
+            }
+        }
+    }
+
+    fn show_sidebar(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &mut self.inside else {
+            return;
+        };
+        let over = matches!(parts.side(window, cx), Side::Over(_));
+        parts.called = shown;
+        // Who sends away what lies over the left side still wants it beside the tabs when there is room.
+        if shown || !over {
+            parts.desk.update(cx, |desk, cx| {
+                desk.change_layout(|layout| layout.sidebar.shown = shown, cx);
+            });
+        }
+        // The event about it comes only if the layout has changed.
+        self.follow(window, cx);
+    }
+
+    /// The mouse holds the edge of the sidebar here, counted from the left end of the window.
+    fn edge_to(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &self.inside else {
+            return;
+        };
+        let layout = parts.layout(cx);
+        let now = layout.sidebar;
+        let fit = Fit::now(window, layout);
+        let Some(panel) = fit.sidebar_at(x, now, fit::is_split(layout)) else {
+            return self.show_sidebar(false, window, cx);
+        };
+        if parts.side(window, cx) == Side::Hidden {
+            self.show_sidebar(true, window, cx);
+        }
+        if let Inside::Work(parts) = &self.inside {
+            parts.desk.update(cx, |desk, cx| {
+                desk.change_layout(|layout| layout.sidebar.width = panel.width, cx);
+            });
+        }
+    }
+
+    fn step_edge(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &self.inside else {
+            return;
+        };
+        let (Side::Beside(width) | Side::Over(width)) = parts.side(window, cx) else {
+            return;
+        };
+        if let Some(by) = edge::step(event) {
+            self.edge_to(width + by, window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    // ------------------------------------------------------------ the place of the window
+
+    fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let until = cx.spawn_in(window, async move |shell, cx| {
+            cx.background_executor().timer(IS_THERE_AFTER).await;
+            // Otherwise the window is gone, and has kept it.
+            let _ = shell.update(cx, |shell, cx| {
+                if let Some(moves) = shell.moves.take() {
+                    shell.keep(moves.to, cx);
+                }
+            });
+        });
+        self.moves = Some(Moves {
+            to: place::now(window, &self.place, cx),
+            _until: until,
+        });
+    }
+
+    fn keep(&mut self, place: WindowPlace, cx: &mut App) {
+        // A window that opened elsewhere because its display is gone goes back there when the display does, unless
+        // somebody has moved it.
+        if place == self.place {
+            return;
+        }
+        self.place = place.clone();
+        if let Inside::Work(parts) = &self.inside {
+            parts.desk.update(cx, |desk, cx| {
+                desk.change_layout(|layout| layout.window = Some(place), cx);
+            });
+        }
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    /// Everything between the title and the status bar.
+    fn work(&self, parts: &Parts, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = theme::palette(cx);
+        let side = parts.side(window, cx);
+        // The edge comes between them for the keyboard, and is drawn over both.
+        let wide = |width| {
+            let sidebar = div().flex_none().h_full().w(px(width));
+            sidebar.tab_group().tab_index(1)
+        };
+        let (beside, over) = match side {
+            Side::Beside(width) => (Some(wide(width).child(parts.sidebar.clone())), None),
+            Side::Over(width) => {
+                let over = wide(width)
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .occlude()
+                    .shadow(theme::over())
+                    .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            shell.show_sidebar(false, window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(parts.sidebar.clone());
+                // Or its shadow falls on the line above, too.
+                let inside = div().absolute().inset_0().overflow_hidden();
+                (None, Some(inside.child(over)))
+            }
+            Side::Hidden => (None, None),
+        };
+        h_flex()
+            .id("work")
+            .tab_group()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .on_drag_move(
+                cx.listener(|shell, event: &DragMoveEvent<SidebarEdge>, window, cx| {
+                    let x = event.event.position.x - event.bounds.left();
+                    shell.edge_to(f32::from(x), window, cx);
+                }),
+            )
+            .children(beside)
+            .child(
+                div()
+                    .track_focus(&parts.centre)
+                    .tab_group()
+                    .tab_index(3)
+                    .tab_stop(false)
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(parts.tabs.clone()),
+            )
+            .children(over)
+            .child(sidebar_edge(parts, side, palette, window, cx))
+            .into_any_element()
+    }
+}
+
+/// The right edge of the sidebar. While that is hidden, the edge is at the left end of the window, where the mouse can
+/// take it back.
+fn sidebar_edge(
+    parts: &Parts,
+    side: Side,
+    palette: &tokens::Palette,
+    window: &Window,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let layout = parts.layout(cx);
+    let (width, line, focus) = match side {
+        Side::Beside(width) | Side::Over(width) => (width, Some(palette.line), Some(&parts.edge)),
+        Side::Hidden => (0., None, None),
+    };
+    let most = Fit::now(window, layout).sidebar_at(f32::INFINITY, layout.sidebar, false);
+    let says = edge::Says {
+        name: text::SIDEBAR_EDGE,
+        now: width,
+        least: 0.,
+        most: most.map_or(width, fit::wide),
+    };
+    let click = cx.listener(|shell, _, window, cx| {
+        shell.turn_sidebar(&commands::Sidebar, window, cx);
+    });
+    let hidden = side == Side::Hidden;
+    let more = |edge: ResizeHandle<_, _>| {
+        edge.when(hidden, |edge| {
+            edge.on_click(click).tooltip(|window, cx| {
+                Tooltip::new(text::SHOW_SIDEBAR)
+                    .action(&commands::Sidebar, None)
+                    .build(window, cx)
+            })
+        })
+    };
+    edge::edge(SidebarEdge, &says, line, focus, window, palette, more)
+        .left(px((width - 1.).max(0.)))
+        .on_key_down(cx.listener(Shell::step_edge))
 }
 
 impl Focusable for Shell {
@@ -178,7 +516,7 @@ impl Focusable for Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         v_flex()
             .id("shell")
@@ -202,14 +540,9 @@ impl Render for Shell {
                     shell.child(opening::refused(why, &self.focus, quit, palette, cx))
                 }
                 Inside::Work(parts) => Tabs::handle_commands(&parts.tabs, shell)
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .items_stretch()
-                            .child(parts.sidebar.clone())
-                            .child(parts.tabs.clone()),
-                    )
+                    .on_action(cx.listener(Self::turn_sidebar))
+                    .child(parts.storage.clone())
+                    .child(self.work(parts, window, cx))
                     .child(parts.status.clone()),
             })
     }

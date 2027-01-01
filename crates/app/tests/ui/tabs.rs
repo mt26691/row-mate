@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 use tandem_core::{Command, SourceId};
 
-const FIRST: (&str, u64) = ("source", 1);
-const SECOND: (&str, u64) = ("source", 2);
+pub const FIRST: (&str, u64) = ("source", 1);
+pub const SECOND: (&str, u64) = ("source", 2);
 
 /// What a screen reader says for each tab, without its source, and which one is on top.
 fn bar(opened: &Opened, cx: &mut TestAppContext) -> (Vec<String>, Option<usize>) {
@@ -50,7 +50,7 @@ fn assert_bar(
 }
 
 /// Three tabs from before the start, the first one on top.
-fn three() -> Given {
+pub fn three() -> Given {
     Given::new()
         .source("orders-dev")
         .source("billing-dev")
@@ -60,17 +60,17 @@ fn three() -> Given {
 }
 
 /// The stored tab with this place in [`three`] and its like.
-const fn tab(at: u64) -> (&'static str, u64) {
+pub const fn tab(at: u64) -> (&'static str, u64) {
     ("tab", 1001 + at)
 }
 
-fn press(opened: &Opened, keys: &[&str], cx: &mut TestAppContext) {
+pub fn press(opened: &Opened, keys: &[&str], cx: &mut TestAppContext) {
     for key in keys {
         opened.look(cx, |window, cx| window.press(key, cx));
     }
 }
 
-fn click(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+pub fn click(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
     opened.look(cx, |window, cx| window.click(id, cx));
 }
 
@@ -110,21 +110,21 @@ fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
 }
 
 #[track_caller]
-fn assert_focus(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+pub fn assert_focus(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) {
     let id = id.into();
     opened.look(cx, |window, _| {
         assert!(has_focus(window, id.clone()), "{id:?} has the focus");
     });
 }
 
-fn says(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Option<String> {
+pub fn says(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Option<String> {
     let id = id.into();
     opened.look(cx, |window, _| {
         Some(window.try_find(id)?.label()?.to_owned())
     })
 }
 
-fn there(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
+pub fn there(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
     let id = id.into();
     opened.look(cx, |window, _| window.try_find(id).is_some())
 }
