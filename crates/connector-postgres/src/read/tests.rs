@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+use arrow::array::{Array, ArrayRef};
+use arrow::datatypes::DataType;
+use arrow::util::display::{ArrayFormatter, FormatOptions};
 use tandem_connector_api::{
     DatabaseError, Extent, RunError, RunLimits, Session, SourceConfig, Statement,
 };
@@ -19,6 +22,7 @@ mod errors;
 mod kinds;
 mod limits;
 mod only_reads;
+mod values;
 
 async fn session(login: &Login) -> PostgresSession {
     let SourceConfig::Postgres(config) = &login.config;
@@ -53,12 +57,42 @@ async fn run(session: &PostgresSession, text: &str) -> (Result<Extent, RunError>
     run_into(session, text, 10_000, Collector::new()).await
 }
 
+/// The values as the server wrote them, built again from what became of them. Arrow does it on its own, so it also shows
+/// that a number means the right day.
+fn written(values: &ArrayRef) -> Vec<Option<String>> {
+    let options = FormatOptions::default()
+        .with_date_format(Some("%Y-%m-%d"))
+        .with_timestamp_format(Some("%Y-%m-%d %H:%M:%S%.6f"));
+    let formatter = ArrayFormatter::try_new(values, &options).unwrap();
+    let text = |row| {
+        let text = formatter.value(row).to_string();
+        match values.data_type() {
+            DataType::Boolean => text[..1].to_owned(),
+            DataType::Timestamp(..) => {
+                let text = text.trim_end_matches('0');
+                text.strip_suffix('.').unwrap_or(text).to_owned()
+            }
+            _ => text,
+        }
+    };
+    let rows = 0..values.len();
+    rows.map(|row| values.is_valid(row).then(|| text(row)))
+        .collect()
+}
+
+fn texts(rows: &Collector, column: usize) -> Vec<Option<String>> {
+    let batches = rows.batches().iter();
+    batches
+        .flat_map(|batch| written(batch.column(column)))
+        .collect()
+}
+
 /// Every row of a statement that must work, its cells next to each other. NULL is `-`.
 async fn rows(session: &PostgresSession, text: &str) -> Vec<String> {
     let (end, rows) = run(session, text).await;
     assert_eq!(end, Ok(Extent::All), "{text}");
     let columns: Vec<_> = (0..rows.columns().unwrap().len())
-        .map(|at| rows.column(at))
+        .map(|at| texts(&rows, at))
         .collect();
     let row = |at: usize| {
         let cells = columns

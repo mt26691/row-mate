@@ -1,6 +1,6 @@
 mod look;
 mod properties;
-mod psql;
+pub(crate) mod psql;
 mod reach;
 mod split;
 
