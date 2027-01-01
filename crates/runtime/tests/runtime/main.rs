@@ -4,6 +4,7 @@
 mod cancelling;
 mod closing;
 mod forms;
+mod memory;
 mod numbers;
 mod odd;
 mod passwords;
