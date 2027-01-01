@@ -123,6 +123,12 @@ impl Columns {
         self.known.get(&column).unwrap_or(&self.rest)
     }
 
+    /// How much there is to copy.
+    pub fn size(&self) -> usize {
+        let columns = self.known.values().map(|marks| marks.len() + 1);
+        columns.sum::<usize>() + self.rest.len()
+    }
+
     /// What a whole row has. The columns of the server itself, such as `ctid`, are not in it.
     pub fn row(&self) -> Marks {
         let mut columns = self.known.range(1..).map(|(_, marks)| marks).peekable();

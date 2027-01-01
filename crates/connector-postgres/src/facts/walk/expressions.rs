@@ -384,7 +384,8 @@ impl<'a> Walk<'a> {
         };
         match node.number(Label::varattno) {
             0 => {
-                let marks = made(columns.row());
+                let (size, marks) = (columns.size(), made(columns.row()));
+                self.work(size)?;
                 self.use_made(&marks);
                 Ok(marks)
             }

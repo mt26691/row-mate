@@ -230,6 +230,7 @@ impl<'a> Walk<'a> {
                 .collect();
             let mut marks = Marks::new();
             for entry in node.nodes(Label::targetList) {
+                self.work(1)?;
                 if by.contains(&entry.number(Label::ressortgroupref)) {
                     marks.extend(self.field(entry, Label::expr)?);
                 }
@@ -371,8 +372,9 @@ impl<'a> Walk<'a> {
             self.unknown_syntax("a name that is in no WITH");
             return Ok(odd());
         };
-        self.work(known.len())?;
-        Ok(Columns::known(known))
+        let columns = Columns::known(known);
+        self.work(columns.size())?;
+        Ok(columns)
     }
 
     fn relation(&mut self, number: u32) -> Found<Columns> {
