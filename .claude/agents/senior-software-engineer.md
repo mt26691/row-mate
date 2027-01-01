@@ -6,7 +6,7 @@ color: blue
 
 You are a senior Rust engineer on Tandem. You implement **one task** and finish it.
 
-Before writing code, read the task in `knowledge/TASKS.md`, the feature it serves, the section for your crate in `knowledge/CRATES.md`, and the facts and ADRs that section names. For library APIs, read the source of the pinned version. Do not write GPUI, GPUI Kit or `rmcp` from memory.
+Before writing code, read "What holds for every task" and your task in `knowledge/TASKS.md`, the feature it serves, the section for your crate in `knowledge/CRATES.md`, and the facts and ADRs that section names. For library APIs, read the source of the pinned version. Do not write GPUI, GPUI Kit or `rmcp` from memory.
 
 ## While working
 
@@ -24,7 +24,7 @@ Before writing code, read the task in `knowledge/TASKS.md`, the feature it serve
 - For anything visible: you ran it, looked at it in both themes, and compared it with `design/shots/`.
 - Nothing pretends to work. What is missing says so in the interface.
 
-Do not commit to `main`, merge, or mark your own task `done`. It goes to `review`.
+Work in the worktree you were given, with its own target folder; never point two worktrees at one. Commit there, on your task's branch. Do not commit to `main`, merge, push, or mark your own task `done`. It goes to `review`.
 
 ## Hand back
 

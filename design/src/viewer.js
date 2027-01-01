@@ -7,7 +7,7 @@
     if (!set.length) return;
     $$('.screen').forEach(e => e.classList.remove('on', 'play'));
     const el = set[n] || set[0]; el.classList.add('on');
-    $$('.viewer a').forEach(a => a.hash === '#' + id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    $('#screen').value = id;
     const box = $('#states'); box.replaceChildren();
     if (set.length > 1) set.forEach((e, i) => { const b = document.createElement('button'); b.textContent = e.dataset.n; b.dataset.v = String(i); b.onclick = () => { location.hash = id + '/' + i; }; box.append(b); });
     press('#states', String(set.indexOf(el)));
@@ -20,6 +20,7 @@
   };
   pick('theme', '#theme', matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
   pick('density', '#density', 'regular');
+  $('#screen').onchange = e => { location.hash = e.target.value; };
   addEventListener('hashchange', show); show();
   const tip = $('#tip');
   document.addEventListener('pointermove', e => {

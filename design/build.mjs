@@ -12,8 +12,8 @@ const C = T.color, all = ['canvas', 'chrome', 'raised', 'hover'], pairs = [
   ...['text', 'text-2', 'text-3'].flatMap(f => [...all, 'human-tint', 'agent-tint'].map(b => [f, b, 4.5])),
   ...['human', 'agent', 'production', 'error', 'warning'].flatMap(f => ['canvas', 'chrome', 'raised', 'hover'].map(b => [f, b, 4.5])),
   ...['human', 'agent'].map(k => [`on-${k}`, k, 4.5]), ...['agent', 'production', 'error', 'warning'].map(k => [k, `${k}-tint`, 4.5]),
-  ...['error-tint', 'warning-tint'].map(b => ['text', b, 4.5]), ...['syn-keyword', 'syn-string', 'syn-number'].flatMap(f => ['canvas', 'chrome', 'agent-tint'].map(b => [f, b, 4.5])),
-  ...['canvas', 'chrome', 'raised'].map(b => ['line-strong', b, 3]), ...['error-mark', 'warning-mark', 'quiet-mark'].map(f => [f, 'canvas', 3]),
+  ...['error-tint', 'warning-tint'].map(b => ['text', b, 4.5]), ...['syn-keyword', 'syn-string', 'syn-number'].flatMap(f => ['canvas', 'chrome', 'agent-tint', 'human-tint'].map(b => [f, b, 4.5])),
+  ...['canvas', 'chrome', 'raised'].map(b => ['line-strong', b, 3]), ...['error-mark', 'warning-mark', 'quiet-mark', 'series-1', 'series-2', 'series-3', 'series-4'].map(f => [f, 'canvas', 3]),
 ];
 let bad = 0;
 for (const [f, b, min] of pairs) for (const m of ['light', 'dark']) { const r = ratio(C[f][m], C[b][m]); if (r < min) { bad++; console.error(`contrast ${r.toFixed(2)} < ${min}: ${f} on ${b}, ${m}`); } }
@@ -28,8 +28,18 @@ ${Object.entries(T.row).map(([k, v]) => `:root[data-density=${k}]{--row:${v}px}`
 ${['app', 'data', 'agents', 'logs'].map(f => readFileSync(at(`src/${f}.css`), 'utf8')).join('\n')}`;
 const list = [...screens, ...data, ...agents, ...logs, foundations(T, ratio)];
 const ids = list.map(s => s.id); if (new Set(ids).size !== ids.length) throw new Error('two screens share an id');
+// The phase in which a screen is built first. States that come later are marked in DESIGN.md.
+const phases = {
+  'Phase 1': 'solo first-use source-form object own-transaction run-all export history settings states source-states editor-states run-states grid-tools foundations',
+  'Phase 2': 'workspace agent-edit approval masked-read requests approval-cards write-endings agents agent-setup masking allow-function audit-log versions run-changed working-together activity-notes',
+  'Phase 3': 'logs log-source log-tab log-states pivot-rules pivot-states incident',
+  'Phase 4': 'chart row-edit plan-tree connect-extras',
+};
+const placed = Object.values(phases).join(' ').split(' '), lost = ids.filter(i => !placed.includes(i)).concat(placed.filter(i => !ids.includes(i)));
+if (lost.length) throw new Error(`not in exactly one phase list: ${lost}`);
+list.sort((a, b) => placed.indexOf(a.id) - placed.indexOf(b.id));
 const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Tandem mockups</title><style>${css}</style></head><body>
-<div class="viewer"><nav aria-label="Screens">${list.map(s => `<a href="#${s.id}">${s.name}</a>`).join('')}</nav><span class="set" id="states"></span><span class="grow"></span>
+<div class="viewer"><select id="screen" aria-label="Screen">${Object.entries(phases).map(([p, l]) => `<optgroup label="${p}">${l.split(' ').map(i => `<option value="${i}">${list.find(s => s.id === i).name}</option>`).join('')}</optgroup>`).join('')}</select><span class="set" id="states"></span><span class="grow"></span>
 <span class="set" id="density">${Object.keys(T.row).map(k => `<button data-v="${k}">${k}</button>`).join('')}</span><span class="set" id="theme"><button data-v="light">light</button><button data-v="dark">dark</button></span></div>
 <div class="stage">${list.map(s => Object.entries(s.states).map(([n, h]) => `<article class="screen${s.sheet ? ' sheet' : ''}" data-s="${s.id}" data-n="${n}">${h}</article>`).join('')).join('')}</div><div id="tip"></div>
 <script>${readFileSync(at('src/viewer.js'), 'utf8')}</script></body></html>`;

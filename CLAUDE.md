@@ -4,9 +4,9 @@ A native desktop client for SQL databases and cloud logs, shared by a person and
 
 ## Where we are
 
-**Phase 0. No product code yet.** The user decided on 2027-01-01: sub-agents, knowledge and design first, building afterwards. Update this section when a phase changes.
+**Phase 0 is done: knowledge, design and the task list. Building starts with slice S0 in `knowledge/TASKS.md`.** The status column there says where we are. Update this section when a phase changes.
 
-Phases and gates are in `knowledge/BRIEF.md` section 11. Stop at each gate, show the result, wait for the user.
+Phases and gates are in `knowledge/BRIEF.md` section 11. At a gate, show the result. The user said on 2027-01-01 to open pull requests, merge them and continue without waiting.
 
 ## Read first
 
@@ -27,7 +27,7 @@ Phases and gates are in `knowledge/BRIEF.md` section 11. Stop at each gate, show
 
 Definitions are in `.claude/agents/`. The main session owns the rest of `knowledge/`, launches the agents, merges their work, updates task status and talks to the user.
 
-Agents start without this conversation. Give each one the goal, the task or feature id, and the files to read. A worktree starts from `main`, so merge first what the agent needs.
+Agents start without this conversation. Give each one the goal, the task or feature id, and the files to read. An engineer's worktree starts from the branch of the current slice, so merge first what the agent needs. Each worktree has its own target folder: cargo silently runs the other one's code if two share it.
 
 ## Rules
 

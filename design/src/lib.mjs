@@ -6,15 +6,34 @@ const P = {
   table: 'M2 3h10v8H2zM2 6h10M5.5 6v5', view: 'M2 3h10v8H2zM2 6h10', db: 'M2.5 3.5c0-2 9-2 9 0v7c0 2-9 2-9 0zM2.5 3.5c0 2 9 2 9 0',
   logs: 'M2 3.5h10M2 7h7M2 10.5h9', schema: 'M2 4h4l1 1.5h5V11H2z', run: 'M4 2.5v9L11 7z', stop: 'M3.5 3.5h7v7h-7z',
   pause: 'M4.5 3v8M9.5 3v8', close: 'M4 4l6 6M10 4l-6 6', plus: 'M7 3v8M3 7h8', clock: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM7 4.5V7l2 1.5',
+  up: 'M3.5 8.5 7 5l3.5 3.5', asc: 'M7 11.5v-9M3.5 6 7 2.5 10.5 6', pin: 'M5 2h4l-.6 4L11 8.5H3L5.6 6zM7 8.5V12', fn: 'M10 2.5c-2-.3-2.5.8-2.8 2.5L6.3 10c-.3 1.4-.9 2-2.3 1.7M4.8 5.8h4.6',
+  file: 'M3.5 2h5L11 4.5V12H3.5z', key: 'M5 11a2.3 2.3 0 1 0 0-4.6A2.3 2.3 0 0 0 5 11ZM6.7 7 11.5 2.5M9.5 4.4l1.6 1.6',
   ok: 'M3 7.5 6 10l5-6', warn: 'M7 2.5 12.5 12h-11zM7 6v3M7 10.6v.1', x: 'M4 4l6 6M10 4l-6 6', save: 'M4 2h6v10L7 9.5 4 12z',
 };
 export const ic = n => `<svg class="ic" viewBox="0 0 14 14" aria-hidden="true"><path d="${P[n]}"/></svg>`;
-export const H = '<span class="who h" title="You">L</span>';
-export const A = '<span class="who a" title="Claude Code">C</span>';
+// Who did it. Two agents with the same initial both get their second letter: who('a', 'Cl', 'Claude Code'), who('a', 'Co', 'Code review').
+export const who = (k, letters, name) => `<span class="who ${k}${letters.length > 1 ? ' duo' : ''}" title="${name}">${letters}</span>`;
+export const H = who('h', 'L', 'You'), A = who('a', 'C', 'Claude Code');
 export const env = (e, label = e) => `<span class="env ${e}">${label.toUpperCase()}</span>`;
 export const btn = (t, { k = '', c = '', i = '' } = {}) => `<button class="btn ${c}">${i ? ic(i) : ''}${t}${k ? ` <kbd>${k}</kbd>` : ''}</button>`;
 
-const KW = new Set('select from join left on where and or order by desc asc limit update set delete insert into values create index concurrently interval is not null in as with group having count timestamptz grant usage schema to role login password case when then else end alter default_transaction_read_only'.split(' '));
+export const off = b => b.replace('<button', '<button disabled');
+export const sep = '<span class="sep"></span>';
+export const close = (label = 'Close') => `<button class="btn bare icon" title="${label}" aria-label="${label}">${ic('close')}</button>`;
+export const tick = on => `<span class="tick ${on ? 'on' : ''}">${on ? ic('ok') : ''}</span>`;
+// A line of text with actions, across a tab or the window. c: '', 'w' for a warning, 'e' for an error.
+export const bar = (text, acts = '', c = '') => `<div class="strip ${c}" role="status"><span class="grow">${text}</span>${acts}</div>`;
+// One parameter under the editor. Its name, field and type, and the button that is not empty text.
+export const paramRow = (id, name, v, type, more = btn('Use NULL', { c: 'bare' })) => `<div class="params"><label class="mono" for="${id}">:${name}</label><input id="${id}" class="field mono" value="${v}"><span class="dim">${type}</span>${more}</div>`;
+// Right end of the results bar when every row is loaded.
+export const rowTools = `<span class="dim">Filter and sort apply to loaded rows</span>${btn('Filter', { c: 'bare' })}${btn('Columns', { c: 'bare' })}${btn('Export', { c: 'bare' })}`;
+// A question over the tab, or over the window when the window is what closes. Focus starts on the safe answer and Enter presses nothing.
+export const safe = (t, key = 'Esc') => btn(t, { c: 'big focus', k: key });
+export const veil = (card, c = '') => `<div class="veil ${c}">${card}</div>`;
+
+const KW = new Set(`select from join left right full inner outer cross on where and or order by desc asc limit offset fetch union all distinct update set delete insert into values returning create table temp index concurrently
+  interval is not null in as with group having count between like ilike exists if filter over partition timestamptz grant revoke usage schema to role login password case when then else end alter drop truncate add column
+  default_transaction_read_only primary key foreign references constraint unique check default using generated always identity trigger before after for each row execute function comment call begin commit rollback explain analyze buffers`.split(/\s+/));
 // ‸ marks the human caret, ⁁ the agent caret, ⟦ ⟧ fresh agent text, ⟪ ⟫ an error underline.
 export function sql(src) {
   const out = src.replace(/(--.*$)|('(?:[^']|'')*'?)|(:[a-z_]+|\b\d+(?:\.\d+)?\b)|([A-Za-z_]+)|([&<>])/gm, (m, c, s, n, w, e) =>
@@ -42,7 +61,7 @@ export const val = v => v === null ? '<span class="null">NULL</span>' : v === ''
 // cols: [name, type, {num, fk, masked}]; cell(r,c) may return a class
 export function grid(cols, rows, { cell = () => '', first = 1 } = {}) {
   return `<table class="grid"><thead><tr><th class="i">#</th>${cols.map(([n, t, o = {}]) =>
-    `<th${o.num ? ' class="num"' : ''}>${n}<small${o.num ? ' style="justify-content:flex-end"' : ''}>${t}${o.masked ? '<span class="agent" title="Claude Code receives [masked:email]">masked for agent</span>' : ''}</small></th>`).join('')}</tr></thead>
+    `<th${o.num ? ' class="num"' : ''}>${n}<small${o.num ? ' style="justify-content:flex-end"' : ''}>${t}${o.masked ? '<span class="agent" title="Claude Code receives [masked:email]">masked for agents</span>' : ''}</small></th>`).join('')}</tr></thead>
   <tbody>${rows.map((r, y) => `<tr><td class="i">${y + first}</td>${r.map((v, x) => {
     const o = cols[x][2] || {};
     return `<td class="${o.num ? 'num ' : ''}${o.fk ? 'fk ' : ''}${cell(y, x)}">${v && v.html ? v.html : val(v)}</td>`;
@@ -53,7 +72,17 @@ export const tab = (who, name, { on, badge = '', icon = 'table' } = {}) =>
   `<div class="tab ${on ? 'on' : ''}">${who === 'a' ? A : H}${icon ? ic(icon) : ''}${name}${badge ? `<span class="badge">${badge}</span>` : ''}</div>`;
 export const tabs = (...t) => `<div class="tabs">${t.join('')}<div class="tab" title="New tab ⌘T">${ic('plus')}</div></div>`;
 export const source = (name, e) => `<button class="btn">${ic('db')}${name} ${env(e)} ${ic('down')}</button>`;
-export const rtabs = (on, right = '', names = ['Results', 'Chart', 'Plan', 'Raw']) =>
+// The same toolbar in every SQL tab. Cancel is off while nothing runs; Run stays on when the connection is gone and connects again.
+export const commitMode = m => `<button class="btn bare" title="${m} commit, for this tab only"><span>${m}<span class="word"> commit</span></span>${ic('down')}</button>`;
+// What somebody just did to this tab, at the right end of its toolbar, with the way back.
+export const notice = (by, text) => `<span class="r notice">${by}<span>${text}</span></span>${btn('Undo', { k: '⌘Z' })}`;
+export const tools = ({ name = 'prod-replica', e = 'production', busy, stuck, commit = 'Manual', right = '' } = {}) => {
+  const idle = busy || stuck ? off : String;
+  return `<div class="tools">${source(name, e)}${sep}${idle(btn('Run', { c: 'main', k: '⌘↩' }))}${idle(btn('Run all', { c: 'bare wide', k: '⌘⇧↩' }))}${(busy ? String : off)(btn('Cancel', { c: 'bare', k: '⌘.' }))}${idle(btn('Explain', { c: 'bare explain', k: '⌘⇧E' }))}<span class="grow"></span>${commitMode(commit)}${right}</div>`;
+};
+export const send = btn('Send to agent', { k: '⌘⇧A' });
+// Chart joins in Phase 4, after Results.
+export const rtabs = (on, right = '', names = ['Results', 'Plan', 'Raw']) =>
   `<div class="rtabs">${names.map(n => `<span class="t ${n === on ? 'on' : ''}">${n}</span>`).join('')}<span class="grow"></span>${right}</div>`;
 
 const tree = [
@@ -75,12 +104,16 @@ export const feedItem = (who, text, time, more = '', cls = '') => `<li class="${
 export const panel = (on, body, n = 0) => `<aside class="panel"><div class="ptabs">${['Activity', 'Approvals', 'Notes'].map(t =>
   `<span class="${t === on ? 'on' : ''}">${t}${t === 'Approvals' && n ? ` (${n})` : ''}</span>`).join('')}</div>${body}</aside>`;
 
-export function shell({ doing = 'idle', paused, follow = true, side = sidebar(), main, right = '', status, over = '' }) {
-  return `<header class="title"><span class="lights"><i></i><i></i><i></i></span><button class="btn bare"><b>Checkout incident</b>${ic('down')}</button>
+// solo: Phase 1, with nothing about agents or workspaces in the title bar. top: a strip below the title bar. cover: a question over the whole window.
+export function shell({ solo, doing = 'idle', paused, follow = true, side = sidebar(), main, right = '', status, top = '', cover = '', over = '' }) {
+  return `<header class="title"><span class="lights"><i></i><i></i><i></i></span>${solo ? '<b>Tandem</b>' : `<button class="btn bare"><b>Checkout incident</b>${ic('down')}</button>`}
   <span class="field find"><span class="r">${ic('search')}Search tables, tabs and commands</span><kbd>⌘K</kbd></span>
-  <span class="presence">${paused ? `<b>Agents paused</b>` : doing ? `${A}<span><b>Claude Code</b> <span class="mid">${doing}</span></span>` : '<span class="dim">No agent connected</span>'}</span>
-  ${doing || paused ? `<span class="toggle ${follow && !paused ? 'on' : ''}" title="Move to the tab the agent is using"><i></i>Follow</span>${paused ? btn('Resume agents', { c: 'main', k: '⌘⇧.' }) : btn('Pause agents', { i: 'pause', k: '⌘⇧.' })}` : ''}</header>
-  <div class="body">${side}<div class="centre">${main}</div>${right}</div><footer class="status">${status}</footer>${over}`;
+  ${solo ? '<span style="width:114px"></span></header>' : `<span class="presence">${paused ? `<b>Agents paused</b>` : doing ? `${A}<span><b>Claude Code</b> <span class="mid">${doing}</span></span>` : '<span class="dim">No agent connected</span>'}</span>
+  ${doing || paused ? `<span class="toggle ${follow && !paused ? 'on' : ''}" title="Move to the tab the agent is using"><i></i>Follow</span>${paused ? btn('Resume agents', { c: 'main', k: '⌘⇧.' }) : btn('Pause agents', { i: 'pause', k: '⌘⇧.' })}` : ''}</header>`}${top}
+  <div class="body">${side}<div class="centre">${main}</div>${right}${cover}</div><footer class="status">${status}</footer>${over}`;
 }
+// Status bar: what this tab is doing on the left, what holds for the whole app on the right.
 export const stat = (...a) => a.map(x => `<span>${x}</span>`).join('');
-export const budget = '<span class="grow"></span><span title="Requests left this minute for project checkout-prod">Log requests left: 31 of 40, agents 14 of 20</span>';
+export const zone = '<span class="grow"></span><span title="Change it in Settings">Times in UTC+7</span>';
+export const requests = (left, agents) => `<span class="grow"></span><span title="Requests left this minute for project checkout-prod">Log requests left: ${left} of 40, agents ${agents} of 20</span><span title="Change it in Settings">Times in UTC+7</span>`;
+export const budget = requests(31, 14);

@@ -1,4 +1,4 @@
-import { esc, ic, H, A, env, btn, sql, editor, val, grid, tab, tabs, source, rtabs, sidebar, feedItem, panel, shell, stat, budget } from './lib.mjs';
+import { esc, ic, H, A, env, btn, sql, editor, val, grid, tab, tabs, source, tools, paramRow, rowTools, notice, send, rtabs, sidebar, feedItem, panel, shell, stat, zone, budget } from './lib.mjs';
 
 const vnd = n => n.toLocaleString('en-US');
 const names = ['Nguyễn Thị Hằng', 'Đỗ Quốc Bảo', 'Trần Ngọc Ánh', 'Lê Hữu Phước', 'Phạm Thùy Dương', 'Vũ Đình Khuê', 'Hoàng Mỹ Lệ', 'Bùi Tuấn Kiệt', 'Đặng Thu Uyên', 'Ngô Bảo Ngọc', 'Dương Khánh Vy', 'Lý Gia Hưng'];
@@ -8,7 +8,7 @@ const pad = n => String(n).padStart(2, '0');
 const orders = Array.from({ length: 34 }, (_, i) => {
   // Order 8841 is row 11, created at 10:11:57, ten seconds before the log entry that started this.
   const at = 717 + (10 - i) * 31 + (i * 7) % 11 - 4, total = [1290000, 458000, 2150000, 89000, 730000, 1045000, 319000][i % 7] + (i * 1000);
-  return [String(8871 - i * 3 - (i % 2)), `2027-01-01 10:${pad(Math.floor(at / 60))}:${pad(at % 60)}+07`, 'capturing', names[i % 12], `${mails[i % 12]}@example.com`, vnd(total), i % 3 ? 'stripe' : 'onepay', errs[i % 8]];
+  return [String(8871 - i * 3 - (i % 2)), `2027-01-01 10:${pad(Math.floor(at / 60))}:${pad(at % 60)}+07`, 'capturing', names[i % 12], `${mails[i % 12]}@example.com`, vnd(total), i % 3 ? 'card_gateway' : 'qr_gateway', errs[i % 8]];
 });
 const orderCols = [['id', 'int8', { num: 1 }], ['created_at', 'timestamptz'], ['status', 'order_status'], ['full_name', 'text'], ['email', 'text', { masked: 1 }], ['total_vnd', 'numeric', { num: 1 }], ['provider', 'text'], ['last_error', 'text']];
 const sel = [3, 4, 5, 6], selSum = sel.reduce((s, y) => s + +orders[y][5].replaceAll(',', ''), 0);
@@ -40,23 +40,27 @@ const feed = [
 const activity = (items = feed) => panel('Activity', `<ul class="feed">${items.map(([c, ...r]) => feedItem(...r, c)).join('')}</ul>`);
 
 const ordersPane = (agentBadge = 'running', noted = 0) => `<section class="pane">${tabs(tab('h', 'orders by status', { on: 1 }), tab('a', 'attempts for 8841', { badge: agentBadge }), tab('h', 'checkout-api errors', { icon: 'logs' }))}
-  <div class="work production"><div class="tools">${source('prod-replica', 'production')}<span class="sep"></span>${btn('Run', { c: 'main', k: '⌘↩' })}${btn('Cancel', { c: 'bare', k: '⌘.' })}${btn('Explain', { c: 'bare' })}<span class="grow"></span><span class="dim">Manual commit</span>${btn('Send to agent', { k: '⌘⇧A' })}</div>
+  <div class="work production">${tools({ right: send })}
   ${editor(ordersSql)}
-  <div class="params"><span class="dim">Parameters</span><label class="mono" for="p-since">:since</label><input id="p-since" class="field mono" value="2027-01-01 10:00:00+07"><span class="dim">timestamptz</span></div>
-  <div class="res">${rtabs('Results', `<span class="dim">Filter and sort apply to loaded rows</span>${btn('Filter', { c: 'bare' })}${btn('Export', { c: 'bare' })}`)}
+  ${paramRow('p-since', 'since', '2027-01-01 10:00:00+07', 'timestamptz')}
+  <div class="res">${rtabs('Results', rowTools)}
   <div class="scroll">${grid(orderCols, orders, { cell: (y, x) => noted ? (y === 10 && x === 2 ? 'noted by-a' : y === 10 && x === 0 ? 'noted sel a1' : y === 5 && x === 5 ? 'noted' : '') : x === 5 && sel.includes(y) ? `sel ${y === 3 ? 'a1' : ''}` : '' })}</div></div></div></section>`;
 
 const ordersStatus = stat('Connected', 'PostgreSQL 16.4', '34 rows, all loaded', '184 ms', 'Revision 12', `Selected 4: sum <b>${vnd(selSum)}</b>, average <b>${vnd(selSum / 4)}</b>`) + budget;
 
-const palette = `<div class="pop pal"><div class="q">pay<span class="caret h"></span></div><ul>
-  <div class="g">Tables</div><li class="on">${ic('table')}<b>payments</b><span class="dim">prod-replica, public</span><span class="end">Open</span></li><li>${ic('table')}payment_attempts<span class="dim">prod-replica, public</span></li><li>${ic('table')}payments<span class="dim">staging-primary, public</span></li>
-  <div class="g">Tabs</div><li>${A}attempts for 8841</li>
-  <div class="g">Commands</div><li>Pause agents<span class="end"><kbd>⌘⇧.</kbd></span></li><li>Send selection to agent<span class="end"><kbd>⌘⇧A</kbd></span></li><li>Explain statement<span class="end"><kbd>⌘⇧E</kbd></span></li></ul></div>`;
+// groups: [name, rows of [icon or mark, text, where it is, key]]. The typed part is bold. A command has the name of its button.
+const palette = (typed, groups) => `<div class="pop pal" role="dialog" aria-label="Search"><div class="q">${typed}<span class="caret h"></span></div>${groups.map(([g, rows], y) => `<div class="g">${g}</div><ul>${rows.map(([i, t, where = '', end = ''], x) =>
+  `<li class="${y + x ? '' : 'on'}">${i && !i.startsWith('<') ? ic(i) : i}<span>${t}</span><span class="dim">${where}</span><span class="end">${end}</span></li>`).join('')}</ul>`).join('')}</div>`;
+const agentPalette = palette('pa', [
+  ['Tables', [['table', '<b>pa</b>yments', 'prod-replica, public', 'Open rows'], ['table', '<b>pa</b>yment_attempts', 'prod-replica, public'], ['table', '<b>pa</b>yments', 'staging-primary, public']]],
+  ['Tabs', [[A, 'attempts for 8841', 'reads <b>pa</b>yment_attempts']]],
+  ['Commands', [['', '<b>Pa</b>use agents', '', '<kbd>⌘⇧.</kbd>'], ['', 'Hide the agent <b>pa</b>nel', '', '<kbd>⌘2</kbd>']]],
+]);
 
 const notes = panel('Notes', `<ul class="feed">${[
   ['live', H, '<b>Row 11, id 8841</b>', '10:33', '<span class="more">Khách gọi lên tổng đài lúc 10:20, bị trừ tiền hai lần. Ưu tiên đơn này.</span>'],
-  ['', A, '<b>Row 11, status</b>', '10:33', '<span class="more">Still “capturing”, but the provider has two captures for it: pi_3QkV8841b and pi_3QkV8841c.</span>'],
-  ['', H, '<b>Row 6, total_vnd</b>', '10:31', '<span class="more">Đối chiếu lại với OnePay.</span>'],
+  ['', A, '<b>Row 11, status</b>', '10:33', '<span class="more">Still “capturing”, but the provider has two captures for it: cap_3QkV8841b and cap_3QkV8841c.</span>'],
+  ['', H, '<b>Row 6, total_vnd</b>', '10:31', '<span class="more">Đối chiếu lại với cổng thanh toán.</span>'],
   ['', H, '<b>This tab</b>', '10:30', '<span class="more">Dùng lại câu này cho báo cáo sự cố.</span>'],
 ].map(([c, ...r]) => feedItem(...r, c)).join('')}</ul><div style="padding:10px 12px;border-top:1px solid var(--line)"><input id="note" class="field" placeholder="Add a note to row 11" aria-label="Add a note to row 11"></div>`);
 
@@ -67,20 +71,20 @@ const workspace = {
       ['', H, '<b>You paused agents</b>', '10:32', '<span class="more">New calls are told you paused them. Nothing runs until you resume.</span>'],
       ['', A, 'Query on <b>payment_attempts</b> cancelled by the pause', '10:32', '<span class="more">After 1.9 s, no rows loaded</span>'], ...feed.slice(1)]) }),
     'Notes': shell({ doing: 'idle', follow: false, main: ordersPane('', 1), right: notes, status: stat('Connected', 'PostgreSQL 16.4', '34 rows, all loaded', '184 ms', 'Revision 12', '4 notes') + budget }),
-    'Command palette': shell({ doing: 'running a query on payment_attempts', follow: false, main: ordersPane(), right: activity(), status: ordersStatus, over: palette }),
+    'Command palette': shell({ doing: 'running a query on payment_attempts', follow: false, main: ordersPane(), right: activity(), status: ordersStatus, over: agentPalette }),
   },
 };
 
 /* ---- agent edits a tab ---- */
 const attemptCols = [['id', 'int8', { num: 1 }], ['payment_id', 'int8', { num: 1, fk: 1 }], ['attempt_no', 'int4', { num: 1 }], ['status', 'attempt_status'], ['provider_ref', 'text'], ['created_at', 'timestamptz'], ['error_code', 'text']];
 const attempts = [
-  ['20117', '9127', '1', 'timed_out', 'pi_3QkV8841a', '2027-01-01 10:12:04.118+07', 'lock_timeout'],
-  ['20118', '9127', '2', 'captured', 'pi_3QkV8841b', '2027-01-01 10:12:07.412+07', null],
-  ['20121', '9128', '3', 'captured', 'pi_3QkV8841c', '2027-01-01 10:12:09.950+07', null],
+  ['20117', '9127', '1', 'timed_out', 'cap_3QkV8841a', '2027-01-01 10:12:04.118+07', 'lock_timeout'],
+  ['20118', '9127', '2', 'captured', 'cap_3QkV8841b', '2027-01-01 10:12:07.412+07', null],
+  ['20121', '9128', '3', 'captured', 'cap_3QkV8841c', '2027-01-01 10:12:09.950+07', null],
 ];
-const editPane = (ed, tools, res) => `<section class="pane">${tabs(tab('h', 'orders by status'), tab('a', 'attempts for 8841', { on: 1 }), tab('h', 'checkout-api errors', { icon: 'logs' }))}
-  <div class="work production"><div class="tools">${source('prod-replica', 'production')}<span class="sep"></span>${btn('Run', { c: 'main', k: '⌘↩' })}${btn('Explain', { c: 'bare' })}<span class="grow"></span>${tools}</div>${ed}
-  <div class="params"><span class="dim">Parameters</span><label class="mono" for="p-oid">:order_id</label><input id="p-oid" class="field mono" value="8841"><span class="dim">int8</span></div>
+const editPane = (ed, right, res) => `<section class="pane">${tabs(tab('h', 'orders by status'), tab('a', 'attempts for 8841', { on: 1 }), tab('h', 'checkout-api errors', { icon: 'logs' }))}
+  <div class="work production">${tools({ right })}${ed}
+  ${paramRow('p-oid', 'order_id', '8841', 'int8')}
   <div class="res">${rtabs('Results', res)}<div class="scroll">${grid(attemptCols, attempts)}</div></div></div></section>`;
 const applied = editor([
   ['-- Why was order 8841 charged twice?', { by: 'a' }],
@@ -112,9 +116,9 @@ const editFeed = first => activity([first,
   ['', H, 'You edited <b>attempts for 8841</b>', '10:33', '<span class="more">2 lines</span>'], ...feed.slice(1, 5)]);
 const agentEdit = {
   id: 'agent-edit', name: 'Agent edits a tab', states: {
-    'Edit applied': shell({ doing: 'editing attempts for 8841', main: editPane(applied, `${A}<span>Claude Code changed 2 lines</span>${btn('Undo', { k: '⌘Z' })}`, '<span class="mid">Result of revision 4. The text has changed since.</span>'), side: sidebar('payment_attempts'),
+    'Edit applied': shell({ doing: 'editing attempts for 8841', main: editPane(applied, notice(A, 'Claude Code changed 2 lines'), '<span class="mid">Result of revision 4. The text has changed since.</span>'), side: sidebar('payment_attempts'),
       right: editFeed(['live', A, 'Edited <b>attempts for 8841</b>', '10:34', '<span class="more">Added 2 conditions, revision 5</span><span class="more q">“Limiting to the incident window.”</span>']), status: stat('Connected', 'PostgreSQL 16.4', '3 rows, all loaded', '212 ms', 'Revision 5, by Claude Code') + budget }),
-    'You are typing': shell({ doing: 'waiting for you in attempts for 8841', follow: false, main: editPane(typing, `<span class="mid">Following is off while you type</span>`, '<span class="mid">Result of revision 4. The text has changed since.</span>'), side: sidebar('payment_attempts'),
+    'You are typing': shell({ doing: 'waiting for you in attempts for 8841', follow: false, main: editPane(typing, `<span class="r notice mid">Following is off while you type</span>`, '<span class="mid">Result of revision 4. The text has changed since.</span>'), side: sidebar('payment_attempts'),
       right: editFeed(['live', A, 'Suggested a change to <b>attempts for 8841</b>', '10:34', '<span class="more q">“The same key on both captures would rule out a retry bug.”</span>']), status: stat('Connected', 'PostgreSQL 16.4', '3 rows, all loaded', '212 ms', 'Revision 9, by you') + budget }),
   },
 };
@@ -130,7 +134,7 @@ const apPanel = (title, sub) => panel('Approvals', `<ul class="feed"><li class="
   ${feedItem(A, 'Delete 12 test orders on staging-primary', '09:20', `<span class="more">${H} You rejected it</span><span class="more q">“Keep them, QA is using them.”</span>`)}
   ${feedItem(A, 'Update 1 row in <b>feature_flags</b> on staging-primary', '09:04', `<span class="more">${H} You committed it, 1 row</span>`)}</ul>`, 1);
 const facts = rows => `<dl class="facts">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
-const reject = `<input id="why" class="field grow" placeholder="Note to Claude Code, optional" aria-label="Note to Claude Code">${btn('Reject', { c: 'big', k: '⌃⌘N' })}`;
+const reject = `<input id="why" class="field grow" placeholder="Note to Claude Code" aria-label="Note to Claude Code">${btn('Reject', { c: 'big', k: '⌃⌘N' })}`;
 const before = [['8790', 'capturing', 'payment_failed', '2027-01-01 10:02:51+07'], ['8787', 'capturing', 'payment_failed', '2027-01-01 10:02:08+07'], ['8783', 'capturing', 'payment_failed', '2027-01-01 10:01:25+07'], ['8780', 'capturing', 'payment_failed', '2027-01-01 10:00:42+07'], ['8776', 'capturing', 'payment_failed', '2027-01-01 10:00:11+07']];
 const apStatus = stat('Connected', 'PostgreSQL 16.4', 'Waiting for you', 'Revision 3, by Claude Code') + budget;
 const approval = {
@@ -179,50 +183,30 @@ const logPane = `<section class="pane back" style="flex:1.12">${tabs(tab('h', 'c
   ${editor([['resource.type="cloud_run_revision"', { in: 1 }], ['resource.labels.service_name=("checkout-api" OR "payment-worker")', { in: 1, by: 'h' }]], { hl: lql })}
   ${hist}<div class="logs">${logs.map(([t, s, sv, m, o]) => `<div class="log ${o ? 'open' : ''}">${ic(o ? 'down' : 'right')}<span class="dim">${t}</span><span class="sv ${s}">${sevName[s]}</span><span class="mid cut">${sv}</span><span class="cut">${esc(m)}</span></div>${o ? json : ''}`).join('')}</div></div></section>`;
 const payCols = [['id', 'int8', { num: 1 }], ['status', 'payment_status'], ['provider_ref', 'text'], ['amount_vnd', 'numeric', { num: 1 }], ['captured_at', 'timestamptz']];
-const pays = [['9127', 'captured', 'pi_3QkV8841b', '99,000', '2027-01-01 10:12:07+07'], ['9128', 'captured', 'pi_3QkV8841c', '99,000', '2027-01-01 10:12:09+07']];
-const sqlPane = `<section class="pane">${tabs(tab('h', 'payments by order', { on: 1 }), tab('a', 'attempts for 8841'))}<div class="work production"><div class="tools">${source('prod-replica', 'production')}${btn('Run', { c: 'main', k: '⌘↩' })}</div>
+const pays = [['9127', 'captured', 'cap_3QkV8841b', '99,000', '2027-01-01 10:12:07+07'], ['9128', 'captured', 'cap_3QkV8841c', '99,000', '2027-01-01 10:12:09+07']];
+const sqlPane = `<section class="pane">${tabs(tab('h', 'payments by order', { on: 1 }), tab('a', 'attempts for 8841'))}<div class="work production">${tools()}
   <div class="from"><span class="dim">Opened from</span><a href="#logs">log entry 10:12:07.412</a><span class="mono dim">jsonPayload.order_id</span></div>
   ${editor([['SELECT id, status, provider_ref, amount_vnd, captured_at', { in: 1 }], ['FROM payments', { in: 1 }], ['WHERE order_id = :order_id', { in: 1 }], ['ORDER BY captured_at;', { in: 1 }]])}
   <div class="params"><label class="mono" for="p-o2">:order_id</label><input id="p-o2" class="field mono" value="8841" style="width:110px"><span class="dim">int8, from the log entry</span></div>
   <div class="res">${rtabs('Results')}<div class="scroll">${grid(payCols, pays, { cell: (y, x) => y === 1 && x === 2 ? 'sel a1' : '' })}</div>
-  <ul class="pop" style="left:150px;top:126px;width:300px"><li class="on">Find pi_3QkV8841c in checkout-logs</li><li>Copy<span class="end"><kbd>⌘C</kbd></span></li><li>Add a note</li><li>Send to agent<span class="end"><kbd>⌘⇧A</kbd></span></li></ul></div></div></section>`;
+  <ul class="pop" style="left:150px;top:126px;width:300px"><li class="on">Find cap_3QkV8841c in checkout-logs</li><li>Copy<span class="end"><kbd>⌘C</kbd></span></li><li>Add a note</li><li>Send to agent<span class="end"><kbd>⌘⇧A</kbd></span></li></ul></div></div></section>`;
 const logView = { id: 'logs', name: 'Logs beside SQL', states: { Default: shell({ doing: 'idle', follow: false, side: '', main: logPane + sqlPane, status: stat('Connected', `${loaded} entries loaded`, 'Oldest 10:00:01', '2 rows in payments by order', '38 ms') + budget }) } };
 
 /* ---- connection setup ---- */
 const f = (l, v, id, c = 'mono') => `<label class="rowf" for="${id}"><span>${l}</span><input id="${id}" class="field ${c}" value="${esc(v)}"></label>`;
 const modes = [['Off', 'Does not see this source'], ['Draft', 'Writes SQL in tabs. You press Run.'], ['Read', 'Also runs reads on its own'], ['Write with approval', 'Locked on production until you turn it on in this source’s settings']];
-const connect = { id: 'connect', name: 'Connect a source', states: { Default: shell({ doing: 'idle', follow: false, side: sidebar(''), status: stat('Not saved yet') + budget, main: `<section class="pane">${tabs(tab('h', 'orders by status'), tab('h', 'New source', { on: 1, icon: 'db' }))}
-  <div class="form"><section><div class="r"><h2 class="grow">PostgreSQL connection</h2><span class="seg"><span class="on">PostgreSQL</span><span>Google Cloud logs</span></span></div>
-  <label class="rowf" for="c-url"><span>Paste a URL</span><input id="c-url" class="field mono" placeholder="postgres://user@host:5432/database"></label>
-  ${f('Label', 'billing-replica', 'c-l', '')}<div class="rowf"><span>Environment</span><span><span class="seg"><span>Local</span><span>Development</span><span>Staging</span><span class="on">Production</span></span></span></div>
-  <div class="rowf"><span>Host and port</span><span class="r"><input id="c-h" aria-label="Host" class="field mono" value="replica-2.db.example.com"><input id="c-p" aria-label="Port" class="field mono" value="5432" style="width:72px;flex:none"></span></div>
-  ${f('Database', 'billing', 'c-d')}${f('Your role', 'linh_ro', 'c-u')}<div class="rowf"><span>Password</span><span class="r"><input id="c-pw" aria-label="Password" type="password" class="field" value="xxxxxxxxxxxx"><span class="dim nowrap" style="flex:none">Kept in Keychain</span></span></div>
-  <div class="rowf"><span>TLS</span><button class="btn" style="justify-self:start">Verify certificate and host ${ic('down')}</button></div>
-  <div class="r" style="margin-top:4px">${btn('Save source', { c: 'main big' })}${btn('Test connection', { c: 'big' })}</div>
-  <ul class="checks"><li>${ic('ok')}<span>Connected in 42 ms. PostgreSQL 16.4, TLS 1.3, certificate verified.</span></li><li>${ic('ok')}<span>Your role <span class="mono">linh_ro</span> can read 18 tables and write to none.</span></li><li><span style="color:var(--warning)">${ic('warn')}</span><span><b>No agent role yet.</b> The agent would read as <span class="mono">linh_ro</span>.</span></li></ul></section>
-  <section><h2>What the agent can do here</h2><ul class="modes">${modes.map(([n, d], i) => `<li class="${i === 2 ? 'on' : i === 3 ? 'off' : ''}"><span class="radio"></span><b>${n}</b><span class="${i === 3 ? '' : 'mid'}">${d}</span></li>`).join('')}</ul>
-  ${f('Agent role', '', 'c-a').replace('value=""', 'placeholder="tandem_agent"')}
-  <div class="note"><b>Create an agent role</b><span>Column privileges on its own role are the real barrier. Masking in the app is a safeguard on top.</span></div>
-  <div><div class="r" style="margin-bottom:6px"><span class="grow mid">Run this as the database owner</span>${btn('Copy script')}</div>
-  <pre class="codeb">${sql(`CREATE ROLE tandem_agent LOGIN PASSWORD '…';
-ALTER ROLE tandem_agent SET default_transaction_read_only = on;
-GRANT USAGE ON SCHEMA public TO tandem_agent;
-GRANT SELECT ON invoices, invoice_lines, refunds
-  TO tandem_agent;
--- customers: every column except email and phone
-GRANT SELECT (id, full_name, created_at) ON customers
-  TO tandem_agent;`)}</pre></div>
-  <div><h2 style="margin-bottom:6px">Masked for the agent</h2><p class="mid">3 columns matched by name. You always see full values.</p><ul class="checks mono" style="margin-top:8px">${['customers.email', 'customers.phone', 'api_clients.secret_hash'].map(c => `<li><span>${ic('ok')}</span>${c}</li>`).join('')}</ul></div></section></div></section>` }) } };
-
 /* ---- first use ---- */
-const emptySide = `<aside class="side"><div class="sec">Sources</div><p class="dim" style="padding:4px 12px;font-size:12px">Sources you add appear here.</p></aside>`;
+export const emptySide = `<aside class="side"><div class="sec">Sources <button class="btn bare" title="Add source">${ic('plus')}</button></div><p class="dim" style="padding:4px 12px;font-size:12px">Sources you add appear here.</p></aside>`;
 const firstTab = name => `<section class="pane">${tabs(tab('h', name, { on: 1, icon: '' }))}`;
+// Phase 1 knows PostgreSQL only. all: also logs and agents.
+const startBody = all => `<div><h1>Add a source to start</h1><p class="mid" style="margin-top:4px">Found on this Mac. Nothing connects until you choose it.</p></div>
+    <ul class="pick">${[['db', 'replica-1.db.example.com / checkout', 'PostgreSQL, from ~/.pgpass'], ['db', 'localhost:5432 / checkout_dev', 'PostgreSQL, from ~/.pgpass'], ['db', 'service “staging”', 'PostgreSQL, from ~/.pg_service.conf'], ['logs', 'checkout-prod', 'Google Cloud logs, gcloud in /opt/homebrew/bin']].slice(0, all ? 4 : 3).map(([i, n, d], k) => `<li>${ic(i)}<span class="cut">${n}</span><span class="dim sm">${d}</span>${btn('Add', { c: k ? '' : 'main' })}</li>`).join('')}</ul>
+    <div class="r">${btn('Enter PostgreSQL details', { c: 'big' })}${all ? btn('Set up Google Cloud logs', { c: 'big' }) : ''}</div>`;
 const first = { id: 'first-use', name: 'First use', states: {
-  'No source': shell({ doing: '', side: emptySide, status: stat('No source connected'), main: `${firstTab('Start')}<div class="start"><div><h1>Add a source to start</h1><p class="mid" style="margin-top:4px">Found on this Mac. Nothing connects until you choose it.</p></div>
-    <ul class="pick">${[['db', 'replica-1.db.example.com / checkout', 'PostgreSQL, from ~/.pgpass'], ['db', 'localhost:5432 / checkout_dev', 'PostgreSQL, from ~/.pgpass'], ['db', 'service “staging”', 'PostgreSQL, from ~/.pg_service.conf'], ['logs', 'checkout-prod', 'Google Cloud logs, gcloud in /opt/homebrew/bin']].map(([i, n, d], k) => `<li>${ic(i)}<span class="cut">${n}</span><span class="dim sm">${d}</span>${btn('Add', { c: k ? '' : 'main' })}</li>`).join('')}</ul>
-    <div class="r">${btn('Enter PostgreSQL details', { c: 'big' })}${btn('Set up Google Cloud logs', { c: 'big' })}</div>
+  'No source': shell({ solo: 1, side: emptySide, status: stat('No source connected') + zone, main: `<section class="pane"><div class="tabs"><div class="tab on">Start</div><div class="tab" title="New tab ⌘T">${ic('plus')}</div></div><div class="start">${startBody()}</div></section>` }),
+  'No source, with logs and agents': shell({ doing: '', side: emptySide, status: stat('No source connected') + zone, main: `${firstTab('Start')}<div class="start">${startBody(1)}
     <p class="mid">You can connect Claude Code afterwards. It sees only the sources you allow.</p></div></section>` }),
-  'Connect an agent': shell({ doing: '', side: sidebar('prod-replica', 1), status: stat('Connected', 'PostgreSQL 16.4', 'MCP server on 127.0.0.1:7433') , main: `${firstTab('Connect an agent')}<div class="start"><div><h1>Connect Claude Code</h1><p class="mid" style="margin-top:4px">Run this in the terminal where you use Claude Code. Each client gets its own token, so you can tell them apart and revoke one.</p></div>
+  'Connect an agent': shell({ doing: '', side: sidebar('prod-replica', 1), status: stat('Connected', 'PostgreSQL 16.4', 'MCP server on 127.0.0.1:7433') + zone, main: `${firstTab('Connect an agent')}<div class="start"><div><h1>Connect Claude Code</h1><p class="mid" style="margin-top:4px">Run this in the terminal where you use Claude Code. Each client gets its own token, which you can revoke.</p></div>
     <div><div class="r" style="margin-bottom:6px"><span class="seg"><span class="on">Claude Code</span><span>Other client, JSON</span></span><span class="grow"></span>${btn('Copy command', { c: 'main' })}</div>
     <pre class="codeb">claude mcp add --transport http tandem http://127.0.0.1:7433/mcp \\
   --header "Authorization: Bearer tdm_••••••••••••4f2a"</pre><p class="dim sm" style="margin-top:6px">The copied command contains the full token.</p></div>
@@ -234,29 +218,30 @@ const first = { id: 'first-use', name: 'First use', states: {
 /* ---- state sheet ---- */
 const mini = grid([['id', 'int8', { num: 1 }], ['status', 'order_status'], ['total_vnd', 'numeric', { num: 1 }], ['last_error', 'text']], orders.slice(0, 4).map(r => [r[0], r[2], r[5], r[7]]));
 const mid = (t, p, a = '') => `<div class="mid-c"><strong>${t}</strong><p>${p}</p>${a ? `<div class="r" style="justify-content:center">${a}</div>` : ''}</div>`;
-const tile = (t, b) => `<div class="tile"><h3>${t}</h3><div class="box">${b}</div></div>`;
+// id: the feature the tile belongs to, as in FEATURES.md.
+const tile = (t, b, id = '', c = '', box = '') => `<div class="tile ${c}"><h3>${t}${id ? `<span class="id">${id}</span>` : ''}</h3><div class="box ${box}">${b}</div></div>`;
 const states = { id: 'states', name: 'States', sheet: 1, states: { Default: `<div><h1>Every state of the results panel</h1><p class="mid">The other panels use the same nine states. Their copy is in DESIGN.md.</p></div><div class="tiles">
-  ${tile('First use', mid('Run a statement to see rows here', 'Put the cursor in a statement. The bracket beside the line numbers shows what will run.', btn('Run', { c: 'main', k: '⌘↩' })))}
-  ${tile('Empty', mid('No rows match', 'The statement ran in 31 ms and returned 0 rows.'))}
-  ${tile('Loading', `<div class="prog"><i></i></div>${mid('Running for 4.2 s', 'Waiting for the first row from prod-replica.', btn('Cancel', { k: '⌘.' }))}`)}
-  ${tile('Streaming', `<div class="prog"><i></i></div>${mini}<div class="bar"><span class="grow">3,500 rows so far</span>${btn('Cancel', { k: '⌘.' })}</div>`)}
-  ${tile('Partial', `${mini}<div class="bar"><span class="grow">First 10,000 rows. Cursor closed.</span>${btn('Rerun to load more')}</div>`)}
-  ${tile('Error', `<div style="padding:12px;display:grid;gap:10px;font-size:12px"><div class="note e"><b>42703</b><span>column o.total does not exist</span></div><pre>${sql('SELECT o.id, ⟪o.total⟫ FROM orders o').replace('⟪', '')}</pre><p>Hint from PostgreSQL: perhaps you meant <span class="mono">o.total_vnd</span>.</p><div class="r">${btn('Go to the error', { c: 'main' })}${btn('Send to agent', { k: '⌘⇧A' })}</div></div>`)}
-  ${tile('Disconnected', `${mini}<div class="bar"><span class="grow"><b>Connection lost.</b> Rows are from 10:31.</span>${btn('Reconnect', { c: 'main' })}</div>`)}
-  ${tile('Waiting for approval', mid('Claude Code is waiting for you', 'It wants to update about 37 rows on staging-primary. Nothing has run.', btn('Review the statement', { c: 'main' })))}
-  ${tile('Agents paused', mid('This run was cancelled when you paused agents', 'It had run for 1.9 s and loaded no rows. Your own runs are not affected.', btn('Resume agents', { c: 'main', k: '⌘⇧.' }) + btn('Run it yourself')))}</div>
+  ${tile('First use', mid('Run a statement to see rows here', 'Put the cursor in a statement. The bracket beside the line numbers shows what will run.', btn('Run', { c: 'main', k: '⌘↩' })), 'EDIT-3')}
+  ${tile('Empty', mid('No rows match', 'The statement ran in 31 ms and returned 0 rows.'), 'GRID-1')}
+  ${tile('Loading', `<div class="prog"><i></i></div>${mid('Running for 4.2 s', 'Waiting for the first row from prod-replica.', btn('Cancel', { k: '⌘.' }))}`, 'RUN-1')}
+  ${tile('Streaming', `<div class="prog"><i></i></div>${mini}<div class="bar"><span class="grow">3,500 rows so far</span>${btn('Cancel', { k: '⌘.' })}</div>`, 'RUN-1')}
+  ${tile('Partial', `${mini}<div class="bar"><span class="grow">10,000 rows, more available</span>${btn('Load more')}</div>`, 'RUN-2')}
+  ${tile('Error', `<div style="padding:12px;display:grid;gap:10px;font-size:12px"><div class="note e"><b>42703</b><span>column o.total does not exist</span></div><pre>${sql('SELECT o.id, ⟪o.total⟫ FROM orders o').replace('⟪', '')}</pre><p>Hint from PostgreSQL: perhaps you meant <span class="mono">o.total_vnd</span>.</p><div class="r">${btn('Go to the error', { c: 'main' })}${btn('Send to agent', { k: '⌘⇧A' })}</div></div>`, 'EDIT-5')}
+  ${tile('Disconnected', `${mini}<div class="bar"><span class="grow"><b>Connection lost.</b> Rows are from 10:31. Run connects again.</span>${btn('Connect again')}</div>`, 'RUN-1')}
+  ${tile('Waiting for approval', mid('Claude Code is waiting for you', 'It wants to update about 37 rows on staging-primary. Nothing has run.', btn('Review the statement', { c: 'main' })), 'APR-1')}
+  ${tile('Agents paused', mid('This run was cancelled when you paused agents', 'It had run for 1.9 s and loaded no rows. Your own runs are not affected.', btn('Resume agents', { c: 'main', k: '⌘⇧.' }) + btn('Run it yourself')), 'AGT-5')}</div>
   <div><h2>Agent panel and sources</h2><div class="tiles">
-  ${tile('Agent panel, no client yet', mid('No agent connected', 'Connect Claude Code and everything it does is listed here.', btn('Connect an agent', { c: 'main' })))}
-  ${tile('Agent panel, client went quiet', mid('Claude Code last called at 10:34', 'Agents call in when they need something. This app cannot wake them. Send something, then paste the prompt in your terminal.', btn('Copy prompt')))}
-  ${tile('Logs, login expired', mid('Google Cloud login has expired', 'Run this in your terminal, then retry.<br><br><code>gcloud auth login linh@example.com</code>', btn('Copy command', { c: 'main' }) + btn('Retry')))}</div></div>` } };
+  ${tile('Agent panel, no client yet', mid('No agent connected', 'Connect Claude Code and everything it does is listed here.', btn('Connect an agent', { c: 'main' })), 'AGT-13')}
+  ${tile('Agent panel, client went quiet', mid('Claude Code last called at 10:34', 'Agents call in when they need something. This app cannot wake them. Send something, then paste the prompt in your terminal.', btn('Copy prompt')), 'AGT-13')}
+  ${tile('Logs, login expired', mid('Google Cloud login has expired', 'Run this in your terminal, then try again.<br><br><code>gcloud auth login linh@example.com</code>', btn('Copy command', { c: 'main' }) + btn('Try again')), 'LOG-10')}</div></div>` } };
 
 /* ---- foundations ---- */
 export const foundations = (T, ratio) => {
-  const swatch = (k) => { const c = T.color[k]; const bg = k.startsWith('on-') ? k.slice(3) : k.endsWith('-mark') ? 'canvas' : 'chrome'; const r = m => ratio(c[m], T.color[bg][m]).toFixed(1);
+  const swatch = (k) => { const c = T.color[k]; const bg = k.startsWith('on-') ? k.slice(3) : /^series|-mark$/.test(k) ? 'canvas' : 'chrome'; const r = m => ratio(c[m], T.color[bg][m]).toFixed(1);
     return `<div><i style="background:var(--${k})"></i><span><b>${k}</b> <span class="dim mono sm">${c.light} ${c.dark}</span><br><span class="mid">${c.use}</span>${/tint|canvas|chrome|raised|hover|^line$/.test(k) ? '' : ` <span class="dim sm nowrap">${r('light')} light, ${r('dark')} dark</span>`}</span></div>`; };
   const K = Object.keys(T.color), g = (t, ks) => `<div><h2>${t}</h2><div class="sw">${ks.map(swatch).join('')}</div></div>`;
   return { id: 'foundations', name: 'Foundations', sheet: 1, states: { Default: `<div><h1>Foundations</h1><p class="mid">Saturated colour means one of three things: who did it, production, or severity. Everything else is neutral. Numbers are contrast ratios: text on chrome, bars on canvas.</p></div>
-  ${g('Neutral', K.slice(0, 9))}${g('People and production', K.slice(9, 17))}${g('Severity', K.slice(17, 24))}${g('Syntax', K.slice(24))}
+  ${g('Neutral', K.slice(0, 9))}${g('People and production', K.slice(9, 17))}${g('Severity', K.slice(17, 24))}${g('Chart', K.slice(24, 28))}${g('Syntax', K.slice(28))}
   <div class="two"><div><h2>Who did it</h2><div class="demo"><div class="line">${H}<b>You</b><span class="mid">Round, human accent, always named</span></div><div class="line">${A}<b>Claude Code</b><span class="mid">Square, agent accent, always named</span></div>
     <div class="line mono">WHERE id = 8841<span class="caret a"><span class="flag">Claude Code</span></span><span style="width:96px"></span>AND status<span class="caret h"></span></div><div class="line"><i style="width:5px;height:5px;border-radius:50%;background:var(--human)"></i>Line you changed last<i style="width:5px;height:5px;background:var(--agent);margin-left:12px"></i>Line the agent changed last</div><div class="line">${env('production')}${env('staging')}${env('development')}</div></div></div>
   <div><h2>Values that look alike</h2><div class="demo">${[['NULL', null], ['Empty string', ''], ['Three spaces', '   '], ['The word NULL', 'NULL'], ['Long text', 'capture failed: lock timeout on payments while waiting for …']].map(([l, v]) => `<div class="line"><span class="mid" style="width:110px;flex:none">${l}</span><span class="mono cut">${val(v)}</span></div>`).join('')}</div></div>
@@ -265,5 +250,5 @@ export const foundations = (T, ratio) => {
 };
 
 // Building blocks reused by data.mjs, agents.mjs and logs.mjs.
-export { orders, orderCols, ordersSql, feed, activity, attempts, attemptCols, apPane, apPanel, apStatus, facts, reject, upd, logs as logRows, hist, lql, sevName, f as field, modes, mini, mid, tile, pad, vnd };
-export const screens = [workspace, agentEdit, approval, logView, connect, first, states];
+export { orders, orderCols, ordersSql, feed, activity, attempts, attemptCols, apPane, apPanel, apStatus, facts, reject, upd, logs as logRows, hist, lql, sevName, f as field, modes, palette, startBody, mini, mid, tile, pad, vnd };
+export const screens = [workspace, agentEdit, approval, logView, first, states];
