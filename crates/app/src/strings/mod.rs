@@ -9,6 +9,7 @@ pub mod sources;
 pub mod start;
 pub mod status;
 pub mod tabs;
+pub mod trouble;
 pub mod window;
 
 /// The computer the app runs on, as its people call it.
