@@ -452,3 +452,62 @@ impl Open<'_> {
 fn does_not_exist(error: &DatabaseError) -> bool {
     error.cause == Some(DatabaseCause::DoesNotExist)
 }
+
+#[cfg(test)]
+mod tests {
+    use tandem_core::{Environment, PasswordState, PostgresConfig, SourceConfig, TlsMode};
+
+    use super::*;
+
+    fn source(host: &str) -> Arc<Source> {
+        Arc::new(Source {
+            id: SourceId::new(1),
+            name: "shop".into(),
+            environment: Environment::Local,
+            config: SourceConfig::Postgres(PostgresConfig {
+                host: host.into(),
+                port: 5432,
+                database: "test".into(),
+                role: "tester".into(),
+                schema: None,
+                tls: TlsMode::Off,
+                authority: None,
+            }),
+            password: PasswordState::NotGiven,
+            group: None,
+        })
+    }
+
+    /// Its reader is told to stop, but on another thread it can be one step further already.
+    #[test]
+    fn a_reader_of_the_old_host_changes_nothing() {
+        let (to_us, mut work) = mpsc::unbounded_channel();
+        let mut state = State::new(to_us);
+        let public = CatalogScope::Schema("public".into());
+        let mut want = |state: &mut State, source: &Arc<Source>| {
+            state.want(source, &public, Why::Opened);
+            let Ok(Work::Read(wish)) = work.try_recv() else {
+                panic!("nothing was ordered");
+            };
+            wish.reader.unwrap().0
+        };
+        let (old, new) = (source("localhost"), source("db.example.com"));
+        let of_old = want(&mut state, &old);
+        assert!(state.start(of_old, &public).is_some());
+        let of_new = want(&mut state, &new);
+        let before = state.view(&new);
+
+        let read = || Arc::new(Schema::new("public"));
+        state.arrived(of_old, "public", Some(read()));
+        let end = Ok(Content::Schema(read()));
+        state.finish(of_old, &public, end, Timestamp::from_micros(1));
+        assert!(state.start(of_old, &public).is_none());
+        assert_eq!(state.view(&new), before);
+        assert_eq!(*state.view(&old), CatalogView::default());
+
+        assert!(state.start(of_new, &public).is_some());
+        let end = Ok(Content::Schema(read()));
+        state.finish(of_new, &public, end, Timestamp::from_micros(2));
+        assert!(state.view(&new).contents["public"].known.is_some());
+    }
+}

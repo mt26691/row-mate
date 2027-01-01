@@ -194,6 +194,10 @@ mod tests {
                 &["Sales", "billing", "public"],
             ),
             ("SELECT * FROM ^\"Billing\".x", &["public"]),
+            (
+                "SELECT billing.f(), public.g(), billing.h()",
+                &["billing", "public"],
+            ),
             // Not closed, and a place that is none.
             ("SELECT \"billing.x", &["billing", "public"]),
             ("SELECT 'đ", &["public"]),

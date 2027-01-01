@@ -328,3 +328,38 @@ impl Building {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tandem_testkit::schema_list;
+
+    use super::*;
+
+    #[test]
+    fn a_part_that_comes_twice_or_never_is_not_believed() {
+        let functions = || CatalogPart::Functions(Ok(Vec::new()));
+        let types = || CatalogPart::Types(Ok(Vec::new()));
+        let list = || CatalogPart::Schemas(schema_list(&[]));
+        let public = CatalogScope::Schema("public".into());
+        for (scope, parts, is_whole) in [
+            (&public, vec![functions(), types()], true),
+            (&public, vec![types(), functions()], true),
+            (&public, vec![functions(), functions(), types()], false),
+            (&public, vec![functions(), types(), types()], false),
+            (&public, vec![functions()], false),
+            (&public, vec![types()], false),
+            (&public, vec![functions(), types(), list()], false),
+            (&CatalogScope::Schemas, vec![list()], true),
+            (&CatalogScope::Schemas, vec![list(), list()], false),
+            (&CatalogScope::Schemas, vec![list(), types()], false),
+            (&CatalogScope::Schemas, vec![], false),
+        ] {
+            let sent = format!("{parts:?}");
+            let mut building = Building::new(scope);
+            for part in parts {
+                building.add(part);
+            }
+            assert_eq!(building.finish().is_some(), is_whole, "{sent}");
+        }
+    }
+}

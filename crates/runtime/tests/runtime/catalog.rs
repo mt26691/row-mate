@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use tandem_core::{
     Command, ConnectCause, DatabaseCause, DatabaseError, Effect, Environment, PasswordChange,
-    PasswordState, PostgresConfig, RunEnd, RunError, Source, SourceConfig, SourceId, TabId,
-    TextEdit, TextRange, Timestamp,
+    PasswordState, PostgresConfig, RunEnd, RunError, RunTarget, Source, SourceConfig, SourceId,
+    TabId, TextEdit, TextRange, Timestamp,
 };
 use tandem_runtime::{
     Cached, CatalogScope, CatalogView, Catalogs, Reading, Relation, Thing, WhyNot,
@@ -18,7 +18,7 @@ use tandem_testkit::{
 use tokio::time::{Instant, sleep};
 
 use crate::odd::{Odd, Way};
-use crate::support::{App, FakeStore, Lock, config, stored};
+use crate::support::{App, FakeStore, Lock, config, limits, stored};
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -315,9 +315,14 @@ async fn an_error_takes_nothing_away_and_says_why() {
         let after = settle(&mut app).await;
         let now = &after.contents["public"];
         assert_eq!(now.known, view.contents["public"].known);
-        assert_eq!(now.reading, Reading::Failed(error));
+        assert_eq!(now.reading, Reading::Failed(error.clone()));
         // The session is used again only if it is in a state that we know.
-        assert!(fake.open_sessions() <= 1);
+        if matches!(error, RunError::Database(_)) {
+            // The first one was closed in the hour in which nobody asked.
+            assert_eq!((fake.connections(), fake.open_sessions()), (2, 1));
+        } else {
+            assert_eq!(fake.open_sessions(), 0, "{error}");
+        }
     }
 }
 
@@ -522,6 +527,58 @@ async fn a_transaction_counts_when_it_ends() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_transaction_that_was_refused_has_changed_nothing() {
+    let fake = shop();
+    let refused = database_error("23503", "violates foreign key constraint");
+    fake.on("COMMIT", script().fail(refused));
+    let mut app = opened(&fake, &["public"]).await;
+    let tab = InOneTab(app.tab("x"));
+    for text in ["BEGIN", "CREATE TABLE x ()", "COMMIT"] {
+        tab.run(&mut app, text).await;
+    }
+    sleep(HOUR).await;
+    assert_eq!(fake.catalogs().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transaction_of_the_old_host_is_over() {
+    let fake = shop();
+    let mut app = opened(&fake, &["public"]).await;
+    let tab = InOneTab(app.tab("x"));
+    tab.run(&mut app, "BEGIN").await;
+    change(&mut app, "stored", "db.example.com");
+    open_all(&mut app, &["public"]).await;
+    let before = fake.catalogs().len();
+    tab.run(&mut app, "CREATE TABLE x ()").await;
+    settle(&mut app).await;
+    assert_eq!(read_since(&fake, before), [SCHEMAS, of("public")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_statement_that_ran_counts() {
+    let text = "CREATE TABLE billing.a ();\nSELECT * FROM audit.b";
+    let (create, select) = (0, text.len());
+    let missing = script().fail(does_not_exist(Some(14)));
+    for (cursor, script, expected) in [
+        (create, script(), vec![SCHEMAS, of("public")]),
+        (select, script(), vec![]),
+        // The place is counted from the start of this statement.
+        (select, missing, vec![SCHEMAS, of("audit")]),
+    ] {
+        let fake = shop();
+        fake.on_any(move |_| Some(script.clone()));
+        let mut app = opened(&fake, &["public"]).await;
+        let before = fake.catalogs().len();
+        let tab = app.tab(text);
+        let run = app.run_this(tab, RunTarget::AtCursor(cursor), limits());
+        app.until_over(run).await;
+        settle(&mut app).await;
+        sleep(HOUR).await;
+        assert_eq!(read_since(&fake, before), expected, "{cursor}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_change_during_a_reading_is_not_missed() {
     let (fake, gate) = (shop(), Gate::new());
     let mut app = opened(&fake, &["public"]).await;
@@ -561,6 +618,25 @@ async fn a_schema_that_has_gone_leaves_the_tree() {
     );
     sleep(HOUR).await;
     assert_eq!(read_since(&fake, before), [of("billing"), SCHEMAS]);
+
+    // The list knows it first. Whoever waits for the schema still hears from the server what became of it.
+    let (fake, gate) = (shop(), Gate::new());
+    let mut app = opened(&fake, &["audit", "billing"]).await;
+    let before = fake.catalogs().len();
+    contains(&fake, vec![schema("audit", &[])]);
+    fake.on_catalog(of("audit"), script().hold(&gate));
+    app.catalogs().read_all_again(&app.source());
+    gate.reached().await;
+    let now = app.view();
+    assert_eq!(now.schemas.reading, Reading::Idle);
+    assert_eq!(tables(&now, "billing"), ["invoices"]);
+    assert!(!is_quiet_in(&now, "billing"));
+    gate.open();
+    let view = settle(&mut app).await;
+    assert_eq!(view.contents.keys().collect::<Vec<_>>(), ["audit"]);
+    sleep(HOUR).await;
+    let all = [SCHEMAS, of("audit"), of("billing")];
+    assert_eq!(read_since(&fake, before), all);
 
     // A list that is wrong each time leads to no circle.
     let fake = shop();
@@ -623,6 +699,14 @@ async fn another_host_has_another_catalog() {
     assert_eq!(fake.open_sessions(), 1);
 
     contains(&fake, vec![schema("other", &["things"])]);
+    // Also for somebody who asks before we have heard of the change.
+    let SourceConfig::Postgres(other) = config();
+    let host = "db.example.com".into();
+    let moved = Source {
+        config: SourceConfig::Postgres(PostgresConfig { host, ..other }),
+        ..Source::clone(&old)
+    };
+    assert_eq!(*app.catalogs().view(&moved), CatalogView::default());
     change(&mut app, "renamed", "db.example.com");
     // At once.
     assert_eq!(*app.view(), CatalogView::default());
