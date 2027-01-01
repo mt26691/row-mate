@@ -143,3 +143,112 @@ impl EntityInputHandler for Tree {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        support::{Given, Opened},
+        tabs::Tabs,
+    };
+    use gpui_kit::{
+        AppContext, ElementInputHandler, Entity, Focusable, TestAppContext,
+        test::{TestInput, TestWindowExt},
+    };
+
+    struct Opening {
+        window: Opened,
+        tree: Entity<Tree>,
+    }
+
+    impl Opening {
+        fn new(cx: &mut TestAppContext) -> Self {
+            let (tell, told) = std::sync::mpsc::channel();
+            let given = Given::new().source("orders-dev");
+            let window = given.open_with(cx, move |desk, window, cx| {
+                let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
+                let tree = cx.new(|cx| Tree::new(desk, tabs, window, cx));
+                let focus = tree.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                tell.send(tree.clone()).unwrap();
+                tree
+            });
+            let tree = told.recv().unwrap();
+            Self { window, tree }
+        }
+
+        /// As the system does it, which writes to whatever has the focus.
+        fn write(
+            &self,
+            cx: &mut TestAppContext,
+            write: impl FnOnce(TestInput, &mut gpui_kit::App),
+        ) {
+            self.window.look(cx, |window, cx| {
+                let tree = self.tree.clone();
+                if tree.read(cx).focus.is_focused(window) {
+                    let handler = ElementInputHandler::new(Bounds::default(), tree);
+                    write(TestInput::new(handler, window), cx);
+                } else {
+                    let field = tree.read(cx).filter.as_ref().unwrap().field.clone();
+                    assert!(field.focus_handle(cx).is_focused(window));
+                    let handler = ElementInputHandler::new(Bounds::default(), field);
+                    write(TestInput::new(handler, window), cx);
+                }
+            });
+        }
+
+        fn compose(&self, text: &str, cx: &mut TestAppContext) {
+            let end = text.encode_utf16().count();
+            self.write(cx, |mut input, cx| {
+                input.compose_text(None, text, Some(end..end), cx);
+            });
+        }
+
+        fn commit(&self, text: &str, cx: &mut TestAppContext) {
+            self.write(cx, |mut input, cx| input.commit_text(text, cx));
+        }
+
+        /// What stands in the field, if there is one, and whether the tree has the focus.
+        fn now(&self, cx: &mut TestAppContext) -> (Option<String>, bool) {
+            self.window.look(cx, |window, cx| {
+                let tree = self.tree.read(cx);
+                let field = tree.filter.as_ref().map(|filter| filter.field.read(cx));
+                let text = field.map(|field| field.value().to_string());
+                (text, tree.focus.is_focused(window))
+            })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_word_is_put_together_from_its_first_letter_on(cx: &mut TestAppContext) {
+        let tree = Opening::new(cx);
+        for text in ["d", "đ", "đơ", "đơn"] {
+            tree.compose(text, cx);
+            assert_eq!(tree.now(cx), (Some(text.to_owned()), true));
+        }
+        tree.commit("đơn", cx);
+        assert_eq!(tree.now(cx), (Some("đơn".to_owned()), false));
+        // The next word goes straight into the field.
+        tree.commit(" ", cx);
+        for text in ["h", "ha", "hà", "hàng"] {
+            tree.compose(text, cx);
+        }
+        tree.commit("hàng", cx);
+        assert_eq!(tree.now(cx), (Some("đơn hàng".to_owned()), false));
+    }
+
+    #[gpui_kit::test]
+    fn a_word_that_was_given_up_leaves_an_empty_field(cx: &mut TestAppContext) {
+        let tree = Opening::new(cx);
+        tree.compose("n", cx);
+        tree.compose("", cx);
+        assert_eq!(tree.now(cx), (Some(String::new()), false));
+    }
+
+    #[gpui_kit::test]
+    fn a_space_opens_no_field(cx: &mut TestAppContext) {
+        let tree = Opening::new(cx);
+        tree.commit(" ", cx);
+        assert_eq!(tree.now(cx), (None, true));
+    }
+}
