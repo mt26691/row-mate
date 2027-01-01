@@ -45,7 +45,7 @@ mod workers;
 pub use answers::Answers;
 pub use ids::Ids;
 pub use pending::Pending;
-pub use results::{Cell, HumanResults, ResultRows};
+pub use results::{Cell, HumanResults, MEMORY_CAP, ResultRows};
 pub use run::CANCEL_PATIENCE;
 pub use runtime::{Closer, Parts, Runtime};
 pub use workers::Workers;

@@ -3,8 +3,9 @@ use std::thread;
 
 use arrow::array::{
     ArrayRef, BooleanArray, Date32Array, Float64Array, Int8Array, Int16Array, Int32Array,
-    Int64Array, LargeStringArray, StringArray, StringViewArray, TimestampMicrosecondArray,
-    TimestampNanosecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+    Int64Array, LargeStringArray, RecordBatch, StringArray, StringViewArray,
+    TimestampMicrosecondArray, TimestampNanosecondArray, UInt8Array, UInt16Array, UInt32Array,
+    UInt64Array,
 };
 use tandem_connector_api::ColumnKind;
 
@@ -34,7 +35,15 @@ fn result(columns: usize) -> (HumanResults, Arc<Rows>, Writer) {
     let mut results = HumanResults::default();
     let rows = results.expect(RUN);
     rows.describe(vec![column(); columns]).unwrap();
-    (results, rows.clone(), Writer::new(rows))
+    let (evicted, _) = tokio::sync::mpsc::unbounded_channel();
+    let store = Store::new(results.memory.clone(), evicted);
+    (results, rows.clone(), Writer::new(Arc::new(store), rows))
+}
+
+fn append(writer: &mut Writer, batch: RowBatch) {
+    let parcel = writer.pack(batch);
+    assert!(writer.has_room_for(&parcel));
+    writer.add(parcel);
 }
 
 #[test]
@@ -99,7 +108,7 @@ fn every_type_that_is_accepted_is_shown_as_it_is() {
         let (results, rows, mut writer) = result(1);
         let batch = batch(values);
         assert!(rows.accept(&batch), "{expected:?}");
-        assert_eq!(writer.append(batch), Flow::GoOn);
+        append(&mut writer, batch);
         let seen = results.rows(RUN).unwrap();
         assert_eq!(seen.cell(0, 0), Some(Cell::Null));
         assert_eq!(seen.cell(1, 0), Some(expected));
@@ -136,9 +145,9 @@ fn a_result_is_found_while_the_runtime_keeps_it() {
 #[test]
 fn what_was_read_once_stays_as_it_was() {
     let (results, _, mut writer) = result(1);
-    let _ = writer.append(numbers(vec![1, 2]));
+    append(&mut writer, numbers(vec![1, 2]));
     let before = results.rows(RUN).unwrap();
-    let _ = writer.append(numbers(vec![3, 4]));
+    append(&mut writer, numbers(vec![3, 4]));
     assert_eq!((before.len(), before.cell(2, 0)), (2, None));
     let after = results.rows(RUN).unwrap();
     assert_eq!((after.len(), after.cell(2, 0)), (4, Some(Cell::Integer(3))));
@@ -149,7 +158,7 @@ fn batches_of_any_size_are_one_list() {
     let (results, _, mut writer) = result(1);
     let mut next = 0;
     for size in [3, 0, 1, 500, 2, 0, 41] {
-        let _ = writer.append(numbers((next..next + size).collect()));
+        append(&mut writer, numbers((next..next + size).collect()));
         next += size;
     }
     let rows = results.rows(RUN).unwrap();
@@ -166,7 +175,7 @@ fn a_reader_never_sees_less_than_before_or_a_hole() {
     thread::scope(|scope| {
         scope.spawn(move || {
             for number in 0..BATCHES {
-                let _ = writer.append(numbers(vec![number]));
+                append(&mut writer, numbers(vec![number]));
             }
         });
         let mut seen = 0;
@@ -186,8 +195,73 @@ fn a_reader_never_sees_less_than_before_or_a_hole() {
 #[test]
 fn no_value_shows_itself() {
     let (results, _, mut writer) = result(1);
-    let _ = writer.append(batch(Arc::new(StringArray::from(vec!["zq-marker"]))));
+    append(
+        &mut writer,
+        batch(Arc::new(StringArray::from(vec!["zq-marker"]))),
+    );
     let rows = results.rows(RUN).unwrap();
     assert_eq!(format!("{rows:?}"), "ResultRows { rows: 1, columns: 1 }");
     assert_eq!(format!("{:?}", rows.cell(0, 0)), "Some(Text([hidden]))");
+}
+
+#[test]
+fn a_piece_of_an_array_counts_as_much_as_the_whole() {
+    let all = Int64Array::from(vec![7; 100_000]);
+    let (results, _kept, mut writer) = result(1);
+    append(&mut writer, batch(Arc::new(all.slice(0, 1))));
+    let one = results.memory();
+    assert!((800_000..801_000).contains(&one), "{one}");
+
+    append(&mut writer, batch(Arc::new(all.slice(1, 50_000))));
+    append(&mut writer, batch(Arc::new(all.slice(50_001, 49_999))));
+    let three = results.memory();
+    assert!(three < 802_000, "but it is there only once: {three}");
+}
+
+#[test]
+fn nothing_is_counted_any_more_when_everybody_has_let_go() {
+    let (mut results, kept, mut writer) = result(1);
+    for number in 0..100 {
+        append(&mut writer, numbers(vec![number]));
+    }
+    append(&mut writer, numbers(Vec::new()));
+    let held = results.rows(RUN).unwrap();
+    let bytes = results.memory();
+    assert!(bytes > 100 * 8 * 10, "small batches are expensive: {bytes}");
+    drop((kept, writer));
+    results.forget(RUN);
+    assert_eq!(results.memory(), bytes, "somebody still has them");
+    drop(held);
+    assert_eq!(results.memory(), 0);
+}
+
+#[test]
+fn an_empty_batch_costs_nothing() {
+    let (results, _kept, mut writer) = result(1);
+    for _ in 0..1_000 {
+        append(&mut writer, numbers(Vec::new()));
+    }
+    assert_eq!(results.memory(), 0);
+}
+
+#[test]
+fn rows_that_arrive_after_nobody_may_see_them_are_given_back_too() {
+    let (results, kept, mut writer) = result(1);
+    let memory = results.memory.clone();
+    append(&mut writer, numbers(vec![1]));
+    kept.leave();
+    append(&mut writer, numbers(vec![2]));
+    assert_eq!(memory.leaving(), memory.used());
+    drop((kept, writer));
+    // Below zero it would be a huge number, and every run would wait for room that never comes.
+    assert_eq!((memory.used(), memory.leaving()), (0, 0));
+}
+
+#[test]
+fn results_that_are_gone_are_forgotten() {
+    let mut results = HumanResults::default();
+    for number in 1..100 {
+        drop(results.expect(RunId::new(number)));
+    }
+    assert_eq!(results.by_run.len(), 1);
 }

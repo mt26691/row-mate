@@ -46,4 +46,16 @@ fn speed_of_reading_while_rows_arrive() {
         black_box(rows.cell((cell * 7_919 % 1_000_000) as usize, 1));
     }
     println!("cell(): {:?}", before.elapsed() / 1_000);
+
+    let before = Instant::now();
+    for _ in 0..1_000 {
+        black_box(rows.cell(black_box(999_999), 1));
+    }
+    println!("the last row: {:?}", before.elapsed() / 1_000);
+
+    let before = Instant::now();
+    for _ in 0..1_000 {
+        app.runtime().results().viewed(black_box(run));
+    }
+    println!("viewed(): {:?}", before.elapsed() / 1_000);
 }

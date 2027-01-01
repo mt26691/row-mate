@@ -1,53 +1,107 @@
 //! The rows of each run, from the connector straight to whoever shows them.
 //!
-//! One [`Writer`] per run adds to them. Everybody else reads what is there, without a lock and without a copy.
+//! One [`Writer`] per run adds to them. Everybody else reads what is there, without a lock and without a copy. All
+//! results share one cap, and [`store`] decides who has to go.
 
 mod grown;
+mod memory;
+mod store;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::mem;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, OnceLock, Weak};
 
-use arrow::array::{Array, AsArray, RecordBatch};
+use arrow::array::{Array, ArrayRef, AsArray};
 use arrow::datatypes::{
     DataType, Date32Type, Int8Type, Int16Type, Int32Type, Int64Type, TimeUnit,
     TimestampMicrosecondType, UInt8Type, UInt16Type, UInt32Type,
 };
-use tandem_connector_api::{ColumnMeta, Flow, RowBatch};
+use tandem_connector_api::{ColumnMeta, RowBatch};
 use tandem_core::RunId;
 
 use crate::guard::Broke;
 use grown::Grown;
+use memory::Garbage;
+
+pub use memory::MEMORY_CAP;
+pub(crate) use memory::{Memory, sweep};
+pub(crate) use store::{Parcel, Store, Writer, report};
 
 /// The results as the human sees them, with every value in full. Only the interface has one: what an agent may see
 /// takes another way.
-#[derive(Default)]
+///
+/// All of them together stay under [`MEMORY_CAP`]. When it is reached, the result that was viewed least recently goes,
+/// and [`Event::RunChanged`](tandem_core::Event::RunChanged) says so. No method waits for anything.
 pub struct HumanResults {
     /// Weak, so that the runtime alone decides how long rows stay in memory.
     by_run: HashMap<RunId, Weak<Rows>>,
+    memory: Arc<Memory>,
+}
+
+/// Empty, and not connected to any runtime.
+impl Default for HumanResults {
+    fn default() -> Self {
+        Self::new(Memory::new(MEMORY_CAP).0)
+    }
 }
 
 impl HumanResults {
+    pub(crate) fn new(memory: Arc<Memory>) -> Self {
+        Self {
+            by_run: HashMap::new(),
+            memory,
+        }
+    }
+
     /// The rows that have arrived by now. `None` while the server has not described the columns yet, and once the rows
     /// are gone from memory.
     ///
     /// Ask again at every [`Event::RunChanged`](tandem_core::Event::RunChanged): the answer does not grow by itself.
-    /// Whoever keeps one keeps its rows in memory too.
+    /// Whoever keeps one keeps its rows in memory too. So let go of it when the next answer is `None`, or runs that
+    /// need the room stop early.
     pub fn rows(&self, run: RunId) -> Option<ResultRows> {
-        ResultRows::of(self.by_run.get(&run)?.upgrade()?)
+        let rows = self.look_at(run)?;
+        ResultRows::of(rows)
+    }
+
+    /// Says that this result is on the screen now. Call it whenever a view of it is painted, and never for a hidden
+    /// one: the last result that was named here is not evicted, whatever other runs need.
+    pub fn viewed(&self, run: RunId) {
+        self.memory.show(run);
+        let _ = self.look_at(run);
+    }
+
+    /// The bytes that all results take at this moment, with what was evicted and is still held by somebody.
+    pub fn memory(&self) -> usize {
+        self.memory.used()
+    }
+
+    fn look_at(&self, run: RunId) -> Option<Arc<Rows>> {
+        let rows = self.by_run.get(&run)?.upgrade()?;
+        rows.last_look.store(self.memory.look(), Relaxed);
+        (!rows.is_leaving()).then_some(rows)
     }
 
     /// Makes room for the rows of a run that starts.
     pub(crate) fn expect(&mut self, run: RunId) -> Arc<Rows> {
-        let rows = Arc::default();
+        // Evicted ones are not forgotten otherwise, because nobody asks for that.
+        self.by_run.retain(|_, rows| rows.strong_count() > 0);
+        let rows = Arc::new(Rows::new(run, self.memory.clone()));
         self.by_run.insert(run, Arc::downgrade(&rows));
         rows
     }
 
     pub(crate) fn forget(&mut self, run: RunId) {
         self.by_run.remove(&run);
+    }
+
+    pub(crate) fn keep_within(&self, bytes: usize) {
+        self.memory.cap.store(bytes, Relaxed);
     }
 }
 
@@ -64,7 +118,7 @@ impl ResultRows {
         all.columns.get()?;
         let batches = all.batches.len();
         let last = batches.checked_sub(1).and_then(|at| all.batches.get(at));
-        let rows = last.map_or(0, Batch::end);
+        let rows = last.map_or(0, |batch| batch.end);
         Some(Self { all, batches, rows })
     }
 
@@ -84,7 +138,7 @@ impl ResultRows {
     /// Both count from 0. `None` outside of the result.
     pub fn cell(&self, row: usize, column: usize) -> Option<Cell<'_>> {
         let batch = self.batch_with(row)?;
-        let values = batch.records.columns().get(column)?;
+        let values = batch.columns.get(column)?;
         cell(values, row - batch.start)
     }
 
@@ -191,13 +245,32 @@ fn is_shown(values: &DataType) -> bool {
 }
 
 /// All rows of one run, and its columns.
-#[derive(Default)]
 pub(crate) struct Rows {
+    run: RunId,
     columns: OnceLock<Vec<ColumnMeta>>,
     batches: Grown<Batch>,
+
+    memory: Arc<Memory>,
+    bytes: AtomicUsize,
+    /// Nobody is meant to see the rows any more. They are here only because somebody still holds them.
+    leaving: AtomicBool,
+    last_look: AtomicU64,
 }
 
 impl Rows {
+    /// Counts as viewed now: a result that the human has not seen yet is not the first to go.
+    pub fn new(run: RunId, memory: Arc<Memory>) -> Self {
+        Self {
+            run,
+            columns: OnceLock::new(),
+            batches: Grown::default(),
+            bytes: AtomicUsize::new(0),
+            leaving: AtomicBool::new(false),
+            last_look: AtomicU64::new(memory.look()),
+            memory,
+        }
+    }
+
     /// Fails if they came before.
     pub fn describe(&self, columns: Vec<ColumnMeta>) -> Result<(), Broke> {
         self.columns.set(columns).map_err(|_| Broke)
@@ -211,44 +284,49 @@ impl Rows {
                 && values.iter().all(|values| is_shown(values.data_type()))
         })
     }
-}
 
-struct Batch {
-    /// The number of its first row in the result.
-    start: usize,
-    records: RecordBatch,
-}
-
-impl Batch {
-    fn end(&self) -> usize {
-        self.start + self.records.num_rows()
-    }
-}
-
-/// The only one who adds rows to a result.
-pub(crate) struct Writer {
-    rows: Arc<Rows>,
-    count: usize,
-}
-
-impl Writer {
-    pub fn new(rows: Arc<Rows>) -> Self {
-        Self { rows, count: 0 }
+    fn bytes(&self) -> usize {
+        self.bytes.load(Relaxed)
     }
 
-    /// Takes a batch that was accepted. `Stop` means that no more fit. T116 decides when that is; until then there is
-    /// no limit.
-    pub fn append(&mut self, batch: RowBatch) -> Flow {
-        let records = batch.into_records();
-        if records.num_rows() > 0 {
-            let start = self.count;
-            self.count += records.num_rows();
-            self.rows.batches.push(Batch { start, records });
+    fn last_look(&self) -> u64 {
+        self.last_look.load(Relaxed)
+    }
+
+    fn is_leaving(&self) -> bool {
+        self.leaving.load(Relaxed)
+    }
+
+    /// This and [`Self::leave`] are for the [`Store`] alone, which does one after the other.
+    fn take(&self, bytes: usize) {
+        self.memory.take(bytes);
+        self.bytes.fetch_add(bytes, Relaxed);
+        if self.is_leaving() {
+            self.memory.leave(bytes);
         }
-        Flow::GoOn
     }
 
-    pub fn count(&self) -> u64 {
-        self.count as u64
+    fn leave(&self) {
+        if !self.leaving.swap(true, Relaxed) {
+            self.memory.leave(self.bytes());
+        }
     }
+}
+
+impl Drop for Rows {
+    fn drop(&mut self) {
+        self.memory.throw_away(Garbage {
+            batches: mem::take(&mut self.batches),
+            bytes: self.bytes(),
+            leaving: self.is_leaving(),
+            memory: self.memory.clone(),
+        });
+    }
+}
+
+pub(crate) struct Batch {
+    /// The numbers of its first row in the result, and of the first one behind it.
+    start: usize,
+    end: usize,
+    columns: Box<[ArrayRef]>,
 }
