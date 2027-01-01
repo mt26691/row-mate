@@ -60,11 +60,13 @@ seed() {
 
 # One worktree must never see what a build in another one writes. Only libraries are safe to link: rustc writes them
 # under another name and renames. Cargo, build scripts and some linkers write into the file that is there.
+# The folder gets its name last: cargo must not find one that still shares files because this was killed in between.
 warm() {
-  cp -al "$SEED/target" "$1/target"
+  cp -al "$SEED/target" "$1/target.new"
   cd "$SEED/target"
   find . -type f ! -name 'lib*-????????????????.rlib' ! -name 'lib*-????????????????.rmeta' -print0 |
-    xargs -0 cp -a --parents --remove-destination -t "$1/target"
+    xargs -0 cp -a --parents --remove-destination -t "$1/target.new"
+  mv "$1/target.new" "$1/target"
   cd "$MAIN"
 }
 
@@ -93,6 +95,9 @@ lock() {
 
 create() {
   task "$1"; base "${2:-}"; lock
+  [ ! -e "$DIR" ] || git worktree list --porcelain | grep -qxF "worktree $DIR" ||
+    die "$DIR exists and is no worktree. A run that was killed can leave one. Look at it and delete it yourself."
+  [ ! -d "$DIR/target.new" ] || die "$DIR is not finished, because its run was killed. Remove it: worktree.sh rm $ID"
   [ ! -e "$DIR" ] || die "$DIR exists"
   ! git show-ref -q --verify "refs/heads/$BRANCH" || die "the branch $BRANCH exists"
   seed "$COMMIT"
@@ -107,6 +112,7 @@ remove() {
   local heads=HEAD lost
   task "$1"
   git worktree list --porcelain | grep -qxF "worktree $DIR" || die "$DIR is not a worktree"
+  rm -rf "$DIR/target.new"   # From a run that was killed.
   lost=$(git -C "$DIR" status --porcelain --untracked-files=normal)
   [ -z "$lost" ] || die "$DIR has changes that are not committed:"$'\n'"$lost"
   ! git show-ref -q --verify "refs/heads/$BRANCH" || heads="HEAD $BRANCH"

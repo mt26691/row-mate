@@ -11,6 +11,7 @@ fn command(id: &'static str, context: &'static str, keys: &'static [&'static str
         id,
         title: "Planted",
         context,
+        while_typing: false,
         keys: Keys {
             mac: keys,
             linux: keys,
@@ -26,8 +27,8 @@ fn strokes(keys: &str) -> Vec<Keystroke> {
         .collect()
 }
 
-/// Two commands in one context whose keys are the same, or where one begins with the other: the shorter one would then
-/// wait for a second keystroke.
+/// Two commands that can both be meant, and whose keys are the same or where one begins with the other: the shorter one
+/// would then wait for a second keystroke. A command of the window can be meant everywhere.
 fn clashes(commands: &[&Command], keys: fn(&Keys) -> &'static [&'static str]) -> Vec<String> {
     let all: Vec<_> = commands
         .iter()
@@ -38,10 +39,11 @@ fn clashes(commands: &[&Command], keys: fn(&Keys) -> &'static [&'static str]) ->
     for (at, (a, a_keys, a_strokes)) in all.iter().enumerate() {
         for (b, b_keys, b_strokes) in &all[at + 1..] {
             let together = a_strokes.starts_with(b_strokes) || b_strokes.starts_with(a_strokes);
-            if a.context == b.context && together {
+            let both = a.context == b.context || [a.context, b.context].contains(&window::CONTEXT);
+            if both && together {
                 clashes.push(format!(
-                    "{} ({a_keys}) and {} ({b_keys}) in {}",
-                    a.id, b.id, a.context
+                    "{} ({a_keys}) in {} and {} ({b_keys}) in {}",
+                    a.id, a.context, b.id, b.context
                 ));
             }
         }
@@ -64,13 +66,16 @@ fn planted_clashes_are_found() {
         assert!(found[0].contains("save") && found[0].contains("other"));
     }
 
+    let window = command("window", window::CONTEXT, &["ctrl-shift-s"]);
+    assert_eq!(clashes(&[&save, &window], linux).len(), 1);
+
     let elsewhere = command("elsewhere", "Grid", &["ctrl-shift-s"]);
     let another_key = command("another", "Editor", &["ctrl-s"]);
     assert!(clashes(&[&save, &elsewhere, &another_key], linux).is_empty());
 }
 
 #[test]
-fn no_two_commands_in_one_context_share_a_key() {
+fn no_two_commands_share_a_key_where_both_can_be_meant() {
     let commands: Vec<_> = all().collect();
     for keys in [|keys: &Keys| keys.mac, |keys: &Keys| keys.linux] {
         assert_eq!(clashes(&commands, keys), Vec::<String>::new());
@@ -103,51 +108,69 @@ fn started_by(keys: &str, contexts: &[&str], cx: &mut TestAppContext) -> Option<
     })
 }
 
-#[gpui_kit::test]
-fn a_window_command_also_works_while_somebody_types(cx: &mut TestAppContext) {
-    // ctrl-. belongs to the kit's text field. In the design it cancels a run.
-    let planted = command("planted", window::CONTEXT, &["ctrl-."]);
-    cx.update(gpui_kit::init);
-    let typing = [window::CONTEXT, "Input"];
-    let kit = started_by("ctrl-.", &typing, cx);
-    assert!(
-        kit.is_some(),
-        "the kit has let go of ctrl-., choose another key for this test"
-    );
+/// Every place where the focus can be when this command has to work, outermost context first.
+fn places(of: &Command, screens: &[&'static str]) -> Vec<Vec<&'static str>> {
+    let mut around = vec![vec![window::CONTEXT]];
+    if of.context == window::CONTEXT {
+        around.extend(screens.iter().map(|screen| vec![window::CONTEXT, *screen]));
+    } else {
+        around[0].push(of.context);
+    }
+    let typing = around.iter().map(|place| [&place[..], &["Input"]].concat());
+    let typing: Vec<_> = typing.filter(|_| of.while_typing).collect();
+    around.extend(typing);
+    around
+}
 
-    cx.update(|cx| bind([&planted].into_iter(), cx)).unwrap();
-    assert_eq!(started_by("ctrl-.", &typing, cx), Some(Planted.name()));
-    assert_eq!(
-        started_by("ctrl-.", &[window::CONTEXT], cx),
-        Some(Planted.name())
-    );
+/// One line for each place where a key of these commands starts something else.
+fn lost(commands: &[&Command], cx: &mut TestAppContext) -> Vec<String> {
+    let screens: Vec<_> = commands
+        .iter()
+        .map(|command| command.context)
+        .filter(|context| *context != window::CONTEXT)
+        .collect();
+    let mut lost = Vec::new();
+    for command in commands {
+        for place in places(command, &screens) {
+            for keys in command.keys.here() {
+                let started = started_by(keys, &place, cx);
+                if started != Some((command.action)().name()) {
+                    lost.push(format!("{keys} in {place:?} starts {started:?}"));
+                }
+            }
+        }
+    }
+    lost
 }
 
 #[gpui_kit::test]
-fn every_command_gets_its_keys_and_the_kit_takes_none(cx: &mut TestAppContext) {
+fn a_command_gets_its_key_from_a_text_field_only_if_it_says_so(cx: &mut TestAppContext) {
+    // Both belong to the kit's text field. In the design, one cancels and the other runs a statement.
+    for (context, keys) in [(window::CONTEXT, &["ctrl-."]), ("Editor", &["ctrl-enter"])] {
+        cx.update(gpui_kit::init);
+        let mut planted = command("planted", context, keys);
+        let kit = started_by(keys[0], &[window::CONTEXT, "Editor", "Input"], cx);
+        assert!(
+            kit.is_some(),
+            "the kit has let go of {keys:?}, choose another key for this test"
+        );
+
+        cx.update(|cx| bind([&planted].into_iter(), cx)).unwrap();
+        planted.while_typing = true;
+        assert!(!lost(&[&planted], cx).is_empty(), "{keys:?}");
+        cx.update(|cx| bind([&planted].into_iter(), cx)).unwrap();
+        assert_eq!(lost(&[&planted], cx), Vec::<String>::new());
+    }
+}
+
+#[gpui_kit::test]
+fn every_command_gets_its_keys_wherever_it_has_to_work(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         init(cx).unwrap();
     });
-    for command in all() {
-        let mut places = vec![vec![window::CONTEXT, command.context]];
-        if command.context == window::CONTEXT {
-            places.push(vec![window::CONTEXT, "Input"]);
-        }
-        for (keys, place) in command
-            .keys
-            .here()
-            .iter()
-            .flat_map(|k| places.iter().map(move |p| (k, p)))
-        {
-            let started = started_by(keys, place, cx);
-            assert_eq!(
-                started,
-                Some((command.action)().name()),
-                "{keys} in {place:?}"
-            );
-        }
-    }
+    let commands: Vec<_> = all().collect();
+    assert_eq!(lost(&commands, cx), Vec::<String>::new());
 }
 
 #[gpui_kit::test]
