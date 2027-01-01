@@ -5,7 +5,8 @@ use std::time::Duration;
 use tandem_core::{
     Actor, Command, Environment, PasswordState, PostgresConfig, Progress, Reply, RunEnd, RunId,
     RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
-    StoreError, StoredSources, TabId, TextRange, TlsMode, Workspace,
+    StoreError, StoredSources, StoredWorkspace, TabId, TextRange, TlsMode, Workspace, WorkspaceId,
+    WorkspaceStore,
 };
 use tandem_runtime::{Answers, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -224,6 +225,12 @@ pub struct FakeStore {
     pub keychain: Mutex<Mood>,
     /// How often the keychain was asked for a password.
     pub asked: Mutex<usize>,
+    /// Every state that was saved, and when.
+    pub saves: Mutex<Vec<(Instant, StoredWorkspace)>>,
+    /// Every time that somebody tried to save tabs.
+    pub tries: Mutex<Vec<Instant>>,
+    /// Somebody claimed to know what is stored here, and was wrong.
+    pub misled: Mutex<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -231,6 +238,7 @@ pub enum Mood {
     #[default]
     Works,
     Refuses,
+    IsFull,
     Panics,
     /// Does not answer before somebody opens it, and then it works.
     WaitsFor(Arc<Lock>),
@@ -242,6 +250,7 @@ impl Mood {
         match mood {
             Self::Works => Ok(()),
             Self::Refuses => Err(error),
+            Self::IsFull => Err(StoreError::DiskFull),
             Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
             Self::WaitsFor(lock) => {
                 lock.pass();
@@ -294,6 +303,10 @@ impl FakeStore {
 
     pub fn set_keychain(&self, mood: Mood) {
         *self.keychain.lock().unwrap() = mood;
+    }
+
+    pub fn set_disk(&self, mood: Mood) {
+        *self.disk.lock().unwrap() = mood;
     }
 
     pub fn stored(&self, source: SourceId) -> Option<Source> {
@@ -351,6 +364,43 @@ impl SourceStore for FakeStore {
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
         Mood::act(&self.disk, StoreError::NotWritable)?;
         self.sources.lock().unwrap().remove(&source);
+        Ok(())
+    }
+}
+
+impl WorkspaceStore for FakeStore {
+    fn workspace(&self, id: WorkspaceId) -> Result<Option<StoredWorkspace>, StoreError> {
+        let saves = self.saves.lock().unwrap();
+        let last = saves.iter().rfind(|(_, saved)| saved.id == id);
+        Ok(last.map(|(_, saved)| saved.clone()))
+    }
+
+    fn save_workspace(
+        &self,
+        now: &StoredWorkspace,
+        before: Option<&StoredWorkspace>,
+    ) -> Result<(), StoreError> {
+        self.tries.lock().unwrap().push(Instant::now());
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        let stored = self.workspace(now.id)?;
+        let Some(before) = before else {
+            self.saves
+                .lock()
+                .unwrap()
+                .push((Instant::now(), now.clone()));
+            return Ok(());
+        };
+        // The real one would write a difference to something else, and a tab would be gone.
+        if stored.unwrap_or_default() != *before {
+            *self.misled.lock().unwrap() = true;
+            return Err(StoreError::NotWritable);
+        }
+        if before != now {
+            self.saves
+                .lock()
+                .unwrap()
+                .push((Instant::now(), now.clone()));
+        }
         Ok(())
     }
 }

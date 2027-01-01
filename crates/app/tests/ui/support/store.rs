@@ -1,12 +1,15 @@
-//! Sources and passwords in memory. `examples/look.rs` uses it too.
+//! Sources, passwords and tabs in memory. `examples/look.rs` uses it too.
 
 use std::sync::{
     Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
-use tandem_core::{Secret, Source, SourceId, SourceStore, StoreError, StoredSources};
+use tandem_core::{
+    Secret, Source, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, WorkspaceId,
+    WorkspaceStore,
+};
 
-/// Keeps sources and passwords as long as the test runs. Clones are the same store.
+/// Keeps sources, passwords and tabs as long as the test runs. Clones are the same store.
 #[derive(Clone, Default)]
 pub struct MemoryStore {
     kept: Arc<Mutex<Kept>>,
@@ -18,10 +21,11 @@ pub struct MemoryStore {
 struct Kept {
     sources: Vec<Source>,
     passwords: Vec<(SourceId, Secret)>,
+    workspace: Option<StoredWorkspace>,
 }
 
 impl MemoryStore {
-    /// Whether it refuses every source from now on.
+    /// Whether it refuses every source and all tabs from now on.
     pub fn fill_disk(&self, full: bool) {
         self.disk_is_full.store(full, Ordering::Relaxed);
     }
@@ -90,6 +94,24 @@ impl SourceStore for MemoryStore {
             return Err(StoreError::NotWritable);
         }
         self.kept().sources.retain(|other| other.id != source);
+        Ok(())
+    }
+}
+
+impl WorkspaceStore for MemoryStore {
+    fn workspace(&self, _: WorkspaceId) -> Result<Option<StoredWorkspace>, StoreError> {
+        Ok(self.kept().workspace.clone())
+    }
+
+    fn save_workspace(
+        &self,
+        now: &StoredWorkspace,
+        _before: Option<&StoredWorkspace>,
+    ) -> Result<(), StoreError> {
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::DiskFull);
+        }
+        self.kept().workspace = Some(now.clone());
         Ok(())
     }
 }

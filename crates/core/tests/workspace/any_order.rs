@@ -1,272 +1,308 @@
-//! Commands in any order, from anyone, sensible or not. After each one, everything that must always hold is checked.
+//! Commands in any order, from anyone, sensible or not, and the app ends and starts again in between. After each one,
+//! everything that must always hold is checked.
+
+mod always;
+mod steps;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::sync::Arc;
 
 use proptest::prelude::*;
-use proptest::sample::Index;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use tandem_core::*;
 
-use crate::desk::{FIRST_ID, add_source, agent, edit, edit_tab, run_tab, source, tally};
+use self::always::{Done, groups, is_over, stage};
+use self::steps::{Pick, Step, What, steps};
+use crate::desk::{FIRST_ID, add_source, config, edit, edit_tab, run_tab, source, tally};
+use crate::senders::{self, Who, sender};
 
-// ---------------------------------------------------------------- what is sent
-
-/// A command in which all that depends on the workspace is still open, because ids and revisions are known only when
-/// it is sent.
-#[derive(Clone, Debug)]
-struct Step {
-    /// One that was used before, or a new one.
-    used_id: Option<Index>,
-    /// Anyone, or whoever may send it.
-    actor: Option<Actor>,
-    /// In milliseconds. A clock can be set back.
-    wait: i64,
-    what: What,
+/// What `store` would hold, if it does what the workspace tells it.
+#[derive(Default)]
+struct Disk {
+    readable: BTreeMap<SourceId, Source>,
+    unreadable: BTreeMap<SourceId, UnreadableSource>,
+    /// Those that are just being removed.
+    going: BTreeSet<SourceId>,
+    workspace: StoredWorkspace,
 }
 
-#[derive(Clone, Debug)]
-enum What {
-    AddSource {
-        password: bool,
-    },
-    SetPassword {
-        source: Pick,
-    },
-    PasswordIs {
-        source: Pick,
-        now: PasswordState,
-    },
-    IsSaved {
-        source: Pick,
-        saved: bool,
-    },
-    Open {
-        source: Pick,
-        text: &'static str,
-    },
-    Edit {
-        tab: Pick,
-        old: bool,
-        edits: Vec<(Index, Index, &'static str)>,
-    },
-    Run {
-        tab: Pick,
-        old: bool,
-        target: RunTarget,
-    },
-    Cancel {
-        run: Pick,
-    },
-    LoadMore {
-        run: Pick,
-    },
-    Report {
-        run: Pick,
-        progress: Progress,
-    },
-    Finish {
-        run: Pick,
-        end: RunEnd,
-        rows: u64,
-    },
-    Evict {
-        run: Pick,
-    },
-}
+impl Disk {
+    fn new(stored: Stored) -> Self {
+        let StoredSources {
+            readable,
+            unreadable,
+        } = stored.sources;
+        Self {
+            readable: readable.into_iter().map(|one| (one.id, one)).collect(),
+            unreadable: unreadable.into_iter().map(|one| (one.id, one)).collect(),
+            going: BTreeSet::new(),
+            workspace: stored.workspace,
+        }
+    }
 
-/// The newest run of a tab is where things happen, so it is picked most often.
-#[derive(Clone, Debug)]
-enum Pick {
-    Newest(Index),
-    Any(Index),
-    Unknown,
-}
+    fn stored(&self) -> Stored {
+        Stored {
+            sources: StoredSources {
+                readable: self.readable.values().cloned().collect(),
+                unreadable: self.unreadable.values().cloned().collect(),
+            },
+            workspace: self.workspace.clone(),
+            set_aside: None,
+        }
+    }
 
-fn pick() -> impl Strategy<Value = Pick> {
-    prop_oneof![
-        14 => any::<Index>().prop_map(Pick::Newest),
-        4 => any::<Index>().prop_map(Pick::Any),
-        1 => Just(Pick::Unknown),
-    ]
-}
+    fn take(&mut self, envelope: &Envelope, applied: &Applied) {
+        if let Command::SourceChanged {
+            source,
+            change: SourceChange::Removed(removed),
+        } = &envelope.command
+        {
+            self.going.remove(source);
+            if removed.is_ok() {
+                self.readable.remove(source);
+                self.unreadable.remove(source);
+            }
+        }
+        for effect in &applied.effects {
+            match effect {
+                Effect::SaveSource(source) => self.save(Source::clone(source)),
+                Effect::SaveSources(changed) => {
+                    changed
+                        .readable
+                        .iter()
+                        .cloned()
+                        .for_each(|one| self.save(one));
+                    for one in &changed.unreadable {
+                        self.stays(one.id);
+                        self.unreadable.insert(one.id, one.clone());
+                    }
+                }
+                Effect::RemoveSource { source, .. } => drop(self.going.insert(*source)),
+                Effect::SaveWorkspace(workspace) => {
+                    self.workspace = StoredWorkspace::clone(workspace);
+                }
+                _ => {}
+            }
+        }
+    }
 
-fn words() -> impl Strategy<Value = &'static str> {
-    prop::sample::select(vec![
-        "",
-        "SELECT 1;",
-        "-- Đối soát\n",
-        "-- Đo\u{302}\u{301}i\n",
-        "x",
-    ])
-}
+    fn save(&mut self, source: Source) {
+        self.stays(source.id);
+        self.readable.insert(source.id, source);
+    }
 
-fn old() -> impl Strategy<Value = bool> {
-    prop::bool::weighted(0.1)
+    fn stays(&self, source: SourceId) {
+        let going = self.going.contains(&source);
+        assert!(!going, "{source} would be back after it was removed");
+    }
 }
-
-fn progress() -> impl Strategy<Value = Progress> {
-    prop_oneof![
-        2 => (0..12_usize, 0..12_usize).prop_map(|(a, b)| Progress::Found(TextRange::new(a, b))),
-        3 => Just(Progress::Started),
-        3 => (0..50_u64).prop_map(|rows| Progress::Rows(tally(rows))),
-        4 => (0..50_u64, 0..90_u64).prop_map(|(rows, left)| Progress::Paused {
-            tally: tally(rows),
-            left: Duration::from_secs(left),
-        }),
-    ]
-}
-
-fn end() -> impl Strategy<Value = RunEnd> {
-    prop::sample::select(vec![
-        RunEnd::Succeeded(Extent::All),
-        RunEnd::Succeeded(Extent::Limit),
-        RunEnd::Succeeded(Extent::Memory),
-        RunEnd::Failed(RunError::ConnectionLost),
-        RunEnd::Failed(RunError::Broken),
-        RunEnd::Cancelled(CancelReason::ByHuman),
-        RunEnd::Abandoned(Some(CancelReason::ByHuman)),
-        RunEnd::Abandoned(None),
-    ])
-}
-
-fn target() -> impl Strategy<Value = RunTarget> {
-    prop_oneof![
-        3 => Just(RunTarget::All),
-        1 => (0..8_usize).prop_map(RunTarget::AtCursor),
-        1 => (0..8_usize, 0..8_usize).prop_map(|(a, b)| RunTarget::Selection(TextRange::new(a, b))),
-    ]
-}
-
-fn what() -> impl Strategy<Value = What> {
-    let password = prop::sample::select(vec![
-        PasswordState::NotGiven,
-        PasswordState::Saving,
-        PasswordState::InKeychain,
-        PasswordState::OnlyThisSession,
-    ]);
-    prop_oneof![
-        1 => any::<bool>().prop_map(|password| What::AddSource { password }),
-        1 => pick().prop_map(|source| What::SetPassword { source }),
-        1 => (pick(), password).prop_map(|(source, now)| What::PasswordIs { source, now }),
-        1 => (pick(), any::<bool>()).prop_map(|(source, saved)| What::IsSaved { source, saved }),
-        2 => (pick(), words()).prop_map(|(source, text)| What::Open { source, text }),
-        4 => (pick(), old(), prop::collection::vec((any::<Index>(), any::<Index>(), words()), 0..3))
-            .prop_map(|(tab, old, edits)| What::Edit { tab, old, edits }),
-        8 => (pick(), old(), target()).prop_map(|(tab, old, target)| What::Run { tab, old, target }),
-        3 => pick().prop_map(|run| What::Cancel { run }),
-        4 => pick().prop_map(|run| What::LoadMore { run }),
-        10 => (pick(), progress()).prop_map(|(run, progress)| What::Report { run, progress }),
-        4 => (pick(), end(), 0..50_u64).prop_map(|(run, end, rows)| What::Finish { run, end, rows }),
-        2 => pick().prop_map(|run| What::Evict { run }),
-    ]
-}
-
-fn step() -> impl Strategy<Value = Step> {
-    let actor = prop::sample::select(vec![Actor::Human, agent(), Actor::System]);
-    (
-        prop::option::weighted(0.05, any::<Index>()),
-        prop::option::weighted(0.15, actor),
-        prop_oneof![10 => 0..3_000_i64, 1 => 60_000..200_000_i64, 1 => -5_000..0_i64],
-        what(),
-    )
-        .prop_map(|(used_id, actor, wait, what)| Step {
-            used_id,
-            actor,
-            wait,
-            what,
-        })
-}
-
-fn steps() -> impl Strategy<Value = Vec<Step>> {
-    prop::collection::vec(step(), 1..60)
-}
-
-// ---------------------------------------------------------------- who sends it, and what came of it
 
 struct World {
     workspace: Workspace,
+    disk: Disk,
     now: i64,
     next: u64,
-    /// Ids that created something.
-    used: Vec<u64>,
-    sources: Vec<SourceId>,
-    tabs: Vec<TabId>,
-    runs: Vec<RunId>,
+    /// Ids that created something which is still there.
+    used: BTreeSet<u64>,
+    /// Every tab that there ever was, open or closed. A text that is not here any more is lost. There are never more
+    /// than a hundred closed ones in these tests.
+    texts: BTreeMap<TabId, String>,
+    /// Those of this session.
+    runs: BTreeSet<RunId>,
     newest: BTreeMap<TabId, RunId>,
+    /// Where the connections of a tab lead that are reported for it.
+    leads_to: BTreeMap<TabId, Arc<Source>>,
+    /// Tabs that nobody has edited since the start.
+    as_stored: BTreeSet<TabId>,
     /// What happened at least once, to prove that the steps get everywhere.
     seen: BTreeSet<String>,
 }
 
 impl World {
     fn new() -> Self {
+        let unreadable = UnreadableSource {
+            id: SourceId::new(2),
+            name: "reports-archive".into(),
+            environment: None,
+            group: GroupName::new("prod").ok(),
+            why: Unreadable::Config,
+        };
+        let stored = Stored {
+            sources: StoredSources {
+                readable: vec![source(1)],
+                unreadable: vec![unreadable],
+            },
+            ..Stored::default()
+        };
         Self {
-            workspace: Workspace::new(vec![source(1)]),
+            workspace: Workspace::new(stored.clone()),
+            disk: Disk::new(stored),
             now: 0,
             next: FIRST_ID,
-            used: vec![1],
-            sources: vec![SourceId::new(1)],
-            tabs: vec![],
-            runs: vec![],
+            used: [1, 2].into(),
+            texts: BTreeMap::new(),
+            runs: BTreeSet::new(),
             newest: BTreeMap::new(),
+            leads_to: BTreeMap::new(),
+            as_stored: BTreeSet::new(),
             seen: BTreeSet::new(),
         }
     }
 
+    // ------------------------------------------------------------ from a step to a command
+
     fn source(&self, pick: &Pick) -> SourceId {
-        match pick {
-            Pick::Newest(index) | Pick::Any(index) => *index.get(&self.sources),
-            Pick::Unknown => SourceId::new(9_999),
-        }
+        let known: Vec<_> = groups(&self.workspace).into_keys().collect();
+        one_of(pick, &known, &known).unwrap_or(SourceId::new(9_999))
     }
 
     fn tab(&self, pick: &Pick) -> TabId {
-        match pick {
-            Pick::Newest(index) | Pick::Any(index) if !self.tabs.is_empty() => {
-                *index.get(&self.tabs)
-            }
-            _ => TabId::new(9_999),
-        }
+        let open: Vec<_> = self.workspace.tabs().iter().map(|tab| tab.id).collect();
+        let all: Vec<_> = self.texts.keys().copied().collect();
+        one_of(pick, &open, &all).unwrap_or(TabId::new(9_999))
+    }
+
+    fn closed_tab(&self, pick: &Pick) -> TabId {
+        let closed = self.workspace.closed_tabs().iter();
+        let closed: Vec<_> = closed.map(|closed| closed.tab.id).collect();
+        let all: Vec<_> = self.texts.keys().copied().collect();
+        one_of(pick, &closed, &all).unwrap_or(TabId::new(9_999))
     }
 
     fn run(&self, pick: &Pick) -> RunId {
         let newest: Vec<_> = self.newest.values().copied().collect();
-        match pick {
-            Pick::Newest(index) if !newest.is_empty() => *index.get(&newest),
-            Pick::Any(index) if !self.runs.is_empty() => *index.get(&self.runs),
-            _ => RunId::new(9_999),
-        }
+        let all: Vec<_> = self.runs.iter().copied().collect();
+        one_of(pick, &newest, &all).unwrap_or(RunId::new(9_999))
     }
 
     fn revision(&self, tab: TabId, old: bool) -> Revision {
-        let now = self
-            .workspace
-            .tab(tab)
-            .map_or(1, |tab| tab.revision.number());
+        let now = self.workspace.tab(tab);
+        let now = now.map_or(1, |tab| tab.revision.number());
         Revision::new(if old { now - 1 } else { now })
     }
 
-    fn command(&self, what: &What) -> Command {
-        match what {
-            What::AddSource { password } => add_source(password.then_some("pass")),
+    /// `None` for a new start.
+    fn command(&self, what: &What) -> Option<Command> {
+        let change = |source: &Pick, change| Command::SourceChanged {
+            source: self.source(source),
+            change,
+        };
+        let title = |title: &Option<&str>| title.map(|title| title.to_owned().into());
+        Some(match what {
+            What::Restart => return None,
+            What::AddSource { password, group } => {
+                let mut command = add_source(password.then_some("pass"));
+                if let Command::AddSource { group: into, .. } = &mut command {
+                    *into = group.map(name);
+                }
+                command
+            }
+            What::ChangeSource {
+                source,
+                host,
+                password,
+            } => {
+                let SourceConfig::Postgres(mut config) = config();
+                config.host = (*host).into();
+                Command::ChangeSource {
+                    source: self.source(source),
+                    name: "test".into(),
+                    environment: Environment::Local,
+                    config: SourceConfig::Postgres(config),
+                    password: password.clone(),
+                }
+            }
             What::SetPassword { source } => Command::SetPassword {
                 source: self.source(source),
                 password: Secret::new("pass"),
             },
-            What::PasswordIs { source, now } => Command::SourceChanged {
+            What::StorePassword { source } => Command::StorePassword {
                 source: self.source(source),
-                change: SourceChange::Password(*now),
             },
-            What::IsSaved { source, saved } => Command::SourceChanged {
+            What::Ask { source, run } => {
+                let question = PasswordQuestion {
+                    why: PasswordNeed::NotHandedOver,
+                    run: run.as_ref().map(|run| self.run(run)),
+                    answered: false,
+                };
+                change(source, SourceChange::Question(Some(question)))
+            }
+            What::NobodyAsks { source } => change(source, SourceChange::Question(None)),
+            What::Answer { source, answer } => Command::AnswerPassword {
                 source: self.source(source),
-                change: SourceChange::Saved(*saved),
+                answer: answer.clone(),
             },
-            What::Open { source, text } => Command::OpenTab {
+            What::PasswordIs { source, now } => change(source, SourceChange::Password(*now)),
+            What::IsSaved { source, saved } => change(source, SourceChange::Saved(*saved)),
+            What::SetGroup { sources, group } => Command::SetGroup {
+                sources: sources.iter().map(|pick| self.source(pick)).collect(),
+                group: group.map(name),
+            },
+            What::RenameGroup { from, to } => Command::RenameGroup {
+                from: name(from),
+                to: name(to),
+            },
+            What::Remove {
+                source,
+                leave_password,
+            } => Command::RemoveSource {
                 source: self.source(source),
-                title: None,
+                leave_password: *leave_password,
+            },
+            What::Removed { source, result } => change(source, SourceChange::Removed(*result)),
+            What::CatalogChanged { source } => Command::CatalogChanged {
+                source: self.source(source),
+            },
+            What::Storage(state) => Command::StorageChanged(*state),
+            What::Open {
+                source,
+                title: called,
+                text,
+            } => Command::OpenTab {
+                source: self.source(source),
+                title: title(called),
                 text: (*text).into(),
             },
+            What::Rename { tab, title: called } => Command::RenameTab {
+                tab: self.tab(tab),
+                title: title(called),
+            },
+            What::Move { tab, side, index } => Command::MoveTab {
+                tab: self.tab(tab),
+                side: *side,
+                index: *index,
+            },
+            What::Duplicate { tab } => Command::DuplicateTab { tab: self.tab(tab) },
+            What::Close { tab } => Command::CloseTab { tab: self.tab(tab) },
+            What::Reopen { tab } => Command::ReopenTab {
+                tab: self.closed_tab(tab),
+            },
+            What::SetTabSource { tab, source } => Command::SetTabSource {
+                tab: self.tab(tab),
+                source: self.source(source),
+            },
+            What::EndSession { tab } => Command::EndSession { tab: self.tab(tab) },
+            What::Session { tab, open } => Command::SessionChanged {
+                tab: self.tab(tab),
+                open: *open,
+            },
+            What::Layout {
+                left,
+                right,
+                focused,
+                folded,
+            } => {
+                let now = self.workspace.layout().clone();
+                let put = |pick: &Option<Pick>| pick.as_ref().map(|pick| self.tab(pick));
+                Command::SetLayout(Layout {
+                    left: put(left).or(now.left),
+                    right: put(right).or(now.right),
+                    focused: *focused,
+                    folded: folded.iter().map(|group| name(group)).collect(),
+                    ..now
+                })
+            }
             What::Edit { tab, old, edits } => {
                 let tab = self.tab(tab);
                 let length = self.workspace.tab(tab).map_or(0, |tab| tab.text.len());
@@ -292,89 +328,144 @@ impl World {
                 tally: tally(*rows),
             },
             What::Evict { run } => Command::ResultEvicted { run: self.run(run) },
-        }
+        })
     }
 
+    // ------------------------------------------------------------ one step
+
     fn play(&mut self, step: &Step) {
+        let Some(command) = self.command(&step.what) else {
+            return self.restart();
+        };
         self.now += step.wait;
         self.next += 1;
-        let id = step
-            .used_id
-            .as_ref()
-            .map_or(self.next, |index| *index.get(&self.used));
-        let command = self.command(&step.what);
-        let actor = step.actor.clone().unwrap_or_else(|| who_usually(&command));
+        let used_ids: Vec<_> = self.used.iter().copied().collect();
+        let used = step.used_id.as_ref().filter(|_| !used_ids.is_empty());
+        let used = used.map(|index| *index.get(&used_ids));
+        let id = CommandId::new(used.unwrap_or(self.next));
+        let (called, who) = sender(&command);
+        let usual = if who == Who::System {
+            Actor::System
+        } else {
+            Actor::Human
+        };
+        let actor = step.actor.clone().unwrap_or(usual);
+        let may = who.includes(&actor);
         let at = Timestamp::from_micros(self.now * 1_000);
-        let envelope = Envelope::new(CommandId::new(id), actor, at, command);
+        let envelope = Envelope::new(id, actor, at, command);
 
         let before = self.workspace.clone();
         let result = self.workspace.apply(envelope.clone());
+        assert_eq!(may, result != Err(Rejection::NotAllowed));
         match &result {
             Ok(applied) => {
-                self.seen
-                    .insert(format!("{} works", name(&envelope.command)));
-                self.remember(id, applied);
-                check_sender(&envelope);
-                check_what_was_seen(&before, &envelope);
-                let after = &self.workspace;
-                check_runs(&before, after, &self.runs, &envelope);
-                check_events(&before, after, &self.runs, applied);
-                check_effects(&before, after, &self.runs, &envelope, applied);
-                self.seen.extend(applied.effects.iter().map(work));
+                self.seen.insert(format!("{called} works"));
+                self.remember(&envelope, applied);
+                let runs: Vec<_> = self.runs.iter().copied().collect();
+                Done {
+                    before: &before,
+                    after: &self.workspace,
+                    runs: &runs,
+                    envelope: &envelope,
+                    applied,
+                }
+                .check();
+                self.disk.take(&envelope, applied);
             }
             Err(rejection) => {
-                let reason = format!("{rejection:?}");
-                let reason = reason.split(['(', ' ']).next().unwrap();
-                self.seen.insert(reason.to_owned());
+                let reason = first_word(rejection);
                 assert!(self.workspace == before, "{reason} changed something");
+                self.seen.insert(reason);
             }
         }
         self.check_state();
+        self.check_disk();
         self.note_transitions(&before);
     }
 
-    fn remember(&mut self, id: u64, applied: &Applied) {
-        match applied.reply {
-            Reply::SourceAdded(source) => self.sources.push(source),
-            Reply::TabOpened { tab, .. } => self.tabs.push(tab),
-            Reply::RunStarted(run) => {
-                self.runs.push(run);
-                let tab = self.workspace.run(run).unwrap().tab;
-                self.newest.insert(tab, run);
+    fn remember(&mut self, envelope: &Envelope, applied: &Applied) {
+        let id = envelope.id.number();
+        let works = applied.effects.iter().map(first_word);
+        self.seen
+            .extend(works.map(|effect| format!("{effect} for the runtime")));
+        let text = |tab| self.workspace.tab(tab).unwrap().text.to_string();
+        match &envelope.command {
+            Command::OpenTab { text, .. } => {
+                self.texts.insert(TabId::new(id), text.to_string());
             }
-            Reply::Done | Reply::Edited { .. } => return,
+            Command::DuplicateTab { tab } => {
+                let copy = self.texts[tab].clone();
+                self.texts.insert(TabId::new(id), copy);
+            }
+            Command::EditTab {
+                tab, base_revision, ..
+            } => {
+                let revision = self.workspace.tab(*tab).unwrap().revision;
+                if revision != *base_revision {
+                    let first = self.as_stored.remove(tab);
+                    assert_eq!(revision == base_revision.next(), !first);
+                    assert!(revision > *base_revision);
+                }
+                self.texts.insert(*tab, text(*tab));
+            }
+            Command::RunTab { tab, .. } => {
+                let run = RunId::new(id);
+                self.runs.insert(run);
+                self.newest.insert(*tab, run);
+                let source = self.workspace.run(run).unwrap().source;
+                let source = self.workspace.source(source).unwrap().clone();
+                self.leads_to.insert(*tab, source);
+            }
+            _ => {}
         }
-        assert!(!self.used.contains(&id), "{id} created two things");
-        self.used.push(id);
+        let created = match applied.reply {
+            Reply::SourceAdded(source) => source.number(),
+            Reply::TabOpened { tab, .. } => tab.number(),
+            Reply::RunStarted(run) => run.number(),
+            Reply::Done | Reply::Edited { .. } => id,
+        };
+        let creates = matches!(
+            envelope.command,
+            Command::AddSource { .. }
+                | Command::OpenTab { .. }
+                | Command::DuplicateTab { .. }
+                | Command::RunTab { .. }
+        );
+        if creates {
+            assert_eq!(created, id);
+            assert!(self.used.insert(id), "{id} created two things");
+        }
+        if let [Event::SourceRemoved(source)] = applied.events[..] {
+            self.used.remove(&source.number());
+        }
     }
 
-    /// What holds at any moment, whatever came before.
+    // ------------------------------------------------------------ what holds at any moment
+
     fn check_state(&self) {
+        self.check_texts();
+        self.check_layout();
+        self.check_groups();
         let workspace = &self.workspace;
-        assert!(
-            workspace
-                .sources()
-                .map(|source| source.id)
-                .eq(self.sources.iter().copied())
-        );
-        assert!(
-            workspace
-                .tabs()
-                .iter()
-                .map(|tab| tab.id)
-                .eq(self.tabs.iter().copied())
-        );
         for tab in workspace.tabs() {
-            assert_eq!(tab.run, self.newest.get(&tab.id).copied());
+            let newest = self.newest.get(&tab.id).copied();
+            assert!(tab.run.is_none() || tab.run == newest);
+            if workspace.session(tab.id) == Some(SessionState::Current) {
+                self.check_connection(tab);
+            }
+        }
+        for closed in workspace.closed_tabs() {
+            assert_eq!(closed.tab.run, None);
+            assert_eq!(workspace.session(closed.tab.id), None);
         }
         for &id in &self.runs {
             let run = workspace.run(id).unwrap();
-            let newest = self.newest[&run.tab] == id;
-            assert!(
-                newest || is_over(run),
-                "{id} goes on though nobody can see it"
-            );
-            assert!(newest || run.evicted, "{id} keeps rows that nobody can see");
+            let shown = workspace
+                .tab(run.tab)
+                .is_some_and(|tab| tab.run == Some(id));
+            let ends = matches!(run.state, RunState::Cancelling(_));
+            assert!(shown || ends || run.evicted, "{id} keeps rows for nobody");
+            assert!(shown || ends || is_over(run), "{id} goes on for nobody");
             assert_eq!(run.finished_at.is_some(), is_over(run));
             let started = matches!(
                 run.state,
@@ -384,336 +475,184 @@ impl World {
         }
     }
 
+    /// Every text that was ever typed is in an open tab or in a closed one, and in one alone.
+    fn check_texts(&self) {
+        let closed = self.workspace.closed_tabs().iter().map(|one| &one.tab);
+        let all: Vec<_> = self.workspace.tabs().iter().chain(closed).collect();
+        assert_eq!(all.len(), self.texts.len());
+        for tab in all {
+            assert_eq!(tab.text.to_string(), self.texts[&tab.id], "{}", tab.id);
+        }
+    }
+
+    fn check_layout(&self) {
+        let layout = self.workspace.layout();
+        for side in [Side::Left, Side::Right] {
+            let tabs = self.workspace.tabs().iter();
+            let mut tabs = tabs.filter(|tab| tab.side == side).map(|tab| tab.id);
+            match layout.on_top(side) {
+                Some(top) => assert!(tabs.any(|tab| tab == top), "{top} is not {side:?}"),
+                None => assert_eq!(tabs.next(), None, "{side:?} shows nothing"),
+            }
+        }
+        assert!(layout.right.is_none() || layout.left.is_some());
+        assert!(layout.right.is_some() || layout.focused == Side::Left);
+    }
+
+    /// Nobody can undo the change of a group that is written in two ways.
+    fn check_groups(&self) {
+        let mut spelled: BTreeMap<String, GroupName> = BTreeMap::new();
+        for group in groups(&self.workspace).into_values().flatten() {
+            let first = spelled.entry(group.key()).or_insert(group.clone());
+            assert_eq!(first.as_str(), group.as_str());
+        }
+    }
+
+    /// The human believes that a run would go there.
+    fn check_connection(&self, tab: &Tab) {
+        // Without a run, there is nobody who could have opened one.
+        let Some(there) = self.leads_to.get(&tab.id) else {
+            return;
+        };
+        let Some(here) = self.workspace.source(tab.source) else {
+            return;
+        };
+        assert!(
+            there.id == here.id && there.config == here.config,
+            "{} is connected with something else",
+            tab.id
+        );
+    }
+
+    // ------------------------------------------------------------ the next start
+
+    /// At any moment, the next start would bring back all there is.
+    fn check_disk(&self) {
+        let now = &self.workspace;
+        let loaded = Workspace::new(self.disk.stored());
+        let after_a_start = |source: &Source| {
+            let gone = self.disk.going.contains(&source.id);
+            let state = now.source(source.id).map(|source| source.password);
+            let password = match source.password {
+                // Nobody saves that any more, or the keychain has not answered yet.
+                _ if gone || state == Some(PasswordState::Saving) => PasswordState::NotGiven,
+                PasswordState::Saving | PasswordState::InKeychain => PasswordState::InKeychain,
+                _ => PasswordState::NotGiven,
+            };
+            Source {
+                password,
+                ..source.clone()
+            }
+        };
+        let sources = |workspace: &Workspace| -> Vec<_> {
+            workspace.sources().map(|one| after_a_start(one)).collect()
+        };
+        assert_eq!(sources(now), sources(&loaded));
+        assert_eq!(now.unreadable_sources(), loaded.unreadable_sources());
+        let tabs = now.tabs().iter().map(|tab| Tab {
+            run: None,
+            no_run: match tab.run {
+                Some(_) => NoRun::Restarted,
+                None => tab.no_run,
+            },
+            ..Tab::clone(tab)
+        });
+        assert!(tabs.eq(loaded.tabs().iter().map(|tab| Tab::clone(tab))));
+        assert_eq!(now.closed_tabs(), loaded.closed_tabs());
+        assert_eq!(now.layout(), loaded.layout());
+        assert_eq!(now.id(), loaded.id());
+    }
+
+    fn restart(&mut self) {
+        self.seen.insert("Restart".into());
+        self.disk.going.clear();
+        self.workspace = Workspace::new(self.disk.stored());
+        for run in std::mem::take(&mut self.runs) {
+            self.used.remove(&run.number());
+        }
+        self.newest.clear();
+        self.leads_to.clear();
+        self.as_stored = self.texts.keys().copied().collect();
+        self.check_state();
+        self.check_disk();
+    }
+
+    // ------------------------------------------------------------ at the end
+
     fn note_transitions(&mut self, before: &Workspace) {
         for &id in &self.runs {
             let Some(old) = before.run(id) else { continue };
             let new = self.workspace.run(id).unwrap();
             if old.state != new.state {
-                self.seen
-                    .insert(format!("{} to {}", stage(&old.state), stage(&new.state)));
+                let (old, new) = (stage(&old.state), stage(&new.state));
+                self.seen.insert(format!("{old} to {new}"));
             }
+        }
+        let split = self.workspace.layout().right.is_some();
+        self.seen.extend(split.then(|| "a split".into()));
+        for tab in self.workspace.tabs() {
+            let session = self.workspace.session(tab.id);
+            self.seen.extend(session.map(|state| format!("{state:?}")));
+            self.seen.insert(format!("no run: {:?}", tab.no_run));
         }
     }
 
-    /// Nothing may leave a tab stuck: once the runtime has reported the end, the tab runs again.
+    /// Nothing may leave a tab stuck: once the runtime has reported the end, the tab runs again, here or on another
+    /// source.
     fn check_every_tab_can_run_again(&mut self) {
-        for tab in self.tabs.clone() {
-            if let Some(&run) = self.newest.get(&tab) {
+        for closed in self.workspace.closed_tabs().to_vec() {
+            self.send(Command::ReopenTab { tab: closed.tab.id });
+        }
+        self.send(add_source(None));
+        let source = SourceId::new(self.next);
+        for tab in self.workspace.tabs().to_vec() {
+            if let Some(run) = self.workspace.tab(tab.id).unwrap().run
+                && !is_over(self.workspace.run(run).unwrap())
+            {
                 let end = RunEnd::Succeeded(Extent::All);
                 let tally = Tally::default();
-                let result = self.send(Command::RunFinished { run, end, tally });
-                assert!(
-                    matches!(result, Ok(_) | Err(Rejection::TooLate)),
-                    "{result:?}"
-                );
+                self.send(Command::RunFinished { run, end, tally });
             }
-            let revision = self.revision(tab, false);
-            let result = self.send(run_tab(tab, revision, RunTarget::All));
-            assert!(result.is_ok(), "{result:?}");
+            let here = self.workspace.source(tab.source).is_some();
+            if !here || self.workspace.removal(tab.source) == Some(Removal::UnderWay) {
+                let tab = tab.id;
+                self.send(Command::SetTabSource { tab, source });
+            }
+            let revision = self.revision(tab.id, false);
+            self.send(run_tab(tab.id, revision, RunTarget::All));
         }
     }
 
-    fn send(&mut self, command: Command) -> Result<Applied, Rejection> {
+    fn send(&mut self, command: Command) {
         self.next += 1;
         let id = CommandId::new(self.next);
         let at = Timestamp::from_micros(self.now * 1_000);
-        self.workspace
-            .apply(Envelope::new(id, who_usually(&command), at, command))
-    }
-}
-
-// ---------------------------------------------------------------- what must hold for each step
-
-fn who_usually(command: &Command) -> Actor {
-    match command {
-        Command::SourceChanged { .. }
-        | Command::RunProgress { .. }
-        | Command::RunFinished { .. }
-        | Command::ResultEvicted { .. }
-        | Command::SessionChanged { .. }
-        | Command::CatalogChanged { .. }
-        | Command::StorageChanged(_) => Actor::System,
-        _ => Actor::Human,
-    }
-}
-
-fn check_sender(envelope: &Envelope) {
-    let usual = who_usually(&envelope.command);
-    let opens = matches!(envelope.command, Command::OpenTab { .. });
-    assert!(
-        envelope.actor == usual || (envelope.actor == agent() && opens),
-        "{:?} sent {:?}",
-        envelope.actor,
-        envelope.command
-    );
-}
-
-/// Nobody changes, runs or continues something else than what they saw.
-fn check_what_was_seen(before: &Workspace, envelope: &Envelope) {
-    match &envelope.command {
-        Command::EditTab {
-            tab,
-            base_revision: seen,
-            ..
-        }
-        | Command::RunTab {
-            tab,
-            revision: seen,
-            ..
-        } => assert_eq!(before.tab(*tab).unwrap().revision, *seen),
-        Command::LoadMore { run } => {
-            let run = before.run(*run).unwrap();
-            let in_time = matches!(run.state, RunState::Paused { until } if envelope.at < until);
-            assert!(in_time && !run.evicted);
-        }
-        _ => {}
-    }
-}
-
-fn is_over(run: &Run) -> bool {
-    matches!(run.state, RunState::Finished(_))
-}
-
-/// A run passes these from left to right. Only "Load more" goes back, from a pause to streaming.
-const STAGES: [&str; 6] = [
-    "Queued",
-    "Running",
-    "Streaming",
-    "Paused",
-    "Cancelling",
-    "Finished",
-];
-
-fn stage(state: &RunState) -> &'static str {
-    match state {
-        RunState::Queued => "Queued",
-        RunState::Running => "Running",
-        RunState::Streaming => "Streaming",
-        RunState::Paused { .. } => "Paused",
-        RunState::Cancelling(_) => "Cancelling",
-        RunState::Finished(_) => "Finished",
-    }
-}
-
-fn place(run: &Run) -> usize {
-    STAGES
-        .iter()
-        .position(|stage_| *stage_ == stage(&run.state))
-        .unwrap()
-}
-
-fn check_runs(before: &Workspace, after: &Workspace, runs: &[RunId], envelope: &Envelope) {
-    for &id in runs {
-        let (Some(old), Some(new)) = (before.run(id), after.run(id)) else {
-            continue;
-        };
-        // All that was fixed when it was created. The text of the run is that of its revision, whatever the tab says.
-        let as_created = |run: &Run| Run {
-            statement: None,
-            state: RunState::Queued,
-            tally: Tally::default(),
-            evicted: false,
-            started_at: None,
-            finished_at: None,
-            ..run.clone()
-        };
-        assert!(
-            as_created(old) == as_created(new),
-            "{id} is another run now"
-        );
-
-        let resumed = matches!(envelope.command, Command::LoadMore { run } if run == id);
-        if resumed {
-            assert_eq!(
-                (stage(&old.state), stage(&new.state)),
-                ("Paused", "Streaming")
-            );
+        let actor = if sender(&command).1 == Who::System {
+            Actor::System
         } else {
-            assert!(place(new) >= place(old), "{id} went backwards");
-        }
-        assert!(new.tally.rows >= old.tally.rows, "{id} lost rows");
-        assert!(new.tally.took >= old.tally.took, "{id} got faster");
-        assert!(new.evicted || !old.evicted, "{id} has its rows again");
-        assert!(old.statement.is_none() || old.statement == new.statement);
-        assert!(old.started_at.is_none() || old.started_at == new.started_at);
-        if is_over(old) {
-            let evicted = new.evicted;
-            assert!(
-                **new
-                    == Run {
-                        evicted,
-                        ..Run::clone(old)
-                    },
-                "{id} left its end"
-            );
-        }
-        if let RunState::Cancelling(reason) = old.state {
-            assert!(is_over(new) || new.state == RunState::Cancelling(reason));
-        }
-    }
-}
-
-/// The screen hears of everything that changed, and of nothing else.
-fn check_events(before: &Workspace, after: &Workspace, runs: &[RunId], applied: &Applied) {
-    let mut changes = Vec::new();
-    for source in after.sources() {
-        match before.source(source.id) {
-            None => changes.push(Event::SourceAdded(source.id)),
-            Some(old)
-                if old != source || before.is_saved(source.id) != after.is_saved(source.id) =>
-            {
-                changes.push(Event::SourceChanged(source.id));
-            }
-            Some(_) => {}
-        }
-    }
-    for tab in after.tabs() {
-        let (id, revision) = (tab.id, tab.revision);
-        match before.tab(id) {
-            None => changes.push(Event::TabOpened(id)),
-            Some(old) if old.revision != revision => {
-                assert_eq!(revision, old.revision.next());
-                changes.push(Event::TabEdited { tab: id, revision });
-            }
-            Some(old) => assert!(old.text == tab.text, "{id} changed in secret"),
-        }
-    }
-    for &run in runs {
-        let now = after.run(run).unwrap();
-        if before.run(run) != Some(now) {
-            changes.push(Event::RunChanged { run, tab: now.tab });
-        }
-    }
-    assert_eq!(
-        changes.len(),
-        applied.events.len(),
-        "{changes:?} {applied:?}"
-    );
-    for change in changes {
-        assert!(applied.events.contains(&change), "{change:?} {applied:?}");
-    }
-}
-
-/// The runtime gets exactly the work that follows from the change, in an order in which it can be done.
-fn check_effects(
-    before: &Workspace,
-    after: &Workspace,
-    runs: &[RunId],
-    envelope: &Envelope,
-    applied: &Applied,
-) {
-    let mut work = Vec::new();
-    match &envelope.command {
-        Command::AddSource { password, .. } => {
-            let source = SourceId::from(envelope.id);
-            work.push(Effect::SaveSource(after.source(source).unwrap().clone()));
-            work.extend(
-                password
-                    .clone()
-                    .map(|password| Effect::SavePassword { source, password }),
-            );
-        }
-        Command::SetPassword { source, password } => work.push(Effect::SavePassword {
-            source: *source,
-            password: password.clone(),
-        }),
-        Command::SourceChanged { source, .. }
-            if before.source(*source) != after.source(*source) =>
-        {
-            work.push(Effect::SaveSource(after.source(*source).unwrap().clone()));
-        }
-        _ => {}
-    }
-    let reported = envelope.actor == Actor::System;
-    for &id in runs {
-        let new = after.run(id).unwrap();
-        let Some(old) = before.run(id) else {
-            work.push(Effect::StartRun {
-                run: new.clone(),
-                source: after.source(new.source).unwrap().clone(),
-            });
-            continue;
+            Actor::Human
         };
-        if reported {
-            continue;
-        }
-        match (&old.state, &new.state) {
-            (RunState::Paused { .. }, RunState::Streaming) => {
-                work.push(Effect::ContinueRun { run: id });
-            }
-            (RunState::Paused { .. }, RunState::Finished(end)) => {
-                assert_eq!(*end, RunEnd::Succeeded(Extent::Limit));
-                work.push(Effect::EndPause { run: id });
-            }
-            (old, RunState::Cancelling(reason)) if *old != new.state => {
-                work.push(Effect::CancelRun {
-                    run: id,
-                    reason: *reason,
-                });
-            }
-            (old, new) => assert_eq!(old, new, "the runtime was not told"),
-        }
-        if new.evicted && !old.evicted {
-            work.push(Effect::DropResult { run: id });
-        }
-    }
-    assert_eq!(applied.effects, work);
-}
-
-fn name(command: &Command) -> &'static str {
-    match command {
-        Command::AddSource { .. } => "AddSource",
-        Command::SetPassword { .. } => "SetPassword",
-        Command::OpenTab { .. } => "OpenTab",
-        Command::EditTab { .. } => "EditTab",
-        Command::RunTab { .. } => "RunTab",
-        Command::CancelRun { .. } => "CancelRun",
-        Command::LoadMore { .. } => "LoadMore",
-        Command::SourceChanged { .. } => "SourceChanged",
-        Command::RunProgress { .. } => "RunProgress",
-        Command::RunFinished { .. } => "RunFinished",
-        Command::ResultEvicted { .. } => "ResultEvicted",
-        Command::SetGroup { .. } => "SetGroup",
-        Command::RenameGroup { .. } => "RenameGroup",
-        Command::StorePassword { .. } => "StorePassword",
-        Command::AnswerPassword { .. } => "AnswerPassword",
-        Command::ChangeSource { .. } => "ChangeSource",
-        Command::RemoveSource { .. } => "RemoveSource",
-        Command::RenameTab { .. } => "RenameTab",
-        Command::MoveTab { .. } => "MoveTab",
-        Command::DuplicateTab { .. } => "DuplicateTab",
-        Command::CloseTab { .. } => "CloseTab",
-        Command::ReopenTab { .. } => "ReopenTab",
-        Command::SetTabSource { .. } => "SetTabSource",
-        Command::EndSession { .. } => "EndSession",
-        Command::SetLayout(_) => "SetLayout",
-        Command::SessionChanged { .. } => "SessionChanged",
-        Command::CatalogChanged { .. } => "CatalogChanged",
-        Command::StorageChanged(_) => "StorageChanged",
+        let result = self.workspace.apply(Envelope::new(id, actor, at, command));
+        assert!(result.is_ok(), "{result:?}");
     }
 }
 
-fn work(effect: &Effect) -> String {
-    let work = match effect {
-        Effect::SaveSource(_) => "SaveSource",
-        Effect::SavePassword { .. } => "SavePassword",
-        Effect::StartRun { .. } => "StartRun",
-        Effect::ContinueRun { .. } => "ContinueRun",
-        Effect::EndPause { .. } => "EndPause",
-        Effect::CancelRun { .. } => "CancelRun",
-        Effect::DropResult { .. } => "DropResult",
-        Effect::SaveSources(_) => "SaveSources",
-        Effect::StorePassword { .. } => "StorePassword",
-        Effect::AnswerPassword { .. } => "AnswerPassword",
-        Effect::ForgetPassword { .. } => "ForgetPassword",
-        Effect::RemoveSource { .. } => "RemoveSource",
-        Effect::EndSession { .. } => "EndSession",
-        Effect::SaveWorkspace(_) => "SaveWorkspace",
-    };
-    format!("{work} for the runtime")
+fn name(group: &str) -> GroupName {
+    GroupName::new(group).unwrap()
 }
 
-// ---------------------------------------------------------------- the tests
+fn one_of<T: Copy>(pick: &Pick, newest: &[T], all: &[T]) -> Option<T> {
+    match pick {
+        Pick::Newest(index) if !newest.is_empty() => Some(*index.get(newest)),
+        Pick::Any(index) if !all.is_empty() => Some(*index.get(all)),
+        _ => None,
+    }
+}
+
+fn first_word(of: &impl std::fmt::Debug) -> String {
+    let all = format!("{of:?}");
+    all.split(['(', ' ']).next().unwrap().to_owned()
+}
 
 fn play(steps: &[Step]) -> World {
     let mut world = World::new();
@@ -743,21 +682,11 @@ fn the_steps_get_everywhere() {
         seen.append(&mut play(&steps).seen);
     }
     let expected = [
-        "AddSource works",
-        "SetPassword works",
-        "OpenTab works",
-        "EditTab works",
-        "RunTab works",
-        "CancelRun works",
-        "LoadMore works",
-        "SourceChanged works",
-        "RunProgress works",
-        "RunFinished works",
-        "ResultEvicted works",
         "NotAllowed",
         "UnknownSource",
         "UnknownTab",
         "UnknownRun",
+        "UnknownGroup",
         "IdTaken",
         "OldRevision",
         "OutsideText",
@@ -781,12 +710,31 @@ fn the_steps_get_everywhere() {
         "Paused to Finished",
         "Cancelling to Finished",
         "SaveSource for the runtime",
+        "SaveSources for the runtime",
         "SavePassword for the runtime",
+        "StorePassword for the runtime",
+        "AnswerPassword for the runtime",
+        "ForgetPassword for the runtime",
+        "RemoveSource for the runtime",
         "StartRun for the runtime",
         "ContinueRun for the runtime",
         "EndPause for the runtime",
         "CancelRun for the runtime",
         "DropResult for the runtime",
+        "EndSession for the runtime",
+        "SaveWorkspace for the runtime",
+        "a split",
+        "Current",
+        "Outdated",
+        "no run: Never",
+        "no run: Restarted",
+        "no run: Reopened",
+        "no run: OtherSource",
+        "Restart",
     ];
-    assert_eq!(seen, expected.map(String::from).into());
+    let works = senders::ALL
+        .iter()
+        .map(|command| format!("{command} works"));
+    let expected = expected.map(String::from).into_iter().chain(works);
+    assert_eq!(seen, expected.collect());
 }

@@ -1,0 +1,471 @@
+//! A source is changed or removed, and its password is asked for (SRC-2, "Sources that need something").
+
+use tandem_core::*;
+
+use crate::desk::{Desk, config, run_tab, source, tally, work};
+
+const ID: SourceId = SourceId::new(1);
+
+/// Everything as it is, for a test to change one thing.
+fn change(password: PasswordChange) -> Command {
+    Command::ChangeSource {
+        source: ID,
+        name: "test".into(),
+        environment: Environment::Local,
+        config: config(),
+        password,
+    }
+}
+
+fn elsewhere(password: PasswordChange) -> Command {
+    let SourceConfig::Postgres(mut config) = config();
+    config.host = "db.example.com".into();
+    Command::ChangeSource {
+        source: ID,
+        name: "test".into(),
+        environment: Environment::Local,
+        config: SourceConfig::Postgres(config),
+        password,
+    }
+}
+
+fn refused() -> ConnectError {
+    ConnectError {
+        cause: ConnectCause::WrongPassword,
+        code: None,
+        message: "no".into(),
+    }
+}
+
+impl Desk {
+    fn now(&self) -> Source {
+        Source::clone(self.source(ID).unwrap())
+    }
+
+    fn learns(&mut self, change: SourceChange) -> Result<Applied, Rejection> {
+        self.system(Command::SourceChanged { source: ID, change })
+    }
+
+    fn is_asked(&mut self, run: Option<RunId>) -> PasswordQuestion {
+        let question = PasswordQuestion {
+            why: PasswordNeed::Refused(refused()),
+            run,
+            answered: false,
+        };
+        self.learns(SourceChange::Question(Some(question.clone())))
+            .unwrap();
+        question
+    }
+
+    fn answer(&mut self, answer: PasswordAnswer) -> Result<Applied, Rejection> {
+        self.human(Command::AnswerPassword { source: ID, answer })
+    }
+
+    fn session_is(&mut self, tab: TabId, open: bool) -> Applied {
+        self.system(Command::SessionChanged { tab, open }).unwrap()
+    }
+
+    fn remove(&mut self) -> Result<Applied, Rejection> {
+        self.human(Command::RemoveSource {
+            source: ID,
+            leave_password: false,
+        })
+    }
+}
+
+fn asks_runtime(answer: PasswordAnswer) -> Effect {
+    Effect::AnswerPassword { source: ID, answer }
+}
+
+// ---------------------------------------------------------------- changing
+
+#[test]
+fn a_changed_source_is_saved_and_counts_at_once() {
+    let mut desk = Desk::new();
+    let applied = desk
+        .human(Command::ChangeSource {
+            source: ID,
+            name: "orders".into(),
+            environment: Environment::Production,
+            config: config(),
+            password: PasswordChange::Keep,
+        })
+        .unwrap();
+    let now = desk.now();
+    assert_eq!(*now.name, "orders");
+    assert_eq!(now.environment, Environment::Production);
+    assert_eq!(applied.events, [Event::SourceChanged(ID)]);
+    assert_eq!(applied.effects, [Effect::SaveSource(now.into())]);
+
+    let same = Desk::new().human(change(PasswordChange::Keep)).unwrap();
+    assert_eq!((same.events, same.effects), (vec![], vec![]));
+}
+
+#[test]
+fn the_password_of_a_changed_source_stays_goes_or_is_a_new_one() {
+    let (mut desk, secret) = (Desk::new(), Secret::new("new"));
+    let state = SourceChange::Password(PasswordState::InKeychain);
+    desk.learns(state).unwrap();
+    desk.human(elsewhere(PasswordChange::Keep)).unwrap();
+    assert_eq!(desk.now().password, PasswordState::InKeychain);
+
+    let applied = desk.human(change(PasswordChange::New(secret.clone())));
+    let applied = applied.unwrap();
+    assert_eq!(desk.now().password, PasswordState::Saving);
+    let saved = Effect::SaveSource(desk.now().into());
+    let kept = Effect::SavePassword {
+        source: ID,
+        password: secret,
+    };
+    assert_eq!(applied.effects, [saved, kept]);
+
+    let applied = desk.human(change(PasswordChange::Forget)).unwrap();
+    assert_eq!(desk.now().password, PasswordState::NotGiven);
+    let saved = Effect::SaveSource(desk.now().into());
+    let forgotten = Effect::ForgetPassword { source: ID };
+    assert_eq!(applied.effects, [saved, forgotten]);
+}
+
+/// "2 tabs are still connected the old way."
+#[test]
+fn a_connection_is_outdated_only_if_it_would_be_another_one_now() {
+    let renamed = Command::ChangeSource {
+        source: ID,
+        name: "orders".into(),
+        environment: Environment::Production,
+        config: config(),
+        password: PasswordChange::Keep,
+    };
+    let secret = || Secret::new("new");
+    for (command, expected) in [
+        (renamed, SessionState::Current),
+        (elsewhere(PasswordChange::Keep), SessionState::Outdated),
+        (
+            change(PasswordChange::New(secret())),
+            SessionState::Outdated,
+        ),
+        (change(PasswordChange::Forget), SessionState::Outdated),
+    ] {
+        let (mut desk, tab) = Desk::with_tab("SELECT 1");
+        let unconnected = desk.open("SELECT 2");
+        assert_eq!(desk.session(tab), None);
+        assert_eq!(desk.session_is(tab, true).events, [Event::TabChanged(tab)]);
+        assert_eq!(desk.session(tab), Some(SessionState::Current));
+        let applied = desk.human(command).unwrap();
+        assert_eq!(desk.session(tab), Some(expected));
+        let told = applied.events.contains(&Event::TabChanged(tab));
+        assert_eq!(told, expected == SessionState::Outdated);
+        assert_eq!(desk.session(unconnected), None);
+
+        // "Close both connections", and the next run opens another one.
+        let end = desk.human(Command::EndSession { tab }).unwrap();
+        assert_eq!(end.effects, [Effect::EndSession { tab }]);
+        desk.session_is(tab, false);
+        assert_eq!(desk.session(tab), None);
+        desk.run_all(tab).unwrap();
+        desk.session_is(tab, true);
+        assert_eq!(desk.session(tab), Some(SessionState::Current));
+    }
+}
+
+#[test]
+fn a_connection_that_was_on_its_way_during_the_change_goes_to_the_old_server() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    desk.human(elsewhere(PasswordChange::Keep)).unwrap();
+    desk.session_is(tab, true);
+    assert_eq!(desk.session(tab), Some(SessionState::Outdated));
+
+    desk.finish(run, RunEnd::Succeeded(Extent::All), tally(1))
+        .unwrap();
+    desk.run_all(tab).unwrap();
+    desk.session_is(tab, false);
+    desk.session_is(tab, true);
+    assert_eq!(desk.session(tab), Some(SessionState::Current));
+}
+
+// ---------------------------------------------------------------- the question for a password
+
+#[test]
+fn a_question_stands_until_the_server_has_taken_the_answer() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    assert_eq!(desk.password_question(ID), None);
+    let question = desk.is_asked(Some(run));
+    assert_eq!(desk.password_question(ID), Some(&question));
+
+    let typed = PasswordAnswer::Use {
+        password: Secret::new("pass"),
+        keep: KeepPassword::ThisSession,
+    };
+    let applied = desk.answer(typed.clone()).unwrap();
+    assert_eq!(applied.events, [Event::SourceChanged(ID)]);
+    assert_eq!(applied.effects, [asks_runtime(typed.clone())]);
+    assert!(desk.password_question(ID).unwrap().answered);
+    assert_eq!(
+        desk.now().password,
+        PasswordState::NotGiven,
+        "not taken yet"
+    );
+    let twice = desk.answer(typed.clone());
+    assert_eq!(twice, Err(Rejection::TooLate), "Enter was pressed twice");
+
+    // Refused, and the next one is right.
+    desk.is_asked(Some(run));
+    desk.answer(typed.clone()).unwrap();
+    desk.learns(SourceChange::Question(None)).unwrap();
+    let kept = PasswordState::OnlyThisSessionByChoice;
+    desk.learns(SourceChange::Password(kept)).unwrap();
+    assert_eq!(desk.password_question(ID), None);
+    assert_eq!(desk.now().password, kept);
+    assert_eq!(desk.answer(typed), Err(Rejection::TooLate));
+}
+
+#[test]
+fn not_connecting_ends_the_question_at_once() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    desk.is_asked(Some(run));
+    let applied = desk.answer(PasswordAnswer::DoNotConnect).unwrap();
+    assert_eq!(applied.events, [Event::SourceChanged(ID)]);
+    assert_eq!(
+        applied.effects,
+        [asks_runtime(PasswordAnswer::DoNotConnect)]
+    );
+    assert_eq!(desk.password_question(ID), None);
+    let end = RunEnd::Cancelled(CancelReason::NoPassword);
+    desk.finish(run, end, tally(0)).unwrap();
+    assert!(desk.run_all(tab).is_ok(), "and then it asks again");
+}
+
+#[test]
+fn a_question_names_something_that_waits() {
+    let mut desk = Desk::new();
+    let question = |run| {
+        SourceChange::Question(Some(PasswordQuestion {
+            why: PasswordNeed::NotHandedOver,
+            run,
+            answered: false,
+        }))
+    };
+    let unknown = desk.learns(question(Some(RunId::new(404))));
+    assert_eq!(unknown, Err(Rejection::UnknownRun));
+    desk.learns(question(None)).unwrap();
+    assert!(desk.password_question(ID).is_some(), "the catalog waits");
+    let again = desk.learns(question(None)).unwrap();
+    assert_eq!(again.events, [], "no news");
+}
+
+/// Otherwise the password for the new host is typed into a question of the old one, and sent there.
+#[test]
+fn another_host_ends_the_question_for_the_old_one() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    desk.is_asked(Some(run));
+    let applied = desk.human(elsewhere(PasswordChange::Keep)).unwrap();
+    assert_eq!(desk.password_question(ID), None);
+    let saved = Effect::SaveSource(desk.now().into());
+    assert_eq!(
+        applied.effects,
+        [saved, asks_runtime(PasswordAnswer::DoNotConnect)]
+    );
+}
+
+#[test]
+fn a_password_that_comes_another_way_answers_the_question() {
+    let secret = Secret::new("pass");
+    let typed = Command::SetPassword {
+        source: ID,
+        password: secret.clone(),
+    };
+    for command in [typed, change(PasswordChange::New(secret.clone()))] {
+        let (mut desk, tab) = Desk::with_tab("SELECT 1");
+        let run = desk.started(tab);
+        desk.is_asked(Some(run));
+        let applied = desk.human(command).unwrap();
+        assert!(desk.password_question(ID).unwrap().answered);
+        assert_eq!(applied.events, [Event::SourceChanged(ID)]);
+        let password = secret.clone();
+        let save = Effect::SavePassword {
+            source: ID,
+            password,
+        };
+        assert!(
+            applied
+                .effects
+                .ends_with(&[save, asks_runtime(PasswordAnswer::AskKeychainAgain)])
+        );
+    }
+}
+
+#[test]
+fn a_password_of_this_session_can_still_go_to_the_keychain() {
+    let mut desk = Desk::new();
+    let store = Command::StorePassword { source: ID };
+    assert_eq!(desk.human(store.clone()), Err(Rejection::TooLate), "none");
+    for state in [
+        PasswordState::OnlyThisSession,
+        PasswordState::OnlyThisSessionByChoice,
+    ] {
+        desk.learns(SourceChange::Password(state)).unwrap();
+        let applied = desk.human(store.clone()).unwrap();
+        assert_eq!(applied.effects, [Effect::StorePassword { source: ID }]);
+        assert_eq!(desk.now().password, PasswordState::Saving);
+        let again = desk.human(store.clone()).unwrap();
+        assert_eq!(again.effects, [], "it is on its way");
+    }
+}
+
+// ---------------------------------------------------------------- removing
+
+/// Every piece of work comes before the one that removes what it needs.
+#[test]
+fn removing_cancels_closes_and_removes_in_this_order() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    let other = desk.open("SELECT 2");
+    let paused = desk.paused(other);
+    desk.is_asked(Some(run));
+    let applied = desk.remove().unwrap();
+    let reason = CancelReason::SourceChanged;
+    assert_eq!(
+        applied.effects,
+        [
+            asks_runtime(PasswordAnswer::DoNotConnect),
+            Effect::CancelRun { run, reason },
+            Effect::EndPause { run: paused },
+            Effect::EndSession { tab },
+            Effect::EndSession { tab: other },
+            Effect::RemoveSource {
+                source: ID,
+                leave_password: false,
+            },
+        ]
+    );
+    assert_eq!(desk.removal(ID), Some(Removal::UnderWay));
+    assert!(desk.source(ID).is_some(), "the keychain can still refuse");
+    assert!(
+        !desk.run(paused).unwrap().evicted,
+        "its rows are still true"
+    );
+    let again = desk.remove().unwrap();
+    assert_eq!((again.events, again.effects), (vec![], vec![]));
+}
+
+/// SRC-2: "Its tabs keep their text". They work again on another source.
+#[test]
+fn the_tabs_of_a_removed_source_stay() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    desk.remove().unwrap();
+    let applied = desk.learns(SourceChange::Removed(Ok(()))).unwrap();
+    assert_eq!(applied.events, [Event::SourceRemoved(ID)]);
+    assert_eq!(applied.effects, []);
+    assert!(desk.source(ID).is_none());
+    assert_eq!(desk.removal(ID), None);
+    assert_eq!(desk.text(tab), "SELECT 1");
+    assert_eq!(desk.run_all(tab), Err(Rejection::UnknownSource));
+
+    let add = crate::desk::add_source(None);
+    desk.send_as(50, Actor::Human, add).unwrap();
+    let source = SourceId::new(50);
+    desk.human(Command::SetTabSource { tab, source }).unwrap();
+    assert!(desk.run_all(tab).is_ok());
+}
+
+#[test]
+fn while_a_source_goes_nothing_starts_on_it_and_nothing_saves_it() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    desk.remove().unwrap();
+    let group = || GroupName::new("prod").unwrap();
+    for command in [
+        run_tab(tab, Revision::FIRST, RunTarget::All),
+        crate::desk::open_tab(""),
+        elsewhere(PasswordChange::Keep),
+        Command::SetPassword {
+            source: ID,
+            password: Secret::new("x"),
+        },
+        Command::StorePassword { source: ID },
+        Command::SetGroup {
+            sources: vec![ID],
+            group: Some(group()),
+        },
+    ] {
+        assert_eq!(desk.human(command.clone()), Err(Rejection::TooLate));
+    }
+    // The keychain answers late. Saving that now would bring the source back.
+    let state = PasswordState::OnlyThisSession;
+    let applied = desk.learns(SourceChange::Password(state)).unwrap();
+    assert_eq!(work(&applied), []);
+    // From a save before the removal. It says nothing about that answer.
+    desk.learns(SourceChange::Saved(true)).unwrap();
+
+    let failed = StoreError::KeychainRefused;
+    let applied = desk.learns(SourceChange::Removed(Err(failed))).unwrap();
+    assert_eq!(desk.removal(ID), Some(Removal::Failed(failed)));
+    assert_eq!(applied.events, [Event::SourceChanged(ID)]);
+    let now = desk.now();
+    assert_eq!(now.password, state);
+    assert_eq!(applied.effects, [Effect::SaveSource(now.into())]);
+    assert!(desk.run_all(tab).is_ok(), "the source is as good as before");
+
+    desk.human(Command::RemoveSource {
+        source: ID,
+        leave_password: true,
+    })
+    .unwrap();
+    desk.learns(SourceChange::Removed(Ok(()))).unwrap();
+    let late = desk.learns(SourceChange::Saved(true));
+    assert_eq!(late, Err(Rejection::UnknownSource));
+}
+
+#[test]
+fn a_source_that_nobody_wanted_to_remove_stays() {
+    let mut desk = Desk::new();
+    let removed = desk.learns(SourceChange::Removed(Ok(())));
+    assert_eq!(removed, Err(Rejection::TooLate));
+}
+
+#[test]
+fn a_source_that_cannot_be_read_can_be_removed_and_nothing_else() {
+    let id = SourceId::new(4);
+    let unreadable = UnreadableSource {
+        id,
+        name: "reports-archive".into(),
+        environment: None,
+        group: None,
+        why: Unreadable::Config,
+    };
+    let mut desk = Desk::with(StoredSources {
+        readable: vec![source(1)],
+        unreadable: vec![unreadable],
+    });
+    let password = Secret::new("x");
+    let set = Command::SetPassword {
+        source: id,
+        password,
+    };
+    assert_eq!(desk.human(set), Err(Rejection::UnknownSource));
+    let remove = Command::RemoveSource {
+        source: id,
+        leave_password: false,
+    };
+    desk.human(remove).unwrap();
+    assert_eq!(desk.removal(id), Some(Removal::UnderWay));
+    let change = SourceChange::Removed(Ok(()));
+    let applied = desk
+        .system(Command::SourceChanged { source: id, change })
+        .unwrap();
+    assert_eq!(applied.events, [Event::SourceRemoved(id)]);
+    assert!(desk.unreadable_sources().is_empty());
+}
+
+#[test]
+fn news_of_a_catalog_is_passed_on() {
+    let mut desk = Desk::new();
+    let applied = desk.system(Command::CatalogChanged { source: ID });
+    assert_eq!(applied.unwrap().events, [Event::CatalogChanged(ID)]);
+    let source = SourceId::new(404);
+    let unknown = desk.system(Command::CatalogChanged { source });
+    assert_eq!(unknown, Err(Rejection::UnknownSource));
+}

@@ -1,304 +1,13 @@
-//! Each rule of sources, tabs and runs once, as a person or the runtime would meet it.
+//! Each rule of sources and runs once, as a person or the runtime would meet it. Tabs, groups, what was stored and who
+//! may send what have files of their own.
 
 use std::time::Duration;
 
 use tandem_core::*;
 
-use crate::desk::{
-    Desk, add_source, agent, config, edit, edit_tab, open_tab, run_tab, source, tally,
-};
+use crate::desk::{Desk, add_source, edit, edit_tab, open_tab, run_tab, source, tally, work};
 
 const SECOND: Duration = Duration::from_secs(1);
-
-// ---------------------------------------------------------------- who may send what
-
-/// The table of architecture 3, as far as it is built. An agent edits from S4 on, runs and cancels from S5 on.
-#[test]
-fn everyone_sends_only_what_is_theirs() {
-    let (human, an_agent, system) = (Actor::Human, agent(), Actor::System);
-    let (mut desk, tab) = Desk::with_tab("SELECT 1");
-    let other = desk.open("SELECT 2");
-    let paused = desk.paused(tab);
-    let (source, run) = (SourceId::new(1), paused);
-    let revision = Revision::FIRST;
-    let table = [
-        (add_source(None), vec![&human]),
-        (
-            Command::SetPassword {
-                source,
-                password: Secret::new("x"),
-            },
-            vec![&human],
-        ),
-        (open_tab(""), vec![&human, &an_agent]),
-        (
-            edit_tab(other, revision, vec![edit(0, 0, "x")]),
-            vec![&human],
-        ),
-        (run_tab(other, revision, RunTarget::All), vec![&human]),
-        (Command::CancelRun { run }, vec![&human]),
-        (Command::LoadMore { run }, vec![&human]),
-        (
-            Command::SourceChanged {
-                source,
-                change: SourceChange::Password(PasswordState::InKeychain),
-            },
-            vec![&system],
-        ),
-        (
-            Command::RunProgress {
-                run,
-                progress: Progress::Rows(tally(20_000)),
-            },
-            vec![&system],
-        ),
-        (
-            Command::RunFinished {
-                run,
-                end: RunEnd::Succeeded(Extent::All),
-                tally: tally(20_000),
-            },
-            vec![&system],
-        ),
-        (Command::ResultEvicted { run }, vec![&system]),
-    ];
-    for (command, senders) in table {
-        for actor in [&human, &an_agent, &system] {
-            // Each one starts from the same place, where the command is fine if its sender is.
-            let result = Workspace::clone(&desk).apply(Envelope::new(
-                CommandId::new(900),
-                actor.clone(),
-                desk.now,
-                command.clone(),
-            ));
-            if senders.contains(&actor) {
-                assert!(result.is_ok(), "{actor:?} {command:?}: {result:?}");
-            } else {
-                assert_eq!(result, Err(Rejection::NotAllowed), "{actor:?} {command:?}");
-            }
-        }
-    }
-}
-
-/// What S2 adds. Who may send it is decided already; T202 builds it, and then it moves to the table above.
-#[test]
-fn what_is_not_built_says_so_and_only_to_those_who_may_send_it() {
-    let (human, an_agent, system) = (Actor::Human, agent(), Actor::System);
-    let (mut desk, tab) = Desk::with_tab("SELECT 1");
-    let source = SourceId::new(1);
-    let question = PasswordQuestion {
-        why: PasswordNeed::NotHandedOver,
-        run: None,
-        answered: false,
-    };
-    let group = || GroupName::new("test").unwrap();
-    let Command::AddSource {
-        name,
-        environment,
-        config: to,
-        password,
-        group: None,
-    } = add_source(None)
-    else {
-        unreachable!()
-    };
-    let add_to_a_group = Command::AddSource {
-        name,
-        environment,
-        config: to,
-        password,
-        group: Some(group()),
-    };
-    let table = [
-        (add_to_a_group, &human),
-        (
-            Command::SetGroup {
-                sources: vec![source],
-                group: None,
-            },
-            &human,
-        ),
-        (
-            Command::RenameGroup {
-                from: group(),
-                to: group(),
-            },
-            &human,
-        ),
-        (Command::StorePassword { source }, &human),
-        (
-            Command::AnswerPassword {
-                source,
-                answer: PasswordAnswer::DoNotConnect,
-            },
-            &human,
-        ),
-        (
-            Command::ChangeSource {
-                source,
-                name: "test".into(),
-                environment: Environment::Local,
-                config: config(),
-                password: PasswordChange::Keep,
-            },
-            &human,
-        ),
-        (
-            Command::RemoveSource {
-                source,
-                leave_password: false,
-            },
-            &human,
-        ),
-        (
-            Command::RenameTab {
-                tab,
-                title: Some("orders".into()),
-            },
-            &human,
-        ),
-        (
-            Command::MoveTab {
-                tab,
-                side: Side::Right,
-                index: 0,
-            },
-            &human,
-        ),
-        (Command::DuplicateTab { tab }, &human),
-        (Command::CloseTab { tab }, &human),
-        (Command::ReopenTab { tab }, &human),
-        (Command::SetTabSource { tab, source }, &human),
-        (Command::EndSession { tab }, &human),
-        (Command::SetLayout(Layout::default()), &human),
-        (
-            Command::SourceChanged {
-                source,
-                change: SourceChange::Question(Some(question)),
-            },
-            &system,
-        ),
-        (
-            Command::SourceChanged {
-                source,
-                change: SourceChange::Removed(Ok(())),
-            },
-            &system,
-        ),
-        (Command::SessionChanged { tab, open: true }, &system),
-        (Command::CatalogChanged { source }, &system),
-        (
-            Command::StorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
-            &system,
-        ),
-    ];
-    for (command, sender) in table {
-        for actor in [&human, &an_agent, &system] {
-            let expected = if actor == sender {
-                Rejection::NotBuilt
-            } else {
-                Rejection::NotAllowed
-            };
-            let result = desk.send(actor.clone(), command.clone());
-            assert_eq!(result, Err(expected), "{actor:?} {command:?}");
-        }
-    }
-}
-
-/// Renaming and ungrouping a group, and undoing both, start from this list.
-#[test]
-fn a_group_has_its_sources_in_any_spelling_also_those_that_cannot_be_read() {
-    let name = |typed: &str| GroupName::new(typed).unwrap();
-    let in_group = |id, group: Option<&str>| Source {
-        group: group.map(name),
-        ..source(id)
-    };
-    let unreadable = |id, group| UnreadableSource {
-        id: SourceId::new(id),
-        name: "reports-archive".into(),
-        environment: None,
-        group: Some(name(group)),
-        why: Unreadable::Config,
-    };
-    let workspace = Workspace::new(StoredSources {
-        readable: vec![
-            in_group(1, Some("prod")),
-            in_group(2, None),
-            in_group(3, Some("test")),
-            in_group(5, Some("PROD")),
-        ],
-        unreadable: vec![unreadable(4, "Prod"), unreadable(6, "test")],
-    });
-    let ids = |group| workspace.in_group(&name(group));
-    assert_eq!(ids("prod"), [1, 5, 4].map(SourceId::new));
-    assert_eq!(ids("test"), [3, 6].map(SourceId::new));
-    assert_eq!(ids("gone"), []);
-}
-
-/// Until T202 works with them, tabs that were stored are at least not lost, and their ids are not given again.
-#[test]
-fn what_was_stored_is_there_at_the_start() {
-    let tab = |id| Tab {
-        id: TabId::new(id),
-        source: SourceId::new(1),
-        title: Some("orders".into()),
-        from_text: None,
-        side: Side::Left,
-        text: "SELECT 1".into(),
-        revision: Revision::new(12),
-        run: None,
-        no_run: NoRun::Restarted,
-    };
-    let unreadable = UnreadableSource {
-        id: SourceId::new(4),
-        name: "reports-archive".into(),
-        environment: Some(Environment::Production),
-        group: GroupName::new("prod").ok(),
-        why: Unreadable::Config,
-    };
-    let stored = Stored {
-        sources: StoredSources {
-            readable: vec![source(1)],
-            unreadable: vec![unreadable.clone()],
-        },
-        workspace: StoredWorkspace {
-            tabs: vec![tab(2).into()],
-            closed: vec![ClosedTab {
-                tab: tab(3).into(),
-                closed_at: Timestamp::from_micros(0),
-                index: 0,
-            }],
-            ..StoredWorkspace::default()
-        },
-        set_aside: None,
-    };
-    let mut workspace = Workspace::new(stored.clone());
-    assert_eq!(workspace.id(), WorkspaceId::FIRST);
-    assert_eq!(workspace.tabs(), stored.workspace.tabs);
-    assert_eq!(workspace.closed_tabs(), stored.workspace.closed);
-    assert_eq!(workspace.unreadable_sources(), [unreadable]);
-    assert!(workspace.source(SourceId::new(4)).is_none());
-    for taken in 1..=4 {
-        let now = Timestamp::from_micros(0);
-        let envelope = Envelope::new(CommandId::new(taken), Actor::Human, now, open_tab(""));
-        assert_eq!(
-            workspace.apply(envelope),
-            Err(Rejection::IdTaken),
-            "{taken}"
-        );
-    }
-}
-
-/// Nobody learns from the answer whether something exists that they may not touch.
-#[test]
-fn a_forbidden_sender_hears_only_that() {
-    let mut desk = Desk::new();
-    let run = RunId::new(404);
-    assert_eq!(
-        desk.send(agent(), Command::CancelRun { run }),
-        Err(Rejection::NotAllowed)
-    );
-}
 
 // ---------------------------------------------------------------- sources
 
@@ -466,59 +175,6 @@ fn a_used_id_does_not_stop_an_edit() {
     assert!(desk.send_as(1, Actor::Human, typed).is_ok());
 }
 
-// ---------------------------------------------------------------- tabs
-
-#[test]
-fn a_tab_opens_at_the_end_with_its_first_revision() {
-    let (mut desk, first) = Desk::with_tab("one");
-    let applied = desk
-        .human(Command::OpenTab {
-            source: SourceId::new(1),
-            title: Some("Đối soát".into()),
-            text: "two".into(),
-        })
-        .unwrap();
-    let Reply::TabOpened { tab, revision } = applied.reply else {
-        panic!("{applied:?}")
-    };
-    assert_eq!(revision, Revision::FIRST);
-    assert_eq!(applied.events, [Event::TabOpened(tab)]);
-    assert_eq!(applied.effects, []);
-    let order: Vec<_> = desk.tabs().iter().map(|tab| tab.id).collect();
-    assert_eq!(order, [first, tab]);
-    let tab = desk.tab(tab).unwrap();
-    assert_eq!(tab.title, Some("Đối soát".into()));
-    assert_eq!(tab.run, None);
-}
-
-#[test]
-fn a_tab_that_does_not_exist_is_named_as_the_problem() {
-    let mut desk = Desk::new();
-    let tab = TabId::new(404);
-    for command in [
-        edit_tab(tab, Revision::FIRST, vec![]),
-        run_tab(tab, Revision::FIRST, RunTarget::All),
-    ] {
-        assert_eq!(desk.human(command), Err(Rejection::UnknownTab));
-    }
-}
-
-/// Whoever drew the last picture still holds the old tab. It must not change under them.
-#[test]
-fn a_tab_that_someone_holds_stays_as_it_was() {
-    let (mut desk, tab) = Desk::with_tab("old");
-    let other = desk.open("other");
-    let held = desk.tabs().to_vec();
-    desk.human(edit_tab(tab, Revision::FIRST, vec![edit(0, 3, "new")]))
-        .unwrap();
-    assert_eq!(held[0].text.to_string(), "old");
-    assert_eq!(desk.text(tab), "new");
-    assert!(
-        std::sync::Arc::ptr_eq(&held[1], desk.tab(other).unwrap()),
-        "an untouched tab is shared, not copied"
-    );
-}
-
 // ---------------------------------------------------------------- starting a run
 
 #[test]
@@ -561,7 +217,7 @@ fn a_run_starts_with_everything_it_needs() {
     assert_eq!(desk.tab(tab).unwrap().run, Some(id));
     assert_eq!(applied.events, [Event::RunChanged { run: id, tab }]);
     let source = desk.source(SourceId::new(1)).unwrap().clone();
-    assert_eq!(applied.effects, [Effect::StartRun { run, source }]);
+    assert_eq!(work(&applied), [Effect::StartRun { run, source }]);
 }
 
 #[test]
@@ -657,7 +313,7 @@ fn another_run_ends_a_paused_one_where_it_is() {
     let run = desk.run(new).unwrap().clone();
     let source = desk.source(SourceId::new(1)).unwrap().clone();
     assert_eq!(
-        applied.effects,
+        work(&applied),
         [
             Effect::EndPause { run: old },
             Effect::DropResult { run: old },
@@ -679,7 +335,7 @@ fn the_rows_of_the_run_before_are_dropped_once() {
         .unwrap();
     let applied = desk.run_all(tab).unwrap();
     assert!(
-        matches!(&applied.effects[..], [Effect::DropResult { run }, Effect::StartRun { .. }] if *run == old),
+        matches!(&work(&applied)[..], [Effect::DropResult { run }, Effect::StartRun { .. }] if *run == old),
         "{applied:?}"
     );
     assert_eq!(desk.run(old).unwrap().tally, tally(3), "the record stays");
@@ -692,7 +348,7 @@ fn the_rows_of_the_run_before_are_dropped_once() {
     desk.system(Command::ResultEvicted { run: second }).unwrap();
     let applied = desk.run_all(tab).unwrap();
     assert!(
-        matches!(&applied.effects[..], [Effect::StartRun { .. }]),
+        matches!(&work(&applied)[..], [Effect::StartRun { .. }]),
         "the rows of both are gone already: {applied:?}"
     );
 }

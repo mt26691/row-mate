@@ -20,10 +20,9 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "cargo test --release -p tandem-runtime --test runtime speed -- --ignored --nocapture",
     ),
     (
-        "store/src/tests/trouble.rs",
-        "on_a_small_disk",
-        "mount -t tmpfs -o size=256k tmpfs /somewhere, then \
-         TANDEM_STORE_TEST=/somewhere cargo test -p tandem-store on_a_small_disk -- --ignored",
+        "store/src/tests/speed.rs",
+        "speed_of_saving",
+        "cargo test --release -p tandem-store speed -- --ignored --nocapture",
     ),
 ];
 

@@ -38,6 +38,7 @@ mod pending;
 mod results;
 mod run;
 mod runtime;
+mod saving;
 mod sessions;
 mod statement;
 mod workers;
@@ -47,7 +48,7 @@ pub use ids::Ids;
 pub use pending::Pending;
 pub use results::{Cell, HumanResults, MEMORY_CAP, ResultRows};
 pub use run::CANCEL_PATIENCE;
-pub use runtime::{Closer, Parts, Runtime};
+pub use runtime::{Closer, DataStore, Parts, Runtime};
 pub use workers::Workers;
 
 // `app` may not know `connector-api`, so it takes from here what passes through.

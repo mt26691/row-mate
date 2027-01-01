@@ -2,18 +2,22 @@
 //!
 //! - **Never change a migration that is on `main`.** Add one at the end, in a file of its own.
 //! - All that are missing run in one transaction. Either the database is of the newest version afterwards, or nothing
-//!   happened.
+//!   happened. Before that, `database.rs` keeps a copy.
 //! - Foreign keys are off meanwhile, so a table can be rebuilt under the same name. They are checked before the commit.
 //! - `BEGIN`, `COMMIT` and `VACUUM` have no place in here. `execute_batch` ignores the rows of a `SELECT`.
 //! - A new field inside stored JSON needs `#[serde(default)]` or an `Option`, no migration. But an older version drops it
-//!   when it saves. If that would hurt, add a migration, and older versions refuse the file.
+//!   when the human changes that JSON there. If that would hurt, add a migration, and older versions refuse the file. The
+//!   same goes for a new word, such as another environment. See `rows.rs`.
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::OpenError;
 use crate::database::refusal;
 
-pub const ALL: &[&str] = &[include_str!("migrations/1_sources.sql")];
+pub const ALL: &[&str] = &[
+    include_str!("migrations/1_sources.sql"),
+    include_str!("migrations/2_workspaces.sql"),
+];
 
 /// The version after all of them.
 pub fn newest(migrations: &[&str]) -> i32 {

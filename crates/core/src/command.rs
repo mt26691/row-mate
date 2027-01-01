@@ -298,6 +298,9 @@ pub enum Effect {
     /// Go on with everything that waits for this source, or end it. Answer with [`SourceChange::Question`]: none if it
     /// is settled, or why it is asked again. Say what became of the password with [`SourceChange::Password`].
     ///
+    /// With [`PasswordAnswer::AskKeychainAgain`], it also comes behind a [`Self::SavePassword`]: the password was typed
+    /// elsewhere meanwhile.
+    ///
     /// Nothing fails for want of a password before somebody was asked. Only the keychain and the connector come first.
     AnswerPassword {
         source: SourceId,
@@ -341,6 +344,7 @@ pub enum Rejection {
     NotAllowed,
     #[error("no such source")]
     UnknownSource,
+    /// Or a layout has one on top of a side where it does not stand, or nothing on top of a side with tabs.
     #[error("no such tab")]
     UnknownTab,
     #[error("no such run")]
@@ -359,10 +363,8 @@ pub enum Rejection {
     OutsideText,
     #[error("the tab is running something else")]
     AlreadyRunning(RunId),
-    /// The run is over, or no longer paused.
+    /// The run is over or no longer paused, the question for a password is answered or gone, no password is held that
+    /// could be stored, or the source is being removed.
     #[error("too late for that")]
     TooLate,
-    /// T202 removes this together with the last command that needs it.
-    #[error("this version cannot do that yet")]
-    NotBuilt,
 }
