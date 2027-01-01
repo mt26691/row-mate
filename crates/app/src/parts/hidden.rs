@@ -50,6 +50,18 @@ pub(crate) fn is_needed_in_a_sentence(character: char) -> bool {
     ) || character.general_category() == GeneralCategory::SpaceSeparator
 }
 
+/// A name with all of them written out.
+pub(crate) fn written_out(name: &str) -> String {
+    let mut shown = String::with_capacity(name.len());
+    for character in name.chars() {
+        match is_hidden(character) {
+            true => shown.push_str(&number(character)),
+            false => shown.push(character),
+        }
+    }
+    shown
+}
+
 /// `U+200B`
 pub(crate) fn number(character: char) -> String {
     format!("U+{:04X}", u32::from(character))

@@ -1,6 +1,6 @@
 //! Sources that files of other programs on this computer name.
 
-use crate::desk::Desk;
+use crate::{desk::Desk, parts::hidden::written_out};
 use gpui_kit::{Context, Entity, Task};
 use std::time::Duration;
 use tandem_runtime::{FoundSource, IgnoredFile, IgnoredWhy};
@@ -9,11 +9,16 @@ use crate::strings::form as text;
 
 /// A home folder on a server that is away can keep a read waiting for minutes.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// Nobody looks through more in a menu, and each of them is drawn.
+const MOST: usize = 200;
 
 /// The start screen and the form look at the same one.
 pub struct Found {
     desk: Entity<Desk>,
+    /// No more than [`MOST`].
     sources: Vec<FoundSource>,
+    /// How many there are.
+    count: usize,
     ignored: Vec<IgnoredFile>,
     looking: Option<[Task<()>; 2]>,
     /// Nobody waits for it any more. What comes later is still shown.
@@ -25,6 +30,7 @@ impl Found {
         let mut found = Self {
             desk,
             sources: Vec::new(),
+            count: 0,
             ignored: Vec::new(),
             looking: None,
             slow: false,
@@ -40,7 +46,12 @@ impl Found {
             let answer = answer.await;
             // Otherwise the window is gone.
             let _ = found.update(cx, |found, cx| {
+                found.count = answer.sources.len();
                 found.sources = answer.sources;
+                found.sources.truncate(MOST);
+                for source in &mut found.sources {
+                    source.name = written_out(&source.name);
+                }
                 found.ignored = answer.ignored;
                 found.looking = None;
                 cx.notify();
@@ -68,14 +79,16 @@ impl Found {
         self.looking.is_some() && !self.slow
     }
 
-    /// What is said about the files that exist and were not used.
+    /// What is said about the files that exist and were not used, and about sources that are not listed.
     pub fn ignored(&self) -> impl Iterator<Item = text::Words> {
-        self.ignored.iter().map(|file| {
+        let more = (self.count > MOST).then(|| text::first_of(MOST, self.count));
+        let files = self.ignored.iter().map(|file| {
             let path = text::short(&file.path);
             match file.why {
                 IgnoredWhy::OthersCanRead => text::others_can_read(&path),
                 IgnoredWhy::NotReadable => text::not_readable(&path),
             }
-        })
+        });
+        more.into_iter().chain(files)
     }
 }

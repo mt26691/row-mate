@@ -9,8 +9,8 @@ use crate::{
 };
 use gpui_kit::{
     Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window,
+    ParentElement, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, TestSupportExt, Window,
     assets::IconName,
     base,
     component::{h_flex, v_flex},
@@ -29,6 +29,7 @@ pub struct Sidebar {
     tabs: Entity<Tabs>,
     /// Of every source that was drawn.
     rows: BTreeMap<SourceId, FocusHandle>,
+    scroll: ScrollHandle,
     _changes: [Subscription; 2],
 }
 
@@ -45,6 +46,7 @@ impl Sidebar {
             desk,
             tabs,
             rows: BTreeMap::new(),
+            scroll: ScrollHandle::new(),
             _changes: changes,
         }
     }
@@ -67,6 +69,7 @@ impl Sidebar {
         };
         if let Some(row) = self.rows.values().nth(to) {
             row.focus(window, cx);
+            self.scroll.scroll_to_item(to);
         }
         cx.stop_propagation();
         cx.notify();
@@ -94,6 +97,7 @@ impl Sidebar {
             .tab_stop(stop)
             .justify_start()
             .w_full()
+            .flex_none()
             .h(px(24.))
             .px(px(10.))
             .gap(px(6.))
@@ -184,6 +188,7 @@ impl Render for Sidebar {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
                         .on_key_down(cx.listener(Self::step))
                         .children(sources.iter().map(|source| {
                             self.row(

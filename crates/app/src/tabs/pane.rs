@@ -3,7 +3,7 @@
 use crate::{commands::grid::Switch, desk::Desk, editor::Editor, grid::Grid, theme};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, StyleRefinement, Styled, Window,
+    ParentElement, Render, StyleRefinement, Styled, Subscription, Window,
     component::resizable::{resizable_panel, v_resizable},
     div, px,
 };
@@ -14,6 +14,9 @@ pub struct Pane {
     tab: TabId,
     editor: Entity<Editor>,
     grid: Entity<Grid>,
+    /// Which half had the focus last. A tab comes back with it there, or the next key would be written into the text.
+    in_rows: bool,
+    _focus: [Subscription; 2],
 }
 
 impl Pane {
@@ -24,18 +27,29 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> Self {
         let editor = cx.new(|cx| Editor::new(desk.clone(), tab, window, cx));
+        let grid = cx.new(|cx| Grid::new(desk.clone(), editor.clone(), tab, window, cx));
+        let (text, rows) = (editor.focus_handle(cx), grid.read(cx).around().clone());
+        let focus = [
+            cx.on_focus_in(&text, window, |pane, _, _| pane.in_rows = false),
+            cx.on_focus_in(&rows, window, |pane, _, _| pane.in_rows = true),
+        ];
         Self {
-            grid: cx.new(|cx| Grid::new(desk.clone(), editor.clone(), tab, window, cx)),
             editor,
+            grid,
             desk,
             tab,
+            in_rows: false,
+            _focus: focus,
         }
     }
 }
 
 impl Focusable for Pane {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.editor.focus_handle(cx)
+        match self.in_rows {
+            true => self.grid.focus_handle(cx),
+            false => self.editor.focus_handle(cx),
+        }
     }
 }
 
