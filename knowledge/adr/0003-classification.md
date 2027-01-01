@@ -1,16 +1,16 @@
 # 3. PostgreSQL itself tells us what a statement touches
 
-Proposed, 2027-01-01. Third version. The first trusted declared volatility, the second resolved names itself. Both were broken in review. The third review broke the walker in several places but not the decision; its attacks are cases in `../proof/` now.
+Proposed, 2027-01-01. Third version. The first trusted declared volatility, the second resolved names itself. Both were broken in review. The third and fourth review broke the walker in several places but not the decision; their attacks are cases in `../proof/` now.
 
 **Situation.** Before an agent's statement runs we must know every table, function and operator in it, and where each result column comes from. Names hide that: `u.wipe` calls a function, `=` belongs to `citext` in some databases, a view or a row-level policy runs code nobody sees in the text. Resolving names ourselves means rebuilding the most intricate part of PostgreSQL. Our attempt let an agent delete a row through `u.wipe` and refused 20 of 28 ordinary queries once `citext` was installed.
 
 **Decision.** We ask the server. Inside a read-only transaction we switch on `debug_print_rewritten` and send the statement with `Parse`, which neither plans nor runs it. The server answers with its own statement tree: names resolved to object ids, operators chosen by type, views and row-level policies expanded. We walk that tree with an allow list for node types, functions, types and relations. **What is not on a list is not a read.** Connectors report facts, `policy` decides.
 
-- *Agent reads* are checked in the same transaction that runs them. `Parse` keeps its locks, so nothing can change in between. What we know about the tables is compared with the catalog in that transaction as well.
+- *Agent reads* are checked in the same transaction that runs them. `Parse` keeps its locks, so nothing can change in between. Everything our lists are made of is compared with the catalog in that transaction as well.
 - *Approved statements* are checked again when they start. Other facts than the approved ones cancel the run.
 - *`pg_query`* stays for what needs no catalog: splitting, parameters, completion, a missing `WHERE`, and the human's commit mode.
 
-**Proof.** `../proof/` holds a small version of the walker with 411 hostile and 76 everyday statements. All give the expected answer on PostgreSQL 15 to 19, with `citext` and `pg_trgm` installed, as an ordinary role. In some 37,000 statements with random names, none looked safer than with plain names. It also works on a read replica, and the Rust driver receives the tree.
+**Proof.** `../proof/` holds a small version of the walker with 494 hostile and 95 everyday statements. All give the expected answer on PostgreSQL 15 to 19, with `citext` and `pg_trgm` installed, as an ordinary role. In some 20,000 statements with random names, none looked safer than with plain names. It also works on a read replica, and the Rust driver receives the tree.
 
 **Rejected.**
 - *A list of dangerous functions.* Fails open.
@@ -21,7 +21,7 @@ Proposed, 2027-01-01. Third version. The first trusted declared volatility, the 
 
 **Cost.**
 - The tree is a debugging output without a promise of stability, and it writes names without quotes. The reader is strict: an unknown node, label or shape means "not known", and so does a line that PostgreSQL may have cut inside a name. Each new major version needs a run of the proof before we support it.
-- One more round trip and about 0.3 ms.
+- Two more round trips: 0.3 ms for the tree, and 25 ms for 40,000 columns to see that the catalog is unchanged.
 - The server also writes the tree to its own log, 1 to 3 KB per statement, unless the role may set `log_min_messages`. Our role script grants that from version 15 on. Otherwise the setup screen says so.
 - About 550 stable built-in functions, the system catalogs and the common extensions must be reviewed once, as lists of what is allowed.
 - Databases with types that carry their own code get fewer reads: such values can be shown, not compared.

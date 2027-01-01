@@ -300,16 +300,16 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T302 · Values are masked by rule, by origin and by content** · `todo`
 `policy` · SAFE-1 · after T301
-- **Done when:** a table of cases covers names, rules by hand, unmasking, "made from a masked column", "not known", and JWTs, keys, card numbers and emails in text. Inside JSON, a key that follows the name rules is masked at any depth and the rest stays readable. Nothing switches the content checks off.
+- **Done when:** a table of cases covers names, rules by hand, unmasking, "made from a masked column", "not known", and JWTs, keys, card numbers and emails in text. In JSON, and in text that reads as a JSON object or array, a key that follows the name rules is masked at any depth and the rest stays readable. JSON that cannot be read, or that sits inside an array or a record, is masked as a whole. Nothing switches the content checks off.
 
 **T303 · The server's statement tree is fetched and read strictly** · `todo`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
-- **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed. Where the role may set `log_min_messages`, nothing is in the server's log.
+- **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed. Where the role may set `log_min_messages`, nothing is in the server's log.
 - **Careful:** first move the cases into a data file that Python and Rust both read, so that a new attack counts for both. The Python side needs `psycopg`, which `dev-env.sh` does not install yet.
 
 **T313 · The tree yields the same facts as the proof** · `todo`
 `connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
-- **Done when:** all 487 cases, and those for the human's results, for what a write fills and for parameters, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. A column added after the catalog was read is not known. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Done when:** all 589 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
 - **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
 
 **T304 · Everything an agent does passes one door** · `todo`
@@ -345,7 +345,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T314 · Masks reach every copy in the catalog** · `todo`
 `connector-postgres`, module `catalog` · SAFE-1 · after T204, T313
-- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
+- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. After `RENAME COLUMN` a mask stays, and the source menu says why. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
 
 **T315 · A result the human loaded is checked in the background** · `todo`
 `connector-postgres` module `read`, `runtime` · AGT-12 · after T313
@@ -353,12 +353,12 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T316 · Reading a masked JSON key counts as a use** · `todo`
 `connector-postgres`, module `facts` · SAFE-1 · after T313
-- **Done when:** the JSON cases of `proof/` pass: `->>`, `->`, `#>>`, subscripts and `jsonb_path_query` with the key `email` ask, and a key `src` does not.
+- **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
 - **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
 
 **T317 · Rows, cells, errors and definitions leave masked** · `todo`
 `runtime`, module `agent` · AGT-12, SAFE-1 · after T302, T304, T315
-- **Done when:** a marker in a masked column, on screen, selected, in a computed column and in an error, is in no answer. Only messages of class 42 pass; other errors get our sentence. If part of the statement is not known, only plain columns of known tables are shown. "Agents see only what I send them" hides all of the human's.
+- **Done when:** a marker in a masked column, on screen, selected, in a computed column and in an error, is in no answer. The server's message passes only for an error of class 42 that `Parse` reported; every other error gets our sentence, also one of class 42 that a trigger raised. If part of the statement is not known, only plain columns of known tables are shown. "Agents see only what I send them" hides all of the human's.
 
 **T318 · Agents are listed and revoked, and the server shows its state** · `todo` · **UI**
 `app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
@@ -647,7 +647,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T811 · A copy made by an approved write is masked** · `todo`
 `connector-postgres` module `facts`, `runtime` module `agent_runs` · SAFE-1, APR-1 · after T801
-- **Done when:** for `INSERT … SELECT`, `UPDATE … SET`, `MERGE`, `CREATE TABLE AS`, `SELECT INTO` and `CREATE MATERIALIZED VIEW`, `fills` names "customers.email into notes.body", on 15 to 19. After the commit the target column is masked, after a rollback it is not. An agent's `SELECT body FROM notes` then runs masked.
+- **Done when:** for `INSERT … SELECT`, `UPDATE … SET`, `MERGE`, `SET (a, b) = (SELECT …)`, `ON CONFLICT … excluded`, `CREATE TABLE AS`, `SELECT INTO` and `CREATE MATERIALIZED VIEW`, `fills` names "customers.email into notes.body", on 15 to 19. After the commit the target column and what is generated from it are masked, after a rollback they are not. An agent's `SELECT body FROM notes` then runs masked.
 - **Careful:** on 15 the tree of `CREATE TABLE AS` shows nothing of its query (tried). Send the inner query by itself on every version.
 
 **T812 · The role script grants the chosen writes** · `todo`

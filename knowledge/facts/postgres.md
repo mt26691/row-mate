@@ -46,6 +46,8 @@ The basis of ADR 3. Proof in `../proof/`.
 - `Parse` runs a domain's check for array literals such as `'{a}'::code_t[]`. (tested, 18)
 - In the tree of an `INSERT` or `UPDATE`, each target entry names the column it fills. (tested, all)
 - The columns behind a generated column are in `pg_depend` through `pg_attrdef`. (tested, all)
+- `SET (a, b) = (SELECT …)` keeps its subquery in a hidden target entry, and the visible entries are parameters of kind 3. (tested, all)
+- `xmin` of catalog rows works as a change mark: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
 
 ## Copies of values and code that runs unseen
 

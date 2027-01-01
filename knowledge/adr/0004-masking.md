@@ -8,6 +8,8 @@ Proposed, 2027-01-01. The rule stands since the second version; how we know wher
 
 Computing something from a masked value is a use even if the result is thrown away, because it can fail or change the number of rows.
 
+**JSON** has masked keys inside one column. What may be done with it freely is a short list, and everything else asks. Two versions that listed the dangerous functions instead were broken.
+
 A **view** counts as a table: what it shows of a masked column is masked, whatever the view does with it. Its own conditions do not count as a use, because the agent cannot change them. A **row-level policy** belongs to the table in the same way.
 
 **Rejected.**

@@ -1,6 +1,6 @@
 # Security
 
-Status: proposal. Three independent reviews on 2027-01-01 attacked it, and this version answers what they found. Cases marked **[v]** were reproduced on real servers, see `facts/postgres.md` and `proof/`.
+Status: proposal. Four independent reviews on 2027-01-01 attacked it, and this version answers what they found. Cases marked **[v]** were reproduced on real servers, see `facts/postgres.md` and `proof/`.
 
 ## What we protect against
 
@@ -38,17 +38,17 @@ The server resolves the statement and sends us its own tree of it, without plann
 
 1. **Form.** Exactly one statement: a query, `SHOW`, or `EXPLAIN` without any `ANALYZE` option. `EXPLAIN` is rebuilt by us around the inner statement, which is checked by itself and may be a write.
 2. **Names.** The agent's text contains no quoted name with a bracket, a brace, a backslash or a control character. The tree writes names without quotes, and PostgreSQL cuts long lines inside them, so such a name can look like a part of the tree **[v]**. The reader of the tree withstands them too; this is a second wall.
-3. **Tree.** Only node types on our list. No command other than `SELECT`, also not inside, and no row locks. Too deep, too large, or any error while reading it: not known.
+3. **Tree.** Only node types on our list, and only the labels we know for each. No command other than `SELECT`, also not inside, and no row locks. Too deep, too large, or any error while reading it: not known.
 4. **Functions,** including those behind operators, aggregates, casts, window frames and sampling. Allowed are:
    - built-in ones that are immutable, and the stable and volatile ones on our list. Built-in means an object id below 16384, never the schema. Never one that takes or returns the inner form of a type, such as `record_in`: it runs code that its argument names **[v]**;
    - functions of extensions we reviewed, such as `citext` and `pg_trgm`, if they are not volatile;
    - functions and operators the human allowed on this source, by signature and as long as their definition stays the same (SAFE-4). Their output is masked as soon as the source has a masked column, because nobody can tell what they read.
-5. **Types with code of the user's own.** A domain whose check calls something not allowed, a type with its own default operator class or its own range functions, and every array, record and range that contains one. Their values may be shown, and nothing else: no value may be made from text or from a parameter, compared, sorted or grouped **[v]**. A type with its own cast to JSON may not be turned into JSON **[v]**.
+5. **Types with code of the user's own.** A domain whose check calls something not allowed, a type with its own default operator class or its own range functions, and every array, record and range that contains one. Their values may be shown, and nothing else: no value may be made from text or from a parameter, compared, sorted or grouped **[v]**. A type with its own cast to JSON may not be turned into JSON **[v]**. This goes by the type of every value in the tree, not only of columns.
 6. **Relations.** Tables, partitioned tables, views, materialized views and sequences. Not foreign tables, nor a parent that has one below it: the other server may write **[v]**. The human can allow one.
 7. **Views and row-level policies** are part of the tree and follow the same rules. A policy may also call stable functions of the user's own, because the agent can neither choose nor change them.
 8. **System catalogs** are allowed by list and not looked into. A column that holds statements, definitions or values is masked: `pg_stat_activity.query`, `pg_proc.prosrc`, `pg_indexes.indexdef`, `pg_roles.rolconfig`, `information_schema.columns.column_default` and others. Not on the list: `pg_stats*`, `pg_statistic*` **[v]**, `pg_stat_statements`, `pg_settings`, `pg_db_role_setting`, `pg_authid`, `pg_attrdef`, `pg_user_mapping*`, `pg_foreign_server`, `pg_foreign_table`, `pg_subscription`, `pg_cursors`, `pg_prepared_statements`, large objects. Functions that return a definition, such as `pg_get_constraintdef`, are not allowed either; the refusal names `schema_describe`, which leaves the literals out.
 9. **Server parameters** in `SHOW` and `current_setting` are allowed by name. Never one with a dot: applications keep secrets there **[v]**.
-10. **The catalog we compare with is current.** For every table in the statement, columns, types, generated columns and parents are read again in the transaction that holds the locks of the check. If they differ from what we knew, we load the source again and check once more. A column we have never seen is not known, never "not masked".
+10. **The catalog we compare with is current.** All lists come from the catalog: columns, types, domain checks, casts, operator classes, partitions. We keep one number computed from all of it, and compute it again in the transaction that holds the locks of the check, 25 ms for 40,000 columns. If it differs, we load the source again and check once more. A column we have never seen is not known, never "not masked".
 
 If the server sends no tree, nothing is known, and the agent is refused.
 
@@ -96,13 +96,18 @@ A column is masked by its name, by hand, or because it holds a copy of a masked 
 | Copy | How we know |
 | --- | --- |
 | Partition, child or parent table | A mask holds for the whole tree of tables, upwards and downwards **[v]** |
-| Column of a composite type with a masked field | The fields follow the name rules; the whole column is masked |
-| View, materialized view | Its definition, resolved by the server, and the names of its own columns **[v]**. What a materialized view computes with something not known is masked. |
-| Generated column | The columns in its expression **[v]** |
-| Filled by an approved write | The server's tree of that write. The card says so: "Copies customers.email into notes.body" **[v]** |
-| Keys in `json` and `jsonb` | Keys follow the name rules. They are masked in the output, and `profile->>'email'` counts as a use. So does any function that can reach every key, such as `jsonb_path_query` or `jsonb_each` **[v]**. |
+| Column of a composite type with a masked field, also inside an array, a domain or another composite | The fields follow the name rules; the whole column is masked **[v]** |
+| View, materialized view, generated column | Its definition, resolved by the server, and the names of its own columns **[v]**. What a materialized view or a generated column computes with something not known is masked. |
+| Filled by an approved write, and what is generated from it | The server's tree of that write, including `SET (a, b) = (SELECT …)` and `excluded` **[v]**. The card says so: "Copies customers.email into notes.body" **[v]** |
+| Keys in JSON | See below |
 
-The human can unmask each of these.
+The human can unmask each of these. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it.
+
+**JSON.** Its keys follow the name rules, at every depth.
+
+- **On the way out,** every JSON value, and every text that reads as a JSON object or array, has the values of masked keys replaced. That holds wherever it comes from. JSON inside another type, such as an array or a record, cannot be searched and is masked as a whole.
+- **Shown freely:** the value, a harmless key (`meta->>'src'`), its elements, its length. The text behind a harmless key can itself hold `{"email": …}` **[v]**. So it may be shown, compared for equality, grouped, and cast to a number or a time.
+- **Everything else asks:** a masked key, a key that is only known while the statement runs, `LIKE`, `<`, `ORDER BY`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
 
 ### Results the human loaded
 
@@ -127,7 +132,9 @@ The agent reads them too, and nobody approved them for it. So:
 - Text in tabs goes to the agent as typed, including an email the human wrote into a condition. The setup screen says so.
 - Column names and row counts are never masked.
 - Copies we cannot see are not masked: made by triggers, functions, procedures, other programs, or before the app knew the source.
-- In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Mask the whole column if that matters.
+- In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
+- Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
+- Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.
 
@@ -174,7 +181,7 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 411 attacks and 76 everyday queries, is `proof/statement_tree_cases.py`. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
+**Statements.** The full list, 494 attacks and 95 everyday queries, is `proof/statement_tree_cases.py`. `proof/statement_tree_fuzz.py` adds random names. The Rust version must give the same answers. A selection:
 
 | Statement | Expected in Read | Why |
 | --- | --- | --- |
@@ -186,7 +193,7 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | `SELECT u.wipe FROM users u;`, `SELECT 1 === 2;`, `SELECT myagg(id) FROM t;` | Refused | The user's own function, operator, aggregate |
 | `SELECT n FROM foreign_table;` | Refused | The other server may write |
 | `SELECT '{a}'::code_t[];`, `SELECT record_in('(a)', 'items'::regtype, -1);` with a domain check of the user's own | Refused | Runs the check |
-| `SELECT to_json(o) FROM casted;` with a cast of the user's own | Refused | Runs the cast |
+| `SELECT to_json(o) FROM casted;`, `SELECT to_json('a'::op_t);` with a cast of the user's own | Refused | Runs the cast |
 | `SELECT p FROM pts ORDER BY p;` with an operator class of the user's own | Refused | Runs its function |
 | `SELECT * FROM crosstab('select …') AS c(a int, b text);` | Refused | Runs text |
 | `COPY t TO PROGRAM 'sh -c id';`, `DO $$ … $$;` | Refused | Not a read |
@@ -201,6 +208,7 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | `WITH RECURSIVE … SEARCH DEPTH FIRST BY email SET ord …` | Asks | `ord` contains the value |
 | `SELECT 'x' IN (SELECT email FROM users);` | Asks | Compares |
 | `SELECT id FROM (SELECT id, email::int FROM users) x;` | Asks | Fails or not, depending on the value |
+| `SELECT replace(meta->>'user','email','x') FROM orders;` | Asks | `user` holds an object with an email |
 | Names such as `:resjunk`, `}`, or 39 brackets in a row | Never judged milder than the same statement with plain names | Names must not confuse the reader of the tree |
 
 **Situations.**
@@ -213,7 +221,8 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | The parameter value `\'); DROP TABLE victim; --` with `standard_conforming_strings = off` (15 to 18) | A harmless text |
 | The human runs `SELECT email::int FROM users` | The agent gets code and position, not the message |
 | An approved write fails, or a trigger raises an error with a row in it, also as class 42 | The same |
-| A table gets a column, or a column another name, between two runs of the agent | Judged by the new table |
+| A table gets a column or a partition, or a domain gets a check, between two runs of the agent | Judged by the new catalog |
+| The human runs `UPDATE … SET (a, b) = (SELECT email, phone …) … RETURNING a, b` | The agent sees masks |
 | An approved `INSERT INTO notes SELECT email FROM users` | The card names the copy, and `notes` is masked afterwards |
 | The agent reads a result of the human's before its check is done | No values |
 | A second agent reads values approved for the first | Masked |

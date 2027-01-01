@@ -259,7 +259,7 @@ pub struct StatementFacts {                                     // lives in `cor
 ```
 
 - `app` may not know which connector it has. It calls `Language` through `runtime`, and shows or hides features by `Capabilities`.
-- `Json` is a JSON value whose masked keys are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
+- `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
 - The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.
@@ -296,7 +296,7 @@ What differs is who decides. An agent write always waits for approval and then f
 
 **Open transaction or not.** The driver does not report it. The connector follows `BEGIN`, `COMMIT` and `ROLLBACK` through the grammar, and asks the server after anything it cannot tell (`facts/postgres.md`).
 
-**Catalog.** Loaded by schema on first use, kept in memory for search, and refreshed for the objects a DDL statement touched. Masks are worked out here, copies included: views, partitions, generated columns. So is the list of types with code of the user's own. Before an agent's run, the connector compares the tables in the statement with this copy inside the run's transaction (`SECURITY.md`, rule 10).
+**Catalog.** Loaded by schema on first use, kept in memory for search, and refreshed for the objects a DDL statement touched. Masks are worked out here, copies included: views, partitions, generated columns. So is the list of types with code of the user's own. Inside an agent run's transaction, the connector compares one number over all of this with the server's (`SECURITY.md`, rule 10).
 
 ## 9. Google Cloud connector
 

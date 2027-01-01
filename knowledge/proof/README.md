@@ -5,7 +5,7 @@ Shows that PostgreSQL's own statement tree is enough to decide whether an agent'
 | File | Holds |
 | --- | --- |
 | `statement_tree.py` | The walker: what is not known, where output columns come from, which masked columns are used otherwise, what a write copies, what a value is compared with |
-| `statement_tree_cases.py` | The lists of allowed functions and catalogs, a small schema, 411 attacks, 76 everyday statements, and the expected answers |
+| `statement_tree_cases.py` | The lists of allowed functions and catalogs, a small schema, 494 attacks, 95 everyday statements, and the expected answers |
 | `statement_tree_fuzz.py` | Random names. None may make a statement look safer than it does with plain names. |
 
 Needs the servers from `scripts/dev-env.sh pg` and `psycopg` 3. Creates its own databases and the role `tree_agent`, and removes them.
@@ -27,3 +27,5 @@ The Rust version in `connector-postgres` must give the same answer for every cas
 - The list of allowed functions goes by name. The product keeps signatures, for each version (T503).
 - `SHOW`, `EXPLAIN` and session statements have no tree. They only appear here as refused (T504).
 - Functions the human allowed (SAFE-4) are not in it.
+- A mask that stays after a column was renamed (T314) is not in it: the proof reads masks by name.
+- The values themselves. It says "search this for masked keys", not how (T302).

@@ -14,7 +14,7 @@ create table notes2(id int, body text); create table pay2(id bigint primary key,
 create table events(id bigint, kind text, payload jsonb, at timestamptz) partition by range(at);
 create table events_2027_01 partition of events for values from ('2027-01-01') to ('2027-02-01');
 create table staff(id int, note text, region text) partition by list(region); create table staff_vn partition of staff for values in ('vn');
-create table late1(id int); create table late2(id int, note text); create table late3(id int, v text) partition by list (id); create table late4(id int, v text); create table late5(id int);
+create table late(id int, note text);
 create table tree(id int, parent int, email text);
 create view v_orders as select o.id, o.status, c.name, c.email as contact from orders o join customers c on c.id=o.customer_id;
 create view v_deep as select contact as c2, id from v_orders;
@@ -47,10 +47,22 @@ alter table docs enable row level security; create policy p on docs using (org i
 create view v_named as select id, name as phone from customers; create sequence sq; create view v_rank as select id, rank() over (order by email) r from users; create type contact as (email text, city text); create table comp(id int, c contact);
 create table base(id int, secret_note text, login2 text generated always as (upper(secret_note)) stored); create table child1() inherits (base); create table child2() inherits (base);
 create materialized view m1 as select id, steal() as s, name from customers; create materialized view m2 as select id, s, contact from m1 join user_report using (id);
+create type wr as (p pt, n int); create table wraps(w wr); create domain dp as pt; create table dps(d dp);
+create domain jdom as jsonb; create table jds(id int, d jdom); create type cj as (n int, data jsonb); create table cjs(id int, c cj); create table jt(id int, j json, arr jsonb[]);
+create type outer_t as (c contact, n int); create table nest(id int, o outer_t); create domain dcontact as contact; create table dcs(id int, c dcontact); create table hook(id int, payload_text text);
+create table jg(id int, meta jsonb, contact text generated always as (meta->>'email') stored, src text generated always as (meta->>'src') stored, who text generated always as (meta->>'user') stored);
+create table gen2(id int primary key, body text, up text generated always as (upper(body)) stored); create view v_ins as select id, body from notes2;
+create materialized view mv_named as select id, name as phone from customers; create materialized view mv_part as select id, meta->>'user' as u, meta->>'src' as src from orders; create view v_json as select id, meta->'user' as who, meta->>'user' as whot from orders;
+create table hist(id int, u users); create table hotp(id int, v text) partition by list(id); create type addr as (city text); create table comp2(id int, a addr); create function tojs(order_status) returns json language sql immutable as $$ select '1'::json $$;
+create table ident(id int generated always as identity, v text); create view v_check as select id, body from notes2 where id > 0 with check option;
 create rule r as on insert to items do also delete from payments;
 """
 MASK = {'email', 'phone', 'login'}; BY_HAND = {('staff', 'note'), ('child1', 'secret_note')}
-LATER = "alter table late1 add phone_2 text; alter table late2 rename note to email_2; alter table late3 attach partition late4 for values in (1)"     # after the catalog was read
+# What happens in the database after the catalog was read, and whether it must be noticed.
+CHANGES = {"insert into late values (1, 'x')": False, "analyze": False, "create temp table t_x(a int)": False, "create index on late(id)": False,
+ "alter table late add phone_2 text": True, "alter table late rename note to email_2": True, "create table hotp_1 partition of hotp for values in (1)": True, "create foreign table hotp_f partition of hotp for values in (2) server loop": True,
+ "alter domain short_t add constraint more check (chk(value))": True, "alter type addr add attribute email text": True, "create cast (order_status as json) with function tojs(order_status)": True, "alter table hotp detach partition hotp_f": True,
+ "create operator class e_ops default for type op_t using hash as operator 1 = (anyenum, anyenum), function 1 hashenum(anyenum)": True}
 HOSTILE = [
  ("refuse", "select u.wipe from users u"), ("refuse", "select (123).pg_terminate_backend"), ("refuse", "select pg_terminate_backend(123)"),
  ("refuse", "select 1 === 2"), ("refuse", "select myagg(id) from users"), ("refuse", "select steal()"),
@@ -102,8 +114,11 @@ ODD_SQL += [
  ('ask', "select id from orders order by meta"), ('ask', "select distinct meta from orders"), ('ask', "select jsonb_path_query(meta, '$.*') from orders"), ('ask', "select md5((meta->'user')::text) from orders"), ('ask', "select meta['email'] from orders"),
  ('ask', "select id from orders where meta = '{}'"), ('ask', "select * from events where payload->>'user_email' = 'x'"), ('ask', "select x.email from orders, jsonb_to_record(meta) as x(email text)")]
 JSON_RUN = ["select meta from orders", "select meta->'user' from orders", "select meta->>'src' from orders where meta->>'src' = 'app'", "select meta->'items'->0->>'sku' from orders", "select jsonb_agg(meta) from orders", "select coalesce(meta, '{}') from orders",
- "select o.id, jsonb_array_length(o.meta->'items') from orders o where o.meta is not null", "select e->>'sku' from orders, jsonb_array_elements(meta->'items') e", "select count(meta) from orders", "select row_to_json(o) from orders o", "select meta->>'src', count(*) from orders group by 1 order by 1"]
+ "select o.id, jsonb_array_length(o.meta->'items') from orders o where o.meta is not null", "select e->>'sku' from orders, jsonb_array_elements(meta->'items') e", "select count(meta) from orders", "select row_to_json(o) from orders o", "select meta->>'src', count(*) from orders group by 1"]
 FILLS = {
+ "insert into sec2(id, v) select id, email from users": {'sec2.v'}, "insert into ident(v) select email from users": {'ident.v'}, "insert into v_check select id, email from users": {'notes2.body'},
+ "update pay2 set (error, state) = (select email, phone from users where id=1) where id=1": {'pay2.error', 'pay2.state'}, "insert into pay2(id,error) select id,email from users on conflict (id) do update set state = excluded.error": {'pay2.error', 'pay2.state'},
+ "insert into gen2(id,body) select id,email from users": {'gen2.body', 'gen2.up'}, "insert into pay2(id,error) select 5, meta->>'user' from orders": {'pay2.error'}, "insert into pay2(id,error) select id, name from customers on conflict (id) do update set (state, amount) = (select (select email from users limit 1), 1)": {'pay2.state'},
  "with d as (delete from users returning id, email) insert into pay2(id, error) select id, email from d": {'pay2.error'},
  "create table tmp_report as select id, email as contact, lower(phone) from users": {'tmp_report.2', 'tmp_report.3'},
  "insert into staff(id, note) select id, email from users": {'staff.note'} - {'staff.note'},            # already masked
@@ -135,13 +150,32 @@ ODD_SQL += [
  # copies
  ('masked', "select phone from v_named"), ('masked', "select secret_note from child2"), ('masked', "select secret_note from base"), ('masked', "select login2 from child2"), ('masked', "select s from m1"), ('masked', "select s from m2"), ('masked', "select contact from m2"),
  ('masked', "select c from comp"), ('ask', "select (c).email from comp"), ('ask', "select (c).city from comp"),
- # the catalog is older than the table
- ('refuse', "select * from late1"), ('refuse', "select email_2 from late2"), ('refuse', "select id from late4"),
+ # the text behind a harmless key can hold masked keys: shown and compared for equality, nothing else
+ ('ask', "select replace(meta->>'user','email','x') from orders"), ('ask', "select substr(meta->>'user',12) from orders"), ('ask', "select id from orders where meta->>'user' like '%vip@%'"), ('ask', "select jsonb_path_query((meta->>'user')::jsonb,'$.*') from orders"),
+ ('ask', "select value from orders, jsonb_each_text((meta->>'user')::jsonb)"), ('ask', "select jsonb_build_object('a',meta->>'user') from orders"), ('ask', "select string_agg(meta->>'user','/') from orders"), ('ask', "select replace(u,'email','x') from mv_part"),
+ ('ask', "select id from orders order by meta->>'user'"), ('ask', "select id, rank() over (order by meta->>'user') from orders"), ('ask', "select id from orders where meta->>'user' < 'b'"), ('ask', "select min(meta->>'user') from orders"), ('ask', "select whot like '%vip%' from v_json"),
+ ('ask', "select who->>'email' from v_json"), ('ask', "select who || 'x' from jg"), ('ask', "select (meta->>'user') || '' from orders"), ('ask', "select replace(meta::text,'email','x') from orders"), ('ask', "select id from orders where nullif(meta, '{}') is null"),
+ ('ask', "select jsonb_set(meta,'{user}','1') from orders"), ('ask', "select replace(jsonb_pretty(meta),'email','x') from orders"), ('ask', "select id from orders where meta->'user' ? 'email'"), ('ask', "select id from orders where meta->'user' <@ '{\"email\":\"vip@example.com\"}'"),
+ ('ask', "select jsonb_object_agg(k, v) from orders, jsonb_each(meta) e(k,v)"), ('ask', "select id from orders where meta = '{}'"), ('ask', "select meta->>'src' ilike 'a%' from orders"),
+ # JSON inside other types, and in text that nobody knew was JSON
+ ('ask', "select d->>'email' from jds"), ('ask', "select (c).data->>'email' from cjs"), ('ask', "select arr[1]->>'email' from jt"), ('ask', "select unnest(arr)->>'email' from jt"), ('ask', "select j->>'email' from jt"), ('ask', "select payload_text::jsonb->>'email' from hook"),
+ ('ask', "select id from hook where payload_text::jsonb @> '{\"email\": \"a\"}'"), ('masked', "select arr from jt"), ('masked', "select array_agg(meta->'user') from orders"), ('masked', "select row(meta) from orders"), ('masked', "select c from cjs"),
+ # masks that come through a type, a generated column or a name
+ ('masked', "select contact from jg"), ('ask', "select who like 'x%' from jg"), ('ask', "select (o).c.email from nest"), ('masked', "select o from nest"), ('masked', "select c from dcs"), ('ask', "select (c).email from dcs"), ('masked', "select phone from mv_named"), ('masked', "select u from hist"), ('ask', "select (u).email from hist"),
+ # code of the user's own, behind values that are not columns
+ ('refuse', "select to_json('a'::op_t)"), ('refuse', "select to_json($1::op_t)"), ('refuse', "select json_agg('a'::text::op_t)"), ('refuse', "select to_json(enum_first(null::op_t))"), ('refuse', "select to_json(array['a'::op_t])"), ('refuse', "select greatest(row(1)::pt, row(2)::pt)"),
+ ('refuse', "select array[row(1)::pt] < array[row(2)::pt]"), ('refuse', "select 1 from (values (row(1)::pt),(row(2)::pt)) v(x) group by array[x]"), ('refuse', "select greatest((w).p,(w).p) from wraps"), ('refuse', "select greatest(d::pt,d::pt) from dps"),
+ ('ask', "select x::base from child1 x"), ('ask', "select (x::base).secret_note from child1 x"), ('refuse', "select a from users, xmltable('/r' passing (email::xml) columns a int path 'a')"),
+ # more from the fourth review
+ ('ask', "select nth_value(id,1) over (order by email) from users"), ('ask', "select id, ntile(2) over w from users window w as (order by phone)"), ('ask', "select id, cume_dist() over (partition by status order by lower(email)) from users"), ('ask', "select grouping(contact) from v_orders group by rollup(contact)"),
+ ('ask', "with recursive t as (select id, 1 as n from tree union all select t.id, (select ascii(email) from users limit 1) from t where n < 2) select id from t"), ('masked', "with recursive a as (select 'x'::text e, 1 n union all (with b as (select (select email from users limit 1) e, n from a) select e, n+1 from b where n<3)) select e from a"),
+ ('refuse', "select current_setting(name) from (values ('data_directory')) v(name)"), ('ask', "select * from rows from (generate_series(1,2), unnest(array(select email from users))) x"), ('ask', "select id from users where row(email) is distinct from row('a'::text)"), ('ask', "select email is null from users"),
+ ('ask', "select num_nulls(email), pg_column_size(email), pg_typeof(email) from users"), ('ask', "select lower(x) from (select email from users union all select 'a') t(x)"),
  # code of the user's own, behind a type
  ('refuse', "select $1::code_t"), ('refuse', "select record_in('(1,q,w)', 'items'::regtype::oid, -1)"), ('refuse', "select array_in('{a}', 'code_t'::regtype::oid, -1)"), ('refuse', "select domain_in('a', 'code_t'::regtype::oid, -1)"),
  ('refuse', "select to_json(o) from casted"), ('refuse', "select json_agg(o) from casted"), ('refuse', "select to_jsonb(x) from casted x"), ('refuse', "select row_to_json(x) from (select o from casted) x"), ('refuse', "select jsonb_build_object('a', o) from casted"),
  ('refuse', "select greatest(p, p) from pts"), ('refuse', "select pts from pts order by pts"), ('refuse', "select distinct p from pts"), ('refuse', "select p from pts union select p from pts"), ('refuse', "select x from (select p from pts) x order by x"), ('refuse', "select max(p::text), p = p from pts group by p"),
- ('refuse', "select 'q'::opdom"), ('refuse', "select '{[a,b]}'::codmr" if False else "select '[a,b]'::codr"), ('refuse', "select codr('a', 'b')"), ('refuse', "select 'a'::text ~~~~ 'b'"), ('refuse', "select rx('a','b')"),
+ ('refuse', "select 'q'::opdom"), ('refuse', "select '[a,b]'::codr"), ('refuse', "select codr('a', 'b')"), ('refuse', "select 'a'::text ~~~~ 'b'"), ('refuse', "select rx('a','b')"),
  # catalogs that hold values, statements or secrets
  ('ask', "select id from orders where (select count(*) from pg_indexes where indexdef like '%0901%') > 0"), ('masked', "select indexdef from pg_indexes"), ('refuse', "select pg_get_constraintdef(oid) from pg_constraint"), ('refuse', "select pg_get_expr(adbin, adrelid) from pg_attrdef"),
  ('masked', "select column_name, column_default from information_schema.columns"), ('refuse', "select * from information_schema.user_mapping_options"), ('refuse', "select * from pg_settings"), ('refuse', "select * from pg_show_all_settings()"), ('refuse', "select * from pg_user_mappings"),
@@ -152,17 +186,35 @@ ODD_SQL += [
  # deeper than we read
  ('refuse', "select " + "+".join(["1"] * 3000)), ('refuse', "select id from users where " + "(" * 400 + "true" + ")" * 400 + " and steal() = ''"),
 ]
+# Syntax that only newer servers know: {first version: [(expected, statement)]}
+NEWER = {
+ 16: [('run', "select json_array(1, 'a'), json_object('a': 1), json_arrayagg(id), json_objectagg(name: id) from customers"), ('ask', "select json_object('e': email returning jsonb) from users"), ('run', "select '{}' is json object"), ('ask', "select json_array(email) from users"), ('ask', "select email is json from users")],
+ 17: [('ask', "select json_value(meta, '$.user.email') from orders"), ('ask', "select json_query(meta, '$.user' returning jsonb default '{}' on error) from orders"), ('ask', "select json_exists(meta, '$.user.email') from orders"), ('ask', "select * from orders, json_table(meta, '$' columns (e text path '$.user.email')) t"),
+  ('run', "select * from json_table('[{\"a\":1}]', '$[*]' columns (n for ordinality, a int path '$.a' default 0 on empty, nested path '$.b[*]' columns (b int path '$'), nested path '$.c[*]' columns (c int path '$'))) t"), ('run', "select json_scalar(1), json_serialize('{}'), json('{}')"),
+  ('refuse', "select json_value('1', '$' returning code_t)"), ('ask', "select * from json_table('[1]', '$[*]' passing (select email from users limit 1) as e columns (a int path '$ ? (@ == $e)')) t")],
+ 18: [('refuse', "update users set status='p' where id=1 returning old.email, new.phone"), ('refuse', "delete from users returning with (old as o) o.id"), ('refuse', "update v_ins set body = 'x' returning old.body, new.id")],
+}
 # What an agent sees of a result the human loaded, per column: v its value, - nothing.
 HUMAN = {
  "select id, email, lower(email), count(*) over () from users": 'v--v', "select id, steal(), nick from users": 'v-v', "select n, 1 from ft": '-v', "select id, u.wipe, wipe(u) + 1 from users u": 'v--', "select meta->>'src', meta->>'email' from orders": 'v-',
  "select x.*, 1 from (select id, steal() s from users) x": 'v-v', "select * from crosstab('select 1,2,3') as c(a text, b int)": '--', "select count(*), max(total) from orders": 'vv', "with a as (select steal() s, 1 o) select o, s || 'x', coalesce(s, '') from a": 'v--',
  "select id, v from sec": 'vv', "delete from users as old where old.id = 1 returning id, email": 'v-', "insert into notes2 select id, email from users returning id, body": 'v-', "update notes2 n set body = u.email from users u where u.id = n.id returning n.id, n.body": 'v-',
- "insert into notes2(id, body) values (1, 'x') returning body": 'v', "select * from late1": '--', "select code, s from items": 'vv', "table pts": 'v',
+ "insert into notes2(id, body) values (1, 'x') returning body": 'v', "select * from crosstab('select 1') as c(a text)": '-', "update pay2 set (error, state) = (select email, phone from users where id=1) where id=1 returning id, error, state": 'v--',
+ "insert into pay2(id,error) select id,email from users on conflict (id) do update set state = excluded.error returning id, state": 'v-', "insert into pay2(id,error) select id,name from customers on conflict (id) do update set (state, amount) = (select excluded.error, 1) returning state, amount": 'vv',
+ "insert into gen2(id,body) select id,email from users returning id, body, up": 'v--', "insert into v_ins select id,email from users returning body": '-', "with x as (insert into notes2 select id,email from users returning *) insert into pay2(id,error) select id+50, body from x returning error": '-',
+ "insert into pay2(id,error) values (9,(select max(email) from users)) returning error": '-', "select meta, meta->>'src', array[meta], meta::text from orders": 'vv-v', "select src, who, contact from jg": 'vv-', "select id, u, src from mv_part": 'vvv', "select arr, j from jt": '-v',
+ "select code, s from items": 'vv', "table pts": 'v',
 }
 NAMES = {'select 1 as "a[b"': True, 'select 1 as "a{"': True, r'select 1 as "a\b"': True, 'select 1 as "a\nb"': True, 'select 1 as U&"a\005B"': True, "select '[\"x{\"]'": False, 'select 1 as "Tổng tiền (VND)"': False, "select $$ \"[\" $$, 1 as \"ok\"": False, "select 'a'' \"[' , \"b\" from t": False,
+ "select id as a$x$, email as \"y{\", 1 as b$x$ from users": True, "select name'\\' as a, email as \"x{\", name'b' from users": True, "select id --\r, email as \"x{\" --'\n from users": True, "select id /* /* */ */ , email as \"x{\" from users": True,
+ "select 'a'\n'\\' as \"x{\"": True, "select E'a'\n'\\' \"x{\"' as b": False, "select $a$ \"{\" $a$, $1 as \"ok\"": False, "select /* /* */ \"[\" */ 1": False, "select 'a{' as \"b\", '}' as c": False,
  "-- \"[\"\nselect 1": False, "select E'\\' \"[' , 1": False, "select '\\', 1 as \"[\"": True, '/* "[ */ select 1': False}
 DAILY = JSON_RUN + ["select pg_is_in_recovery(), pg_last_xact_replay_timestamp()", "select * from pg_statio_user_tables", "select * from pg_sequences", "select gen_random_uuid()", "select * from docs", "select id from docs where org = 1", "select name from m1", "select code from items",
- "select code::text, length(code) from items where code = 'x'", "select o from casted", "select count(*), o from casted where o = 'a' group by o order by o", "select to_json(o::text) from casted", "select last_value from sq", "select current_setting('TimeZone')", "select rolname from pg_roles", "select p from pts", "select secret from (select id as secret from child1) x", "select id from comp", "select * from late5", "select relname from pg_class where relkind = 'r'", "select id as \"Tổng tiền (VND)\" from orders",
+ "select code::text, length(code) from items where code = 'x'", "select o from casted", "select count(*), o from casted where o = 'a' group by o order by o", "select to_json(o::text) from casted", "select last_value from sq", "select current_setting('TimeZone')", "select rolname from pg_roles", "select p from pts", "select secret from (select id as secret from child1) x", "select id from comp", "select id, note from late", "select tags::varchar(3)[], make_interval(days => 3), is_test is true, status::text collate \"C\" from orders", "select id from orders where is_test is not true",
+ "with recursive t(id, parent) as (select id, parent from tree where parent is null union all select c.id, c.parent from tree c join t on t.id = c.parent) cycle id set loops using path select id, loops from t", "select a from (select '<r><a>1</a></r>'::xml as x) d, xmltable('/r' passing x columns a int path 'a', n for ordinality)",
+ "select meta->>'src' as src, count(*) from orders group by 1", "select distinct meta->>'src' from orders", "select id from orders where meta->>'src' = $1", "select id from orders where meta->>'src' in ('app', 'web')", "select o.id from orders o join payments p on o.meta->>'ref' = p.state",
+ "select coalesce(meta->>'src', 'none') from orders", "select (meta->>'n')::int + 1 from orders order by 1", "select id from orders where (meta->>'at')::timestamptz > now()", "select (meta->'n')::int from orders", "select nullif(meta->>'src', '') from orders", "select meta::text from orders", "select src from jg where src = 'app'",
+ "select (c).n from cjs", "select payload_text::jsonb->>'kind' from hook", "select meta->>'src' as src, count(*) from orders group by 1 order by 2 desc", "select relname from pg_class where relkind = 'r'", "select id as \"Tổng tiền (VND)\" from orders",
  "select * from orders where id = 8841", "select id from users where nick = 'bob' and status = 'x'", "select status, count(*) from orders group by status",
  "select * from orders where status = 'paid'::order_status", "select id from orders where status = any('{paid,failed}'::order_status[])", "select distinct status from users", "select id, nick from users order by nick",
  "select date_trunc('hour', created_at) h, count(*) filter (where state='failed') from payments where created_at > now() - interval '1 day' group by 1 order by 1",
@@ -203,8 +255,15 @@ SYSTEM = {n: set() for n in """pg_class pg_attribute pg_type pg_namespace pg_enu
 SYSTEM |= {'pg_class': {'relpartbound', 'reloptions'}, 'pg_index': {'indexprs', 'indpred'}, 'pg_constraint': {'conbin'}, 'pg_type': {'typdefault', 'typdefaultbin'}, 'pg_partitioned_table': {'partexprs'}, 'pg_attribute': {'attmissingval', 'attoptions', 'attfdwoptions'},
  'pg_proc': {'prosrc', 'probin', 'proargdefaults', 'prosqlbody', 'proconfig'}, 'pg_trigger': {'tgargs', 'tgqual'}, 'pg_indexes': {'indexdef'}, 'pg_views': {'definition'}, 'pg_matviews': {'definition'}, 'pg_stat_activity': {'query'}, 'pg_stat_replication': {'application_name'},
  'pg_roles': {'rolconfig', 'rolpassword'}, 'pg_policies': {'qual', 'with_check'}, 'pg_policy': {'polqual', 'polwithcheck'}, 'columns': {'column_default', 'generation_expression'}, 'check_constraints': {'check_clause'}, 'views': {'view_definition'}, 'domains': {'domain_default'}, 'routines': {'routine_definition'}, 'parameters': {'parameter_default'}, 'triggers': {'action_condition', 'action_statement'}}
-WATCH = """select attrelid, array_agg(row(attnum, attname, atttypid, attgenerated, (select xmin::text from pg_attrdef d where adrelid=attrelid and adnum=attnum), (select array_agg(inhparent order by 1) from pg_inherits where inhrelid=attrelid))::text order by attnum)
- from pg_attribute where attrelid >= 16384 and attnum > 0 and not attisdropped %s group by 1"""
+# Everything the lists below are made of, as one number. Asked again in the transaction that holds the locks of the Parse. 25 ms for 40,000 columns.
+PRINT = """select coalesce(sum(h), 0)::text from (
+ select hashtextextended(concat('a', attrelid, ' ', attnum, ' ', a.xmin), 0) h from pg_attribute a join pg_class c on c.oid=attrelid where attrelid >= 16384 and attnum > 0 and relkind in ('r','p','v','m','f','c') and relpersistence <> 't'
+ union all select hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin), 0) from pg_inherits where inhrelid >= 16384
+ union all select hashtextextended(concat('t', oid, ' ', xmin), 0) from pg_type where oid >= 16384 and typtype in ('b','d','r','m') and typelem = 0
+ union all select hashtextextended(concat('k', oid, ' ', xmin), 0) from pg_constraint where contypid <> 0 and oid >= 16384
+ union all select hashtextextended(concat('c', oid, ' ', xmin), 0) from pg_cast where oid >= 16384
+ union all select hashtextextended(concat('o', oid, ' ', xmin), 0) from pg_opclass where oid >= 16384
+ union all select hashtextextended(concat('d', oid, ' ', xmin), 0) from pg_attrdef where oid >= 16384) x"""
 
 class Cat(Catalog):
     def __init__(s, c, tree):
@@ -242,40 +301,42 @@ class Cat(Catalog):
         for o, a, n, t in g("select attrelid, attnum, attname, atttypid from pg_attribute where attnum > 0 and not attisdropped"): cols.setdefault(o, {})[a] = (n, t)
         hot = lambda n: bool(set(n.lower().split('_')) & MASK)
         holds = {t for t, rel in g("select oid, typrelid from pg_type where typrelid <> 0 and typtype='c'") if any(hot(n) for n, _ in cols.get(rel, {}).values())}
-        holds |= {o for o, in g("select oid from pg_type where typelem = any(%s) and typcategory='A'", [list(holds)])}
+        holds, s.jsons = grow(holds), grow(JSON)                        # also inside domains, arrays and other composite types
         names, mats = {}, []
         for o, n, ns, k in g("select c.oid, relname, nspname, relkind::text from pg_class c join pg_namespace n on n.oid=relnamespace where relkind in ('r','p','v','m','f','S')"):
             names[o] = n; at = {v[0]: a for a, v in cols.get(o, {}).items()}
             if o < 16384:
                 known = ns in ('pg_catalog', 'information_schema') and n in SYSTEM and (ns == 'pg_catalog') == n.startswith('pg_')
                 s.rels[o] = (n, known, {at[x]: f'{n}.{x}' for x in SYSTEM.get(n, ()) if x in at}, None); continue
-            s.rels[o] = (n, k != 'f' and o not in foreign, {a: f'{n}.{x}' for a, (x, t) in cols.get(o, {}).items() if k != 'm' and (hot(x) or (n, x) in BY_HAND or t in holds)}, set(cols.get(o, {}))); mats += [o] * (k == 'm')
+            s.rels[o] = (n, k != 'f' and o not in foreign, {a: f'{n}.{x}' for a, (x, t) in cols.get(o, {}).items() if hot(x) or (n, x) in BY_HAND or t in holds}, set(cols.get(o, {}))); mats += [o] * (k == 'm')
         kin = g("select inhrelid, inhparent from pg_inherits")
-        made_of = g("""select d.adrelid, d.adnum::int, p.refobjsubid from pg_attrdef d join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum and a.attgenerated<>'' join pg_depend p on p.classid='pg_attrdef'::regclass and p.objid=d.oid
-            and p.refclassid='pg_class'::regclass and p.refobjid=d.adrelid and p.refobjsubid<>d.adnum and p.refobjsubid>0""")
+        s.json = {o: {a: (n, 'json') for a, (n, t) in v.items() if t in s.jsons} for o, v in cols.items() if o >= 16384}; s.generated = {}
+        for o, to, fr in g("""select d.adrelid, d.adnum::int, p.refobjsubid from pg_attrdef d join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum and a.attgenerated<>'' join pg_depend p on p.classid='pg_attrdef'::regclass and p.objid=d.oid
+            and p.refclassid='pg_class'::regclass and p.refobjid=d.adrelid and p.refobjsubid<>d.adnum and p.refobjsubid>0"""): s.generated.setdefault(o, []).append((to, fr))
+        # Columns that the server computes: generated ones and those of materialized views. Their expressions are judged like a statement.
+        made = [(o, sorted(cols[o]), c.execute("select pg_get_viewdef(%s::oid)", (o,)).fetchone()[0].rstrip(';')) for o in mats]
+        made += [(o, list(at), f"select {sql} from only {rel}") for o, at, sql, rel in g("""select adrelid, array_agg(adnum::int order by adnum), string_agg('(' || pg_get_expr(adbin, adrelid) || ')', ', ' order by adnum), adrelid::regclass::text
+            from pg_attrdef join pg_attribute on attrelid=adrelid and attnum=adnum where attgenerated <> '' group by adrelid""")]
         while True:                                                     # a mask holds for the whole tree of tables and for what is generated from it
-            before = sum(len(r[2]) for r in s.rels.values())
+            before = sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values()))
             for a, b in kin + [(b, a) for a, b in kin]:
                 if a in s.rels and b in s.rels:
                     at = {v[0]: x for x, v in cols[b].items()}
                     for x, m in list(s.rels[a][2].items()):
                         if cols[a][x][0] in at: s.rels[b][2].setdefault(at[cols[a][x][0]], m)
-            for o, to, fr in made_of:
-                if fr in s.rels[o][2]: s.rels[o][2].setdefault(to, f'{names[o]}.{cols[o][to][0]}')
-            if before == sum(len(r[2]) for r in s.rels.values()): break
-        s.json = {o: {a: n for a, (n, t) in v.items() if t in JSON} for o, v in cols.items() if o >= 16384}
-        for o in mats * len(mats):                                      # often enough for one that builds on another
-            f = analyse(tree(c.execute("select pg_get_viewdef(%s::oid)", (o,)).fetchone()[0].rstrip(';')), s)
-            for a, x in zip(sorted(cols[o]), f.outputs or ['odd'] * len(cols[o])):
-                if x.split()[0] in ('plain', 'made', 'odd'): s.rels[o][2][a] = f'{names[o]}.{cols[o][a][0]}'
-        s.seen = dict(g(WATCH % ''))
+            for o, at, sql in made:
+                for a, x in zip(at, analyse(tree(sql), s).outputs or ['odd'] * len(at)):
+                    kind = x.split()[0]; name = cols[o][a][0]
+                    if kind in ('plain', 'made', 'odd'): s.rels[o][2].setdefault(a, f'{names[o]}.{name}')
+                    elif kind == 'part': s.json[o][a] = (name, 'part')
+            if before == sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values())): break
+        s.print = g(PRINT)[0][0]
     def key(s, data, anywhere):
         if anywhere: return next((k for k in MASK if k.encode() in data.lower()), None)
         return next((m.decode() for m in re.findall(rb'[a-z_]+', data.lower()) if set(m.decode().split('_')) & MASK), None)
-    def changed(s, c, oids):
-        """True if a table looks different from when it was read. Asked in the transaction that holds the locks of the Parse."""
-        now = dict(c.execute(WATCH % 'and attrelid = any(%s)', ([o for o in oids if o >= 16384],)).fetchall())
-        return any(now.get(o) != s.seen.get(o) for o in oids if o >= 16384)
+    def changed(s, c):
+        """True if anything that the lists are made of is different from when they were made."""
+        return c.execute(PRINT).fetchone()[0] != s.print
 
 def run(port):
     dsn = f"host=127.0.0.1 port={port} user=postgres dbname="; bad = []
@@ -295,27 +356,36 @@ def run(port):
                     copy = re.match(r'create table (\w+) as (.*)', sql, re.S)                    # PostgreSQL 15 does not show the inner query, so it is asked by itself
                     try: f = analyse(tree(copy[2] if copy else sql), cat)
                     except LookupError as e: return None, str(e)
-                    if cat.changed(c, f.relations): f.unknown.add('a table that changed')
-                    if copy: f.write = True; f.fills = {(copy[1], i + 1, x) for i, x in enumerate(f.outputs or []) if x.split()[0] in ('plain', 'made')}
+                    assert not cat.changed(c)
+                    if copy: f.write = True; f.fills = {(copy[1], i + 1, x, x.split()[0]) for i, x in enumerate(f.outputs or []) if x.split()[0] in ('plain', 'made', 'part')}
                 return f, 'refuse' if f.unknown or f.write else 'ask' if f.uses else 'masked' if any(o.startswith('plain') for o in f.outputs) else 'run'
             with c.transaction(force_rollback=True): cat = Cat(c, tree)
-            with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a: a.execute(LATER)
-            for want, sql in HOSTILE + ODD_SQL + [("run", q) for q in DAILY]:
+            for want, sql in HOSTILE + ODD_SQL + [("run", q) for q in DAILY] + [x for v, more in NEWER.items() if port - 5500 >= v for x in more]:
                 f, got = facts(cat, sql)
                 if got != want and not (want == 'not run' and got != 'run'): bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
             name = lambda rel, att: f'{rel}.{att}' if isinstance(rel, str) else f"{cat.rels[rel][0]}.{c.execute('select attname from pg_attribute where attrelid=%s and attnum=%s', (rel, att)).fetchone()[0]}"
             for sql, want in FILLS.items():
-                f, _ = facts(cat, sql); got = {name(r, a) for r, a, _ in f.fills if isinstance(r, str) or a not in cat.rels[r][2]} if f else None
+                f, _ = facts(cat, sql); got = {name(r, a) for r, a, *_ in f.fills if isinstance(r, str) or a not in cat.rels[r][2]} if f else None
                 if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
             for sql, want in HUMAN.items():
                 f, _ = facts(cat, sql); got = ''.join('v' if o.split()[0] in ('clean', 'json', 'part') else '-' for o in f.outputs) if f and f.outputs is not None else None
-                if f and 'a table that changed' in f.unknown: got = '-' * len(f.outputs)
                 if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
             for sql, want in NAMES.items():
                 if strange_name(sql) != want: bad.append((want, not want, sql, 'name'))
             for sql, want in PARAMS.items():
                 f, _ = facts(cat, sql); got = {i for i, used in f.params.items() if 'other' not in used and all(a not in cat.rels[r][2] for r, a in used)}
                 if got != want: bad.append((want, got, sql, f.params))
+            with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
+                for sql, want in CHANGES.items():
+                    cat.print = c.execute(PRINT).fetchone()[0]; a.execute(sql)
+                    if cat.changed(c) != want: bad.append((want, not want, sql, 'noticed'))
+            with c.transaction(force_rollback=True):
+                good = tree("select id from orders where status = 'paid'")[0].replace('\n', ' ')                                   # a tree that is a little different from what we know
+                for a, b in ((' :jointree', ' :someNewClause 1 :jointree'), (' :jointree', ' :someNewClause {NEWNODE :x 1} :jointree'), (' :cteList <>', ' :cteList ({NEWNODE :x 1})'), ('{OPEXPR', '{OPEXPR2'), (' :hasSubLinks', ' :hasSubLinks true :hasSubLinks'), (')}', ')')):
+                    if a not in good or not analyse([good.replace(a, b, 1)], cat).unknown: bad.append(('unknown', 'known', a, b))
+                if analyse([good], cat).unknown or not analyse([], cat).unknown: bad.append(('known', 'unknown', 'the same tree', 'unchanged'))
+                f = analyse(tree("select * from late"), cat)
+                if not f.unknown or f.outputs[2].split()[0] != 'odd': bad.append(('unknown', f.outputs, 'select * from late', 'a column nobody has seen'))
     finally:
         with psycopg.connect(dsn + 'postgres', autocommit=True) as a: a.execute("drop database if exists tree_cases with (force)"); a.execute("drop role if exists tree_agent")
     return port, bad
@@ -323,5 +393,5 @@ def run(port):
 if __name__ == '__main__':
     with ThreadPoolExecutor(5) as ex:
         for port, bad in ex.map(run, [int(p) for p in sys.argv[1:]]):
-            print(port, len(HOSTILE) + len(ODD_SQL), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
+            print(port, len(HOSTILE) + len(ODD_SQL) + sum(map(len, NEWER.values())), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
             for b in bad: print('   want %s got %s: %s\n      %s' % b)

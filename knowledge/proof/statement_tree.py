@@ -39,10 +39,11 @@ def parse(text):
         if depth > DEPTH: raise NotUnderstood('too deep')
         t = take()
         if t == '{':
-            node = {'': take()}
+            node = {'': take()}; labels = NODES.get(node[''])
+            if labels is None: raise NotUnderstood(f"syntax {node['']}")
             while (key := take()) != '}':
                 # A label is followed by exactly one value. So a name such as ":resjunk" that the agent chose cannot pass for a label.
-                if not re.fullmatch(r':[A-Za-z_]+', key) or key[1:] in node: raise NotUnderstood('label')
+                if not re.fullmatch(r':[A-Za-z_]+', key) or key[1:] in node or key[1:] not in labels: raise NotUnderstood(f"label {node['']} {key}")
                 node[key[1:]] = value(depth + 1)
                 if key == ':constvalue' and node['constvalue'] != '<>':                     # the only place with [ 1 2 3 ]
                     if take() != '[': raise NotUnderstood('constant')
@@ -63,30 +64,116 @@ def parse(text):
     return tree
 
 def strange_name(sql):
-    """A second wall, on the text itself: a quoted name with a character that has a meaning in the tree."""
-    for m in re.finditer(r"""[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/|([uU]&)?"((?:[^"]|"")*)\"""", sql, re.S):
-        if m[3] is not None and (m[2] or re.search(r'[\[\]{}\\\x00-\x1f]', m[3])): return True
+    """A second wall, on the text itself: a quoted name with a character that has a meaning in the tree. The product uses pg_query's scanner."""
+    i, n, word = 0, len(sql), re.compile(r'[A-Za-z_\x80-\U0010ffff][\w$\x80-\U0010ffff]*')
+    while i < n:
+        ch = sql[i]; m = word.match(sql, i); tag = re.compile(r'\$([A-Za-z_\x80-\U0010ffff][\w\x80-\U0010ffff]*)?\$').match(sql, i)
+        if sql.startswith('--', i): i = min([x for x in (sql.find('\n', i), sql.find('\r', i)) if x >= 0], default=n)
+        elif sql.startswith('/*', i):
+            depth, i = 1, i + 2
+            while depth and i < n: depth, i = (depth + 1, i + 2) if sql.startswith('/*', i) else (depth - 1, i + 2) if sql.startswith('*/', i) else (depth, i + 1)
+        elif m and m[0] in 'eE' and sql[m.end():m.end() + 1] == "'" or ch == "'":
+            escapes = ch != "'"; i += 1 + escapes
+            while True:
+                while i < n and sql[i] != "'": i += 2 if escapes and sql[i] == '\\' else 1
+                i += 1
+                if sql[i:i + 1] == "'": i += 1; continue                   # a doubled quote
+                more = re.compile(r"[ \t\f\v]*(--[^\n\r]*)?[\n\r](\s|--[^\n\r]*[\n\r])*'").match(sql, i)       # a string goes on after a line break
+                if not more: break
+                i = more.end()
+        elif tag: i = sql.find(tag[0], tag.end()); i = n if i < 0 else i + len(tag[0])
+        elif m and m[0] in 'uU' and sql.startswith('&"', i + 1): return True
+        elif m: i = m.end()
+        elif ch == '"':
+            end = re.compile(r'"((?:[^"]|"")*)"?').match(sql, i); i = end.end()
+            if re.search(r'[\[\]{}\\\x00-\x1f]', end[1]): return True
+        else: i += 1
     return False
 
 # ---- what we know ----------------------------------------------------------------------------------------------------
-NODES = set('''QUERY RANGETBLENTRY ALIAS RTEPERMISSIONINFO FROMEXPR JOINEXPR RANGETBLREF RANGETBLFUNCTION TARGETENTRY VAR CONST PARAM
- FUNCEXPR NAMEDARGEXPR OPEXPR DISTINCTEXPR NULLIFEXPR SCALARARRAYOPEXPR BOOLEXPR SUBLINK AGGREF GROUPINGFUNC GROUPINGSET WINDOWFUNC
- WINDOWCLAUSE SORTGROUPCLAUSE RELABELTYPE COERCEVIAIO ARRAYCOERCEEXPR COLLATEEXPR CASEEXPR CASEWHEN CASETESTEXPR CASE WHEN ARRAYEXPR ARRAY ROWEXPR ROW
- ROWCOMPAREEXPR ROWCOMPARE COALESCEEXPR COALESCE MINMAXEXPR MINMAX SQLVALUEFUNCTION NULLTEST BOOLEANTEST SUBSCRIPTINGREF FIELDSELECT
- CONVERTROWTYPEEXPR COMMONTABLEEXPR SETOPERATIONSTMT CTESEARCHCLAUSE CTECYCLECLAUSE COERCETODOMAIN COERCETODOMAINVALUE TABLESAMPLECLAUSE
- JSONFORMAT JSONRETURNING JSONVALUEEXPR JSONCONSTRUCTOREXPR JSONISPREDICATE JSONEXPR JSONBEHAVIOR TABLEFUNC JSONTABLEPATH JSONTABLEPATHSCAN JSONTABLEPATHSPEC JSONTABLESIBLINGJOIN
- WITHCHECKOPTION MERGEACTION ONCONFLICTEXPR INFERENCEELEM NEXTVALUEEXPR RETURNINGEXPR'''.split())
+# Every kind of node that may appear, with every label it may have, collected from PostgreSQL 15 to 19. Another kind or another label means that
+# the server knows something that we do not.
+NODES = {line.split(':')[0]: set(line.split(':')[1].split()) for line in '''
+AGGREF: aggargtypes aggcollid aggdirectargs aggdistinct aggfilter aggfnoid aggkind agglevelsup aggno aggorder aggpresorted aggsplit aggstar aggtransno aggtranstype aggtype aggvariadic args inputcollid location
+ALIAS: aliasname colnames
+ARRAYCOERCEEXPR: arg coerceformat elemexpr location resultcollid resulttype resulttypmod
+ARRAYEXPR: array_collid array_typeid element_typeid elements list_end list_start location multidims
+BOOLEANTEST: arg booltesttype location
+BOOLEXPR: args boolop location
+CASEEXPR: arg args casecollid casetype defresult location
+CASETESTEXPR: collation typeId typeMod
+CASEWHEN: expr location result
+COALESCEEXPR: args coalescecollid coalescetype location
+COERCETODOMAIN: arg coercionformat location resultcollid resulttype resulttypmod
+COERCEVIAIO: arg coerceformat location resultcollid resulttype
+COLLATEEXPR: arg collOid location
+COMMONTABLEEXPR: aliascolnames ctecolcollations ctecolnames ctecoltypes ctecoltypmods ctematerialized ctename ctequery cterecursive cterefcount cycle_clause location search_clause
+CONST: constbyval constcollid constisnull constlen consttype consttypmod constvalue location
+CONVERTROWTYPEEXPR: arg convertformat location resulttype
+CTECYCLECLAUSE: cycle_col_list cycle_mark_collation cycle_mark_column cycle_mark_default cycle_mark_neop cycle_mark_type cycle_mark_typmod cycle_mark_value cycle_path_column location
+CTESEARCHCLAUSE: location search_breadth_first search_col_list search_seq_column
+DISTINCTEXPR: args inputcollid location opcollid opfuncid opno opresulttype opretset
+FIELDSELECT: arg fieldnum resultcollid resulttype resulttypmod
+FROMEXPR: fromlist quals
+FUNCEXPR: args funccollid funcformat funcid funcresulttype funcretset funcvariadic inputcollid location
+GROUPINGFUNC: agglevelsup args cols location refs
+GROUPINGSET: content kind location
+INFERENCEELEM: expr infercollid inferopclass
+JOINEXPR: alias isNatural join_using_alias jointype larg quals rarg rtindex usingClause
+JSONBEHAVIOR: btype coerce expr location
+JSONCONSTRUCTOREXPR: absent_on_null args coercion format func location orig_query returning type unique
+JSONEXPR: collation column_name format formatted_expr location omit_quotes on_empty on_error op passing_names passing_values path_spec returning use_io_coercion use_json_coercion wrapper
+JSONFORMAT: encoding format_type location
+JSONISPREDICATE: expr exprBaseType format item_type location unique_keys
+JSONRETURNING: format typid typmod
+JSONTABLEPATH: name value
+JSONTABLEPATHSCAN: child colMax colMin errorOnError path
+JSONTABLESIBLINGJOIN: lplan rplan
+JSONVALUEEXPR: format formatted_expr raw_expr
+MERGEACTION: commandType matchKind matched override qual targetList updateColnos
+MINMAXEXPR: args inputcollid location minmaxcollid minmaxtype op
+NAMEDARGEXPR: arg argnumber location name
+NEXTVALUEEXPR: seqid typeId
+NULLIFEXPR: args inputcollid location opcollid opfuncid opno opresulttype opretset
+NULLTEST: arg argisrow location nulltesttype
+ONCONFLICTEXPR: action arbiterElems arbiterWhere constraint exclRelIndex exclRelTlist lockStrength onConflictSet onConflictWhere
+OPEXPR: args inputcollid location opcollid opfuncid opno opresulttype opretset
+PARAM: location paramcollid paramid paramkind paramtype paramtypmod
+QUERY: canSetTag commandType constraintDeps cteList distinctClause groupClause groupDistinct groupingSets hasAggs hasDistinctOn hasForUpdate hasGroupRTE hasModifyingCTE hasRecursive hasRowSecurity hasSubLinks hasTargetSRFs hasWindowFuncs havingQual isReturn jointree limitCount limitOffset limitOption mergeActionList mergeJoinCondition mergeTargetRelation mergeUseOuterJoin onConflict override querySource resultRelation returningList returningNewAlias returningOldAlias rowMarks rtable rteperminfos setOperations sortClause stmt_len stmt_location targetList utilityStmt windowClause withCheckOptions
+RANGETBLENTRY: alias checkAsUser colcollations coltypes coltypmods ctelevelsup ctename eref extraUpdatedCols funcordinality functions groupexprs inFromCl inh insertedCols join_using_alias joinaliasvars joinleftcols joinmergedcols joinrightcols jointype lateral perminfoindex relid relkind rellockmode requiredPerms rtekind securityQuals security_barrier selectedCols self_reference subquery tablefunc tablesample updatedCols values_lists
+RANGETBLFUNCTION: funccolcollations funccolcount funccolnames funccoltypes funccoltypmods funcexpr funcparams
+RANGETBLREF: rtindex
+RELABELTYPE: arg location relabelformat resultcollid resulttype resulttypmod
+ROWCOMPAREEXPR: cmptype inputcollids largs opfamilies opnos rargs rctype
+ROWMARKCLAUSE: pushedDown rti strength waitPolicy
+ROWEXPR: args colnames location row_format row_typeid
+RTEPERMISSIONINFO: checkAsUser inh insertedCols relid requiredPerms selectedCols updatedCols
+SCALARARRAYOPEXPR: args hashfuncid inputcollid location negfuncid opfuncid opno useOr
+SETOPERATIONSTMT: all colCollations colTypes colTypmods groupClauses larg op rarg
+SORTGROUPCLAUSE: eqop hashable nulls_first reverse_sort sortop tleSortGroupRef
+SQLVALUEFUNCTION: location op type typmod
+SUBLINK: location operName subLinkId subLinkType subselect testexpr
+SUBSCRIPTINGREF: refassgnexpr refcollid refcontainertype refelemtype refexpr reflowerindexpr refrestype reftypmod refupperindexpr
+TABLEFUNC: colcollations coldefexprs colexprs colnames coltypes coltypmods colvalexprs docexpr functype location notnulls ns_names ns_uris ordinalitycol passingvalexprs plan rowexpr
+TABLESAMPLECLAUSE: args repeatable tsmhandler
+TARGETENTRY: expr resjunk resname resno resorigcol resorigtbl ressortgroupref
+VAR: location varattno varattnosyn varcollid varlevelsup varno varnosyn varnullingrels varreturningtype vartype vartypmod
+WINDOWCLAUSE: copiedOrder endInRangeFunc endOffset frameOptions inRangeAsc inRangeColl inRangeNullsFirst name orderClause partitionClause refname runCondition startInRangeFunc startOffset winref
+WINDOWFUNC: aggfilter args ignore_nulls inputcollid location runCondition winagg wincollid winfnoid winref winstar wintype
+WITHCHECKOPTION: cascaded kind polname qual relname
+'''.strip().split('\n')}
 STRUCTURE = {'TARGETENTRY', 'RANGETBLFUNCTION', 'RELABELTYPE'}                               # pass a value on and do nothing with it
-CHOOSES = {'CASEEXPR', 'CASEWHEN', 'CASE', 'WHEN', 'COALESCEEXPR', 'COALESCE', 'ARRAYEXPR', 'ARRAY', 'ROWEXPR', 'ROW', 'NAMEDARGEXPR', 'COLLATEEXPR', 'RETURNINGEXPR'}
+CHOOSES = {'CASEEXPR', 'CASEWHEN', 'COALESCEEXPR', 'ARRAYEXPR', 'ROWEXPR', 'NAMEDARGEXPR', 'COLLATEEXPR'}
 READ_KINDS = {'r', 'p', 'm', 'v', 'S'}
 SETTINGS = {b'timezone', b'datestyle', b'search_path', b'statement_timeout', b'lock_timeout', b'work_mem', b'server_version', b'server_version_num', b'transaction_isolation', b'default_transaction_read_only', b'max_connections', b'server_encoding', b'client_encoding'}
 TYPE = ('vartype', 'consttype', 'paramtype', 'funcresulttype', 'opresulttype', 'resulttype', 'aggtype', 'wintype', 'casetype', 'coalescetype', 'minmaxtype', 'array_typeid', 'row_typeid', 'refrestype')
 
 # Built-in functions over JSON, operators included. Everything else that gets a JSON value may read any key of it.
-JSON = {114, 3802, 199, 3807}
+JSON, TEXT, SIMPLE = {114, 3802}, {19, 25, 1042, 1043}, {16, 20, 21, 23, 700, 701, 1700, 1082, 1083, 1114, 1184, 1186, 1266, 2950}
 BY_KEY = {f'{j}_{f}' for j in ('json', 'jsonb') for f in ('object_field', 'object_field_text', 'extract_path', 'extract_path_text', 'exists', 'exists_any', 'exists_all', 'contains', 'contained', 'delete')}
-WHOLE = {f'{j}_{f}' for j in ('json', 'jsonb') for f in ('array_element', 'array_element_text', 'array_elements', 'array_elements_text', 'agg', 'build_object', 'build_array', 'strip_nulls', 'pretty', 'concat', 'object_agg')} | {'to_json', 'to_jsonb', 'row_to_json', 'array_agg'}
+WHOLE = {f'{j}_{f}' for j in ('json', 'jsonb') for f in ('array_element', 'array_element_text', 'array_elements', 'array_elements_text', 'agg', 'build_object', 'build_array', 'strip_nulls', 'pretty', 'concat', 'object_agg')} | {'to_json', 'to_jsonb', 'row_to_json', 'array_to_json', 'array_agg'}
 NO_VALUE = {'json_typeof', 'jsonb_typeof', 'json_array_length', 'jsonb_array_length', 'json_object_keys', 'jsonb_object_keys', 'count'}
+EQUAL, NUMBER = {'texteq', 'textne'}, {'bool', 'numeric', 'int2', 'int4', 'int8', 'float4', 'float8'}
 
 lst = lambda v: v if isinstance(v, list) else []
 num = lambda v: int(v) if isinstance(v, str) and re.fullmatch(r'-?\d+', v) else 0
@@ -109,7 +196,9 @@ class Catalog:
     funcs = {}        # oid: (name, harmless, declared stable or immutable)
     opers = {}        # oid: oid of its function
     rels = {}         # oid: (name, harmless, {attno: masked name}, set of all attnos or None for a system catalog judged by our list)
-    json = {}         # rel oid: {attno: column name}, for json and jsonb
+    json = {}         # rel oid: {attno: (column name, 'json' if its type is or contains JSON, 'part' for the text behind a key)}
+    jsons = set(JSON) # json, jsonb and every type that contains one
+    generated = {}    # rel oid: [(generated column, a column it is made from)]
     own = set()       # types that bring code of the user's own: a domain's check, a default operator class; and every type that contains one
     cast = set()      # the same for a cast to JSON, which to_json() and its relatives look up
     strange = set()   # base types that do not come from PostgreSQL or a reviewed extension: even showing a value runs unknown code
@@ -117,7 +206,7 @@ class Catalog:
 
 # ---- walking ---------------------------------------------------------------------------------------------------------
 # A taint is a set of (column, kind). plain: the value itself. made: something computed from it. json: a JSON value that may hold masked
-# keys. part: the text behind a JSON key that is not masked. odd: the result of something unknown. own: of a type with code of the user's own.
+# keys. part: text that may be such a JSON value, for example behind a harmless key. Both are searched for masked keys when they leave. odd: the result of something unknown. own: of a type with code of the user's own.
 # cast: of a type that has its own cast to JSON.
 class Walk:
     def __init__(self, cat): self.cat, self.f, self.policy, self.quiet, self.seen, self.last, self.work = cat, Facts(), False, 0, set(), {}, 0
@@ -139,12 +228,11 @@ class Walk:
     def code(self, n):
         """Checks one node by itself. False if anything in it is not known."""
         t, ok = n[''], True
-        if t not in NODES: ok = self.unknown(f'syntax {t}')
         for key in ('funcid', 'aggfnoid', 'winfnoid', 'startInRangeFunc', 'endInRangeFunc', 'tsmhandler'):
             if num(n.get(key)): ok &= self.func(num(n[key]))
         for key in ('opno', 'eqop', 'sortop'):
             if num(n.get(key)): ok &= self.oper(num(n[key]))
-        if t in ('ROWCOMPAREEXPR', 'ROWCOMPARE'):
+        if t == 'ROWCOMPAREEXPR':
             for o in lst(n.get('opnos'))[1:]: ok &= self.oper(num(o))
         # Turning something into a type with code of the user's own runs that code. What else may be done with its values is in `expr`.
         makes = [n.get(k) for k in ('consttype', 'paramtype', 'funcresulttype', 'typid')]
@@ -165,7 +253,8 @@ class Walk:
 
     def expr(self, n, scopes):
         """Taint of the value of an expression."""
-        if isinstance(n, list): return set().union(*(self.expr(x, scopes) for x in n)) if n else set()
+        if isinstance(n, list):                                            # hidden entries first: `SET (a, b) = (SELECT …)` keeps its subquery in one
+            return set().union(*[self.expr(x, scopes) for x in sorted(n, key=lambda x: not isinstance(x, dict) or x.get('resjunk') != 'true')])
         if not isinstance(n, dict): return set()
         self.work += 1
         if self.work > WORK: raise NotUnderstood('too much')
@@ -174,9 +263,9 @@ class Walk:
         if n[''] not in STRUCTURE | {'VAR', 'SUBLINK'}: self.use({(c, k) for c, k in out if k == 'made'})
         if OWN in out and n[''] not in STRUCTURE | CHOOSES | {'VAR', 'SUBLINK', 'NULLTEST', 'FIELDSELECT'}: self.unknown('a type with code of its own')     # comparing, sorting, JSON
         if CAST in out and n[''] not in STRUCTURE | CHOOSES and (self.type_of(n) in JSON or n[''].startswith('JSON')): self.unknown('a type with its own cast to JSON')
-        if n[''] == 'VAR': out = out | ({OWN} if self.type_of(n) in self.cat.own else set()) | ({CAST} if self.type_of(n) in self.cat.cast else set())
-        elif n[''] in ('RELABELTYPE', 'NULLTEST', 'FIELDSELECT'): out = out - {OWN}
-        elif n[''] in ('COERCEVIAIO', 'OPEXPR', 'SCALARARRAYOPEXPR'): out = out - {CAST}
+        if n[''] in ('RELABELTYPE', 'NULLTEST', 'FIELDSELECT'): out = out - {OWN}
+        if n[''] in ('COERCEVIAIO', 'OPEXPR', 'SCALARARRAYOPEXPR'): out = out - {CAST}
+        typ = self.type_of(n); out = out | ({OWN} if typ in self.cat.own else set()) | ({CAST} if typ in self.cat.cast else set())
         if not ok: out = out | {ODD}
         self.last[id(n)] = out
         return out
@@ -186,10 +275,12 @@ class Walk:
         if t == 'VAR': return self.var(n, scopes)
         if t in ('OPEXPR', 'SCALARARRAYOPEXPR'): self.compared(n, scopes)
         if t == 'PARAM' and n.get('paramkind') == '0' and id(n) not in self.seen: self.f.params.setdefault(num(n['paramid']), set()).add('other')
-        if t in ('CONST', 'PARAM', 'CASETESTEXPR', 'COERCETODOMAINVALUE'): return set()
+        if t == 'PARAM' and n.get('paramkind') == '3': return set(scopes[-1]['multi'].get(num(n['paramid']), {ODD}))
+        if t in ('CONST', 'PARAM', 'CASETESTEXPR'): return set()
         if t == 'SUBLINK':
             sub = self.query(n['subselect'], scopes); out = set().union(*sub.values()) if sub else set()
             test = self.expr(n.get('testexpr'), scopes)
+            if n['subLinkType'] == '5': scopes[-1]['multi'].update({num(n['subLinkId']) << 16 | i: x for i, x in sub.items()}); return set()
             if n['subLinkType'] == '0': return set()                         # EXISTS: only whether there is a row
             if n['subLinkType'] in ('4', '6'): return out                    # scalar or array subquery
             out = self.made(out | test); self.use(out)
@@ -204,27 +295,36 @@ class Walk:
         if t in STRUCTURE: return out
         return self.made(out) if t in CHOOSES else self.through(n, self.made(out))
 
+    def carry(self, inside, typ):
+        """What a piece taken out of a JSON value is, by its type."""
+        return set() if typ in SIMPLE else {(c, 'part' if typ in TEXT else 'json') for c in inside}
+
     def through(self, n, out):
-        """What a function or operator makes of JSON values."""
-        inside = {c for c, k in out if k in ('json', 'part')}
-        if not inside: return out
+        """What a function or operator makes of JSON values. An allow list: anything else counts as reading every key."""
         oid = num(n.get('funcid')) or num(n.get('aggfnoid')) or num(n.get('winfnoid')) or self.cat.opers.get(num(n.get('opno')), 0)
-        name = self.cat.funcs.get(oid, ('',))[0] if 0 < oid < 16384 else ''
-        rest = {(c, k) for c, k in out if k not in ('json', 'part')}; typ = self.type_of(n)
-        if n[''] == 'NULLTEST' or name in NO_VALUE: return rest
+        name = self.cat.funcs.get(oid, ('',))[0] if 0 < oid < 16384 else ''; typ = self.type_of(n)
+        inside, text = ({c for c, k in out if k in kinds} for kinds in (('json', 'part'), ('part',))); rest = {(c, k) for c, k in out if k not in ('json', 'part')}
+        every = rest | {(c + '.*', 'made') for c in inside}
         if name in BY_KEY:
-            for a in self.flat(n['args']):
-                if any(k in ('json', 'part') for _, k in self.last.get(id(a), ())): continue           # the JSON value itself
-                if a[''] != 'CONST': return rest | {(c + '.*', 'made') for c in inside}                # the key is only known while it runs
+            args = [a for a in self.flat(n['args']) if not any(k in ('json', 'part') for _, k in self.last.get(id(a), ()))]       # without the JSON value itself
+            for a in args if inside else args[1:]:
+                if a[''] != 'CONST':
+                    if inside: return every                                                            # the key is only known while it runs
+                    continue
                 found = self.cat.key(a.get('bytes', b''), num(a['consttype']) in JSON)                 # jsonb stores keys and values without a gap
-                if found: return rest | {(f'{c}.{found}', 'made') for c in inside}
-            return rest | {(c, 'json' if typ in JSON else 'part') for c in inside}
-        if name in WHOLE or typ in JSON and n[''] == 'COERCEVIAIO': return out
-        return rest | {(c, k) for c, k in out if k == 'part'} | {(c + '.*', 'made') for c, k in out if k == 'json'}
+                if found: return rest | {(f'{c}.{found}', 'made') for c in inside or {'JSON'}}         # also where nobody knew that the text is JSON
+            return rest | self.carry(inside, typ)
+        if not inside or n[''] == 'NULLTEST' or name in NO_VALUE: return rest
+        if n[''] in ('COERCEVIAIO', 'FIELDSELECT') or n[''] == 'NULLIFEXPR' and name in EQUAL or name in NUMBER and not text or name in WHOLE and not text: return rest | self.carry(inside, typ)
+        if name in EQUAL and n[''] in ('OPEXPR', 'SCALARARRAYOPEXPR', 'DISTINCTEXPR'): return rest     # equal or not: the value would have to be known already
+        return every
+    def leaves(self, taint, typ):
+        """A JSON value in a type that is not JSON, such as an array, cannot be searched for keys, so it is masked as a whole."""
+        return {(c + '.*', 'plain') if k == 'json' and typ not in JSON or k == 'part' and typ not in TEXT else (c, k) for c, k in taint}
     def flat(self, v):
         for x in lst(v):
             while isinstance(x, dict) and x[''] == 'RELABELTYPE': x = x['arg']
-            if isinstance(x, dict) and x[''] in ('ARRAYEXPR', 'ARRAY'): yield from self.flat(x.get('elements'))
+            if isinstance(x, dict) and x[''] == 'ARRAYEXPR': yield from self.flat(x.get('elements'))
             elif isinstance(x, dict): yield x
 
     def compared(self, n, scopes):
@@ -249,7 +349,7 @@ class Walk:
 
     def query(self, n, outer):
         """Returns {resno: taint} and records every use that is not a plain output."""
-        self.code(n); scope = {'rt': [], 'rel': [], 'cte': {}, 'window': {}}; scopes = outer + [scope]
+        self.code(n); scope = {'rt': [], 'rel': [], 'cte': {}, 'window': {}, 'multi': {}}; scopes = outer + [scope]
         names = [blank(c['ctename']) for c in lst(n.get('cteList'))]
         if len(set(names)) < len(names): self.unknown('names of CTEs that look the same')
         for c, name in zip(lst(n.get('cteList')), names):
@@ -266,7 +366,7 @@ class Walk:
         for r in lst(n.get('rtable')): self.expr(r.get('securityQuals'), scopes)
         self.policy = was; self.quiet -= 1
         if isinstance(n.get('jointree'), dict): self.joins(n['jointree'], scopes)
-        refs = set()
+        refs, sorts = set(), {num(c['tleSortGroupRef']) for c in lst(n.get('sortClause'))}
         for key in ('groupClause', 'distinctClause', 'sortClause', 'windowClause', 'groupingSets'):
             for c in self.nodes(n.get(key)):
                 self.code(c)
@@ -277,25 +377,31 @@ class Walk:
             scope['window'][w['winref']] = self.made(set().union(*(self.expr(te['expr'], scopes) for te in lst(n.get('targetList')) if num(te.get('ressortgroupref')) in by and by)))
         both = self.union(n['setOperations'], scopes) if isinstance(n.get('setOperations'), dict) else None
         result = {}
-        for te in lst(n.get('targetList')):
+        for te in sorted(lst(n.get('targetList')), key=lambda t: t['resjunk'] != 'true'):
             taint, ref = self.expr(te, scopes), num(te.get('ressortgroupref'))
             if both is not None: taint = taint | both.get(num(te['resno']), set())       # the target list itself only names the first branch
             if ref and ref in refs:
                 self.use(taint)
+                if ref in sorts: self.use({(c + '.*', 'made') for c, k in taint if k == 'part'})               # an order shows more than equality
                 if OWN in taint: self.unknown('a type with code of its own')
             if te['resjunk'] != 'true': result[num(te['resno'])] = taint
             else: self.use(taint)
+        write = n.get('commandType') != '1'; at, other = num(n.get('resultRelation')) - 1, num(conflict.get('exclRelIndex')) - 1
+        if write: self.fill(n.get('targetList'), scopes, at, other)        # `excluded` holds what the INSERT brought
         for key in ('havingQual', 'limitOffset', 'limitCount', 'mergeJoinCondition', 'mergeActionList', 'onConflict', 'withCheckOptions'): self.use(self.expr(n.get(key), scopes))
-        if n.get('commandType') == '1': return result
-        # A write: what ends up in which column, and that column as `RETURNING` shows it.
-        sets = lst(n.get('targetList')) + [x for a in lst(n.get('mergeActionList')) for x in lst(a.get('targetList'))] + lst(conflict.get('onConflictSet'))
-        at = num(n.get('resultRelation')) - 1; target = scope['rt'][at]
-        for te in sets:
-            hot = {c for c, k in self.expr(te['expr'], scopes) if k in ('plain', 'made')}
-            if te['resjunk'] == 'true' or not hot: continue
-            self.f.fills |= {(scope['rel'][at], num(te['resno']), c) for c in hot}
-            target[num(te['resno'])] = target.at(num(te['resno'])) | {(c, 'plain') for c in hot}
+        if not write: return result
+        for more in [a.get('targetList') for a in lst(n.get('mergeActionList'))] + [conflict.get('onConflictSet')]: self.fill(more, scopes, at)
         return {num(te['resno']): self.expr(te, scopes) for te in lst(n.get('returningList')) if te['resjunk'] != 'true'}
+
+    def fill(self, entries, scopes, at, other=-1):
+        """A write: what ends up in which column, and in the columns generated from it. `RETURNING` then shows it under that name."""
+        rel = scopes[-1]['rel'][at]
+        for te in lst(entries):
+            taint = {(c, 'plain' if k == 'made' else k) for c, k in self.leaves(self.expr(te['expr'], scopes), self.type_of(te)) if k in ('plain', 'made', 'json', 'part')}
+            if te['resjunk'] == 'true' or not taint: continue
+            for a in [num(te['resno'])] + [g for g, source in self.cat.generated.get(rel, ()) if source == num(te['resno'])]:
+                self.f.fills |= {(rel, a, c, k) for c, k in taint if k != 'json'}                    # a JSON column has its own masked keys
+                for entry in (at, other) if other >= 0 else (at,): scopes[-1]['rt'][entry][a] = scopes[-1]['rt'][entry].at(a) | taint
 
     def nodes(self, v):
         if isinstance(v, dict):
@@ -313,7 +419,7 @@ class Walk:
                 for k in ('fromlist', 'larg', 'rarg'): self.joins(n.get(k), scopes)
             elif n[''] != 'RANGETBLREF': self.unknown(f"syntax {n['']}")
 
-    def union(self, n, scopes):
+    def union(self, n, scopes):                                            # parts may be compared for equality
         self.code(n)
         if n[''] == 'RANGETBLREF': return dict(scopes[-1]['rt'][num(n['rtindex']) - 1])
         l, r = self.union(n['larg'], scopes), self.union(n['rarg'], scopes)
@@ -361,7 +467,7 @@ class Walk:
     def relation(self, oid):
         name, ok, masked, known = self.cat.rels.get(oid, (f'relation {oid}', False, {}, set())); self.f.relations.add(oid)
         if not ok: self.unknown(f'relation {name}'); return Columns(rest={ODD})
-        cols = {a: {(f'{name}.{c}', 'json')} for a, c in self.cat.json.get(oid, {}).items()} | {a: {(c, 'plain')} for a, c in masked.items()}
+        cols = {a: {(f'{name}.{c}', k)} for a, (c, k) in self.cat.json.get(oid, {}).items()} | {a: {(c, 'plain')} for a, c in masked.items()}
         if known is None: return Columns(cols)
         return Columns({a: cols.get(a, set()) for a in known} | {a: set() for a in range(-7, 0)}, {ODD})          # a column that was not read is unknown
 
@@ -374,6 +480,8 @@ def analyse(trees, cat):
             out = w.query(q, [])
             if q.get('canSetTag') == 'true':
                 kind = lambda t: next((k for k in ('odd', 'made', 'plain', 'json', 'part') if any(x == k for _, x in t)), 'clean')
+                types = {num(te['resno']): w.type_of(te) for te in lst(q['targetList' if q['commandType'] == '1' else 'returningList'])}
+                out = {i: w.leaves(t, types.get(i, 0)) for i, t in out.items()}
                 w.f.outputs = [(kind(t) + ' ' + ','.join(sorted({c for c, _ in t}))).strip() for _, t in sorted(out.items())]
                 if any(ODD in t for t in out.values()): w.unknown('a column we could not follow')
     except Exception as e:                                                 # whatever goes wrong means: not known
