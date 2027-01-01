@@ -8,7 +8,19 @@ use std::{env, fs};
 
 /// Tests that a person starts, because no machine can or because they say nothing in a debug build.
 /// The file below `crates`, the test, and how to run it.
-const BY_HAND: &[(&str, &str, &str)] = &[];
+const BY_HAND: &[(&str, &str, &str)] = &[
+    (
+        "core/tests/workspace/typing.rs",
+        "typing_into_50_000_lines_takes_under_a_millisecond",
+        "cargo test --release -p tandem-core typing",
+    ),
+    (
+        "store/src/tests/trouble.rs",
+        "on_a_small_disk",
+        "mount -t tmpfs -o size=256k tmpfs /somewhere, then \
+         TANDEM_STORE_TEST=/somewhere cargo test -p tandem-store on_a_small_disk -- --ignored",
+    ),
+];
 
 /// Only here may `#[ignore]` mean that `scripts/prove.sh` runs the test.
 const PROOFS: &str = "desktop/tests/proof/";
