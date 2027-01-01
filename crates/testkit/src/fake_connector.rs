@@ -1,95 +1,498 @@
-//! **Stub.** Shows that a connector can be written against `connector-api`, and does nothing else. T108 makes it slow,
-//! failing, panicking and generous with rows.
-
-use std::sync::Arc;
+use std::future::{Future, pending};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Answer, Capabilities, ConnectCause, ConnectError, Connector, FoundSources,
-    Language, QuickLook, RowSink, RunError, RunLimits, RunSummary, Secret, Session, SourceConfig,
-    SourceDraft, SourceReport, Statement, StatementClass, StatementSpan,
+    AddressError, Capabilities, ConnectCause, ConnectError, Connector, Extent, Flow, FoundSources,
+    Language, RowSink, RunError, RunLimits, RunSummary, Secret, Session, SourceConfig, SourceDraft,
+    SourceReport, Statement,
 };
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep, timeout};
 
-pub struct FakeConnector;
-pub struct FakeSession;
-pub struct FakeLanguage;
+use crate::script::{Step, Table};
+use crate::{FakeLanguage, Script, connect_error, database_error, script};
 
-fn not_built() -> ConnectError {
-    ConnectError {
-        cause: ConnectCause::Other,
-        code: None,
-        message: "the fake connector is not built yet".into(),
+/// Rows in one batch, as `knowledge/ARCHITECTURE.md` has it for the real connector.
+const BATCH: u64 = 500;
+
+/// A connector without a server. The test says what each statement does:
+///
+/// ```
+/// # use tandem_testkit::{FakeConnector, database_error, script};
+/// let fake = FakeConnector::new();
+/// fake.on("SELECT * FROM orders", script().rows(25_000));
+/// fake.on("SELECT 1/0", script().fail(database_error("22012", "division by zero")));
+/// ```
+///
+/// Clones are the same connector, so the test keeps one and hands on another. Everything can be changed while the
+/// connector is in use, and counts for what starts afterwards.
+///
+/// It keeps to everything that is written at [`Connector`] and [`Session`], which [`crate::contract`] checks. It also
+/// panics when its caller breaks those rules, such as with two statements at once in one session.
+///
+/// Waiting uses tokio's clock: with `#[tokio::test(start_paused = true)]` a minute takes no time. Outside tokio, for
+/// example in a test of a screen, hold things back with a [`Gate`](crate::Gate) instead.
+#[derive(Clone)]
+pub struct FakeConnector(Arc<Mutex<Server>>);
+
+struct Server {
+    answers: Vec<Answers>,
+    connecting: Script,
+    password: Option<Secret>,
+    wait_at_limit: Duration,
+    capabilities: Capabilities,
+    report: SourceReport,
+    addresses: Vec<(String, SourceDraft)>,
+    found: FoundSources,
+    lines: Vec<Weak<Line>>,
+    connections: usize,
+    statements: Vec<String>,
+    cancels: usize,
+}
+
+type Answers = Arc<dyn Fn(&str) -> Option<Script> + Send + Sync>;
+
+impl FakeConnector {
+    /// Connects at once, without a password. Can cancel, and has no other capability.
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(Server {
+            answers: Vec::new(),
+            connecting: script(),
+            password: None,
+            wait_at_limit: Duration::from_secs(60),
+            capabilities: Capabilities {
+                transactions: false,
+                cancel: true,
+                explain: false,
+                time_range: false,
+                follow: false,
+                editable_rows: false,
+            },
+            report: SourceReport {
+                took: Duration::ZERO,
+                server: "Fake server 1.0".into(),
+                tls: None,
+                role: "tester".into(),
+                readable_tables: 3,
+                writable_tables: 1,
+            },
+            addresses: Vec::new(),
+            found: FoundSources {
+                sources: Vec::new(),
+                ignored: Vec::new(),
+            },
+            lines: Vec::new(),
+            connections: 0,
+            statements: Vec::new(),
+            cancels: 0,
+        })))
+    }
+
+    /// What exactly this text does, from now on. A text that the test did not foresee is an error of the database.
+    pub fn on(&self, statement: &str, script: Script) {
+        let (expected, script) = (statement.to_owned(), script.for_statement());
+        self.on_any(move |text| (text == expected).then(|| script.clone()));
+    }
+
+    /// What every text does for which `answer` has a script. The newest answer counts, also over [`Self::on`].
+    pub fn on_any(&self, answer: impl Fn(&str) -> Option<Script> + Send + Sync + 'static) {
+        self.server().answers.push(Arc::new(answer));
+    }
+
+    /// What happens before a connection stands, for `connect` and for `test`. It can wait, hold, hang, panic, or fail
+    /// with a [`ConnectError`]:
+    ///
+    /// ```
+    /// # use tandem_connector_api::ConnectCause;
+    /// # use tandem_testkit::{FakeConnector, connect_error, script};
+    /// # let fake = FakeConnector::new();
+    /// fake.on_connect(script().fail(connect_error(ConnectCause::NoFreeSlot)));
+    /// ```
+    pub fn on_connect(&self, script: Script) {
+        self.server().connecting = script.for_connecting();
+    }
+
+    /// Another password, or none, is [`ConnectCause::WrongPassword`].
+    pub fn demand_password(&self, password: &str) {
+        self.server().password = Some(Secret::new(password));
+    }
+
+    /// How long a run waits at its limit. 60 seconds unless told otherwise.
+    pub fn wait_at_limit(&self, time: Duration) {
+        self.server().wait_at_limit = time;
+    }
+
+    pub fn set_capabilities(&self, capabilities: Capabilities) {
+        self.server().capabilities = capabilities;
+    }
+
+    /// What a successful `test` says. The time in it is always the measured one.
+    pub fn set_report(&self, report: SourceReport) {
+        self.server().report = report;
+    }
+
+    /// Reads this address as this draft. It understands no other.
+    pub fn on_address(&self, address: &str, draft: SourceDraft) {
+        self.server().addresses.push((address.to_owned(), draft));
+    }
+
+    pub fn set_found(&self, found: FoundSources) {
+        self.server().found = found;
+    }
+
+    /// The network drops now, for every open session, whatever it is doing.
+    pub fn lose_connections(&self) {
+        for line in self.server().lines.drain(..) {
+            if let Some(line) = line.upgrade() {
+                line.0.send_modify(|state| state.lost = true);
+            }
+        }
+    }
+
+    /// Sessions that are connected now.
+    pub fn open_sessions(&self) -> usize {
+        let mut server = self.server();
+        server
+            .lines
+            .retain(|line| line.upgrade().is_some_and(|line| !line.0.borrow().lost));
+        server.lines.len()
+    }
+
+    /// Sessions that were ever opened.
+    pub fn connections(&self) -> usize {
+        self.server().connections
+    }
+
+    /// The text of every statement that was run, in the order of their starts.
+    pub fn statements(&self) -> Vec<String> {
+        self.server().statements.clone()
+    }
+
+    /// How often a session was asked to cancel, also when nothing ran.
+    pub fn cancels(&self) -> usize {
+        self.server().cancels
+    }
+
+    fn server(&self) -> MutexGuard<'_, Server> {
+        // A panic in a test must not become a second one here.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn script_for(&self, statement: &str) -> Script {
+        // Called without the lock, so that an answer may use the connector itself.
+        let answers = self.server().answers.clone();
+        answers
+            .iter()
+            .rev()
+            .find_map(|answer| answer(statement))
+            .map(Script::for_statement)
+            // In the code, because nothing else of an error shows in `Debug`.
+            .unwrap_or_else(|| {
+                script().fail(database_error(
+                    "FakeConnector: no script for this statement",
+                    &format!("the test did not say what this does: {statement}"),
+                ))
+            })
+    }
+
+    async fn reach(&self, password: Option<&Secret>) -> Result<(), ConnectError> {
+        let connecting = self.server().connecting.clone();
+        for step in connecting.steps {
+            match step {
+                Step::Wait(time) => sleep(time).await,
+                Step::Hold(gate) => gate.pass().await,
+                Step::Hang => pending().await,
+                Step::Fail(RunError::Connect(error)) => return Err(error),
+                _ => panic!("the fake connector panics, as the test asked"),
+            }
+        }
+        let server = self.server();
+        if server.password.is_some() && server.password.as_ref() != password {
+            return Err(connect_error(ConnectCause::WrongPassword));
+        }
+        Ok(())
+    }
+}
+
+impl Default for FakeConnector {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[async_trait]
 impl Connector for FakeConnector {
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            transactions: false,
-            cancel: false,
-            explain: false,
-            time_range: false,
-            follow: false,
-            editable_rows: false,
-        }
+        self.server().capabilities
     }
 
     fn language(&self) -> Arc<dyn Language> {
         Arc::new(FakeLanguage)
     }
 
-    fn read_address(&self, _address: &str) -> Result<SourceDraft, AddressError> {
-        Err(AddressError::NotUnderstood)
+    fn read_address(&self, address: &str) -> Result<SourceDraft, AddressError> {
+        let server = self.server();
+        let known = server
+            .addresses
+            .iter()
+            .rev()
+            .find(|(known, _)| known == address);
+        known
+            .map(|(_, draft)| draft.clone())
+            .ok_or(AddressError::NotUnderstood)
     }
 
     async fn find_sources(&self) -> FoundSources {
-        FoundSources {
-            sources: Vec::new(),
-            ignored: Vec::new(),
-        }
+        self.server().found.clone()
     }
 
     async fn test(
         &self,
         _to: &SourceConfig,
-        _password: Option<&Secret>,
+        password: Option<&Secret>,
     ) -> Result<SourceReport, ConnectError> {
-        Err(not_built())
+        let start = Instant::now();
+        self.reach(password).await?;
+        Ok(SourceReport {
+            took: start.elapsed(),
+            ..self.server().report.clone()
+        })
     }
 
     async fn connect(
         &self,
         _to: &SourceConfig,
-        _password: Option<&Secret>,
+        password: Option<&Secret>,
     ) -> Result<Arc<dyn Session>, ConnectError> {
-        Err(not_built())
+        self.reach(password).await?;
+        let line = Arc::new(Line(watch::Sender::new(LineState::default())));
+        let mut server = self.server();
+        server.connections += 1;
+        server.lines.push(Arc::downgrade(&line));
+        Ok(Arc::new(FakeSession {
+            connector: self.clone(),
+            line,
+        }))
     }
+}
+
+struct FakeSession {
+    connector: FakeConnector,
+    line: Arc<Line>,
 }
 
 #[async_trait]
 impl Session for FakeSession {
     async fn run(
         &self,
-        _statement: &Statement,
-        _limits: RunLimits,
-        _rows: &mut dyn RowSink,
+        statement: &Statement,
+        limits: RunLimits,
+        rows: &mut dyn RowSink,
     ) -> Result<RunSummary, RunError> {
-        Err(RunError::Broken)
+        let turn = self.line.begin()?;
+        self.connector
+            .server()
+            .statements
+            .push(statement.text.to_string());
+        let script = self.connector.script_for(&statement.text);
+        let end = self.play(script, limits, rows).await;
+        turn.finish();
+        end
     }
 
-    async fn cancel(&self) {}
+    async fn cancel(&self) {
+        self.connector.server().cancels += 1;
+        self.line.0.send_if_modified(|state| {
+            let running = state.doing == Doing::Running;
+            state.cancelled |= running;
+            running
+        });
+    }
 }
 
-impl Language for FakeLanguage {
-    fn split(&self, _text: &str) -> Vec<StatementSpan> {
-        Vec::new()
+impl FakeSession {
+    async fn play(
+        &self,
+        script: Script,
+        limits: RunLimits,
+        rows: &mut dyn RowSink,
+    ) -> Result<RunSummary, RunError> {
+        let mut progress = Progress {
+            loaded: 0,
+            limit: limits.max_rows(),
+            has_columns: false,
+            deaf: false,
+        };
+        for step in script.steps {
+            match step {
+                Step::Wait(time) => self.line.unless_ended(progress.deaf, sleep(time)).await?,
+                Step::Hold(gate) => self.line.unless_ended(progress.deaf, gate.pass()).await?,
+                Step::Deaf => progress.deaf = true,
+                Step::Hang => return Err(self.line.lost().await),
+                Step::Fail(error) => return Err(error),
+                Step::LoseConnection => {
+                    self.line.0.send_modify(|state| state.lost = true);
+                    return Err(RunError::ConnectionLost);
+                }
+                Step::Panic => panic!("the fake connector panics, as the test asked"),
+                Step::Table(table) => {
+                    if let Some(extent) = self.send(&table, limits, &mut progress, rows).await? {
+                        return Ok(RunSummary { extent });
+                    }
+                }
+            }
+        }
+        if !progress.has_columns {
+            rows.columns(Vec::new());
+        }
+        Ok(RunSummary {
+            extent: Extent::All,
+        })
     }
 
-    fn quick_look(&self, _statement: &str) -> QuickLook {
-        QuickLook {
-            class: StatementClass::Unknown,
-            missing_where: Answer::CannotTell,
+    /// `Some` if the run ends here, because nobody wants more.
+    async fn send(
+        &self,
+        table: &Table,
+        limits: RunLimits,
+        progress: &mut Progress,
+        rows: &mut dyn RowSink,
+    ) -> Result<Option<Extent>, RunError> {
+        if !progress.has_columns {
+            rows.columns(table.columns.to_vec());
+            progress.has_columns = true;
         }
+        let mut sent = 0;
+        while sent < table.count {
+            if progress.loaded == progress.limit {
+                let left = self.connector.server().wait_at_limit;
+                let asked = timeout(left, rows.limit_reached(left));
+                match self.line.unless_ended(false, asked).await {
+                    Ok(Ok(Flow::GoOn)) => progress.limit += limits.max_rows(),
+                    Ok(Ok(Flow::Stop) | Err(_)) => return Ok(Some(Extent::Limit)),
+                    Err(RunError::Database(_)) if progress.deaf => return Ok(Some(Extent::Limit)),
+                    Err(error) => return Err(error),
+                }
+            }
+            let count = BATCH
+                .min(table.count - sent)
+                .min(progress.limit - progress.loaded);
+            let batch = table.records(sent..sent + count);
+            // Not given up when the run is cancelled: only for `limit_reached` does the contract say that it is.
+            if rows.rows(batch.into()).await == Flow::Stop {
+                return Ok(Some(Extent::Memory));
+            }
+            sent += count;
+            progress.loaded += count;
+            // A sink that is always ready would otherwise keep a million rows in one turn of the executor.
+            let others = tokio::task::yield_now();
+            self.line.unless_ended(progress.deaf, others).await?;
+        }
+        Ok(None)
+    }
+}
+
+struct Progress {
+    loaded: u64,
+    limit: u64,
+    has_columns: bool,
+    deaf: bool,
+}
+
+/// The connection of one session.
+struct Line(watch::Sender<LineState>);
+
+#[derive(Clone, Copy, Default)]
+struct LineState {
+    doing: Doing,
+    cancelled: bool,
+    lost: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Doing {
+    #[default]
+    Nothing,
+    Running,
+    /// A run was dropped or panicked.
+    Unknown,
+}
+
+impl Line {
+    fn begin(&self) -> Result<Turn<'_>, RunError> {
+        let mut before = LineState::default();
+        self.0.send_if_modified(|state| {
+            before = *state;
+            let free = state.doing == Doing::Nothing && !state.lost;
+            if free {
+                state.doing = Doing::Running;
+                state.cancelled = false;
+            }
+            free
+        });
+        match before.doing {
+            _ if before.lost => Err(RunError::ConnectionLost),
+            Doing::Nothing => Ok(Turn(self)),
+            Doing::Running => panic!("two statements at once in one session, see `Session`"),
+            Doing::Unknown => panic!(
+                "a run was dropped or panicked, so its session must be dropped too, see `Session::run`"
+            ),
+        }
+    }
+
+    /// Does `work`, or gives it up when the connection is lost, or the run cancelled and not `deaf`.
+    async fn unless_ended<T>(
+        &self,
+        deaf: bool,
+        work: impl Future<Output = T>,
+    ) -> Result<T, RunError> {
+        tokio::select! {
+            biased;
+            state = self.until(|state| state.lost || state.cancelled && !deaf) => Err(if state.lost {
+                RunError::ConnectionLost
+            } else {
+                // What PostgreSQL says.
+                database_error("57014", "canceling statement due to user request").into()
+            }),
+            done = work => Ok(done),
+        }
+    }
+
+    async fn lost(&self) -> RunError {
+        self.until(|state| state.lost).await;
+        RunError::ConnectionLost
+    }
+
+    async fn until(&self, condition: impl Fn(&LineState) -> bool) -> LineState {
+        let mut state = self.0.subscribe();
+        let met = state.wait_for(|state| condition(state)).await;
+        match met.map(|state| *state) {
+            Ok(state) => state,
+            // Only if the sender is gone, and that is `self`.
+            Err(_) => pending().await,
+        }
+    }
+}
+
+/// One run. Dropped without [`Self::finish`], nobody knows what the session was in the middle of.
+struct Turn<'a>(&'a Line);
+
+impl Turn<'_> {
+    fn finish(self) {
+        self.0.0.send_modify(|state| state.doing = Doing::Nothing);
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.0.send_if_modified(|state| {
+            let unfinished = state.doing == Doing::Running;
+            if unfinished {
+                state.doing = Doing::Unknown;
+            }
+            unfinished
+        });
     }
 }

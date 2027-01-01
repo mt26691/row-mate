@@ -244,9 +244,24 @@ thrown away · removes a risk of AGT-8 · before T401
 `runtime` · RUN-1 · after T101, T108
 - **Done when:** each tab gets its own session on first run. A connector that panics fails only its run. A slow one never delays `apply`. Progress arrives at most 30 times a second. The first rows are published at once.
 
-**T108 · Tests have a fake connector and difficult servers** · `todo`
+**T108 · Tests have a fake connector and difficult servers** · `review`
 `testkit`, `scripts/` · SRC-1, and every later proof · after T101
 - **Done when:** one call creates and drops a database. One server demands a password and TLS with its own authority and has five connection slots. The fake connector can be slow, fail, panic and send a million rows.
+- **Fake connector,** for a run or a screen. Waiting costs no time with `#[tokio::test(start_paused = true)]`. Without tokio, hold things back with a `Gate`.
+
+  ```rust
+  let fake = FakeConnector::new();
+  fake.on("SELECT * FROM orders", script().rows(500).wait(Duration::from_secs(2)).rows(1_000_000));
+  fake.on("SELECT 1/0", script().rows(3).fail(database_error("22012", "division by zero")));
+  fake.on_connect(script().fail(connect_error(ConnectCause::NoFreeSlot)));
+  fake.lose_connections();   // while something runs
+  ```
+
+  Also `panic()`, `hang()`, and `deaf()`: a cancel comes too late and the run succeeds, as happens with real servers.
+- **Contract,** for every real connector: `contract::check(&connector, &given).await`. `Given` has the statements for PostgreSQL. `Collector` is a `RowSink` for other tests.
+- **Real servers:** `on_each_version(async |db| …)` gives a new database on 15 to 19, or only on those in `TANDEM_PG=18`. `Database::on(18)` gives one. Then `db.login()`, `db.role("reader")`, `db.execute(sql)`, `db.value(sql)`. Do not stop the clock in these tests.
+- **Difficult server,** on port 5520: `let server = DifficultServer::take().await`, then `server.login()`, `.wrong_password()`, `.unknown_host()` and so on. `let full = server.no_free_slot().await` uses up the connections until `full` is dropped. One test at a time has it.
+- **Notes:** `cargo test` now needs the servers, and fails with the name of the script if they are not running. `testkit` switches on `test-util` of tokio, so a build without `testkit` compiles tokio and 11 outside crates a second time, once for each target folder (about 20 s).
 
 **T109 · A source is added, tested and chosen** · `todo` · **UI**
 `app`, module `sources` · SRC-1 · after T101, T114

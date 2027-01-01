@@ -1,7 +1,8 @@
 #!/bin/bash
 # dev-env.sh [check|pg|ui|all] — what the tests need on a Linux machine without a screen. Run as root, safe to repeat.
 #   check  cargo-deny, for scripts/check.sh. Needs neither root nor Linux.
-#   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only.
+#   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only. And one on 5520
+#       on which a connection can fail in many ways, see dev-pg.sh.
 #   ui  libraries and a virtual display for building, driving and photographing the app.
 set -euo pipefail
 D=${TANDEM_DEV:-/opt/tandem-dev}; HERE=$(cd "$(dirname "$0")" && pwd); WHAT=${1:-all}

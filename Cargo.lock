@@ -8004,6 +8004,7 @@ dependencies = [
  "tandem-policy",
  "tandem-runtime",
  "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

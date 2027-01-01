@@ -1,7 +1,7 @@
 #!/bin/bash
 # check.sh — everything that must hold before a merge. There is no CI, so nothing else catches it.
 # Stops at the first fault, and the last line names it. The full output of each step is in target/check/.
-# Run `scripts/dev-env.sh check` once before. Must work with bash 3.2, the one on a Mac.
+# Run `scripts/dev-env.sh check` and `pg` once before. Must work with bash 3.2, the one on a Mac.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # Overrides what the caller has set: with one target folder for two worktrees, cargo runs the other one's code.
