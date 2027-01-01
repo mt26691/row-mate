@@ -10,7 +10,7 @@ use super::schemas::{Extensions, Thing};
 
 /// Aggregates, window functions and procedures too. The types that a function takes are written like the server writes
 /// them in `DROP FUNCTION`, and with them it is the only one of its name.
-fn functions(schema: u32) -> String {
+pub(super) fn functions(schema: u32) -> String {
     format!(
         r#"
 SELECT p.proname,
@@ -31,14 +31,18 @@ WHERE p.pronamespace OPERATOR(pg_catalog.=) {schema}::pg_catalog.oid
 /// Every table, view and sequence has a type of its name, and every type one for its arrays. Nobody created those, and
 /// nobody has to look for them.
 ///
+/// Those for arrays are found with a join, because the server would look at all types for each of them otherwise.
+///
 /// The number is the one by which an extension knows a type. 15 and 16 know nothing of the multirange that the server made
 /// with a range, so that one goes by the number of its range.
-fn types(schema: u32) -> String {
+pub(super) fn types(schema: u32) -> String {
     format!(
         r#"
 SELECT t.typname, t.typtype, d.description, COALESCE(r.rngtypid, t.oid)
 FROM pg_catalog.pg_type AS t
 LEFT JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) t.typrelid
+LEFT JOIN pg_catalog.pg_type AS e
+       ON e.oid OPERATOR(pg_catalog.=) t.typelem AND e.typarray OPERATOR(pg_catalog.=) t.oid
 LEFT JOIN pg_catalog.pg_range AS r ON r.rngmultitypid OPERATOR(pg_catalog.=) t.oid
 LEFT JOIN pg_catalog.pg_description AS d
        ON d.objoid OPERATOR(pg_catalog.=) t.oid
@@ -46,8 +50,7 @@ LEFT JOIN pg_catalog.pg_description AS d
 WHERE t.typnamespace OPERATOR(pg_catalog.=) {schema}::pg_catalog.oid
   AND (t.typtype OPERATOR(pg_catalog.=) ANY ('{{e,d,r,m}}'::pg_catalog."char"[])
        OR c.relkind OPERATOR(pg_catalog.=) 'c'::pg_catalog."char"
-       OR (t.typtype OPERATOR(pg_catalog.=) 'b'::pg_catalog."char"
-           AND NOT EXISTS (SELECT FROM pg_catalog.pg_type AS e WHERE e.typarray OPERATOR(pg_catalog.=) t.oid)))
+       OR (t.typtype OPERATOR(pg_catalog.=) 'b'::pg_catalog."char" AND e.oid IS NULL))
 "#
     )
 }

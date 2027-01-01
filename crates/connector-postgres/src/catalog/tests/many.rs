@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio::time::sleep_until;
 
 use super::*;
+use crate::catalog::code;
 
 /// Stands between us and the server, counts the texts that we send, and can be far away.
 struct Wire {
@@ -186,8 +187,26 @@ async fn many_tables_are_read_with_few_questions() {
         let many = many.whole();
         assert_eq!(many.relations.len(), 1_051);
         assert!(many.relations.iter().all(|one| one.keys.len() == 1 && one.indexes.is_empty()));
+
+        // Every table has two types that are not worth a word. The server has to find that out without looking at all
+        // types for each of them, and this is the same on a busy machine, unlike its time.
+        let public = db.value("SELECT 'public'::regnamespace::oid").await.parse().unwrap();
+        for question in [code::types(public), code::functions(public)] {
+            let before = pages(&db, &session).await;
+            session.client.simple_query(&question).await.unwrap();
+            let pages = pages(&db, &session).await - before;
+            assert!(pages < 20_000, "{pages} pages for {question}");
+        }
     })
     .await;
+}
+
+/// What the sessions of this database have made the server look at.
+async fn pages(db: &Database, session: &PostgresSession) -> u64 {
+    rows(session, "SELECT pg_stat_force_next_flush()").await;
+    let pages =
+        "SELECT blks_hit + blks_read FROM pg_stat_database WHERE datname = current_database()";
+    db.value(pages).await.parse().unwrap()
 }
 
 /// What the process of this session has used of a processor.
