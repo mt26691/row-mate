@@ -10,7 +10,8 @@ pub(crate) mod tests;
 
 use tandem_connector_api::{Language, QuickLook, StatementSpan};
 
-/// SQL as PostgreSQL 15 to 19 reads it, with `standard_conforming_strings` on. Our sessions make sure that it is.
+/// SQL as PostgreSQL 15 to 19 reads it, in UTF-8 and with `standard_conforming_strings` on. A session can lose both, so
+/// whoever sends a text sets them directly before it, see `read.rs`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PostgresLanguage;
 

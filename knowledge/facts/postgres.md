@@ -55,7 +55,17 @@ Inside `READ ONLY`, after one query has run. The superuser column is **tested, a
 
 The last column was run as an ordinary role outside a read-only transaction, on 16.16.
 
-`BEGIN READ ONLY` wins over `default_transaction_read_only = off`. What came through is gone after `ROLLBACK`, except what left the transaction. (tested, all, `read/tests/only_reads.rs`)
+`BEGIN READ ONLY` wins over `default_transaction_read_only = off`. What came through is gone after `ROLLBACK`, except what left the transaction. That holds only if the text cannot bring a `COMMIT` of its own: a simple query runs every statement in it, and how many those are depends on settings, see below. (tested, all, `read/tests/only_reads.rs`)
+
+### How a text is read
+
+- Two settings decide where a string ends: `standard_conforming_strings` (15 to 18; 19 knows only `on`) and `client_encoding`. In GBK, SJIS and others a byte of `€` or `₃` takes the backslash behind it with it, so `E'₃\'…'` ends earlier than in UTF-8. `backslash_quote` can only forbid a text, `escape_string_warning` only warn. (source: `scan.l`, `mbutils.c` of all five; tested, all, with every value of every boolean and enum setting that a role can change)
+- **Preparing a statement can run functions**, such as the check of a domain for `'{a}'::code_t[]`, and they can change both settings. So a text that was one statement when it was prepared can be four as a simple query, and `; COMMIT; BEGIN READ WRITE; DELETE …` runs. Set both directly before every reading. (tested, all)
+- A simple query is read as a whole before its first statement runs, so no statement in it changes how the rest is read. (source, 18)
+- SQL's `EXECUTE` runs what the protocol prepared and answers with text. It fails behind PgBouncer with `max_prepared_statements`, which renames what the protocol prepares and not the name in `EXECUTE`. (documentation of PgBouncer, not tested)
+- The server reports a changed `client_encoding` only at the end of a request. So it does not say when rows begin to come in another one. It says nothing at all if the setting is back at the end, and if the request ended with an error or a cancel, as a read does that stops at its limit. The values before that can look like others: `Ã©` in LATIN1 has the bytes of `é`. (tested, all)
+- `COPY … TO STDOUT (ENCODING 'LATIN1')` sends LATIN1 and reports nothing. (tested, all)
+- A database with the encoding SQL_ASCII can hold any bytes, but with `client_encoding = UTF8` the server itself refuses to send what is not UTF-8 (22021). (tested, all)
 
 ## The server's statement tree
 

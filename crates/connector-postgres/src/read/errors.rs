@@ -1,5 +1,8 @@
 //! What went wrong, by codes and by what we did ourselves. Servers translate their messages, so no text decides.
 
+use std::error::Error as _;
+use std::io;
+use std::str::Utf8Error;
 use std::time::Duration;
 
 use tandem_connector_api::{DatabaseCause, DatabaseError, RunError};
@@ -12,6 +15,8 @@ pub(super) enum Fault {
     Said(Box<DbError>),
     /// The same for something that we sent around it. A position in that is nothing to show.
     SaidToUs(Box<DbError>),
+    /// Something is no UTF-8, so the server writes another encoding.
+    Unreadable,
     /// The connection is gone, or in a state that nobody knows.
     Lost,
 }
@@ -30,9 +35,23 @@ impl From<Error> for Fault {
                 Self::Lost
             }
             Some(said) => Self::Said(Box::new(said.clone())),
+            None if is_no_utf8(&error) => Self::Unreadable,
             None => Self::Lost,
         }
     }
+}
+
+/// Only then the next message can still be trusted. The driver has no kind for it that we could ask for.
+fn is_no_utf8(error: &Error) -> bool {
+    error.source().is_some_and(|cause| {
+        let inner = cause
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref);
+        match inner {
+            Some(inner) => inner.is::<Utf8Error>(),
+            None => cause.is::<Utf8Error>(),
+        }
+    })
 }
 
 /// What the app has a sentence of its own for. `over` is the limit of the server for one statement, if so much time
@@ -120,6 +139,19 @@ pub(super) fn zero_byte(at: usize) -> DatabaseError {
         "invalid byte sequence for encoding \"UTF8\": 0x00",
         Some(at),
     )
+}
+
+/// Something that arrived looks like something else, or could not be read at all.
+pub(super) fn another_encoding() -> DatabaseError {
+    DatabaseError {
+        hint: Some("A function that the statement calls sets client_encoding.".to_owned()),
+        ran: true,
+        ..ours(
+            SqlState::CHARACTER_NOT_IN_REPERTOIRE,
+            "client_encoding was changed while the statement ran, so what came back cannot be trusted",
+            None,
+        )
+    }
 }
 
 fn ours(code: SqlState, message: &str, position: Option<usize>) -> DatabaseError {

@@ -172,3 +172,67 @@ async fn a_zero_byte_is_found_before_it_cuts_the_text_off() {
     );
     still_works(&session, "a zero byte").await;
 }
+
+/// We read every text as UTF-8. In another encoding a value is unreadable, or it looks like another one: `Ã©` in LATIN1
+/// has the bytes of `é`.
+#[tokio::test]
+async fn rows_in_another_encoding_are_an_error() {
+    on_each_version(async |db| {
+        db.execute(
+            "CREATE FUNCTION speaks(text) RETURNS text LANGUAGE sql AS
+                 $$ SELECT set_config('client_encoding', $1, false) $$;
+             CREATE FUNCTION only_inside() RETURNS text LANGUAGE sql SET client_encoding = 'LATIN1' AS
+                 $$ SELECT current_setting('client_encoding') $$;
+             CREATE FUNCTION is_latin(text) RETURNS boolean LANGUAGE sql AS
+                 $$ SELECT speaks('LATIN1') IS NOT NULL $$;
+             CREATE DOMAIN latin AS text CHECK (is_latin(VALUE))",
+        )
+        .await;
+        let session = session(&db.login()).await;
+        for text in [
+            "SELECT speaks('LATIN1'), 'Ã©'",
+            "SELECT speaks('LATIN1'), 1, 'é', 2",
+            "SELECT 1, CASE n WHEN 5000 THEN speaks('LATIN1') END, 'é', 2 FROM generate_series(1, 9000) AS n",
+            "SELECT speaks('LATIN1'), 'é', generate_series(1, 1000000000)",
+            "SELECT '{a}'::latin[] AS \"é\"",
+            "SELECT speaks('SQL_ASCII'), 'é'",
+            "COPY (SELECT speaks('LATIN1'), 'Ã©') TO STDOUT",
+            "EXPLAIN ANALYZE SELECT speaks('LATIN1')",
+            "DO $$ BEGIN PERFORM speaks('LATIN1'); END $$",
+        ] {
+            let error = error(&session, text).await;
+            assert_eq!((error.code.as_str(), error.ran), ("22021", true), "{text}");
+            still_works(&session, text).await;
+        }
+        for (text, expected) in [
+            ("SELECT only_inside(), 'Ã©'", &["LATIN1 Ã©"][..]),
+            ("SELECT speaks('UTF8'), 'é'", &["UTF8 é"]),
+            ("SET client_encoding = 'LATIN1'", &[]),
+            ("SHOW client_encoding", &["UTF8"]),
+            ("SELECT 'é', 'Ã©'", &["é Ã©"]),
+            ("SET NAMES 'SJIS'", &[]),
+            ("SELECT 'é', 'Ã©'", &["é Ã©"]),
+            ("RESET ALL", &[]),
+            ("SELECT 'é', 'Ã©'", &["é Ã©"]),
+        ] {
+            assert_eq!(rows(&session, text).await, expected, "{text}");
+        }
+
+        // No column is announced with a wrong name.
+        for text in [
+            "SELECT '{a}'::latin[] AS \"Ã©\"",
+            "SELECT '{a}'::latin[] AS \"é\"",
+        ] {
+            let (end, rows) = run(&session, text).await;
+            assert_eq!(database_error(end).code, "22021", "{text}");
+            assert!(rows.columns().is_none(), "{text}");
+        }
+
+        // What came before arrives.
+        let text = "SELECT n, CASE n WHEN 5000 THEN speaks('LATIN1') END, 'é' FROM generate_series(1, 9000) AS n";
+        let (end, rows) = run(&session, text).await;
+        assert_eq!(database_error(end).code, "22021");
+        assert_eq!((rows.rows(), texts(&rows, 2).pop()), (4_999, Some(Some("é".into()))));
+    })
+    .await;
+}

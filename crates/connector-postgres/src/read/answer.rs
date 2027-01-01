@@ -103,6 +103,7 @@ impl Answer {
                 Ok(None) => return Ok(has_more),
                 // Most likely our own cancel. Whatever it is, it came after the last row that somebody wanted.
                 Err(Fault::Said(_) | Fault::SaidToUs(_)) => return Ok(true),
+                Err(Fault::Unreadable) => {}
                 Err(Fault::Lost) => return Err(Fault::Lost),
             }
         }
@@ -153,13 +154,16 @@ pub(super) async fn read_all(answer: SimpleQueryStream) -> Result<Vec<Option<Str
     let mut values = Vec::new();
     while let Some(row) = answer.row().await.map_err(|fault| match fault {
         Fault::Said(said) => Fault::SaidToUs(said),
+        // The encoding was set right before.
+        Fault::Unreadable => Fault::Lost,
         other => other,
     })? {
         let Row::Values(row) = row else {
             continue;
         };
         for at in 0..row.len() {
-            values.push(row.try_get(at)?.map(ToOwned::to_owned));
+            let value = row.try_get(at).map_err(|_| Fault::Lost)?;
+            values.push(value.map(ToOwned::to_owned));
         }
     }
     Ok(values)
