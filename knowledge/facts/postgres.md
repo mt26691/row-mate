@@ -214,6 +214,8 @@ Checked with `connector-postgres/src/catalog/tests/`, and by hand with `psql` on
 - `reltuples` is -1 until `VACUUM`, `ANALYZE` or the making of an index has counted, and 0 for an empty table that was counted. (tested, all)
 - `atttypid` of a column can be a domain that takes no NULL, while `attnotnull` is false. `\d+` does not show it. From 18 on, `NOT NULL … NOT VALID` sets `attnotnull` although old rows can hold NULL. (tested, all; 18 and 19)
 - `COMMENT ON COLUMN t.ctid` works, so `pg_description.objsubid` can be below 0. No index can have such a column. (tested, all; the index on 15, 18 and 19)
+- **What an extension brought** stands in `pg_depend` with `deptype = 'e'`. One thing belongs to one extension at most, and tables, functions and types count their numbers apart. 17 began to list the types that are made with something, also those of tables and arrays. So the multirange of an extension's range is not listed in 15 and 16. What we read is the same as in `\dx+` for every extension that comes with the server. (tested, all)
+- A type is the list type of another one exactly if that one's `typarray` names it. Without those and the types of tables, what is left of `typtype = 'b'` are the types with code of their own. (tested, all)
 - A foreign key to a partitioned table has one more row in `pg_constraint` for each partition, with `conparentid`. (tested, all)
 - The server writes `CASE` over several lines if `pg_get_expr` is asked to write nicely, as `\d+` does. (tested, all)
 - `pg_get_expr` gives all expressions of a partition key as one text with commas between them, and no function gives one of them. (tested, all)

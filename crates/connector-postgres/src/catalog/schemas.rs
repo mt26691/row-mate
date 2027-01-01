@@ -1,6 +1,6 @@
 //! Which schemas there are, and what stands in the list of one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tandem_connector_api::{
     DatabaseCause, DatabaseError, NoAccess, RelationKind, RunError, SchemaInfo, SchemaList,
@@ -93,6 +93,7 @@ pub(super) struct Opened {
     pub number: u32,
     /// The types that take no NULL. A column of such a type takes none either, whatever is written at the column.
     pub strict_domains: HashSet<u32>,
+    pub extensions: Extensions,
     /// In no order.
     pub tables: Vec<Entry>,
 }
@@ -108,16 +109,17 @@ pub(super) async fn open(asker: &Asker<'_>, name: &str) -> Result<Opened, RunErr
     let beginning = asker.begin().await?;
     let schema = asker.ask(&find(&literal)).await?;
     let domains = asker.ask(STRICT_DOMAINS).await?;
-    let back = asker.ask("ROLLBACK TO domains").await?;
+    let members = asker.ask(MEMBERS).await?;
     let tables = asker.ask(&list(&literal)).await?;
     beginning.read().await?;
     let number = read_schema(schema, name).await?;
     let strict_domains = read_domains(domains).await?;
-    back.finish().await?;
-    let tables = read_list(tables).await?;
+    let extensions = read_members(members).await?;
+    let tables = read_list(tables, &extensions).await?;
     Ok(Opened {
         number,
         strict_domains,
+        extensions,
         tables,
     })
 }
@@ -156,7 +158,7 @@ async fn read_schema(mut answers: Answers<'_>, name: &str) -> Result<u32, RunErr
 /// Also those that are made of such a domain. Behind a savepoint, because somebody can take away the right to read
 /// types, and that is no reason to show no tables.
 const STRICT_DOMAINS: &str = r#"
-SAVEPOINT domains;
+SAVEPOINT tables;
 
 WITH RECURSIVE strict AS (
     SELECT t.oid FROM pg_catalog.pg_type AS t
@@ -174,11 +176,69 @@ async fn read_domains(mut answers: Answers<'_>) -> Result<HashSet<u32>, RunError
         domains.insert(row.number(0)?);
         Some(())
     });
-    match end.await {
-        Err(RunError::Database(said)) if said.cause == Some(DatabaseCause::MissingPrivilege) => {}
-        end => end?,
-    }
+    unless_forbidden(end.await)?;
     Ok(domains)
+}
+
+/// For what is good to know and not needed.
+fn unless_forbidden(end: Result<(), RunError>) -> Result<(), RunError> {
+    match end {
+        Err(RunError::Database(said)) if said.cause == Some(DatabaseCause::MissingPrivilege) => {
+            Ok(())
+        }
+        end => end,
+    }
+}
+
+/// Of the whole database, because that is one short question, and there are never many extensions. Behind the savepoint
+/// for the same reason as the domains, and first back to it, because those could have failed.
+const MEMBERS: &str = r#"
+ROLLBACK TO tables;
+
+SELECT CASE WHEN d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass THEN 'relation'
+            WHEN d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass THEN 'function'
+            ELSE 'type' END,
+       d.objid, e.extname
+FROM pg_catalog.pg_extension AS e
+JOIN pg_catalog.pg_depend AS d
+  ON d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_extension'::pg_catalog.regclass
+ AND d.refobjid OPERATOR(pg_catalog.=) e.oid
+WHERE d.deptype OPERATOR(pg_catalog.=) 'e'::pg_catalog."char"
+  AND d.classid OPERATOR(pg_catalog.=)
+      ANY ('{pg_catalog.pg_class,pg_catalog.pg_proc,pg_catalog.pg_type}'::pg_catalog.regclass[])
+"#;
+
+/// Which extension brought what.
+#[derive(Default)]
+pub(super) struct Extensions(HashMap<(Thing, u32), String>);
+
+/// What has a number of its own. A table and a function can have the same one.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) enum Thing {
+    Relation,
+    Function,
+    Type,
+}
+
+impl Extensions {
+    pub fn of(&self, thing: Thing, number: u32) -> Option<String> {
+        self.0.get(&(thing, number)).cloned()
+    }
+}
+
+async fn read_members(mut answers: Answers<'_>) -> Result<Extensions, RunError> {
+    let mut members = Extensions::default();
+    let end = answers.each(|row| {
+        let thing = match row.text(0)? {
+            "relation" => Thing::Relation,
+            "function" => Thing::Function,
+            _ => Thing::Type,
+        };
+        members.0.insert((thing, row.number(1)?), row.owned(2)?);
+        Some(())
+    });
+    unless_forbidden(end.await)?;
+    Ok(members)
 }
 
 /// A partition is only with its parent, also if that one is in another schema. Asked for by the name of the schema, so
@@ -186,6 +246,8 @@ async fn read_domains(mut answers: Answers<'_>) -> Result<HashSet<u32>, RunError
 fn list(literal: &str) -> String {
     format!(
         r#"
+ROLLBACK TO tables;
+
 SELECT c.oid, c.relname, c.relkind, {ROWS}
 FROM pg_catalog.pg_class AS c
 WHERE c.relnamespace OPERATOR(pg_catalog.=) (
@@ -198,12 +260,17 @@ WHERE c.relnamespace OPERATOR(pg_catalog.=) (
     )
 }
 
-async fn read_list(mut answers: Answers<'_>) -> Result<Vec<Entry>, RunError> {
+async fn read_list(
+    mut answers: Answers<'_>,
+    extensions: &Extensions,
+) -> Result<Vec<Entry>, RunError> {
     let mut tables = Vec::new();
     answers
         .each(|row| {
+            let number = row.number(0)?;
             tables.push(Entry {
-                number: row.number(0)?,
+                number,
+                extension: extensions.of(Thing::Relation, number),
                 name: row.owned(1)?,
                 kind: match row.text(2)? {
                     "v" => RelationKind::View,

@@ -122,11 +122,13 @@ fn catalog() -> (SchemaList, Schema) {
             arguments: "int8".into(),
             returns: None,
             comment: None,
+            extension: None,
         }]),
         types: Ok(vec![UserType {
             name: "payment_status".into(),
             kind: TypeKind::Enum,
             comment: None,
+            extension: None,
         }]),
         ..Schema::new("public")
     };

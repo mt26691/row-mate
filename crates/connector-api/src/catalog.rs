@@ -87,8 +87,8 @@ pub struct Schema {
     pub relations: Vec<Arc<Relation>>,
     /// Empty while they have not arrived yet.
     pub functions: Listed<Function>,
-    /// Those that someone created. Without the types that the server makes for each table. Empty while they have not
-    /// arrived yet.
+    /// Those that somebody can name. Without the types that the server makes for each table, and for lists of each type.
+    /// Empty while they have not arrived yet.
     pub types: Listed<UserType>,
 }
 
@@ -134,6 +134,10 @@ pub struct Relation {
     pub indexes: Vec<Index>,
     /// `None` if it is no partitioned table. One that has no partitions yet has an empty list.
     pub partitions: Option<Partitions>,
+    /// The name of the extension that brought it along, such as `postgis` for `spatial_ref_sys`. `None` if somebody here
+    /// made it, and also if the role may not know. An extension can bring hundreds of things, so the tree puts them into
+    /// one row, and a search finds them all the same.
+    pub extension: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -236,6 +240,8 @@ pub struct Function {
     /// `None` for one that is called and returns nothing, such as a procedure.
     pub returns: Option<String>,
     pub comment: Option<Hidden<String>>,
+    /// As in [`Relation::extension`].
+    pub extension: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,6 +249,8 @@ pub struct UserType {
     pub name: String,
     pub kind: TypeKind,
     pub comment: Option<Hidden<String>>,
+    /// As in [`Relation::extension`].
+    pub extension: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -253,6 +261,10 @@ pub enum TypeKind {
     /// Another type with conditions.
     Domain,
     Range,
+    /// Several ranges in one value. The server makes it with the range, and statements use it under its own name.
+    Multirange,
+    /// One with code of its own, such as `citext` or `geometry`.
+    Base,
 }
 
 /// All that is known about one source at one moment.

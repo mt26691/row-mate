@@ -133,6 +133,7 @@ impl<'a> Page<'a> {
             keys: Vec::new(),
             indexes: Vec::new(),
             partitions: None,
+            extension: one.extension.clone(),
         });
         Ok(Self {
             answers,

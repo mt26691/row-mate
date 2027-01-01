@@ -280,6 +280,8 @@ async fn a_role_that_may_do_nothing_sees_what_there_is() {
         for error in [less.functions.unwrap_err(), less.types.unwrap_err()] {
             assert_eq!(error.cause, Some(DatabaseCause::MissingPrivilege));
         }
+        db.execute("GRANT SELECT ON pg_proc, pg_type TO PUBLIC; REVOKE SELECT ON pg_extension FROM PUBLIC").await;
+        assert_eq!(read(&session, "shop").await, all);
         assert!(session.heard.is_idle());
     })
     .await;

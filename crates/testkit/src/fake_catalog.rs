@@ -29,6 +29,7 @@ pub fn table(schema: &str, name: &str, columns: &[(&str, &str)]) -> Relation {
         keys: Vec::new(),
         indexes: Vec::new(),
         partitions: None,
+        extension: None,
     }
 }
 
