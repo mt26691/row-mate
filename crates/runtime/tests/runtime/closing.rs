@@ -22,6 +22,7 @@ fn scripts() -> Vec<(&'static str, Script, Script)> {
         ("hangs", script(), script().rows(3).hang()),
         ("is deaf", script(), script().deaf().wait(20 * second)),
         ("is lost", script(), script().wait(second).lose_connection()),
+        ("is too large", script(), script().rows(5_000)),
         ("connects late", script().wait(second), script().rows(3)),
         ("never connects", script().hang(), script()),
         ("is refused", script().fail(refused()), script()),
@@ -64,6 +65,9 @@ async fn every_run_ends_exactly_once_whatever_happens() {
                 fake.on_connect(connecting.clone());
                 fake.on("SELECT 1", statement.clone());
                 let mut app = App::new(&fake);
+                if name == "is too large" {
+                    app.runtime().keep_results_within(20_000);
+                }
                 let tab = app.tab("SELECT 1");
                 let mut runs = vec![app.run(tab)];
                 listen_for(&mut app, moment).await;

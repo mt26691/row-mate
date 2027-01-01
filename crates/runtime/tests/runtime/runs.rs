@@ -220,8 +220,11 @@ async fn rows_that_nobody_can_see_any_more_leave_the_memory() {
         let there = batches.iter().map(|batch| batch.strong_count() > 0);
         there.collect::<Vec<_>>()
     };
+    // Another thread frees them, a moment later.
+    sleep(Duration::from_millis(1)).await;
     assert_eq!(in_memory(), [false, true, true]);
     app.runtime().closer().close().await;
+    sleep(Duration::from_millis(1)).await;
     assert_eq!(in_memory(), [false; 3]);
 }
 

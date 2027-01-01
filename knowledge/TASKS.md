@@ -316,9 +316,15 @@ thrown away · removes a risk of AGT-8 · before T401
 `connector-postgres`, module `values` · GRID-1 · after T105
 - **Done when:** a table with every type, `infinity`, `1.50`, years before Christ and an unknown type equals `psql`'s text on 15 to 19. Reading 1,000,000 integers takes less memory than their text.
 
-**T116 · Results stay under the memory cap** · `todo`
+**T116 · Results stay under the memory cap** · `review`
 `runtime`, module `results` · RUN-2, GRID-1 · after T107
 - **Done when:** a result that reaches the cap stops and says so. The least recently viewed one is evicted first. A cell of row 999,999 is read without touching the rows before it.
+- **Who has to go** is in `ARCHITECTURE.md`, section 10.
+- **For T111:** call `results().viewed(run)` whenever a grid is painted, and never for a hidden one. Without it the runtime does not know which result is on the screen and may evict it. After `ResultEvicted`, `rows(run)` is `None`: let go of the old `ResultRows` then, also in hidden tabs. Until that happens the run that needs the room waits, for 2 s at most, and then stops early. A cell can hold 300 MB, so cut the text before it is shaped.
+- **For T112 and S12:** `Runtime::keep_results_within(bytes)` changes the cap of 512 MB at any time. A lower one counts for the next rows that arrive and frees nothing by itself. `results().memory()` is the number now.
+- **For T105 and T115:** the cap is checked when a batch has arrived, so each run can be over it by one batch: keep to 4 MB, and hand every array on without a second `Arc`, or its unused space cannot be given back. A buffer over `bytes::Bytes` counts only what it shows and not the network buffer behind it, so copy values out of that.
+- **For T902:** a pin is one more flag in `Kept` and one more condition in `Store::make_room`, both in `results/store.rs`.
+- **Measured** in `runtime/tests/resident.rs`, on Linux: the count is 0 to 2.4 % below the resident memory. After 15 results have come and gone, the process had held 592 to 594 MB at most for the cap of 512 MB, and up to 159 MB for a cap of 100 MB, because the allocator keeps pages that are partly used. Without `malloc_trim`, which needs `unsafe` in `results/memory.rs`, it was two to three times the cap. Nobody has measured macOS.
 
 **T117 · Errors appear where they happened** · `todo` · **UI**
 `app`, module `errors` · EDIT-5 · after T110

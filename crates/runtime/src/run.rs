@@ -24,7 +24,7 @@ use crate::Pending;
 use crate::answers::Reply;
 use crate::guard::{Broke, guard};
 use crate::passwords::Passwords;
-use crate::results::{Rows, Writer};
+use crate::results::{Parcel, Rows, Store, Writer};
 use crate::sessions::{Link, Open, Seat, Seated};
 use crate::statement;
 
@@ -50,6 +50,7 @@ pub(crate) struct Job {
     pub run: Arc<Run>,
     pub source: Arc<Source>,
     pub rows: Arc<Rows>,
+    pub results: Arc<Store>,
     pub connector: Arc<dyn Connector>,
     pub passwords: Arc<Passwords>,
     pub seat: Seat,
@@ -61,10 +62,12 @@ impl Job {
     /// Tells that the run is over exactly once, also if it never began and if something here is broken.
     pub async fn carry_out(self) {
         let (run, tab, reply) = (self.run.id, self.run.tab, self.reply.clone());
+        let results = self.results.clone();
         let ended = guard(self.perform()).await;
         let Ended { end, tally, used } = ended.unwrap_or_else(|Broke| Ended::early(broken()));
         tracing::info!(%run, %tab, rows = tally.rows, took = ?tally.took, ?end, "a run ended");
         reply.send(Command::RunFinished { run, end, tally }).await;
+        results.over(run);
         // The human does not wait for this, only the next run of the tab does.
         if let Some(used) = used {
             used.hand_back().await;
@@ -113,12 +116,14 @@ impl Job {
             work: Pending::start(&Handle::current(), || Err(Broke), guard(work)),
             from_connector,
             link: open.link.clone(),
-            rows: Writer::new(self.rows),
+            rows: Writer::new(self.results, self.rows),
             clock: Clock::started(),
             reply: self.reply,
             news: None,
             next_report: Instant::now(),
             question: None,
+            arriving: None,
+            stopped: None,
             reason: None,
             give_up_at: None,
             ask_at: None,
@@ -229,6 +234,12 @@ struct Live {
     /// The run waits at its limit, and the connector for this answer.
     question: Option<oneshot::Sender<Flow>>,
 
+    /// Rows that wait until there is room for them, and with them the connector.
+    arriving: Option<(Parcel, oneshot::Sender<Flow>)>,
+    /// There was no room for some rows, and this is how the run ends. What comes after them is left out too, because a
+    /// result has no holes.
+    stopped: Option<RunEnd>,
+
     /// Somebody cancelled the run.
     reason: Option<CancelReason>,
     /// It has to end, and nobody waits longer than this.
@@ -261,9 +272,12 @@ impl Live {
                     }
                     self.next_report = Instant::now() + BETWEEN_REPORTS;
                 }
+                there_is_room = room(&self.rows, &self.arriving) => self.take(there_is_room),
                 () = at(report_at), if !report_is_due => {}
                 // Not while the interface is behind: then the connector waits, and with it the server.
-                Some(happened) = self.from_connector.recv(), if !report_is_due => self.note(happened),
+                Some(happened) = self.from_connector.recv(), if !report_is_due && self.arriving.is_none() => {
+                    self.note(happened);
+                }
             }
         }
     }
@@ -285,6 +299,9 @@ impl Live {
             }
             Order::Cancel(reason) => {
                 let paused = self.stop();
+                if let Some((parcel, _)) = &mut self.arriving {
+                    parcel.hurry();
+                }
                 if self.reason.is_none() {
                     self.reason = Some(reason);
                     // A paused run ends with the answer to its question. Only if it does not, the server is asked too.
@@ -311,24 +328,51 @@ impl Live {
     }
 
     fn note(&mut self, happened: Happened) {
-        let progress = match happened {
-            Happened::Rows(batch, answer) => {
-                let _ = answer.send(self.rows.append(batch));
-                Progress::Rows(self.tally())
+        match happened {
+            Happened::Rows(_, answer) if self.stopped.is_some() => {
+                let _ = answer.send(Flow::Stop);
             }
+            Happened::Rows(batch, answer) => self.arriving = Some((self.rows.pack(batch), answer)),
             Happened::Limit(_, question) if self.give_up_at.is_some() => {
                 let _ = question.send(Flow::Stop);
-                return;
             }
             Happened::Limit(left, question) => {
                 self.clock.stop();
                 self.question = Some(question);
-                Progress::Paused {
+                self.tell(Progress::Paused {
                     tally: self.tally(),
                     left,
-                }
+                });
             }
+        }
+    }
+
+    fn take(&mut self, there_is_room: bool) {
+        let Some((parcel, answer)) = self.arriving.take() else {
+            return;
         };
+        if there_is_room {
+            self.rows.add(parcel);
+            let _ = answer.send(Flow::GoOn);
+            self.tell(Progress::Rows(self.tally()));
+        } else {
+            self.leave_out();
+            let _ = answer.send(Flow::Stop);
+            self.give_up_at
+                .get_or_insert_with(|| Instant::now() + CANCEL_PATIENCE);
+        }
+    }
+
+    /// From here on nothing is added.
+    fn leave_out(&mut self) {
+        self.stopped.get_or_insert(match self.reason {
+            // The rows waited for room when the human did not want them any more.
+            Some(reason) => RunEnd::Cancelled(reason),
+            None => RunEnd::Succeeded(Extent::Memory),
+        });
+    }
+
+    fn tell(&mut self, progress: Progress) {
         // With the time of now: the pause has begun, however long the report has to wait.
         self.news = Some(self.reply.envelope(Command::RunProgress {
             run: self.id,
@@ -338,9 +382,11 @@ impl Live {
 
     fn ended(&mut self, end: Result<Result<RunSummary, RunError>, Broke>) -> (RunEnd, bool) {
         // Rows that the connector did not see us take. They arrived, so they stay.
-        while let Ok(happened) = self.from_connector.try_recv() {
-            if let Happened::Rows(batch, _) = happened {
-                let _ = self.rows.append(batch);
+        while let Some(parcel) = self.next_left() {
+            if self.stopped.is_none() && self.rows.has_room_for(&parcel) {
+                self.rows.add(parcel);
+            } else {
+                self.leave_out();
             }
         }
         self.clock.stop();
@@ -354,23 +400,36 @@ impl Live {
                 (RunEnd::Cancelled(reason), true)
             }
             (Ok(Err(error)), _) => (RunEnd::Failed(error), true),
-            (
-                Ok(Ok(RunSummary {
-                    extent: Extent::Limit,
-                })),
-                Some(reason),
-            ) => (RunEnd::Cancelled(reason), true),
-            // Cancelled too late.
-            (Ok(Ok(RunSummary { extent })), _) => (RunEnd::Succeeded(extent), true),
+            (Ok(Ok(RunSummary { extent })), reason) => {
+                let end = match (self.stopped.take(), reason) {
+                    (Some(stopped), _) => stopped,
+                    (None, Some(reason)) if extent == Extent::Limit => RunEnd::Cancelled(reason),
+                    // If it was cancelled, that was too late.
+                    (None, _) => RunEnd::Succeeded(extent),
+                };
+                (end, true)
+            }
+        }
+    }
+
+    fn next_left(&mut self) -> Option<Parcel> {
+        if let Some((parcel, _)) = self.arriving.take() {
+            return Some(parcel);
+        }
+        loop {
+            if let Happened::Rows(batch, _) = self.from_connector.try_recv().ok()? {
+                return Some(self.rows.pack(batch));
+            }
         }
     }
 
     fn given_up(&mut self) -> RunEnd {
         tracing::warn!(run = %self.id, "a session did not stop its run and is given up");
         self.clock.stop();
-        match self.reason {
-            Some(reason) => RunEnd::Cancelled(reason),
-            None => RunEnd::Succeeded(Extent::Limit),
+        match (self.stopped.take(), self.reason) {
+            (Some(stopped), _) => stopped,
+            (None, Some(reason)) => RunEnd::Cancelled(reason),
+            (None, None) => RunEnd::Succeeded(Extent::Limit),
         }
     }
 
@@ -392,6 +451,14 @@ fn is_our_cancel(error: &DatabaseError) -> bool {
 async fn at(time: Option<Instant>) {
     match time {
         Some(time) => sleep_until(time).await,
+        None => pending().await,
+    }
+}
+
+/// Never, if nothing arrives.
+async fn room(rows: &Writer, arriving: &Option<(Parcel, oneshot::Sender<Flow>)>) -> bool {
+    match arriving {
+        Some((parcel, _)) => rows.room_for(parcel).await,
         None => pending().await,
     }
 }

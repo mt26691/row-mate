@@ -344,6 +344,9 @@ What differs is who decides. An agent write always waits for approval and then f
 ## 10. Results, and the agent's door
 
 - `runtime` owns the store: Arrow batches, 512 MB, least recently viewed evicted first, pinned results kept.
+- Only a result whose run is over can be evicted, and never the one on the screen. If that is not enough for the next batch, nothing is evicted and the run that asked stops with what it has, as `Extent::Memory`. This also holds for a run on the screen.
+- Several runs that fill the memory together usually all stop in the same moment, and each keeps its share. Only if one of them is over before another one asks, it can be evicted for that one. Paused runs are not over and keep their rows, so many of them can leave no room for a new run.
+- What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
 - **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
