@@ -7911,13 +7911,19 @@ dependencies = [
  "pg_query",
  "proptest",
  "rustls",
+ "rustls-native-certs",
  "serde",
+ "socket2",
  "tandem-connector-api",
+ "tandem-testkit",
  "thiserror 2.0.30",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
+ "tokio-rustls",
  "tracing",
+ "tracing-subscriber",
+ "x509-cert",
 ]
 
 [[package]]
