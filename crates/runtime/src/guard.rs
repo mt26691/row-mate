@@ -1,5 +1,5 @@
-//! Code of a connector can panic. Here it stops, and what the panic says is not printed: it can hold a piece of a
-//! statement or a value, as the message of a string that is cut in the middle of a character does.
+//! Code of a connector or of the store can panic. Here it stops, and what the panic says is not printed: it can hold a
+//! piece of a statement or a value, as the message of a string that is cut in the middle of a character does.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -9,11 +9,13 @@ use std::sync::Once;
 use std::task::{Context, Poll, ready};
 use std::thread;
 
+use tokio::task::spawn_blocking;
+
 thread_local! {
     static INSIDE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The connector panicked. Only the log knows where.
+/// Something panicked. Only the log knows where.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Broke;
 
@@ -25,6 +27,14 @@ pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Result<T, Broke> {
     let end = catch_unwind(AssertUnwindSafe(work));
     INSIDE.set(outside);
     end.map_err(|_| Broke)
+}
+
+/// For a call that keeps its thread for a while, because it computes, or waits for the disk or for a human.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Broke> {
+    // The other error is the end of tokio.
+    spawn_blocking(|| guarded(work)).await.unwrap_or(Err(Broke))
 }
 
 /// For a call that waits.
@@ -71,9 +81,9 @@ fn hide_messages() {
             }
             match panic.location() {
                 Some(at) => {
-                    tracing::error!(file = at.file(), line = at.line(), "a connector panicked")
+                    tracing::error!(file = at.file(), line = at.line(), "a panic was stopped")
                 }
-                None => tracing::error!("a connector panicked"),
+                None => tracing::error!("a panic was stopped"),
             }
         }));
     });
