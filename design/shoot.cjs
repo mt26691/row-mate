@@ -2,7 +2,7 @@
 // node design/shoot.cjs outDir [scale] [ids] [themes] — other screens, every state. ids: comma separated, or "first". themes: light,dark.
 // MOCKUPS=/path/to/other.html shoots another build.
 const { chromium } = require('playwright'), path = require('path'), fs = require('fs');
-const MAIN = ['solo', 'workspace', 'agent-edit', 'approval', 'logs'], kept = !process.argv[2];
+const MAIN = ['solo', 'agent-edit', 'approval', 'logs'], kept = !process.argv[2];
 (async () => {
   const out = path.resolve(process.argv[2] || path.join(__dirname, 'shots')), scale = +(process.argv[3] || (kept ? 1.5 : 2));
   fs.mkdirSync(out, { recursive: true });
