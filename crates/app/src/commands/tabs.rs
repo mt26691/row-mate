@@ -18,6 +18,8 @@ gpui_kit::actions!(
         ChangeSource,
         MoveLeft,
         MoveRight,
+        ToOtherSide,
+        OtherSide,
     ]
 );
 
@@ -33,6 +35,8 @@ pub(super) static COMMANDS: &[Command] = &[
     CHANGE_SOURCE,
     MOVE_LEFT,
     MOVE_RIGHT,
+    TO_OTHER_SIDE,
+    OTHER_SIDE,
     MENU,
 ];
 
@@ -168,6 +172,32 @@ pub const MOVE_RIGHT: Command = Command {
         linux: &["ctrl-shift-pagedown"],
     },
     action: || Box::new(MoveRight),
+};
+
+/// The only tab stays, and an empty one opens over there.
+pub const TO_OTHER_SIDE: Command = Command {
+    id: "tabs.to-other-side",
+    title: name::TO_OTHER_SIDE,
+    context: CONTEXT,
+    while_typing: true,
+    keys: Keys {
+        mac: &["cmd-\\"],
+        linux: &["ctrl-\\"],
+    },
+    action: || Box::new(ToOtherSide),
+};
+
+/// Goes there. Without a split there is none.
+pub const OTHER_SIDE: Command = Command {
+    id: "tabs.other-side",
+    title: name::OTHER_SIDE,
+    context: CONTEXT,
+    while_typing: true,
+    keys: Keys {
+        mac: &["alt-cmd-\\"],
+        linux: &["ctrl-alt-\\"],
+    },
+    action: || Box::new(OtherSide),
 };
 
 /// The kit's own action, which opens the menu of whatever has the focus. Rows and trees can have one that way.

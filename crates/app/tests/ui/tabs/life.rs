@@ -266,6 +266,7 @@ fn the_menu_of_a_tab_has_what_can_be_done_with_it(cx: &mut TestAppContext) {
                 "Change source…",
                 "Move left",
                 "Move right",
+                "Move to the other side",
                 "New tab",
                 "Close",
                 "Reopen “orders by status”",
@@ -313,25 +314,10 @@ fn the_menu_works_with_the_keys_alone(cx: &mut TestAppContext) {
     assert_focus(&opened, "editor", cx);
 }
 
-/// A tab shows its × while it has the focus and somebody uses the keys.
-fn in_bar(opened: &Opened, at: u64, cx: &mut TestAppContext) -> bool {
-    opened.look(cx, |window, _| {
-        window.find(("tab-close", 1001 + at)).visible()
-    })
-}
-
 #[gpui_kit::test]
 fn the_arrows_go_through_the_bar_and_closing_stays_there(cx: &mut TestAppContext) {
     let opened = three().open(cx);
-    // In the text, the Tab key writes one. From the rows it goes through the window.
-    press(&opened, &["f6"], cx);
-    let mut steps = 0;
-    while !in_bar(&opened, 0, cx) {
-        press(&opened, &["tab"], cx);
-        steps += 1;
-        assert!(steps < 40, "the bar is not on the way");
-    }
-    assert!(in_bar(&opened, 0, cx));
+    walk_to(&opened, |opened, cx| in_bar(opened, 0, cx), cx);
     press(&opened, &["right"], cx);
     assert_eq!(bar(&opened, cx).1, Some(1));
     assert!(in_bar(&opened, 1, cx));

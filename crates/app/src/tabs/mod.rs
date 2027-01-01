@@ -16,6 +16,7 @@
 //! | `find` | what the filter of the list finds |
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
+//! | `split` | the two sides of the window |
 
 mod bar;
 mod find;
@@ -28,6 +29,7 @@ mod news;
 mod nothing;
 mod pane;
 mod rename;
+mod split;
 
 use crate::{
     commands::tabs as commands,
@@ -36,12 +38,11 @@ use crate::{
     sources::{FormEvent, Found, SourceForm, Start, StartEvent},
     strings::tabs as text,
 };
-use bar::{Bar, BarEvent};
+use bar::BarEvent;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, StyleRefinement, Styled, Subscription, Window,
-    component::{WindowExt, menu::ShowContextMenu, v_flex},
-    deferred, div, px,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window,
+    component::{menu::ShowContextMenu, v_flex},
 };
 use list::{List, ListEvent};
 use marks::{Mark, Unseen};
@@ -49,12 +50,13 @@ use names::Name;
 use news::News;
 use nothing::{Nothing, NothingEvent};
 use pane::Pane;
+use split::Half;
 use std::{
     collections::{BTreeMap, HashMap},
     time::SystemTime,
 };
 use tandem_core::{
-    Command, Event, Reply, Run, Side, SourceId, TabId, TabText, Timestamp, Workspace,
+    Command, Event, Layout, Reply, Run, Side, SourceId, TabId, TabText, Timestamp, Workspace,
 };
 use tandem_runtime::FoundSource;
 
@@ -76,7 +78,9 @@ pub struct Tabs {
     found: Entity<Found>,
     start: Entity<Start>,
     nothing: Entity<Nothing>,
-    bar: Entity<Bar>,
+    halves: [Half; 2],
+    /// Of the line between them.
+    divider: FocusHandle,
     news: Entity<News>,
     /// Only of tabs that were seen or have run since the start. An editor is not free, and there can be sixty tabs.
     panes: BTreeMap<TabId, Entity<Pane>>,
@@ -89,17 +93,19 @@ pub struct Tabs {
     last_on: BTreeMap<SourceId, TabId>,
     /// The source that was worked with last.
     last: Option<SourceId>,
-    _events: [Subscription; 4],
+    _events: [Subscription; 3],
 }
 
 struct OpenForm {
     form: Entity<SourceForm>,
+    side: Side,
     on_top: bool,
     _events: Subscription,
 }
 
 struct OpenList {
     list: Entity<List>,
+    side: Side,
     /// What had the focus before.
     before: Option<FocusHandle>,
     _events: Subscription,
@@ -111,8 +117,7 @@ impl Tabs {
         let start = cx.new(|cx| Start::new(found.clone(), cx));
         let this = cx.weak_entity();
         let nothing = cx.new(|cx| Nothing::new(desk.clone(), this, cx));
-        let tabs = cx.entity();
-        let bar = cx.new(|cx| Bar::new(&tabs, cx));
+        let halves = [Side::Left, Side::Right].map(|side| Half::new(side, window, cx));
         let events = [
             cx.subscribe_in(&desk, window, |tabs, _, event, window, cx| {
                 tabs.on_event(event, window, cx);
@@ -125,16 +130,14 @@ impl Tabs {
                 NothingEvent::New => tabs.new_tab(window, cx),
                 NothingEvent::Reopen(tab) => tabs.reopen(*tab, window, cx),
             }),
-            cx.subscribe_in(&bar, window, |tabs, _, event, window, cx| {
-                tabs.on_bar(event, window, cx);
-            }),
         ];
         let mut tabs = Self {
             desk,
             found,
             start,
             nothing,
-            bar,
+            halves,
+            divider: cx.focus_handle().tab_stop(true).tab_index(2),
             news: cx.new(|_| News::default()),
             panes: BTreeMap::new(),
             form: None,
@@ -152,13 +155,18 @@ impl Tabs {
 
     // ------------------------------------------------------------ what is on top
 
+    /// Of the side that the person works on.
     fn top(&self, cx: &App) -> Place {
-        if self.form.as_ref().is_some_and(|open| open.on_top) {
+        self.top_of(self.side(cx), cx)
+    }
+
+    fn top_of(&self, side: Side, cx: &App) -> Place {
+        let form = self.form.as_ref().filter(|open| open.on_top);
+        if form.is_some_and(|open| self.still(open.side, cx) == side) {
             return Place::Form;
         }
         let workspace = self.desk.read(cx).workspace();
-        let layout = workspace.layout();
-        match layout.on_top(layout.focused) {
+        match workspace.layout().on_top(side) {
             Some(tab) => Place::Tab(tab),
             None if workspace.sources().next().is_some() => Place::Nothing,
             None => Place::Start,
@@ -192,11 +200,20 @@ impl Tabs {
         self.form.as_ref()?.form.read(cx).saved()
     }
 
-    /// Everything in the bar, in its order.
-    fn places(&self, cx: &App) -> Vec<Place> {
+    /// What is seen now, on one side or on both.
+    fn tops(&self, cx: &App) -> Vec<Place> {
+        let sides = self.sides(cx).iter();
+        sides.map(|side| self.top_of(*side, cx)).collect()
+    }
+
+    /// Everything in the bar of this side, in its order.
+    fn places(&self, side: Side, cx: &App) -> Vec<Place> {
         let workspace = self.desk.read(cx).workspace();
-        let tabs = workspace.tabs().iter().map(|tab| Place::Tab(tab.id));
-        let form = self.form.is_some().then_some(Place::Form);
+        let tabs = workspace.tabs().iter().filter(|tab| tab.side == side);
+        let tabs = tabs.map(|tab| Place::Tab(tab.id));
+        let form = self.form.as_ref();
+        let form = form.filter(|open| self.still(open.side, cx) == side);
+        let form = form.map(|_| Place::Form);
         let start = workspace.tabs().is_empty() && workspace.sources().next().is_none();
         let start = start.then_some(Place::Start);
         start.into_iter().chain(tabs).chain(form).collect()
@@ -229,7 +246,8 @@ impl Tabs {
     /// Makes of the workspace what is here. Nothing happens when it is called once more. Somebody else can have brought
     /// another tab up, and then the focus goes there instead of staying where nobody sees it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (top, mut out_of_sight) = (self.top(cx), false);
+        let tops = self.tops(cx);
+        let mut out_of_sight = self.focus_went_with_a_side(window, cx);
         let workspace = self.desk.read(cx).workspace();
         self.names = names::of_open(workspace);
         self.unseen.keep(|tab| workspace.tab(tab).is_some());
@@ -239,7 +257,8 @@ impl Tabs {
         });
         self.panes.retain(|tab, pane| {
             // Before its view goes, because afterwards nobody can ask.
-            out_of_sight |= Place::Tab(*tab) != top && pane.read(cx).has_focus(window, cx);
+            out_of_sight |=
+                !tops.contains(&Place::Tab(*tab)) && pane.read(cx).has_focus(window, cx);
             workspace.tab(*tab).is_some()
         });
         self.look_at_top(window, cx);
@@ -251,6 +270,12 @@ impl Tabs {
 
     /// What follows from a tab being on top, however it got there.
     fn look_at_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for place in self.tops(cx) {
+            if let Place::Tab(top) = place {
+                self.unseen.see(top);
+                self.pane(top, window, cx);
+            }
+        }
         let Place::Tab(top) = self.top(cx) else {
             return;
         };
@@ -259,8 +284,6 @@ impl Tabs {
             self.last_on.insert(source, top);
             self.last = Some(source);
         }
-        self.unseen.see(top);
-        self.pane(top, window, cx);
     }
 
     /// Nearly every key ends up here, and nearly none of them changes the name.
@@ -279,7 +302,7 @@ impl Tabs {
     fn follow_run(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         // It counts the time from here on, also if nobody has seen it yet.
         self.pane(tab, window, cx);
-        let seen = self.top(cx) == Place::Tab(tab);
+        let seen = self.tops(cx).contains(&Place::Tab(tab));
         let run = newest_run(self.desk.read(cx).workspace(), tab).cloned();
         let Some(run) = run else {
             return;
@@ -307,21 +330,33 @@ impl Tabs {
 
     // ------------------------------------------------------------ what the person does
 
-    fn on_bar(&mut self, event: &BarEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_bar(
+        &mut self,
+        side: Side,
+        event: &BarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             BarEvent::Go(place) => self.turn_to(*place, window, cx),
             BarEvent::Walk(place) => {
                 self.bring_up(*place, window, cx);
-                self.bar
-                    .update(cx, |bar, cx| bar.take_focus(*place, window, cx));
+                let bar = self.half(side).bar.clone();
+                bar.update(cx, |bar, cx| bar.take_focus(*place, window, cx));
             }
             BarEvent::Close(place) => self.close(*place, window, cx),
-            BarEvent::New => self.new_tab(window, cx),
+            BarEvent::New => {
+                self.look_at(side, cx);
+                self.new_tab(window, cx);
+            }
             BarEvent::Menu(tab, at) => self.open_menu(*tab, *at, window, cx),
             BarEvent::Rename(tab) => self.rename(*tab, window.focused(cx), window, cx),
             BarEvent::Named(tab, title) => self.name(*tab, title.clone(), cx),
-            BarEvent::Dropped(tab, before) => self.put(*tab, *before, cx),
-            BarEvent::List => self.turn_list(window, cx),
+            BarEvent::Dropped(tab, before) => self.put(*tab, side, *before, cx),
+            BarEvent::List => {
+                self.look_at(side, cx);
+                self.turn_list(window, cx);
+            }
         }
     }
 
@@ -379,6 +414,12 @@ impl Tabs {
             .on_action(on::<commands::MoveRight>(tabs, |tabs, window, cx| {
                 tabs.shift(tabs.meant(window, cx), 1, cx);
             }))
+            .on_action(on::<commands::ToOtherSide>(tabs, |tabs, window, cx| {
+                if let Place::Tab(tab) = tabs.meant(window, cx) {
+                    tabs.move_over(tab, window, cx);
+                }
+            }))
+            .on_action(on::<commands::OtherSide>(tabs, Self::go_to_other_side))
     }
 
     /// The key for a menu opens the one of the tab, unless what has the focus in there has its own.
@@ -394,14 +435,16 @@ impl Tabs {
         let Place::Tab(tab) = self.meant(window, cx) else {
             return false;
         };
-        let below = self.bar.read(cx).below(Place::Tab(tab));
+        let bar = self.in_bar(window, cx);
+        let side = bar.map_or_else(|| self.side(cx), |(side, _)| side);
+        let below = self.half(side).bar.read(cx).below(Place::Tab(tab));
         self.open_menu(tab, below, window, cx);
         true
     }
 
-    /// The tab that has the focus in the bar, else the one on top.
+    /// The tab that has the focus in a bar, else the one on top.
     fn meant(&self, window: &Window, cx: &App) -> Place {
-        let in_bar = self.bar.read(cx).focused(window);
+        let in_bar = self.in_bar(window, cx).map(|(_, place)| place);
         in_bar.unwrap_or_else(|| self.top(cx))
     }
 
@@ -425,6 +468,7 @@ impl Tabs {
             });
             self.form = Some(OpenForm {
                 form,
+                side: self.side(cx),
                 on_top: true,
                 _events: events,
             });
@@ -507,27 +551,31 @@ impl Tabs {
     /// Brings a tab to the top, and nothing else.
     fn bring_up(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.list = None;
-        if let Some(open) = &mut self.form {
+        let workspace = self.desk.read(cx).workspace();
+        let form = self.form.as_ref().map(|open| self.still(open.side, cx));
+        let side = match place {
+            Place::Tab(id) => workspace.tab(id).map(|tab| tab.side),
+            Place::Form => form,
+            Place::Start | Place::Nothing => Some(Side::Left),
+        };
+        let Some(side) = side else {
+            return;
+        };
+        if let Some(open) = self.form.as_mut().filter(|_| form == Some(side)) {
             open.on_top = place == Place::Form;
         }
-        if let Place::Tab(id) = place {
-            let workspace = self.desk.read(cx).workspace();
-            let mut layout = workspace.layout().clone();
-            let Some(tab) = workspace.tab(id) else {
-                return;
+        self.desk.update(cx, |desk, cx| {
+            let bring = |layout: &mut Layout| {
+                layout.focused = side;
+                if let Place::Tab(id) = place {
+                    match side {
+                        Side::Left => layout.left = Some(id),
+                        Side::Right => layout.right = Some(id),
+                    }
+                }
             };
-            layout.focused = tab.side;
-            match tab.side {
-                Side::Left => layout.left = Some(id),
-                Side::Right => layout.right = Some(id),
-            }
-            if layout != *workspace.layout() {
-                // Refused only if the tab is not there, and it has just been found.
-                let _ = self
-                    .desk
-                    .update(cx, |desk, cx| desk.send(Command::SetLayout(layout), cx));
-            }
-        }
+            desk.change_layout(bring, cx);
+        });
         self.look_at_top(window, cx);
         cx.notify();
     }
@@ -536,9 +584,9 @@ impl Tabs {
         self.focus_handle(cx).focus(window, cx);
     }
 
-    /// Goes that many tabs further, and from the last one to the first.
+    /// Goes that many tabs further on this side, and from the last one to the first.
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let places = self.places(cx);
+        let places = self.places(self.side(cx), cx);
         let top = self.top(cx);
         let to = match places.iter().position(|place| *place == top) {
             Some(at) => (at as isize + by).rem_euclid(places.len() as isize) as usize,
@@ -551,7 +599,7 @@ impl Tabs {
     }
 
     fn close(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (top, in_bar) = (self.top(cx), self.bar.read(cx).focused(window).is_some());
+        let (top, in_bar) = (self.top(cx), self.in_bar(window, cx).is_some());
         match place {
             Place::Tab(tab) => {
                 let command = Command::CloseTab { tab };
@@ -569,8 +617,8 @@ impl Tabs {
         match now {
             // Whoever closes one after the other with the keys stays where they are.
             Place::Tab(_) | Place::Form if in_bar => {
-                self.bar
-                    .update(cx, |bar, cx| bar.take_focus(now, window, cx));
+                let bar = self.half(self.side(cx)).bar.clone();
+                bar.update(cx, |bar, cx| bar.take_focus(now, window, cx));
             }
             _ if in_bar || top == place => self.take_focus(window, cx),
             _ => {}
@@ -604,29 +652,26 @@ impl Tabs {
         let name = tab
             .name()
             .map_or_else(|| own.clone(), |name| (**name).clone());
-        self.bar.update(cx, |bar, cx| {
+        self.half(tab.side).bar.clone().update(cx, |bar, cx| {
             bar.rename(tab.id, name, own, before, window, cx);
         });
         cx.notify();
     }
 
     fn end_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let named = self.bar.update(cx, |bar, cx| bar.end_rename(window, cx));
-        if let Some((tab, title)) = named {
-            self.name(tab, title, cx);
+        for side in [Side::Left, Side::Right] {
+            let bar = self.half(side).bar.clone();
+            let named = bar.update(cx, |bar, cx| bar.end_rename(window, cx));
+            if let Some((tab, title)) = named {
+                self.name(tab, title, cx);
+            }
         }
     }
 
-    /// Moves a tab so that it stands behind this many others.
-    fn put(&mut self, tab: TabId, behind: usize, cx: &mut Context<Self>) {
-        let workspace = self.desk.read(cx).workspace();
-        let Some(side) = workspace.tab(tab).map(|tab| tab.side) else {
-            return;
-        };
-        let others = workspace.tabs().iter().filter(|other| other.id != tab);
-        let index = others.take(behind).filter(|other| other.side == side);
-        let index = index.count();
+    /// Moves a tab to this side, behind so many others, or to its end if there are fewer.
+    fn put(&mut self, tab: TabId, side: Side, index: usize, cx: &mut Context<Self>) {
         let command = Command::MoveTab { tab, side, index };
+        // Refused only if the tab is closed.
         let _ = self.desk.update(cx, |desk, cx| desk.send(command, cx));
     }
 
@@ -635,10 +680,14 @@ impl Tabs {
         let Place::Tab(tab) = place else {
             return;
         };
-        let at = self.desk.read(cx).workspace().tabs();
-        let at = at.iter().position(|open| open.id == tab);
+        let workspace = self.desk.read(cx).workspace();
+        let Some(side) = workspace.tab(tab).map(|tab| tab.side) else {
+            return;
+        };
+        let mut beside = workspace.tabs().iter().filter(|open| open.side == side);
+        let at = beside.position(|open| open.id == tab);
         if let Some(to) = at.and_then(|at| at.checked_add_signed(by)) {
-            self.put(tab, to, cx);
+            self.put(tab, side, to, cx);
         }
     }
 
@@ -668,7 +717,9 @@ impl Tabs {
             ListEvent::Leave => tabs.leave_list(window, cx),
             ListEvent::PressedOutside(at) => {
                 // The button closes the list itself when it is let go. Closed already, it would open again.
-                if !tabs.bar.read(cx).is_list_button(*at) {
+                let sides = tabs.sides(cx).iter();
+                let mut bars = sides.map(|side| tabs.half(*side).bar.read(cx));
+                if !bars.any(|bar| bar.is_list_button(*at)) {
                     tabs.leave_list(window, cx);
                 }
             }
@@ -676,6 +727,7 @@ impl Tabs {
         list.focus_handle(cx).focus(window, cx);
         self.list = Some(OpenList {
             list,
+            side: self.side(cx),
             before,
             _events: events,
         });
@@ -727,45 +779,14 @@ impl Focusable for Tabs {
 }
 
 impl Render for Tabs {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let below: AnyElement = match (self.top(cx), &self.form) {
-            (Place::Tab(top), _) => {
-                let pane = self.panes.get(&top).cloned();
-                let pane = v_flex().flex_1().min_h_0().children(pane);
-                Self::handle_menu_key(pane, cx)
-                    // The text has a menu too, and it gets the key first. All of it has keys of its own.
-                    .capture_action(cx.listener(|tabs, _: &ShowContextMenu, window, cx| {
-                        if window.focused_input(cx).is_some() && tabs.menu_by_key(window, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .into_any_element()
-            }
-            (Place::Form, Some(open)) => open.form.clone().into_any_element(),
-            (Place::Nothing, _) => self.nothing.clone().into_any_element(),
-            (Place::Start | Place::Form, _) => self.start.clone().into_any_element(),
-        };
-        // Drawn only when it changes itself. A key in the editor does not have to lay out sixty tabs.
-        let bar = self.bar.clone();
-        let bar = bar.cached(
-            StyleRefinement::default()
-                .w_full()
-                .h(bar::HEIGHT)
-                .flex_none(),
-        );
-        let list = self.list.as_ref().map(|open| {
-            let place = div().absolute().top(px(36.)).right(px(6.));
-            deferred(place.child(open.list.clone()))
-        });
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(Self::handle_menu_key(div().flex_none(), cx).child(bar))
-            .child(below)
+            .child(self.draw(window, cx))
             .child(self.news.clone())
-            .children(list)
             .children(self.menu.as_ref().map(OpenMenu::draw))
     }
 }

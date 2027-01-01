@@ -38,7 +38,7 @@ use gpui_kit::{
     px, relative,
 };
 use std::{collections::HashMap, time::Duration};
-use tandem_core::TabId;
+use tandem_core::{Side, TabId};
 
 pub const HEIGHT: Pixels = px(34.);
 
@@ -75,6 +75,7 @@ pub enum BarEvent {
 
 pub struct Bar {
     tabs: WeakEntity<Tabs>,
+    side: Side,
     /// Of every tab that is in the bar.
     focus: HashMap<Place, FocusHandle>,
     /// What was drawn last.
@@ -114,14 +115,16 @@ pub struct Item {
     icon: Option<IconName>,
     mark: Option<Mark>,
     on_top: bool,
+    /// On the side that the person works on.
+    here: bool,
     /// For a screen reader.
     says: SharedString,
 }
 
 impl Tabs {
-    fn items(&self, cx: &App) -> Vec<Item> {
+    fn items(&self, side: Side, cx: &App) -> Vec<Item> {
         let workspace = self.desk.read(cx).workspace();
-        let top = self.top(cx);
+        let (top, here) = (self.top_of(side, cx), side == self.side(cx));
         let item = |place| {
             let on_top = place == top;
             let plain = |id: &'static str, name: SharedString, icon| Item {
@@ -133,6 +136,7 @@ impl Tabs {
                 icon,
                 mark: None,
                 on_top,
+                here,
             };
             match place {
                 Place::Start | Place::Nothing => plain("tab-start", text::START.into(), None),
@@ -160,11 +164,12 @@ impl Tabs {
                         icon: Some(IconName::Table2),
                         mark,
                         on_top,
+                        here,
                     }
                 }
             }
         };
-        self.places(cx).into_iter().map(item).collect()
+        self.places(side, cx).into_iter().map(item).collect()
     }
 
     /// What the tooltip of a tab says: the whole name, where it is, and how its newest run went.
@@ -185,9 +190,10 @@ impl Tabs {
 }
 
 impl Bar {
-    pub fn new(tabs: &Entity<Tabs>, cx: &mut Context<Self>) -> Self {
+    pub fn new(tabs: &Entity<Tabs>, side: Side, cx: &mut Context<Self>) -> Self {
         Self {
             tabs: tabs.downgrade(),
+            side,
             focus: HashMap::new(),
             places: Vec::new(),
             row: None,
@@ -461,8 +467,9 @@ impl Bar {
             return div().into_any_element();
         };
         let palette = theme::palette(cx);
-        let items = tabs.read(cx).items(cx);
-        let listed = tabs.read(cx).list.is_some();
+        let items = tabs.read(cx).items(self.side, cx);
+        let split = tabs.read(cx).sides(cx).len() > 1;
+        let listed = tabs.read(cx).lists(self.side, cx);
         let can_open = tabs.read(cx).next_source(cx).is_some();
         let row = self.lay_out(&items, room, window, cx);
         self.focus.retain(|place, _| self.places.contains(place));
@@ -519,7 +526,7 @@ impl Bar {
                 div()
                     .id("tabs")
                     .role(gpui_kit::Role::TabList)
-                    .aria_label(text::TABS)
+                    .aria_label(text::tabs(split.then_some(self.side)))
                     .test_support()
                     .relative()
                     .flex_none()
@@ -606,7 +613,10 @@ impl Bar {
                             .left(px(-2.))
                             .h(px(2.))
                             .bottom_auto()
-                            .bg(palette.human),
+                            .bg(match item.here {
+                                true => palette.human,
+                                false => palette.line_strong,
+                            }),
                     )
             })
             .when(held, |tab| tab.opacity(0.5))
