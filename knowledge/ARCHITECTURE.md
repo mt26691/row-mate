@@ -99,6 +99,7 @@ Rules:
 - A rejection changes nothing.
 - What a command creates takes its id. An id that has created something, of whatever kind, creates nothing else.
 - A report about a run that is over or unknown is refused like any other command. Whoever sent it can ignore that.
+- Numbers never repeat in one data folder. The file `starts` counts the starts of the app and is the upper half of every number, so a clock that is set back does no harm.
 
 ## 4. Threads
 
@@ -197,6 +198,20 @@ States added to the brief, and why:
 - Run is refused while another run of the human works in the tab, also until the server has answered a cancel.
 - Run ends a paused one at once, as stopped at the limit and not as cancelled. The effects say so to the runtime before they start the new one.
 - A tab shows its newest run only. So each run drops the rows of the one before, and keeps the rest of its record. Without its rows a paused run cannot load more.
+
+**How a run ends** is decided by `runtime`, from what the connector returns. It sends exactly one `RunFinished` for every run that was started, also if it never reached a server.
+
+| What happened | The run | Its session |
+| --- | --- | --- |
+| Cancelled, and the server confirms it with `57014` and no other cause, or the read stops at its limit | `cancelled` | kept |
+| Cancelled, but all rows or another error came first | `succeeded` or `failed`, because that is what happened | kept |
+| Cancelled, and no end after 5 seconds | `cancelled` | dropped |
+| The server reports an error | `failed` | kept |
+| The connection is lost | `failed` | dropped |
+| The connector panics or breaks its contract | `failed`, as a fault of ours | dropped |
+| The app closes | `cancelled`, as if its tab was closed | dropped |
+
+A session is used again only if its state is known, and only after a cancel that was still on its way has arrived: it would hit the next statement.
 
 An approval stores a hash of text, parameter values, source and facts. `apply` compares the first three when the run starts, and the connector repeats the check inside the run's own transaction and compares the facts.
 

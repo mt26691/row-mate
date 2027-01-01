@@ -9,12 +9,26 @@ use tokio::task::JoinHandle;
 ///
 /// Await it in any executor. Dropping it gives the work up, except for a call that blocks: that one comes to its end,
 /// and nobody hears of it.
+///
+/// It always answers, also after a fault of our own and while the program ends, so nobody has to fear that a "please
+/// wait" stays for ever.
 #[must_use = "dropping it gives the work up"]
-pub struct Pending<T>(JoinHandle<T>);
+pub struct Pending<T> {
+    work: JoinHandle<T>,
+    /// The answer if the work did not come to one.
+    otherwise: fn() -> T,
+}
 
 impl<T: Send + 'static> Pending<T> {
-    pub(crate) fn start(on: &Handle, work: impl Future<Output = T> + Send + 'static) -> Self {
-        Self(on.spawn(work))
+    pub(crate) fn start(
+        on: &Handle,
+        otherwise: fn() -> T,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> Self {
+        Self {
+            work: on.spawn(work),
+            otherwise,
+        }
     }
 }
 
@@ -22,17 +36,13 @@ impl<T> Future for Pending<T> {
     type Output = T;
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<T> {
-        match Pin::new(&mut self.0).poll(context) {
-            Poll::Ready(Ok(answer)) => Poll::Ready(answer),
-            // The program is ending, or the work has a fault of its own, which the log names. Either way there is no
-            // answer, and one that we make up would be worse.
-            Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
-        }
+        let answer = Pin::new(&mut self.work).poll(context);
+        answer.map(|answer| answer.unwrap_or_else(|_| (self.otherwise)()))
     }
 }
 
 impl<T> Drop for Pending<T> {
     fn drop(&mut self) {
-        self.0.abort();
+        self.work.abort();
     }
 }

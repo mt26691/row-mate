@@ -1,5 +1,5 @@
 use tandem_core::{Actor, Command, Envelope};
-use tokio::sync::mpsc::{self, Receiver, Sender};
+use tokio::sync::mpsc::{self, Permit, Receiver, Sender};
 
 use crate::Ids;
 
@@ -40,6 +40,11 @@ impl Reply {
     /// Waits while the interface is behind. Without an interface nobody wants to know, and that is fine.
     pub async fn send(&self, command: Command) {
         let _ = self.to.send(self.envelope(command)).await;
+    }
+
+    /// Waits for room for one more. `None` if nobody listens any more.
+    pub async fn room(&self) -> Option<Permit<'_, Envelope>> {
+        self.to.reserve().await.ok()
     }
 
     pub fn envelope(&self, command: Command) -> Envelope {

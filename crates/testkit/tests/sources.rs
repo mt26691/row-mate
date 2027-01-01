@@ -15,6 +15,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "cargo test --release -p tandem-core typing",
     ),
     (
+        "runtime/tests/runtime/speed.rs",
+        "speed_of_reading_while_rows_arrive",
+        "cargo test --release -p tandem-runtime --test runtime speed -- --ignored --nocapture",
+    ),
+    (
         "store/src/tests/trouble.rs",
         "on_a_small_disk",
         "mount -t tmpfs -o size=256k tmpfs /somewhere, then \

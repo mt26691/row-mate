@@ -1,0 +1,330 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use tandem_core::{
+    Actor, Command, Environment, PasswordState, PostgresConfig, Progress, Reply, RunEnd, RunId,
+    RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
+    StoreError, TabId, TextRange, TlsMode, Workspace,
+};
+use tandem_runtime::{Answers, Ids, Parts, Runtime};
+use tandem_testkit::FakeConnector;
+use tandem_testkit::connector_api::Connector;
+use tokio::runtime::Handle;
+use tokio::time::{Instant, timeout};
+
+/// Something that must not be seen anywhere. Every stand-in here says it when it panics.
+pub const MARKER: &str = "zq-marker";
+
+/// What `app` does, without a window: it applies commands, hands on the effects, and listens.
+pub struct App {
+    pub workspace: Workspace,
+    pub runtime: Option<Runtime>,
+    pub answers: Answers,
+    pub ids: Ids,
+    /// Everything that the runtime told, and when.
+    pub heard: Vec<(Instant, Command)>,
+}
+
+pub fn config() -> SourceConfig {
+    SourceConfig::Postgres(PostgresConfig {
+        host: "localhost".into(),
+        port: 5432,
+        database: "test".into(),
+        role: "tester".into(),
+        schema: None,
+        tls: TlsMode::Off,
+        authority: None,
+    })
+}
+
+/// One that was there at the start.
+pub fn stored(number: u64, password: PasswordState) -> Source {
+    Source {
+        id: SourceId::new(number),
+        name: "stored".into(),
+        environment: Environment::Local,
+        config: config(),
+        password,
+    }
+}
+
+impl App {
+    /// With one source that needs no password.
+    pub fn new(fake: &FakeConnector) -> Self {
+        Self::with(Arc::new(fake.clone()), Arc::default())
+    }
+
+    pub fn with(connector: Arc<dyn Connector>, store: Arc<FakeStore>) -> Self {
+        Self::on(&Handle::current(), connector, store)
+    }
+
+    pub fn on(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<FakeStore>) -> Self {
+        let mut sources = store.sources().unwrap();
+        if sources.is_empty() {
+            sources.push(stored(1, PasswordState::NotGiven));
+        }
+        let ids = Ids::unsaved();
+        let parts = Parts {
+            postgres: connector,
+            store,
+            ids: ids.clone(),
+        };
+        let (runtime, answers) = Runtime::start(handle, parts);
+        Self {
+            workspace: Workspace::new(sources),
+            runtime: Some(runtime),
+            answers,
+            ids,
+            heard: Vec::new(),
+        }
+    }
+
+    pub fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().unwrap()
+    }
+
+    pub fn press(&mut self, command: Command) -> Reply {
+        let envelope = self.ids.envelope(Actor::Human, command);
+        let applied = self.workspace.apply(envelope).unwrap();
+        self.runtime.as_mut().unwrap().carry_out(applied.effects);
+        applied.reply
+    }
+
+    /// A tab of the first source.
+    pub fn tab(&mut self, text: &str) -> TabId {
+        let source = self.workspace.sources().next().unwrap().id;
+        self.tab_of(source, text)
+    }
+
+    pub fn tab_of(&mut self, source: SourceId, text: &str) -> TabId {
+        let open = Command::OpenTab {
+            source,
+            title: None,
+            text: text.into(),
+        };
+        match self.press(open) {
+            Reply::TabOpened { tab, .. } => tab,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn run(&mut self, tab: TabId) -> RunId {
+        self.run_this(tab, RunTarget::All, RunLimits::default())
+    }
+
+    pub fn run_this(&mut self, tab: TabId, target: RunTarget, limits: RunLimits) -> RunId {
+        let revision = self.workspace.tab(tab).unwrap().revision;
+        let run = Command::RunTab {
+            tab,
+            revision,
+            target,
+            limits,
+            reason: None,
+        };
+        match self.press(run) {
+            Reply::RunStarted(run) => run,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn cancel(&mut self, run: RunId) {
+        self.press(Command::CancelRun { run });
+    }
+
+    /// The next thing that the runtime tells, already applied. `None` if nothing comes for an hour, or ever again.
+    pub async fn hear(&mut self) -> Option<Command> {
+        let hour = Duration::from_secs(3600);
+        let envelope = timeout(hour, self.answers.next()).await.ok()??;
+        let command = envelope.command.clone();
+        assert_eq!(envelope.actor, Actor::System);
+        // One that passed a command of ours is refused, and that is no fault.
+        if let Ok(applied) = self.workspace.apply(envelope)
+            && let Some(runtime) = &mut self.runtime
+        {
+            runtime.carry_out(applied.effects);
+        }
+        self.heard.push((Instant::now(), command.clone()));
+        Some(command)
+    }
+
+    pub async fn until(&mut self, met: impl Fn(&Self) -> bool) {
+        while !met(self) {
+            let heard = self.hear().await;
+            assert!(
+                heard.is_some(),
+                "nothing more came, after {:#?}",
+                self.heard
+            );
+        }
+    }
+
+    pub async fn until_over(&mut self, run: RunId) -> RunEnd {
+        self.until(|app| app.end(run).is_some()).await;
+        self.end(run).unwrap()
+    }
+
+    /// Until the run waits at its limit with this many rows.
+    pub async fn until_paused(&mut self, run: RunId, rows: u64) {
+        self.until(|app| {
+            let run = app.workspace.run(run).unwrap();
+            matches!(run.state, RunState::Paused { .. }) && run.tally.rows == rows
+        })
+        .await;
+    }
+
+    pub async fn until_state(&mut self, run: RunId, state: RunState) {
+        self.until(|app| app.workspace.run(run).unwrap().state == state)
+            .await;
+    }
+
+    pub fn end(&self, run: RunId) -> Option<RunEnd> {
+        match &self.workspace.run(run).unwrap().state {
+            RunState::Finished(end) => Some(end.clone()),
+            _ => None,
+        }
+    }
+
+    /// How often the runtime said that the run is over.
+    pub fn times_finished(&self, run: RunId) -> usize {
+        let finished = |heard: &&(Instant, Command)| matches!(heard.1, Command::RunFinished { run: this, .. } if this == run);
+        self.heard.iter().filter(finished).count()
+    }
+
+    pub fn progress(&self, of: RunId) -> Vec<(Instant, Progress)> {
+        let progress = self.heard.iter().filter_map(|(at, command)| match command {
+            Command::RunProgress { run, progress } if *run == of => Some((*at, *progress)),
+            _ => None,
+        });
+        progress.collect()
+    }
+
+    /// The rows that a grid would show now.
+    pub fn rows(&self, run: RunId) -> usize {
+        self.runtime().results().rows(run).unwrap().len()
+    }
+}
+
+pub fn selection(from: usize, to: usize) -> RunTarget {
+    RunTarget::Selection(TextRange::new(from, to))
+}
+
+/// Keeps everything in memory, and its keychain can refuse, wait for a human, or panic.
+#[derive(Default)]
+pub struct FakeStore {
+    pub sources: Mutex<BTreeMap<SourceId, Source>>,
+    pub passwords: Mutex<BTreeMap<SourceId, Secret>>,
+    pub disk: Mutex<Mood>,
+    pub keychain: Mutex<Mood>,
+    /// How often the keychain was asked for a password.
+    pub asked: Mutex<usize>,
+}
+
+#[derive(Clone, Default)]
+pub enum Mood {
+    #[default]
+    Works,
+    Refuses,
+    Panics,
+    /// Does not answer before somebody opens it, and then it works.
+    WaitsFor(Arc<Lock>),
+}
+
+impl Mood {
+    fn act(mood: &Mutex<Self>, error: StoreError) -> Result<(), StoreError> {
+        let mood = mood.lock().unwrap().clone();
+        match mood {
+            Self::Works => Ok(()),
+            Self::Refuses => Err(error),
+            Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
+            Self::WaitsFor(lock) => {
+                lock.pass();
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Holds a whole thread, as the real keychain does while it asks the human.
+#[derive(Default)]
+pub struct Lock {
+    state: Mutex<(bool, bool)>,
+    changed: Condvar,
+}
+
+impl Lock {
+    pub fn pass(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = true;
+        self.changed.notify_all();
+        drop(self.changed.wait_while(state, |state| !state.1).unwrap());
+    }
+
+    pub fn open(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+
+    /// Returns when a thread stands here. For a test whose tasks all share its own thread.
+    pub async fn reached(&self) {
+        while !self.state.lock().unwrap().0 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The same for a test that has nothing else to do on its thread.
+    pub fn wait_until_reached(&self) {
+        let state = self.state.lock().unwrap();
+        drop(self.changed.wait_while(state, |state| !state.0).unwrap());
+    }
+}
+
+impl FakeStore {
+    pub fn holding(source: Source) -> Self {
+        let store = Self::default();
+        store.sources.lock().unwrap().insert(source.id, source);
+        store
+    }
+
+    pub fn set_keychain(&self, mood: Mood) {
+        *self.keychain.lock().unwrap() = mood;
+    }
+
+    pub fn stored(&self, source: SourceId) -> Option<Source> {
+        self.sources.lock().unwrap().get(&source).cloned()
+    }
+
+    pub fn stored_password(&self, source: SourceId) -> Option<Secret> {
+        self.passwords.lock().unwrap().get(&source).cloned()
+    }
+}
+
+impl SourceStore for FakeStore {
+    fn sources(&self) -> Result<Vec<Source>, StoreError> {
+        Ok(self.sources.lock().unwrap().values().cloned().collect())
+    }
+
+    fn save_source(&self, source: &Source) -> Result<(), StoreError> {
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        self.sources
+            .lock()
+            .unwrap()
+            .insert(source.id, source.clone());
+        Ok(())
+    }
+
+    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+        Mood::act(&self.keychain, StoreError::KeychainRefused)?;
+        self.passwords
+            .lock()
+            .unwrap()
+            .insert(source, password.clone());
+        Ok(())
+    }
+
+    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+        *self.asked.lock().unwrap() += 1;
+        Mood::act(&self.keychain, StoreError::KeychainRefused)?;
+        Ok(self.stored_password(source))
+    }
+}
