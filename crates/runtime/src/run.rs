@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    ColumnMeta, Connector, Extent, Flow, RowBatch, RowSink, RunSummary, Statement,
+    ColumnMeta, Connector, Extent, Flow, RowBatch, RowSink, RunSummary, Statement, StatementClass,
 };
 use tandem_core::{
     CancelReason, Command, DatabaseError, Envelope, Progress, Run, RunEnd, RunError, RunId, Source,
-    Tally,
+    Tally, TextRange,
 };
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
@@ -22,7 +22,8 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::Pending;
 use crate::answers::Reply;
-use crate::guard::{Broke, guard};
+use crate::catalog::{AfterRun, Catalogs};
+use crate::guard::{Broke, blocking, guard};
 use crate::passwords::Passwords;
 use crate::results::{Parcel, Rows, Store, Writer};
 use crate::sessions::{Link, Open, Seat, Seated};
@@ -36,7 +37,7 @@ pub const CANCEL_PATIENCE: Duration = Duration::from_secs(5);
 const ASK_AGAIN: Duration = Duration::from_millis(500);
 
 /// Lets 30 reports a second through. Nobody sees more.
-const BETWEEN_REPORTS: Duration = Duration::from_nanos(33_333_334);
+pub(crate) const BETWEEN_REPORTS: Duration = Duration::from_nanos(33_333_334);
 
 /// What the human wants of a run that was started.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +55,7 @@ pub(crate) struct Job {
     pub connector: Arc<dyn Connector>,
     pub passwords: Arc<Passwords>,
     pub seat: Seat,
+    pub catalogs: Catalogs,
     pub reply: Reply,
     pub orders: UnboundedReceiver<Order>,
 }
@@ -85,14 +87,14 @@ impl Job {
             seat.connect(&self.source, &self.connector, &self.passwords)
                 .await?;
             report(Progress::Started).await;
-            Ok((statement, seat))
+            Ok((place, statement, seat))
         };
         let prepared = tokio::select! {
             biased;
             reason = cancelled(orders) => return Ended::early(RunEnd::Cancelled(reason)),
             prepared = prepare => prepared,
         };
-        let (statement, mut seat) = match prepared {
+        let (place, statement, mut seat) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return Ended::early(RunEnd::Failed(error)),
         };
@@ -100,6 +102,7 @@ impl Job {
             return Ended::early(broken());
         };
 
+        let class = class(self.connector, self.run.clone(), place);
         let (to_us, from_connector) = mpsc::channel(1);
         let work = work(
             open.link.clone(),
@@ -130,6 +133,13 @@ impl Job {
             asking: None,
         };
         let (end, known) = live.watch(&mut self.orders).await;
+        self.catalogs.after_run(&AfterRun {
+            source: &self.source,
+            run: &self.run,
+            place,
+            class: class.await,
+            end: &end,
+        });
         Ended {
             end,
             tally: live.tally(),
@@ -199,6 +209,20 @@ async fn cancelled(orders: &mut UnboundedReceiver<Order>) -> CancelReason {
             None => return CancelReason::TabClosed,
         }
     }
+}
+
+/// Worked out beside the run, so that it delays neither its begin nor its end.
+fn class(
+    connector: Arc<dyn Connector>,
+    run: Arc<Run>,
+    place: TextRange,
+) -> Pending<StatementClass> {
+    let look = move || {
+        let statement = run.text.slice(place).to_string();
+        connector.language().quick_look(&statement).class
+    };
+    let look = async { blocking(look).await.unwrap_or(StatementClass::Unknown) };
+    Pending::start(&Handle::current(), || StatementClass::Unknown, look)
 }
 
 async fn work(

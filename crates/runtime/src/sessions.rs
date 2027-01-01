@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use tandem_connector_api::{Connector, RowSink, RunSummary, Session, Statement};
+use tandem_connector_api::{
+    CatalogScope, CatalogSink, Connector, RowSink, RunSummary, Session, Statement,
+};
 use tandem_core::{RunError, RunLimits, Secret, Source, SourceConfig, SourceId};
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
@@ -42,13 +44,8 @@ impl Seated {
             return Ok(());
         }
         self.0 = None;
-        let password = passwords.find(source).await?;
-        let session = connect(connector.clone(), source.config.clone(), password).await?;
-        tracing::info!(source = %source.id, "connected");
-        self.0 = Some(Open {
-            to,
-            link: Link(Some(session)),
-        });
+        let link = Link::open(source, connector, passwords).await?;
+        self.0 = Some(Open { to, link });
         Ok(())
     }
 
@@ -64,6 +61,28 @@ impl Seated {
 }
 
 impl Link {
+    pub async fn open(
+        source: &Source,
+        connector: &Arc<dyn Connector>,
+        passwords: &Passwords,
+    ) -> Result<Self, RunError> {
+        let password = passwords.find(source).await?;
+        let session = connect(connector.clone(), source.config.clone(), password).await?;
+        tracing::info!(source = %source.id, "connected");
+        Ok(Self(Some(session)))
+    }
+
+    pub async fn catalog(
+        &self,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        match &self.0 {
+            Some(session) => session.catalog(scope, found).await,
+            None => Err(RunError::Broken),
+        }
+    }
+
     pub async fn run(
         &self,
         statement: &Statement,

@@ -13,6 +13,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::answers::Reply;
+use crate::catalog::{Catalogs, Order as ReadingOrder, Reader, Wish};
 use crate::connectors::Connectors;
 use crate::guard::blocking;
 use crate::passwords::Passwords;
@@ -26,6 +27,8 @@ pub(crate) enum Work {
     /// With the place for the rows if it has some.
     Effect(Effect, Option<Arc<Rows>>),
     SaveAgain(oneshot::Sender<StorageState>),
+    /// A part of the catalog of a source.
+    Read(Wish),
 }
 
 pub(crate) struct Effects {
@@ -34,8 +37,12 @@ pub(crate) struct Effects {
     passwords: Arc<Passwords>,
     sources: UnboundedSender<Sources>,
     workspaces: UnboundedSender<Ask>,
-    /// They write sources, passwords and tabs and report evictions, and end when nobody can send them any more.
-    helpers: [JoinHandle<()>; 4],
+    /// They write sources, passwords and tabs, report evictions and changes of the catalog, and end when nobody can send
+    /// them any more.
+    helpers: [JoinHandle<()>; 5],
+    catalogs: Catalogs,
+    /// One for each source whose catalog somebody has opened.
+    readers: JoinSet<()>,
     /// One for each tab that ever ran something.
     seats: HashMap<TabId, Seat>,
     runs: HashMap<RunId, UnboundedSender<Order>>,
@@ -49,6 +56,7 @@ impl Effects {
         connectors: Arc<Connectors>,
         store: Arc<dyn DataStore>,
         memory: Arc<Memory>,
+        catalogs: Catalogs,
     ) -> Self {
         let (workspaces, asked) = mpsc::unbounded_channel();
         let save_workspaces = tokio::spawn(Saving::new(store.clone()).work(asked, reply.clone()));
@@ -57,6 +65,7 @@ impl Effects {
         let (passwords, save_passwords) = Passwords::new(store, reply.clone());
         let (evicted, heard) = mpsc::unbounded_channel();
         let report_evictions = tokio::spawn(report(heard, reply.clone()));
+        let report_catalogs = tokio::spawn(catalogs.clone().report(reply.clone()));
         Self {
             reply,
             connectors,
@@ -68,7 +77,10 @@ impl Effects {
                 save_passwords,
                 save_workspaces,
                 report_evictions,
+                report_catalogs,
             ],
+            catalogs,
+            readers: JoinSet::new(),
             seats: HashMap::new(),
             runs: HashMap::new(),
             at_work: JoinSet::new(),
@@ -90,6 +102,7 @@ impl Effects {
                     Some(Work::SaveAgain(answer)) => {
                         let _ = self.workspaces.send(Ask::TryAgain(answer));
                     }
+                    Some(Work::Read(wish)) => self.read(wish),
                     None => break,
                 },
                 Some(ended) = self.at_work.join_next() => {
@@ -97,6 +110,7 @@ impl Effects {
                         self.runs.remove(&run);
                     }
                 }
+                Some(_) = self.readers.join_next() => {}
                 _ = closing.wait_for(|closing| *closing), if !asked.is_closed() => asked.close(),
             }
         }
@@ -126,6 +140,7 @@ impl Effects {
                     source,
                     rows,
                     results: self.results.clone(),
+                    catalogs: self.catalogs.clone(),
                 };
                 self.at_work.spawn(async move {
                     job.carry_out().await;
@@ -137,14 +152,34 @@ impl Effects {
             Effect::CancelRun { run, reason } => self.order(run, Order::Cancel(reason)),
             Effect::DropResult { run } => self.results.drop_result(run),
             // T214. Nothing in the interface sends a command that leads to one of these.
+            Effect::RemoveSource { source, .. } => {
+                self.catalogs.forget(source);
+                tracing::error!("asked for something that is not built");
+            }
             Effect::StorePassword { .. }
             | Effect::AnswerPassword { .. }
             | Effect::ForgetPassword { .. }
-            | Effect::RemoveSource { .. }
             | Effect::EndSession { .. } => {
                 tracing::error!("asked for something that is not built");
             }
         }
+    }
+
+    fn read(&mut self, wish: Wish) {
+        if let Some((of, waiting)) = wish.reader {
+            let reader = Reader {
+                of,
+                catalogs: self.catalogs.clone(),
+                connector: self.connectors.of(&wish.source.config).connector.clone(),
+                passwords: self.passwords.clone(),
+            };
+            self.readers.spawn(reader.work(waiting));
+        }
+        // Nobody listens if the source has changed meanwhile.
+        let _ = wish.to.send(ReadingOrder {
+            source: wish.source,
+            scope: wish.scope,
+        });
     }
 
     /// A run that has just ended needs no orders any more.
@@ -157,10 +192,12 @@ impl Effects {
     async fn close(mut self) {
         // First, because a server that does not answer can use up all the time that the end of the program has.
         drop(self.workspaces);
+        self.catalogs.close();
         for orders in self.runs.values() {
             let _ = orders.send(Order::Cancel(CancelReason::TabClosed));
         }
         while self.at_work.join_next().await.is_some() {}
+        while self.readers.join_next().await.is_some() {}
         // The sessions close, and the helpers hear that nothing more will come.
         drop((self.seats, self.sources, self.passwords, self.results));
         for helper in self.helpers {

@@ -21,7 +21,11 @@ use tandem_core::{
     PasswordState, PostgresConfig, Secret, Source, SourceConfig, SourceId, StoredWorkspace, Tab,
     Timestamp, TlsMode,
 };
-use tandem_testkit::{FakeConnector, Script, connect_error, database_error, script};
+use tandem_runtime::{CatalogScope, Reading};
+use tandem_testkit::connector_api::Schema;
+use tandem_testkit::{
+    FakeConnector, Script, connect_error, database_error, schema_list, script, table,
+};
 use tokio::time::timeout;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -110,6 +114,38 @@ fn error() -> DatabaseError {
     }
 }
 
+/// The same happens while the catalog is read.
+fn that_does(what: Script) -> FakeConnector {
+    let fake = FakeConnector::new();
+    let mut schema = Schema::new(MARKER);
+    let mut table = table(MARKER, MARKER, &[(MARKER, MARKER)]);
+    table.comment = Some(MARKER.into());
+    schema.relations = vec![table.into()];
+    fake.set_catalog(schema_list(&[schema.clone()]), vec![schema]);
+    fake.on_catalog(CatalogScope::Schema(MARKER.into()), what.clone());
+    fake.on(&statement(), what);
+    fake
+}
+
+async fn use_the_catalog(app: &mut App) {
+    let source = app.workspace.sources().next().unwrap().clone();
+    let catalogs = app.runtime().catalogs().clone();
+    for scope in [
+        CatalogScope::Schemas,
+        CatalogScope::Schema(MARKER.into()),
+        CatalogScope::Schema(format!("{MARKER} is not there")),
+    ] {
+        catalogs.open(&source, scope);
+    }
+    let is_over = || {
+        let view = catalogs.view(&source);
+        let mut all = view.contents.values().map(|one| &one.reading);
+        all.all(|reading| !matches!(reading, Reading::UnderWay { .. }))
+    };
+    app.until(|_| is_over()).await;
+    let _ = catalogs.search(&[source], MARKER).await;
+}
+
 /// Runs the statement twice, cancels it if it takes too long, saves things, and uses all the forms.
 async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
     let store = Arc::new(FakeStore::holding(source()));
@@ -128,6 +164,7 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
             app.until_over(run).await;
         }
     }
+    use_the_catalog(&mut app).await;
     let password = || Secret::new(MARKER);
     app.press(Command::SetPassword {
         source: source().id,
@@ -175,9 +212,7 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         rows().lose_connection(),
         rows().hang(),
     ] {
-        let fake = FakeConnector::new();
-        fake.on(&statement(), what);
-        use_everything(&fake, None, Mood::Works).await;
+        use_everything(&that_does(what), None, Mood::Works).await;
     }
     let fake = FakeConnector::new();
     fake.on_connect(script().fail(refused()));
@@ -192,9 +227,7 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         Way::PanicsWhenDropped,
         Way::SendsAnUnknownType,
     ] {
-        let fake = FakeConnector::new();
-        fake.on(&statement(), rows().hang());
-        use_everything(&fake, Some(way), Mood::Works).await;
+        use_everything(&that_does(rows().hang()), Some(way), Mood::Works).await;
     }
 
     let seen = String::from_utf8(seen.0.lock().unwrap().clone()).unwrap();
@@ -206,6 +239,9 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         "the tabs were not saved",
         "the last changes of the tabs were not saved",
         "is given up",
+        "read a part of the catalog",
+        "could not read the catalog",
+        "a server did not answer a question about its catalog",
     ] {
         assert!(seen.contains(expected), "the log does not say {expected:?}");
     }

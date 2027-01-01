@@ -46,6 +46,11 @@ pub enum Way {
     SendsTooFewColumns,
     SendsAnUnknownType,
     SaysThatItIsBroken,
+    /// The list of schemas instead of a schema, and the other way round.
+    SendsTheWrongCatalog,
+    SendsTheCatalogTwice,
+    /// Says that this was all, and there was nothing.
+    LeavesTheCatalogOut,
     /// Hands two rows over and does not wait for the answer. That is allowed.
     LeavesItsRows,
     /// Hands 1,000 rows over and then 1,000 more, without waiting for an answer, and ends a second later. Only for
@@ -233,7 +238,22 @@ impl Session for OddSession {
         scope: &CatalogScope,
         found: &mut dyn CatalogSink,
     ) -> Result<(), RunError> {
-        self.inner.catalog(scope, found).await
+        match &self.way {
+            Way::SendsTheWrongCatalog => {
+                let other = match scope {
+                    CatalogScope::Schemas => CatalogScope::Schema("public".into()),
+                    CatalogScope::Schema(_) => CatalogScope::Schemas,
+                };
+                self.inner.catalog(&other, found).await
+            }
+            Way::SendsTheCatalogTwice => {
+                self.inner.catalog(scope, found).await?;
+                self.inner.catalog(scope, found).await
+            }
+            Way::LeavesTheCatalogOut => Ok(()),
+            Way::SaysThatItIsBroken => Err(RunError::Broken),
+            _ => self.inner.catalog(scope, found).await,
+        }
     }
 
     async fn cancel(&self) {

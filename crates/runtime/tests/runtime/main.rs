@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 mod cancelling;
+mod catalog;
 mod closing;
 mod forms;
 mod memory;

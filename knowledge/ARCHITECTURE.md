@@ -353,7 +353,7 @@ What differs is who decides. An agent write always waits for approval and then f
 
 **Open transaction or not.** The driver does not report it. The connector follows `BEGIN`, `COMMIT` and `ROLLBACK` through the grammar, and asks the server after anything it cannot tell (`facts/postgres.md`).
 
-**Catalog.** Loaded by schema on first use, kept in memory for search, and refreshed for the objects a DDL statement touched. Masks are worked out here, copies included: views, partitions, generated columns. So is the list of types with code of the user's own. Inside an agent run's transaction, the connector compares one number over all of this with the server's (`SECURITY.md`, rule 10).
+**Catalog.** Loaded by schema when somebody opens it, kept in memory for search, and read again after a DDL statement: the list and every schema that was read before, because only the server knows what the statement touched. Masks are worked out here, copies included: views, partitions, generated columns. So is the list of types with code of the user's own. Inside an agent run's transaction, the connector compares one number over all of this with the server's (`SECURITY.md`, rule 10).
 
 ## 9. Google Cloud connector
 
