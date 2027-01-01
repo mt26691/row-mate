@@ -32,3 +32,30 @@ pub const fn environment_label(environment: Environment) -> &'static str {
 pub fn production(name: &str) -> String {
     format!("{name}, {}", environment(Environment::Production))
 }
+
+// What is up with a source, in its row.
+
+/// Behind its name, for a screen reader.
+pub const WAITS: &str = "waits for its password";
+/// At the end of its row too.
+pub const REMOVING: &str = "removing";
+
+pub fn waits_for_password(name: &str) -> String {
+    format!("Tandem waits for the password of {name}")
+}
+
+// Its menu.
+
+pub fn menu_of(name: &str) -> String {
+    format!("Menu of {name}")
+}
+pub const NEW_TAB: &str = "New tab here";
+
+/// How many connections nothing runs on.
+pub fn close_sessions(idle: usize) -> String {
+    match idle {
+        0 => "Close idle sessions".to_owned(),
+        1 => "Close 1 idle session".to_owned(),
+        idle => format!("Close {idle} idle sessions"),
+    }
+}

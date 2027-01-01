@@ -74,7 +74,7 @@ pub fn click(opened: &Opened, id: impl Into<ElementId>, cx: &mut TestAppContext)
     opened.look(cx, |window, cx| window.click(id, cx));
 }
 
-fn press_button(
+pub fn press_button(
     opened: &Opened,
     id: impl Into<ElementId>,
     button: MouseButton,
@@ -87,7 +87,7 @@ fn press_button(
 
 /// Presses the entry of an open menu that is called so.
 #[track_caller]
-fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
+pub fn choose(opened: &Opened, entry: &str, cx: &mut TestAppContext) {
     opened.look(cx, |window, cx| {
         let entry = window
             .find_all_by_role(Role::MenuItem)
