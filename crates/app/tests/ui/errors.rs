@@ -83,7 +83,8 @@ fn third_of_five(script: impl FnOnce(DatabaseError) -> Script, cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn the_word_in_the_third_statement_is_marked_and_the_server_has_its_say(cx: &mut TestAppContext) {
-    let opened = third_of_five(|error| script().fail(error), cx);
+    let opened = third_of_five(|error| script().wait(SECOND).fail(error), cx);
+    opened.pass(cx, SECOND);
     assert_eq!(
         says(&opened, "editor-error", cx).as_deref(),
         Some("Error in line 5, at “amont”")
@@ -95,7 +96,7 @@ fn the_word_in_the_third_statement_is_marked_and_the_server_has_its_say(cx: &mut
             "Hint from PostgreSQL: Perhaps you meant to reference the column \"orders.amount\"."
                 .into(),
         ],
-        how_far: "Failed after 0 ms. No rows had arrived.".into(),
+        how_far: "Failed after 1.0 s. No rows had arrived.".into(),
     };
     assert_eq!(told(&opened, cx), Some(expected));
     assert_eq!(
@@ -202,6 +203,7 @@ fn what_the_server_named_is_said(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_run_that_did_not_get_an_answer_says_so(cx: &mut TestAppContext) {
+    // All of them wait, because a run that takes no time by the clock of the test is measured by the real one.
     let cases = [
         (
             script().rows(3_500).wait(SECOND).lose_connection(),
@@ -210,15 +212,15 @@ fn a_run_that_did_not_get_an_answer_says_so(cx: &mut TestAppContext) {
             "Connect and run again",
         ),
         (
-            script().lose_connection(),
+            script().wait(SECOND).lose_connection(),
             "The connection to orders-dev was lost before the first row. A new run opens a new connection.",
-            "Failed after 0 ms.",
+            "Failed after 1.0 s.",
             "Connect and run again",
         ),
         (
-            script().panic(),
+            script().wait(SECOND).panic(),
             "Tandem itself has a fault here. It is not in your statement. Run it again.",
-            "Failed after 0 ms. No rows had arrived.",
+            "Failed after 1.0 s. No rows had arrived.",
             "Run again",
         ),
     ];
