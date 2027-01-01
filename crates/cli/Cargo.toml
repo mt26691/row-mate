@@ -1,0 +1,19 @@
+[package]
+name = "tandem-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tandem"
+path = "src/main.rs"
+
+[dependencies]
+rmcp.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
