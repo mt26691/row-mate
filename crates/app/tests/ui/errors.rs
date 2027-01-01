@@ -316,7 +316,7 @@ fn a_source_that_cannot_be_reached_says_it_as_its_form_does(cx: &mut TestAppCont
         let told = told(&opened, cx).unwrap();
         let plain = told.plain.unwrap();
         assert!(plain.contains(begins), "{plain}");
-        assert_eq!(told.how_far, "Nothing was sent to orders-dev.");
+        assert_eq!(told.how_far, "The statement was not sent to orders-dev.");
         // What the connector said about a certificate explains it, so it stands there once.
         let said = match message == certificate {
             true => {

@@ -273,13 +273,18 @@ fn a_cancelled_run_waits_for_the_server(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_run_that_never_left_says_that_nothing_was_sent(cx: &mut TestAppContext) {
+fn a_run_that_never_left_says_that_the_statement_was_not_sent(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1", cx);
     opened.connector.on_connect(script().hold(&Gate::new()));
     press(&opened, &["secondary-enter"], cx);
     opened.look(cx, |window, cx| window.click("editor-cancel", cx));
     opened.settle(cx);
-    shows(&opened, "Cancelled", "Nothing was sent to orders-dev.", cx);
+    shows(
+        &opened,
+        "Cancelled",
+        "The statement was not sent to orders-dev.",
+        cx,
+    );
     assert!(sent(&opened).is_empty());
 }
 
