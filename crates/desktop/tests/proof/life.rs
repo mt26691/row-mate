@@ -1,6 +1,9 @@
 //! How the app starts and ends, with every slice: nothing that was added is lost, and nothing goes wrong in silence.
 
-use crate::app::{App, data, new_home, run};
+use crate::{
+    app::{App, data, new_home, run},
+    s1::{address, until_open_on_the_server},
+};
 use serde_json::Value;
 use std::{
     fs,
@@ -10,6 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tandem_testkit::on_each_version;
 
 /// What an end may take if a server does not answer: two seconds for it, half a one for the log, and the rest is for a
 /// busy machine.
@@ -169,6 +173,90 @@ fn a_server_that_does_not_answer_holds_up_no_end_and_is_let_go() {
             .read_to_end(&mut Vec::new())
             .expect("the connection is closed");
     }
+}
+
+#[tokio::test]
+#[ignore = "run scripts/prove.sh"]
+async fn quitting_ends_what_runs_and_what_waits_on_the_server() {
+    on_each_version(async |db| {
+        for signal in [true, false] {
+            let mut app = App::start();
+            app.open_source("orders", &address(&db.login()));
+            app.run("SELECT i, repeat('x', 1000) FROM generate_series(1, 100000) i");
+            app.until_says("id:run-state", "10,000 rows, more available");
+            app.drive("key secondary-t");
+            app.run("SELECT pg_sleep(60)");
+            app.until_says("id:run-state", "Running for");
+            // The one that waits at its limit holds its statement open too.
+            until_open_on_the_server(&db, "2").await;
+
+            let started = Instant::now();
+            match signal {
+                true => app.terminate(),
+                false => app.press("ctrl+q"),
+            }
+            assert!(app.end().success(), "{}", app.stderr());
+            let here = started.elapsed();
+            assert!(here < END, "{here:?}");
+            loop {
+                let sessions = db
+                    .value(
+                        "SELECT count(*) FROM pg_stat_activity
+                         WHERE application_name = 'Tandem' AND datname = current_database()",
+                    )
+                    .await;
+                if sessions == "0" {
+                    break;
+                }
+                assert!(started.elapsed() < END, "{sessions} are left");
+            }
+            println!(
+                "PostgreSQL {}: ended after {} ms, on the server after {} ms at the latest.",
+                db.version(),
+                here.as_millis(),
+                started.elapsed().as_millis()
+            );
+        }
+    })
+    .await;
+}
+
+/// The statements hold the marker in two parts. So whoever finds it whole has it from the server.
+#[tokio::test]
+#[ignore = "run scripts/prove.sh"]
+async fn nothing_that_a_server_said_is_in_the_log_or_the_terminal() {
+    const MARKER: &str = "tandemmarker";
+    on_each_version(async |db| {
+        let mut app = App::start_in(&new_home(), |command| {
+            command.env("TANDEM_LOG", "trace");
+        });
+        app.open_source("orders", &address(&db.login()));
+        app.run("SELECT 'tandem' || 'marker' FROM generate_series(1, 20000)");
+        app.until_says("id:run-state", "10,000 rows, more available");
+        assert_eq!(app.cell(0, 0).as_deref(), Some(MARKER));
+        app.drive("click id:load-more");
+        app.until_says("id:run-state", "20,000 rows, all loaded");
+        app.run(
+            "DO $$ DECLARE marker text := 'tandem' || 'marker'; BEGIN
+               RAISE NOTICE '%', marker; RAISE WARNING '%', marker; RAISE LOG '%', marker;
+               RAISE EXCEPTION '%', marker USING DETAIL = marker, HINT = marker, TABLE = marker, COLUMN = marker,
+                 CONSTRAINT = marker, DATATYPE = marker, SCHEMA = marker;
+             END $$",
+        );
+        app.until_says("id:error-said", MARKER);
+        for more in ["id:error-more-0", "id:error-more-1"] {
+            app.until_says(more, MARKER);
+        }
+        app.press("ctrl+q");
+        assert!(app.end().success(), "{}", app.stderr());
+
+        let log = app.log();
+        assert_eq!(log.matches("a run ended").count(), 2, "{log}");
+        for (place, text) in [("log", &log), ("terminal", &app.stderr())] {
+            assert!(!text.contains(MARKER), "in the {place}: {text}");
+        }
+    })
+    .await;
 }
 
 #[test]
