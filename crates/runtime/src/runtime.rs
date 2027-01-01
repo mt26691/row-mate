@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tandem_connector_api::{
-    AddressError, Capabilities, Connector, FoundSources, SourceDraft, SourceReport, StatementSpan,
+    AddressError, Capabilities, Connector, FoundSources, Language, SourceDraft, SourceReport,
+    StatementSpan,
 };
 use tandem_core::{
     Actor, ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, StorageState,
@@ -136,6 +137,12 @@ impl Runtime {
     /// What the app shows or hides for this kind of source.
     pub fn capabilities(&self, of: &SourceConfig) -> Capabilities {
         self.connectors.of(of).capabilities
+    }
+
+    /// For the colors of an editor, see [`Language::color`]. Everything else it can do has its own method here, off the
+    /// interface thread.
+    pub fn language(&self, of: &SourceConfig) -> Arc<dyn Language> {
+        self.connectors.of(of).language.clone()
     }
 
     /// Every statement of a text, in its order. Pass them to [`statement_at`](crate::statement_at) with the cursor.

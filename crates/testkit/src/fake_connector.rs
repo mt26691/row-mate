@@ -480,7 +480,7 @@ impl FakeSession {
                 let left = self.connector.server().wait_at_limit;
                 let asked = timeout(left, rows.limit_reached(left));
                 match self.line.unless_ended(false, asked).await {
-                    Ok(Ok(Flow::GoOn)) => progress.limit += limits.max_rows(),
+                    Ok(Ok(Flow::GoOn)) => progress.limit += limits.page(),
                     Ok(Ok(Flow::Stop) | Err(_)) => return Ok(Some(Extent::Limit)),
                     Err(RunError::Database(_)) if progress.deaf => return Ok(Some(Extent::Limit)),
                     Err(error) => return Err(error),

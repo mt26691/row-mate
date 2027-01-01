@@ -1,4 +1,5 @@
-//! How long the grid takes: a frame while somebody scrolls, a key while a million rows arrive, and the first rows.
+//! How long the grid takes: a frame while somebody scrolls, a key while a million rows arrive, and the first rows. And
+//! how long a key takes in a text of 50,000 lines.
 //!
 //! ```bash
 //! cargo run --release -p tandem-app --example measure
@@ -32,7 +33,7 @@ use tandem_app::{
 };
 use tandem_core::{
     Command, Environment, PasswordState, PostgresConfig, RunLimits, RunTarget, Source,
-    SourceConfig, SourceId, TlsMode,
+    SourceConfig, SourceId, TextEdit, TextRange, TlsMode,
 };
 use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Workers};
 use tandem_testkit::{FakeConnector, Script, column, records, script};
@@ -46,6 +47,12 @@ const LAST_ROW: &str = if cfg!(target_os = "macos") {
     "cmd-end"
 } else {
     "ctrl-end"
+};
+
+const FIRST_LINE: &str = if cfg!(target_os = "macos") {
+    "cmd-up"
+} else {
+    "ctrl-home"
 };
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
@@ -137,6 +144,8 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
     hand.click(70., 90.)?;
     hand.pause(Duration::from_millis(300)).await;
 
+    typing(&mut hand).await?;
+
     let mut first = Vec::new();
     for _ in 0..40 {
         hand.run("1", 10_000)?;
@@ -153,6 +162,37 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
     for (statement, rows) in [("50", 100_000), ("20", 1_000_000)] {
         arriving(&mut hand, statement, rows).await?;
         scrolling(&mut hand).await?;
+    }
+    Ok(())
+}
+
+/// On the first line, with the statements below it, and then with a comment that opens there and closes again.
+async fn typing(hand: &mut Hand) -> Outcome<()> {
+    let statement = "SELECT o.id, o.status, count(*)\nFROM orders o\nWHERE o.status = 'paid' -- chưa giao\n  AND \
+        o.total > 1000\nGROUP BY o.id;\n";
+    hand.write(statement.repeat(10_000))?;
+    hand.key(FIRST_LINE)?;
+    hand.draw()?;
+    hand.pause(Duration::from_millis(500)).await;
+    for (what, keys) in [
+        ("a key in 50,000 lines, and its frame", ["x", "backspace"]),
+        (
+            "the same, and it opens a comment or closes it",
+            ["*", "backspace"],
+        ),
+    ] {
+        if keys[0] == "*" {
+            hand.key("/")?;
+        }
+        let mut times = Vec::new();
+        for key in keys.into_iter().cycle().take(200) {
+            let begun = Instant::now();
+            hand.key(key)?;
+            hand.draw()?;
+            times.push(begun.elapsed());
+            hand.pause(Duration::from_millis(33)).await;
+        }
+        say(what, times);
     }
     Ok(())
 }
@@ -273,6 +313,26 @@ impl Hand {
             };
             window.dispatch_event(PlatformInput::Scroll(event), cx);
         })
+    }
+
+    fn write(&mut self, text: String) -> Outcome<()> {
+        let desk = self.desk.clone();
+        self.with(|_, cx| {
+            desk.update(cx, |desk, cx| {
+                let tab = desk.workspace().tabs().first().ok_or("there is no tab")?;
+                let command = Command::EditTab {
+                    tab: tab.id,
+                    base_revision: tab.revision,
+                    edits: vec![TextEdit {
+                        range: TextRange::new(0, tab.text.len()),
+                        text: text.into(),
+                    }],
+                };
+                let sent = desk.send(command, cx);
+                sent.map(|_| ())
+                    .map_err(|refused| format!("{refused:?}").into())
+            })
+        })?
     }
 
     /// Types this over the whole text and runs it, with more rows than the button asks for.

@@ -1,4 +1,4 @@
-# tokio, arrow and memory
+# tokio, arrow, memory and sockets
 
 ## tokio 1.55.1
 
@@ -17,3 +17,13 @@
 
 - `arrow` 60.3.0: `Buffer::capacity()` of a buffer over `bytes::Bytes` is only the length that it shows, and `shrink_to_fit` does nothing on a shared `Arc`. (source)
 - The allocator of glibc keeps what was freed, for each thread on its own. Without `malloc_trim` the process held two to three times our cap of results. The call keeps other threads from allocating for 5 to 11 ms with 200 MB in use. (measured, `runtime/tests/resident.rs`)
+
+## Locks and Unix sockets
+
+Rust 1.100.1, tokio 1.55.1, Linux. Used in `desktop/src/single.rs`.
+
+- `File::try_lock` is `flock`, also on macOS. (source) The system lets go of it with the last handle, `kill -9` included, and two handles of one process are in each other's way like two processes. (tested)
+- The file of a socket stays after its process, and then connecting is refused. `bind` fails as long as it is there, so only the holder of a lock may remove it. (tested)
+- The path of a socket has less than 108 bytes on Linux and 104 on macOS. `SocketAddr::from_pathname` says whether one fits. What counts is the path that is given, so a link to the folder at a short path is enough, for `bind` and for `connect`. (source; tested on Linux)
+- `UnixStream::peer_cred` gives the person at the other end, from the system. For who connects, it is the person who called `listen`. tokio has it for macOS too. (source; tested on Linux with another user, both ways) `UnixStream::pair` tells the own number without `unsafe`.
+- A stopped process still gets connections, because the system takes them for it. Only an answer proves that somebody is there. (tested with `SIGSTOP`)

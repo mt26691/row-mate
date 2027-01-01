@@ -1,3 +1,4 @@
+mod color;
 mod look;
 mod properties;
 pub(crate) mod psql;

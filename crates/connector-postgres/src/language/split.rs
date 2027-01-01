@@ -10,7 +10,7 @@ use tandem_connector_api::{StatementSpan, TextRange};
 use super::scan::{Kind, Scanner, Token};
 
 /// Stands at the start of some files. An editor does not show it, and to the server it is part of a name.
-const BYTE_ORDER_MARK: &str = "\u{feff}";
+pub(super) const BYTE_ORDER_MARK: &str = "\u{feff}";
 
 /// All the space there is inside one line.
 const BLANKS: [char; 5] = [' ', '\t', '\r', '\u{b}', '\u{c}'];

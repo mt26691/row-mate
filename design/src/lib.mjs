@@ -8,7 +8,7 @@ const P = {
   pause: 'M4.5 3v8M9.5 3v8', close: 'M4 4l6 6M10 4l-6 6', plus: 'M7 3v8M3 7h8', clock: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM7 4.5V7l2 1.5',
   up: 'M3.5 8.5 7 5l3.5 3.5', asc: 'M7 11.5v-9M3.5 6 7 2.5 10.5 6', pin: 'M5 2h4l-.6 4L11 8.5H3L5.6 6zM7 8.5V12', fn: 'M10 2.5c-2-.3-2.5.8-2.8 2.5L6.3 10c-.3 1.4-.9 2-2.3 1.7M4.8 5.8h4.6',
   file: 'M3.5 2h5L11 4.5V12H3.5z', key: 'M5 11a2.3 2.3 0 1 0 0-4.6A2.3 2.3 0 0 0 5 11ZM6.7 7 11.5 2.5M9.5 4.4l1.6 1.6',
-  ok: 'M3 7.5 6 10l5-6', warn: 'M7 2.5 12.5 12h-11zM7 6v3M7 10.6v.1', x: 'M4 4l6 6M10 4l-6 6', save: 'M4 2h6v10L7 9.5 4 12z',
+  ok: 'M3 7.5 6 10l5-6', warn: 'M7 2.5 12.5 12h-11zM7 6v3M7 10.6v.1', bad: 'M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11ZM7 4.2v3.3M7 9.8v.1', x: 'M4 4l6 6M10 4l-6 6', save: 'M4 2h6v10L7 9.5 4 12z',
 };
 export const ic = n => `<svg class="ic" viewBox="0 0 14 14" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 // Who did it. Two agents with the same initial both get their second letter: who('a', 'Cl', 'Claude Code'), who('a', 'Co', 'Code review').
@@ -21,6 +21,8 @@ export const off = b => b.replace('<button', '<button disabled');
 export const sep = '<span class="sep"></span>';
 export const close = (label = 'Close') => `<button class="btn bare icon" title="${label}" aria-label="${label}">${ic('close')}</button>`;
 export const tick = on => `<span class="tick ${on ? 'on' : ''}">${on ? ic('ok') : ''}</span>`;
+// "Load more" with the numbers behind its arrow.
+export const moreBtn = (label, open) => `<span class="t-split">${btn(label)}<button class="btn icon" aria-label="Rows at a time, for this tab" aria-expanded="${!!open}">${ic('down')}</button></span>`;
 // A line of text with actions, across a tab or the window. c: '', 'w' for a warning, 'e' for an error.
 export const bar = (text, acts = '', c = '') => `<div class="strip ${c}" role="status"><span class="grow">${text}</span>${acts}</div>`;
 // One parameter under the editor. Its name, field and type, and the button that is not empty text.
@@ -85,6 +87,8 @@ export const send = btn('Send to agent', { k: '⌘⇧A' });
 export const rtabs = (on, right = '', names = ['Results', 'Plan', 'Raw']) =>
   `<div class="rtabs">${names.map(n => `<span class="t ${n === on ? 'on' : ''}">${n}</span>`).join('')}<span class="grow"></span>${right}</div>`;
 
+// Right of "Sources": the field that filters the tree, and the form for a new source.
+export const sideTools = `<span class="r" style="gap:0"><button class="btn bare icon" title="Filter the tree. Typing in it does the same">${ic('search')}</button><button class="btn bare icon" title="Add source">${ic('plus')}</button></span>`;
 const tree = [
   ['', 'down', 'db', 'prod-replica', 'production', 'Read'], ['d1', 'down', 'schema', 'public', '', '41'],
   ['d2', 'right', 'table', 'customers', '', '1.2M'], ['d2', 'right', 'table', 'orders', '', '8.4M'],
@@ -93,7 +97,7 @@ const tree = [
   ['d2', 'right', 'table', 'payment_attempts', '', '11.3M'], ['d2', 'right', 'table', 'refunds', '', '212k'], ['d1', 'right', 'schema', 'billing', '', '12'],
   ['', 'right', 'db', 'staging-primary', 'staging', 'Write, ask'], ['', 'right', 'logs', 'checkout-logs', 'production', 'Read'],
 ];
-export const sidebar = (on = 'orders', fresh = 0) => `<aside class="side"><div class="sec">Sources <button class="btn bare" title="Add source">${ic('plus')}</button></div>
+export const sidebar = (on = 'orders', fresh = 0) => `<aside class="side"><div class="sec">Sources ${sideTools}</div>
   <ul class="tree">${(fresh ? tree.slice(0, 12) : tree).map(([d, ch, i, n, e, end]) => `<li class="${d} ${n === on ? 'on' : ''}">${ch ? ic(ch) : ''}${i ? ic(i) : ''}<span class="cut ${d === 'd3' ? 'mono sm' : ''}">${n}</span>${e === 'production' ? `<span class="env production" title="Production">PROD</span>` : ''}${d === '' ? `<span class="can" title="What the agent can do here">${end}</span>` : `<span class="end">${end}</span>`}</li>`).join('')}</ul>
   ${fresh ? '' : `<div class="sec" style="margin-top:8px">History</div><ul class="tree">
   ${[[A, 'attempts for 8841', '10:32'], [H, 'orders by status', '10:31'], [H, 'refunds today', '09:58'], [A, 'failed captures', '09:41']].map(([w, n, t]) => `<li>${w}<span class="cut">${n}</span><span class="end">${t}</span></li>`).join('')}</ul>
@@ -104,11 +108,11 @@ export const feedItem = (who, text, time, more = '', cls = '') => `<li class="${
 export const panel = (on, body, n = 0) => `<aside class="panel"><div class="ptabs">${['Activity', 'Approvals', 'Notes'].map(t =>
   `<span class="${t === on ? 'on' : ''}">${t}${t === 'Approvals' && n ? ` (${n})` : ''}</span>`).join('')}</div>${body}</aside>`;
 
-// solo: Phase 1, with nothing about agents or workspaces in the title bar. top: a strip below the title bar. cover: a question over the whole window.
-export function shell({ solo, doing = 'idle', paused, follow = true, side = sidebar(), main, right = '', status, top = '', cover = '', over = '' }) {
+// solo: Phase 1, with nothing about agents or workspaces in the title bar. agent: the same window with the first agent, its state stands at the right. top: a strip below the title bar. cover: a question over the whole window.
+export function shell({ solo, agent, doing = 'idle', paused, follow = true, side = sidebar(), main, right = '', status, top = '', cover = '', over = '' }) {
   return `<header class="title"><span class="lights"><i></i><i></i><i></i></span>${solo ? '<b>Tandem</b>' : `<button class="btn bare"><b>Checkout incident</b>${ic('down')}</button>`}
   <span class="field find"><span class="r">${ic('search')}Search tables, tabs and commands</span><kbd>⌘K</kbd></span>
-  ${solo ? '<span style="width:114px"></span></header>' : `<span class="presence">${paused ? `<b>Agents paused</b>` : doing ? `${A}<span><b>Claude Code</b> <span class="mid">${doing}</span></span>` : '<span class="dim">No agent connected</span>'}</span>
+  ${agent ? `<span class="presence">${agent}</span></header>` : solo ? '<span style="width:114px"></span></header>' : `<span class="presence">${paused ? `<b>Agents paused</b>` : doing ? `${A}<span><b>Claude Code</b> <span class="mid">${doing}</span></span>` : '<span class="dim">No agent connected</span>'}</span>
   ${doing || paused ? `<span class="toggle ${follow && !paused ? 'on' : ''}" title="Move to the tab the agent is using"><i></i>Follow</span>${paused ? btn('Resume agents', { c: 'main', k: '⌘⇧.' }) : btn('Pause agents', { i: 'pause', k: '⌘⇧.' })}` : ''}</header>`}${top}
   <div class="body">${side}<div class="centre">${main}</div>${right}${cover}</div><footer class="status">${status}</footer>${over}`;
 }

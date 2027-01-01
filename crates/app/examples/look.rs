@@ -6,7 +6,8 @@
 //! ```
 //!
 //! Then start `target/debug/examples/look` on a display, with `GPUI_KIT_DRIVER` to press buttons from outside. Runs
-//! answer as the fake connector is told to below. Arguments, in any order:
+//! answer as the fake connector is told to below, and the editor colors the few words that the fake language knows.
+//! Arguments, in any order:
 //!
 //! - `sources`: there are four. Otherwise there is none yet.
 //! - `found`: files of other programs name three more, and one file was ignored.
@@ -22,9 +23,9 @@
 //! | In the statement | |
 //! | --- | --- |
 //! | `pg_sleep` | nothing comes until Cancel |
-//! | `generate_series` | 500 rows, twice a second |
-//! | `lost` | the connection is lost after 3,500 rows |
-//! | `deaf` | 3,500 rows, then nothing, and no answer to Cancel either |
+//! | `generate_series` | 50 rows, twice a second |
+//! | `lost` | the connection is lost after 400 rows |
+//! | `deaf` | 400 rows, then nothing, and no answer to Cancel either |
 //! | `amont` | there is no such column, and the server says where |
 //! | `vacuumed`, `payouts`, `slow`, `busy`, `aborted` | the five common causes, `vacuumed` after 300 rows |
 //! | `partition` | a message of 20 lines, a detail of 5,000 characters in one |
@@ -34,8 +35,8 @@
 //! | `difficult` | values that a careless grid shows alike |
 //! | `directions` | numbers and marks in text that goes from right to left |
 //! | `signs` | signs that look like a hyphen, a comma, a point, a colon or an apostrophe |
-//! | `events` | 25,000 rows, so the run stops at the limit |
-//! | `steadily` | the same, and after the first 10,000 they come twice a second |
+//! | `events` | 1,250 rows, so the run stops at the limit |
+//! | `steadily` | the same, and after the first 500 they come twice a second |
 //! | `division` | an error after 300 rows |
 //! | `nobody` | no rows |
 //! | `wide` | 100,000 rows of 50 columns |
@@ -87,19 +88,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(match () {
             () if has("pg_sleep") => script().hang(),
             () if has("generate_series") => {
-                (0..100).fold(script(), |script, _| script.rows(500).wait(pause))
+                (0..100).fold(script(), |script, _| script.rows(50).wait(pause))
             }
-            () if has("lost") => script().rows(3_500).wait(pause).lose_connection(),
-            () if has("deaf") => script().rows(3_500).deaf().hang(),
+            () if has("lost") => script().rows(400).wait(pause).lose_connection(),
+            () if has("deaf") => script().rows(400).deaf().hang(),
             () if has("broken") => script().panic(),
             () if has("orders") => orders(),
             () if has("difficult") => difficult(),
             () if has("directions") => directions(),
             () if has("signs") => signs(),
-            () if has("events") => script().rows(25_000),
+            () if has("events") => script().rows(1_250),
             () if has("steadily") => {
                 let more = |script: Script, _| script.rows(500).wait(pause);
-                (0..30).fold(script().rows(10_001), more)
+                (0..30).fold(script().rows(501), more)
             }
             () if has("division") => script()
                 .rows(300)
@@ -169,7 +170,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             None => Ok(wiring),
         }
     };
-    tandem_app::run_with(opening, pending(), move || workers.finish(&closer))?;
+    tandem_app::run_with(
+        opening,
+        pending(),
+        async || pending().await,
+        move || workers.finish(&closer),
+    )?;
     Ok(())
 }
 

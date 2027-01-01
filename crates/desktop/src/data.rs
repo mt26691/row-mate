@@ -4,7 +4,9 @@ use std::{
     borrow::Cow,
     env,
     ffi::OsString,
-    os::unix::ffi::OsStrExt,
+    fs::DirBuilder,
+    io,
+    os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -12,10 +14,15 @@ use std::{
 /// Another place for everything the app writes, so that a proof run never touches the files of the person.
 const OVERRIDE: &str = "TANDEM_DATA_DIR";
 
-/// Where the data is. Nothing is read or created here: `store` creates the folder, and closes it to others also if it
-/// was there before. Only a missing `HOME` leaves us without one.
+/// Where the data is. Nothing is read or created here. Only a missing `HOME` leaves us without one.
 pub fn folder() -> Option<PathBuf> {
     place(|name| env::var_os(name), cfg!(target_os = "macos"))
+}
+
+/// For whoever needs the folder before `store` does. One that was there before is closed to others by `store`, so what
+/// is put into it has to be private by itself.
+pub fn create(folder: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(folder)
 }
 
 /// For everything that leaves the program as text. The path of the home folder holds the name of a person, and the

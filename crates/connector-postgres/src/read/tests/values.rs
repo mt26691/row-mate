@@ -290,7 +290,8 @@ const OWN: &str = "
     CREATE TABLE facts (a int DEFAULT 1, b int, c int);
     CREATE STATISTICS of_facts ON a, b FROM facts;
     INSERT INTO facts SELECT n % 10, n % 5, n FROM generate_series(1, 1000) AS n;
-    ANALYZE facts";
+    ANALYZE facts;
+    CREATE TABLE classes AS SELECT * FROM pg_class";
 
 /// Types that no table of ours can hold, or that only the server can make.
 const CATALOG: &[&str] = &[
@@ -302,7 +303,8 @@ const CATALOG: &[&str] = &[
      ORDER BY facts LIMIT 3",
     "SELECT pg_sleep(0)",
     "SELECT * FROM pg_type ORDER BY oid",
-    "SELECT * FROM pg_class ORDER BY oid",
+    // A copy, because a vacuum between the two reads changes the numbers in `pg_class` itself.
+    "SELECT * FROM classes ORDER BY oid",
     "SELECT * FROM information_schema.columns ORDER BY table_schema, table_name, ordinal_position",
 ];
 
