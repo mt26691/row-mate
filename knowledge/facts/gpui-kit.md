@@ -29,6 +29,9 @@ Checked on 2027-01-01 against `gpui-kit` 1.2.0 and `gpui` 0.3.0. **tested** mean
 - Without the kit's feature `tree-sitter`, as we build it, the colours for errors and warnings in the text are compiled out and **transparent**, so a marked error cannot be seen. (source, `highlighter/wasm_stub.rs`)
 - The Markdown and HTML view writes text it cannot show into the log as a warning. Our log leaves `gpui_base::text` out. (source)
 
+- **`set_selected_range` scrolls to the side only if the line was on the screen before.** A cursor far below comes into view with its line but not with its column, and of a word at the right edge 10 px are shown. Look at `range_to_bounds` in the prepaint of a later sibling and call `set_scroll_offset` after the frame, as `app/src/editor/mark.rs` does. (source, tested)
+- `range_to_bounds` is `None` for a line that is not laid out, and right for one that is scrolled to the side. It is then outside the text, so what is drawn there needs a mask, or it goes over the line numbers. (source, tested)
+
 **What a key press costs** the kit's editor in 50,000 lines, 2.6 MB, without colours and wrapping: 0.4 ms, 95 of 100 under 0.6 ms. In 100 lines it is 0.3 ms. The frame after it is built in 1.5 ms. (tested, release build, 4 cores, without a GPU)
 
 ## Table
@@ -96,5 +99,6 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)
 - GPUI builds an AccessKit tree, used by VoiceOver, Narrator and Orca. Not tried here. (source)
+- **Only a `LiveRegion` is read out by itself.** `Role::Status` and `Role::Alert` announce nothing: GPUI cannot mark an element as live, and no adapter of AccessKit derives it from the role. Its id and text must stay the same as long as nothing new is to be said; a new id is read again. Tests do not find it, so put an element with a label around it. (source; not heard with a screen reader)
 - `App::show_system_notification` and `on_system_notification_response` exist, with code for Linux and macOS. A notification has a tag that replaces an older one, a title, a body and buttons. On macOS it does nothing outside an app bundle. (source, `gpui` 0.3.0; never shown yet)
 - `ropey` 2.0.0-beta.1, the text of the kit's editor: `try_slice` and `is_char_boundary` panic behind the end of the text, while `try_remove` and `try_insert` answer `OutOfBounds`. Compare with `len()` first, as `TextRange::fits` does. (tested, the second from the source)

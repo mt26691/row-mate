@@ -344,9 +344,18 @@ thrown away · removes a risk of AGT-8 · before T401
 `runtime`, module `results` · RUN-2, GRID-1 · after T107
 - **Done when:** a result that reaches the cap stops and says so. The least recently viewed one is evicted first. A cell of row 999,999 is read without touching the rows before it.
 
-**T117 · Errors appear where they happened** · `todo` · **UI**
+**T117 · Errors appear where they happened** · `review` · **UI**
 `app`, module `errors` · EDIT-5 · after T110
 - **Done when:** the right word behind a Vietnamese comment is underlined, and the mark goes when its line changes. F2 jumps to it. The five common causes of EDIT-5 have their sentence, and the server's text stays visible.
+- **How it works** is in the header of `app/src/editor/place.rs`, `errors/mod.rs`, `errors/told.rs` and `errors/foreign.rs`, and in `ARCHITECTURE.md`, section 5.
+- **Decided:** "Run again" sends exactly what failed, wherever the cursor is, and is off once that piece was touched. It is offered only where running again can help. An undo does not bring a mark back. An error without a cause that we know has no sentence of ours, as in the design.
+- **For T111:** an error after some rows stands below them, in `grid/mod.rs`, and takes up to two thirds of the pane. Put the rows where `grid-not-built` is, which then is above it: `errors::has_rows_above(run)` says so. `Progress` goes on drawing the error. The same place can take a cancelled run with rows.
+- **For T105 and T115:** `DatabaseError::position` is a byte of the statement that `execute` was given, where the server counts characters. At the end or on a space the nearest word is marked.
+- **For T113:** ids are `editor-error`, `error`, `error-plain`, `error-said`, `error-more`, `error-how-far`, `error-again`, `error-go` and `error-copy`. Which word in a statement makes it fail, and how, is in the header of `examples/look.rs`.
+- **For T201 and later:** a run belongs to its tab, so the error of the old source stays until `SetTabSource` drops the run or the next one starts. The error's view goes with that of its tab.
+- **For S4:** "Send to agent" is missing. An agent's edit moves the mark like one of the human.
+- **For S7:** two texts hold only while this version reads: "may not read" for every missing privilege with a table, and "Run again" without a question. "Roll back" is missing after an aborted transaction, which cannot happen before.
+- **Not there:** the progress of a run, other than its error, is not announced to a screen reader, see `facts/gpui-kit.md`.
 
 ## S2 Tabs that survive, and a schema to browse
 

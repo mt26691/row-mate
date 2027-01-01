@@ -1,17 +1,21 @@
 //! The lower half of a SQL tab: how far its newest run has come, and its rows.
 //!
 //! **The rows are not built yet.** T111 puts them here.
+//!
+//! An error stands below the rows that had arrived. It takes as much room as it needs, but leaves them a third of the
+//! pane. `Progress` draws it.
 
 use crate::{
     desk::Desk,
-    editor::Progress,
+    editor::{Editor, Progress},
+    errors,
     strings::grid as text,
     theme::{self, tokens},
 };
 use gpui_kit::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Role,
     SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
-    component::v_flex, div, px,
+    component::v_flex, div, prelude::FluentBuilder, px, relative,
 };
 use tandem_core::{Event, TabId, Workspace};
 
@@ -25,6 +29,7 @@ pub struct Grid {
 impl Grid {
     pub fn new(
         desk: Entity<Desk>,
+        editor: Entity<Editor>,
         tab: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -35,7 +40,7 @@ impl Grid {
             }
         });
         Self {
-            progress: cx.new(|cx| Progress::new(desk.clone(), tab, window, cx)),
+            progress: cx.new(|cx| Progress::new(desk.clone(), editor, tab, window, cx)),
             desk,
             tab,
             _events: events,
@@ -55,6 +60,7 @@ impl Render for Grid {
         let run = workspace
             .tab(self.tab)
             .and_then(|tab| workspace.run(tab.run?));
+        let has_error_below = run.is_some_and(|run| errors::has_rows_above(run));
         let missing = run.is_some_and(|run| run.tally.rows > 0).then(|| {
             div()
                 .id("grid-not-built")
@@ -62,19 +68,26 @@ impl Render for Grid {
                 .aria_label(text::NOT_BUILT)
                 .test_support()
                 .flex_none()
+                .when(has_error_below, |note| note.flex_1())
                 .p(px(14.))
                 .text_center()
                 .text_size(tokens::size::BODY)
                 .text_color(palette.text_2)
                 .child(text::NOT_BUILT)
         });
+        let progress = v_flex().min_h_0().child(self.progress.clone());
+        let (above, progress, below) = match has_error_below {
+            true => (missing, progress.flex_none().max_h(relative(2. / 3.)), None),
+            false => (None, progress.flex_1(), missing),
+        };
         v_flex()
             .id("grid")
             .test_support()
             .size_full()
             .border_t_1()
             .border_color(palette.line_strong)
-            .child(div().flex_1().min_h_0().child(self.progress.clone()))
-            .children(missing)
+            .children(above)
+            .child(progress)
+            .children(below)
     }
 }

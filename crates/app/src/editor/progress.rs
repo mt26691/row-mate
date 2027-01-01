@@ -1,19 +1,23 @@
 //! How far the newest run of a tab has come, in the middle of the lower half. T111 puts the rows there, and keeps this
 //! for the time without any.
 //!
+//! For a run that failed, the error stands here, below the rows if some had arrived.
+//!
 //! The counting time draws only this view. What is beside it has to be drawn with `cached`.
 
-use super::{can_cancel, cancel, newest_run, press};
+use super::{Editor, can_cancel, cancel, newest_run, press};
 use crate::{
     commands::editor as actions,
     desk::Desk,
+    errors::{self, Failure},
     strings::progress as words,
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Context, Entity, FocusHandle, FontFeatures, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, TestSupportExt, Window, component::v_flex, div, prelude::FluentBuilder, px, relative,
+    AppContext, Context, Entity, FocusHandle, FontFeatures, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window, component::v_flex, div, prelude::FluentBuilder, px,
+    relative,
 };
 use std::{
     sync::Arc,
@@ -30,9 +34,10 @@ pub(crate) struct Progress {
     tab: TabId,
     since: Option<Since>,
     ticking: Option<Task<()>>,
-    /// Takes the focus from the Cancel button when that goes, or no key would work in the tab any more.
+    /// Takes the focus from a button that goes, or no key would work in the tab any more.
     focus: FocusHandle,
     cancel: FocusHandle,
+    failure: Entity<Failure>,
     _events: Subscription,
 }
 
@@ -46,6 +51,7 @@ struct Since {
 impl Progress {
     pub fn new(
         desk: Entity<Desk>,
+        editor: Entity<Editor>,
         tab: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -56,6 +62,7 @@ impl Progress {
             }
         });
         let mut progress = Self {
+            failure: cx.new(|cx| Failure::new(desk.clone(), editor, tab, window, cx)),
             desk,
             tab,
             since: None,
@@ -85,7 +92,10 @@ impl Progress {
             false => self.ticking = None,
         }
         let offers = state.is_some_and(offers_cancel);
-        if !offers && self.cancel.is_focused(window) {
+        let failed = run.as_deref().is_some_and(errors::has_failed);
+        let goes = (!offers && self.cancel.is_focused(window))
+            || (!failed && self.failure.read(cx).has_focus(window, cx));
+        if goes {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -128,6 +138,24 @@ impl Render for Progress {
         let palette = theme::palette(cx);
         let workspace = self.desk.read(cx).workspace();
         let run = newest_run(workspace, self.tab);
+        let region = v_flex()
+            .id("run")
+            .role(Role::Region)
+            .aria_label(words::RESULTS)
+            .test_support()
+            .track_focus(&self.focus)
+            .w_full()
+            .min_h_0();
+        if run.is_some_and(|run| errors::has_failed(run)) {
+            // Below rows it is only as high as it has to be.
+            return region
+                .when(
+                    !run.is_some_and(|run| errors::has_rows_above(run)),
+                    |region| region.h_full(),
+                )
+                .child(self.failure.clone())
+                .into_any_element();
+        }
         let works = run.is_some_and(|run| {
             !matches!(run.state, RunState::Finished(_) | RunState::Paused { .. })
         });
@@ -152,13 +180,8 @@ impl Render for Progress {
         // A screen reader reads a status whenever it changes, and the time changes ten times a second.
         let role = if works { Role::Label } else { Role::Status };
         let offers = run.is_some_and(|run| offers_cancel(&run.state));
-        v_flex()
-            .id("run")
-            .role(Role::Region)
-            .aria_label(words::RESULTS)
-            .test_support()
-            .track_focus(&self.focus)
-            .size_full()
+        region
+            .h_full()
             .child(div().flex_none().h(px(2.)).w_full().when(works, |line| {
                 line.bg(palette.line)
                     .child(div().h_full().w(relative(0.38)).bg(palette.human))
@@ -204,5 +227,6 @@ impl Render for Progress {
                             }))
                     })),
             )
+            .into_any_element()
     }
 }

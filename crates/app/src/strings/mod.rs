@@ -3,6 +3,7 @@
 //! How to write them: "Words" in `design/DESIGN.md`.
 
 pub mod editor;
+pub mod errors;
 pub mod form;
 pub mod grid;
 pub mod numbers;

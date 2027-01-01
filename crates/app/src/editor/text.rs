@@ -164,7 +164,7 @@ impl Agreed {
 ///
 /// Of two versions of one text it reads only about a kilobyte around the change. The rest is the same memory, and only
 /// its address is compared.
-fn difference(before: &Rope, after: &Rope) -> Option<TextEdit> {
+pub(super) fn difference(before: &Rope, after: &Rope) -> Option<TextEdit> {
     let start = same(before.chunks(), after.chunks(), End::Start);
     if start == before.len() && start == after.len() {
         return None;
