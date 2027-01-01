@@ -9,7 +9,7 @@ const P = {
   ok: 'M3 7.5 6 10l5-6', warn: 'M7 2.5 12.5 12h-11zM7 6v3M7 10.6v.1', x: 'M4 4l6 6M10 4l-6 6', save: 'M4 2h6v10L7 9.5 4 12z',
 };
 export const ic = n => `<svg class="ic" viewBox="0 0 14 14" aria-hidden="true"><path d="${P[n]}"/></svg>`;
-export const H = '<span class="who h" title="You">T</span>';
+export const H = '<span class="who h" title="You">L</span>';
 export const A = '<span class="who a" title="Claude Code">C</span>';
 export const env = (e, label = e) => `<span class="env ${e}">${label.toUpperCase()}</span>`;
 export const btn = (t, { k = '', c = '', i = '' } = {}) => `<button class="btn ${c}">${i ? ic(i) : ''}${t}${k ? ` <kbd>${k}</kbd>` : ''}</button>`;

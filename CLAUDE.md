@@ -1,0 +1,52 @@
+# Tandem
+
+A native desktop client for SQL databases and cloud logs, shared by a person and an AI agent. Rust, GPUI Kit, PostgreSQL, gcloud, MCP.
+
+## Where we are
+
+**Phase 0. No product code yet.** The user decided on 2027-01-01: sub-agents, knowledge and design first, building afterwards. Update this section when a phase changes.
+
+Phases and gates are in `knowledge/BRIEF.md` section 11. Stop at each gate, show the result, wait for the user.
+
+## Read first
+
+- `knowledge/README.md` says which document your task needs and lists decisions that override the brief.
+- `knowledge/FEATURES.md` is what we build, `design/DESIGN.md` how it looks, `knowledge/TASKS.md` what is next.
+
+## How work flows
+
+| Step | Agent | Produces |
+| --- | --- | --- |
+| 1 | `product-manager` | Finds and completes features in `knowledge/FEATURES.md` |
+| 2 | `designer` | Screens and states in `design/` |
+| 3 | `technical-lead` | Plan and tasks in `knowledge/TASKS.md` |
+| 4 | `senior-software-engineer` | One task, one crate, with tests. Several run at once. |
+| 5 | `reviewer` | Findings only. Changes nothing. |
+
+Definitions are in `.claude/agents/`. The main session owns the rest of `knowledge/`, launches the agents, merges their work, updates task status and talks to the user.
+
+Agents start without this conversation. Give each one the goal, the task or feature id, and the files to read. A worktree starts from `main`, so merge first what the agent needs.
+
+## Rules
+
+- Numbered principles in the brief: the lower number wins. Number 1 is that the human has priority.
+- No agent, tool or mode writes to a database without the human's approval.
+- The repository is public. No real hosts, names, credentials, customer rows or log lines, also not in tests and mockups.
+- A hard-to-reverse choice needs an ADR in `knowledge/adr/`, including what was rejected.
+- Check library APIs in the source of the pinned version. Record what you learn in `knowledge/facts/` with how it was checked.
+- No `unwrap` outside tests. No `unsafe` without a written reason. No secrets or row data in logs.
+- Report what works, what does not, and what was not tested. Never show fake data or a success state for something that is not built.
+
+## Commands
+
+```bash
+node design/build.mjs
+```
+
+```bash
+node design/shoot.cjs
+```
+
+The first rebuilds the mockups and checks contrast. The second retakes the screenshots and needs Playwright.
+
+There is no CI yet, by the user's decision. Once code exists, run format, clippy with warnings as errors, tests, the licence check and the dependency check locally before every merge, and list those commands here.

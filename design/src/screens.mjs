@@ -196,10 +196,10 @@ const connect = { id: 'connect', name: 'Connect a source', states: { Default: sh
   <label class="rowf" for="c-url"><span>Paste a URL</span><input id="c-url" class="field mono" placeholder="postgres://user@host:5432/database"></label>
   ${f('Label', 'billing-replica', 'c-l', '')}<div class="rowf"><span>Environment</span><span><span class="seg"><span>Local</span><span>Development</span><span>Staging</span><span class="on">Production</span></span></span></div>
   <div class="rowf"><span>Host and port</span><span class="r"><input id="c-h" aria-label="Host" class="field mono" value="replica-2.db.example.com"><input id="c-p" aria-label="Port" class="field mono" value="5432" style="width:72px;flex:none"></span></div>
-  ${f('Database', 'billing', 'c-d')}${f('Your role', 'tung_ro', 'c-u')}<div class="rowf"><span>Password</span><span class="r"><input id="c-pw" aria-label="Password" type="password" class="field" value="xxxxxxxxxxxx"><span class="dim nowrap" style="flex:none">Kept in Keychain</span></span></div>
+  ${f('Database', 'billing', 'c-d')}${f('Your role', 'linh_ro', 'c-u')}<div class="rowf"><span>Password</span><span class="r"><input id="c-pw" aria-label="Password" type="password" class="field" value="xxxxxxxxxxxx"><span class="dim nowrap" style="flex:none">Kept in Keychain</span></span></div>
   <div class="rowf"><span>TLS</span><button class="btn" style="justify-self:start">Verify certificate and host ${ic('down')}</button></div>
   <div class="r" style="margin-top:4px">${btn('Save source', { c: 'main big' })}${btn('Test connection', { c: 'big' })}</div>
-  <ul class="checks"><li>${ic('ok')}<span>Connected in 42 ms. PostgreSQL 16.4, TLS 1.3, certificate verified.</span></li><li>${ic('ok')}<span>Your role <span class="mono">tung_ro</span> can read 18 tables and write to none.</span></li><li><span style="color:var(--warning)">${ic('warn')}</span><span><b>No agent role yet.</b> The agent would read as <span class="mono">tung_ro</span>.</span></li></ul></section>
+  <ul class="checks"><li>${ic('ok')}<span>Connected in 42 ms. PostgreSQL 16.4, TLS 1.3, certificate verified.</span></li><li>${ic('ok')}<span>Your role <span class="mono">linh_ro</span> can read 18 tables and write to none.</span></li><li><span style="color:var(--warning)">${ic('warn')}</span><span><b>No agent role yet.</b> The agent would read as <span class="mono">linh_ro</span>.</span></li></ul></section>
   <section><h2>What the agent can do here</h2><ul class="modes">${modes.map(([n, d], i) => `<li class="${i === 2 ? 'on' : i === 3 ? 'off' : ''}"><span class="radio"></span><b>${n}</b><span class="${i === 3 ? '' : 'mid'}">${d}</span></li>`).join('')}</ul>
   ${f('Agent role', '', 'c-a').replace('value=""', 'placeholder="tandem_agent"')}
   <div class="note"><b>Create an agent role</b><span>Column privileges on its own role are the real barrier. Masking in the app is a safeguard on top.</span></div>
@@ -248,7 +248,7 @@ const states = { id: 'states', name: 'States', sheet: 1, states: { Default: `<di
   <div><h2>Agent panel and sources</h2><div class="tiles">
   ${tile('Agent panel, no client yet', mid('No agent connected', 'Connect Claude Code and everything it does is listed here.', btn('Connect an agent', { c: 'main' })))}
   ${tile('Agent panel, client went quiet', mid('Claude Code last called at 10:34', 'Agents call in when they need something. This app cannot wake them. Send something, then paste the prompt in your terminal.', btn('Copy prompt')))}
-  ${tile('Logs, login expired', mid('Google Cloud login has expired', 'Run this in your terminal, then retry.<br><br><code>gcloud auth login tung@example.com</code>', btn('Copy command', { c: 'main' }) + btn('Retry')))}</div></div>` } };
+  ${tile('Logs, login expired', mid('Google Cloud login has expired', 'Run this in your terminal, then retry.<br><br><code>gcloud auth login linh@example.com</code>', btn('Copy command', { c: 'main' }) + btn('Retry')))}</div></div>` } };
 
 /* ---- foundations ---- */
 export const foundations = (T, ratio) => {
