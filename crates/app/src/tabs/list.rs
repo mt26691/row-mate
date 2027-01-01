@@ -21,9 +21,9 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseDownEvent, ParentElement,
-    Pixels, Point, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, Subscription, Task, TestSupportExt, UniformListScrollHandle, Window,
+    FontWeight, InteractiveElement, IntoElement, MouseDownEvent, ParentElement, Pixels, Point,
+    Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, TestSupportExt, UniformListScrollHandle, Window,
     assets::IconName,
     component::{
         h_flex,
@@ -459,14 +459,19 @@ impl List {
             .gap(px(8.))
             .when(chosen, |row| row.bg(palette.human_tint))
             .child(icon)
-            .child(div().min_w_0().truncate().child(bold(&entry.name, in_name)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(parts::bold(&entry.name, in_name)),
+            )
             .children(entry.source.as_ref().map(|(source, _)| {
                 div()
                     .flex_none()
                     .max_w(px(140.))
                     .truncate()
                     .text_color(palette.text_2)
-                    .child(bold(source, in_source))
+                    .child(parts::bold(source, in_source))
             }))
             .children(production.then(|| {
                 parts::environment(
@@ -561,24 +566,6 @@ impl Entry {
         let source = source.map(|(name, environment)| (&**name, *environment));
         text::read_out(&self.name, state, source)
     }
-}
-
-/// With these parts bold. Two words can have found the same place.
-fn bold(words: &SharedString, parts: &[Range<usize>]) -> StyledText {
-    let mut parts = parts.to_vec();
-    parts.sort_by_key(|part| part.start);
-    let mut apart: Vec<Range<usize>> = Vec::new();
-    for part in parts {
-        match apart.last_mut() {
-            Some(last) if part.start <= last.end => last.end = last.end.max(part.end),
-            _ => apart.push(part),
-        }
-    }
-    let strong = HighlightStyle {
-        font_weight: Some(FontWeight::BOLD),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(words.clone()).with_highlights(apart.into_iter().map(|part| (part, strong)))
 }
 
 /// A key as it is written behind words.

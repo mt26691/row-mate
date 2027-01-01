@@ -31,7 +31,6 @@ use gpui_kit::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
-        tooltip::Tooltip,
     },
     div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder,
@@ -837,25 +836,7 @@ fn list_button(
 
 fn tip(tabs: &WeakEntity<Tabs>, tab: TabId, window: &mut Window, cx: &mut App) -> AnyView {
     let lines = tabs.upgrade().map(|tabs| tabs.read(cx).tip(tab, cx));
-    let lines = lines.unwrap_or_default();
-    let palette = theme::palette(cx);
-    Tooltip::element(move |_, _| {
-        div()
-            .id("tab-tip")
-            .aria_label(lines.join(". "))
-            .test_support()
-            .children(lines.iter().cloned().map(|line| div().child(line)))
-    })
-    .max_w(px(420.))
-    .px(px(9.))
-    .py(px(5.))
-    .border_0()
-    .rounded(tokens::radius::CONTROL)
-    .bg(palette.text)
-    .text_color(palette.canvas)
-    .text_size(tokens::size::META)
-    .line_height(relative(1.5))
-    .build(window, cx)
+    parts::tip("tab-tip", lines.unwrap_or_default(), window, cx)
 }
 
 /// The tab that the mouse takes along.

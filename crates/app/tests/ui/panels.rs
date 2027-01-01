@@ -1,7 +1,7 @@
 //! The sidebar, the place of the window and the line about our own storage.
 
 use crate::{
-    support::{Given, Opened, has_focus},
+    support::{Given, Opened, has_focus, is_on},
     tabs::{FIRST, SECOND, assert_focus, click, press, says, there, three},
 };
 use gpui_kit::{
@@ -25,6 +25,11 @@ fn layout(opened: &Opened, cx: &mut TestAppContext) -> Layout {
 /// Two tabs, one on each side.
 fn split() -> Given {
     three().on_the_right()
+}
+
+/// The sidebar has the focus, and the next key is for this source.
+fn assert_on(opened: &Opened, source: (&'static str, u64), cx: &mut TestAppContext) {
+    opened.look(cx, |window, _| assert!(is_on(window, source), "{source:?}"));
 }
 
 /// How wide the sidebar is, and where the tabs begin.
@@ -92,9 +97,9 @@ fn pull(opened: &Opened, to: &[f32], cx: &mut TestAppContext) {
 fn the_key_goes_to_the_sidebar_then_hides_it_and_brings_it_back(cx: &mut TestAppContext) {
     let opened = three().open(cx);
     press(&opened, &["ctrl-1"], cx);
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
     press(&opened, &["down"], cx);
-    assert_focus(&opened, SECOND, cx);
+    assert_on(&opened, SECOND, cx);
 
     press(&opened, &["ctrl-1"], cx);
     assert_eq!(widths(&opened, cx), (None, 0.));
@@ -112,7 +117,7 @@ fn the_key_goes_to_the_sidebar_then_hides_it_and_brings_it_back(cx: &mut TestApp
 
     press(&opened, &["ctrl-1"], cx);
     assert_eq!(widths(&opened, cx), (Some(256.), 256.));
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, SECOND, cx);
     assert!(layout(&opened, cx).sidebar.shown);
 }
 
@@ -132,7 +137,7 @@ fn a_press_beside_the_sources_goes_to_them(cx: &mut TestAppContext) {
         let below = window.find("sidebar").bounds().bottom_left() + point(px(40.), px(-40.));
         window.drag(below, below, cx);
     });
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
 }
 
 #[gpui_kit::test]
@@ -208,10 +213,10 @@ fn a_split_hides_the_sidebar_below_1400_and_it_comes_back(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn a_focus_in_the_sidebar_is_not_lost_when_that_has_to_go(cx: &mut TestAppContext) {
-    for at in [FIRST.into(), gpui_kit::ElementId::from(EDGE)] {
+    for at in ["sources", EDGE] {
         let opened = split().open(cx);
         press(&opened, &["ctrl-1"], cx);
-        if at == EDGE.into() {
+        if at == EDGE {
             press(&opened, &["tab"], cx);
         }
         assert_focus(&opened, at, cx);
@@ -231,7 +236,7 @@ fn called_back_the_sidebar_lies_over_the_left_side(cx: &mut TestAppContext) {
     let called = |opened: &Opened, cx: &mut TestAppContext| {
         press(opened, &["ctrl-1"], cx);
         assert_eq!(widths(opened, cx), (Some(256.), 0.));
-        assert_focus(opened, FIRST, cx);
+        assert_on(opened, FIRST, cx);
     };
     let gone = |opened: &Opened, why: &str, cx: &mut TestAppContext| {
         assert_eq!(widths(opened, cx), (None, 0.), "{why}");

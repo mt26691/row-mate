@@ -3,7 +3,10 @@
 use gpui_kit::{AssetSource, SharedString, assets};
 use std::borrow::Cow;
 
-assets::icon_assets!(Ours, [Database, Table2]);
+assets::icon_assets!(
+    Ours,
+    [Braces, Database, Hash, KeyRound, Package, PanelTop, Table2]
+);
 
 /// The whole Lucide catalogue weighs several megabytes, so only what is used goes into the program.
 pub struct Assets;

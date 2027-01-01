@@ -27,8 +27,8 @@ pub(crate) struct Button {
 pub(crate) enum Act {
     /// Reads again what failed or is old.
     Read(Vec<(Arc<Source>, CatalogScope)>),
-    /// Reads again all that was ever read of it.
-    ReadAll(Arc<Source>),
+    /// Reads again all that was ever read of them.
+    ReadAll(Vec<Arc<Source>>),
     /// Opens it once more, which asks for the password.
     Connect(Arc<Source>),
     ClearFilter,
@@ -108,7 +108,7 @@ pub(crate) fn part_failed(
 }
 
 pub(crate) fn empty(branch: &Branch) -> Message {
-    let read = Act::ReadAll(branch.source.clone());
+    let read = Act::ReadAll(vec![branch.source.clone()]);
     Message::new(text::empty(), vec![Button::new(text::READ_AGAIN, read)])
 }
 

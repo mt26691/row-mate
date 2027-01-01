@@ -1,6 +1,7 @@
 //! Which row is meant, however often the list of rows is made anew. All of it goes by names, because a source need not
 //! have numbers for what it contains.
 
+use gpui_kit::{ElementId, SharedString};
 use std::collections::{HashMap, HashSet};
 use tandem_core::SourceId;
 
@@ -55,13 +56,47 @@ pub(crate) enum Part {
 }
 
 impl Key {
-    /// `None` only for the words below the whole tree.
-    pub fn source(&self) -> Option<SourceId> {
+    /// For the screen and for tests. The same row has the same one for as long as it is there, or a click that begins
+    /// before the rows change would not end.
+    pub fn id(&self) -> ElementId {
         match self {
-            Self::Source(source) | Self::In(source, _, _) => Some(*source),
-            Self::Words(about, _) => about.source(),
-            Self::Nothing => None,
+            Self::Source(source) => ("source", source.number()).into(),
+            _ => SharedString::from(self.path()).into(),
         }
+    }
+
+    /// Like `1/public/table/orders`. No two rows have the same.
+    pub fn path(&self) -> String {
+        let (source, schema, thing) = match self {
+            Self::Source(source) => return source.number().to_string(),
+            Self::In(source, schema, thing) => (source, schema, thing),
+            Self::Words(about, Words::Quiet) => return format!("{}/…", about.path()),
+            Self::Words(about, Words::Message) => return format!("{}/message", about.path()),
+            Self::Nothing => return "nothing-found".to_owned(),
+        };
+        let part = |part: &str| part.replace('%', "%25").replace('/', "%2F");
+        let below = match thing {
+            Thing::Schema => String::new(),
+            Thing::Folder(Folder::Views) => "/views".to_owned(),
+            Thing::Folder(Folder::Functions) => "/functions".to_owned(),
+            Thing::Folder(Folder::Types) => "/types".to_owned(),
+            Thing::Extension(name) => format!("/extension/{}", part(name)),
+            Thing::Relation(name) => format!("/table/{}", part(name)),
+            Thing::Part(name, Part::Partitions) => format!("/table/{}/partitions", part(name)),
+            Thing::Part(name, Part::KeysAndIndexes) => format!("/table/{}/keys", part(name)),
+            Thing::Column(name, column) => format!("/table/{}/column/{}", part(name), part(column)),
+            Thing::Key(name, key) => format!("/table/{}/key/{}", part(name), part(key)),
+            Thing::Index(name, index) => format!("/table/{}/index/{}", part(name), part(index)),
+            Thing::Partition(name, schema, partition) => format!(
+                "/table/{}/partition/{}/{}",
+                part(name),
+                part(schema),
+                part(partition)
+            ),
+            Thing::Function(name, takes) => format!("/function/{}/{}", part(name), part(takes)),
+            Thing::Type(name) => format!("/type/{}", part(name)),
+        };
+        format!("{}/{}{below}", source.number(), part(schema))
     }
 }
 

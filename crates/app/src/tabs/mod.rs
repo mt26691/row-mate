@@ -54,9 +54,10 @@ use std::{
     time::SystemTime,
 };
 use tandem_core::{
-    Command, Event, Reply, Run, Side, SourceId, TabId, TabText, Timestamp, Workspace,
+    Command, Event, RelationRef, Reply, Run, RunLimits, RunTarget, Side, SourceId, Tab, TabId,
+    TabText, Timestamp, Workspace,
 };
-use tandem_runtime::FoundSource;
+use tandem_runtime::{FoundSource, StatementWish};
 
 /// What can be on top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -459,6 +460,59 @@ impl Tabs {
         self.open_with(command, window, cx);
     }
 
+    /// Shows the rows of a table: in the tab that has nothing but them, or else in a new one.
+    pub fn open_table(
+        &mut self,
+        source: SourceId,
+        table: &RelationRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let desk = self.desk.read(cx);
+        let workspace = desk.workspace();
+        let Some(config) = workspace.source(source).map(|source| &source.config) else {
+            return;
+        };
+        let wish = StatementWish::OpenTable(table.clone());
+        let text = desk.runtime().language(config).build(&wish);
+        let is_it = |tab: &Tab| tab.source == source && *tab.text == *text;
+        let open = workspace.tabs().iter().find(|tab| is_it(tab));
+        match open.map(|tab| (tab.id, tab.run.is_some())) {
+            Some((tab, true)) => self.turn_to(Place::Tab(tab), window, cx),
+            Some((tab, false)) => {
+                self.turn_to(Place::Tab(tab), window, cx);
+                self.run_whole(tab, cx);
+            }
+            None => {
+                let command = Command::OpenTab {
+                    source,
+                    title: None,
+                    text: TabText::from(&*text),
+                };
+                if let Some(tab) = self.open_with(command, window, cx) {
+                    self.run_whole(tab, cx);
+                }
+            }
+        }
+    }
+
+    /// Runs all that is written in a tab, which nobody has changed since.
+    fn run_whole(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let workspace = self.desk.read(cx).workspace();
+        let Some(revision) = workspace.tab(tab).map(|tab| tab.revision) else {
+            return;
+        };
+        let command = Command::RunTab {
+            tab,
+            revision,
+            target: RunTarget::All,
+            limits: RunLimits::default(),
+            reason: None,
+        };
+        // Refused only if something runs there already, and that is the same.
+        let _ = self.desk.update(cx, |desk, cx| desk.send(command, cx));
+    }
+
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Without any source there is nothing that a tab could be on, and the window says how to get one.
         if let Some(source) = self.next_source(cx) {
@@ -489,13 +543,20 @@ impl Tabs {
     }
 
     /// Sends a command that opens a tab, and goes there.
-    fn open_with(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_with(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
         let reply = self.desk.update(cx, |desk, cx| desk.send(command, cx));
         // It is refused only if what it names is gone, and then it is gone from the screen too.
-        if let Ok(Reply::TabOpened { tab, .. }) = reply {
-            self.follow(window, cx);
-            self.turn_to(Place::Tab(tab), window, cx);
-        }
+        let Ok(Reply::TabOpened { tab, .. }) = reply else {
+            return None;
+        };
+        self.follow(window, cx);
+        self.turn_to(Place::Tab(tab), window, cx);
+        Some(tab)
     }
 
     /// Goes there, with the focus where it was in there.
@@ -783,6 +844,6 @@ fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&std::sync::Arc<Run>>
 }
 
 /// How long ago that was. Zero if the clock was set back since.
-fn ago(then: Timestamp) -> std::time::Duration {
+pub(crate) fn ago(then: Timestamp) -> std::time::Duration {
     Timestamp::from(SystemTime::now()).since(then)
 }

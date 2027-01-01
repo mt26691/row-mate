@@ -324,3 +324,14 @@ fn places_are_counted_among_rows_of_one_kind() {
     assert_eq!(place("spatial_ref_sys"), (4, (1, 3)));
     assert_eq!(place("orders_rest"), (5, (2, 2)));
 }
+
+pub(super) fn two_schemas() -> Branch {
+    let tables = |schema: &str, names: &[&str]| {
+        let tables = names.iter().map(|name| table(schema, name, &[]));
+        tables.collect::<Vec<_>>()
+    };
+    branch(vec![
+        schema("public", tables("public", &["a", "b", "c"])),
+        schema("billing", tables("billing", &["d", "e"])),
+    ])
+}

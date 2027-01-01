@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// What can be done there, by name.
 pub mod command {
-    pub const FILTER: &str = "Filter the schema";
+    pub const FILTER: &str = "Filter the tree";
     pub const COPY_NAME: &str = "Copy its name";
 }
 
@@ -211,6 +211,9 @@ pub fn age(ago: Duration) -> String {
 
 pub const BEING_READ: &str = "The schema is being read, so more may be found in a moment.";
 
+pub const PART_NOT_SEARCHED: &str =
+    "Some functions or types could not be read, so they are not searched.";
+
 /// Schemas and sources that the filter did not look into: `billing is not read yet, so nothing of it is here.`
 pub fn not_searched(schemas: &[String], sources: usize) -> String {
     let (who, many) = unread(schemas, sources);
@@ -314,7 +317,13 @@ pub fn read_again(schema: &str) -> String {
     format!("Read {schema} again")
 }
 
+pub const READ_SCHEMA: &str = "Read the schema";
 pub const READ_SCHEMA_AGAIN: &str = "Read the schema again";
+
+/// For a screen reader.
+pub fn menu_of(row: &str) -> String {
+    format!("Menu of {row}")
+}
 
 pub fn ago(ago: Duration) -> String {
     ago_in_words(ago)
@@ -328,6 +337,12 @@ pub fn extension(name: &str, holds: &[usize; 4]) -> String {
         .filter(|(number, _)| **number > 0)
         .map(|(number, what)| plural(*number, what));
     format!("Extension {name}: {}", all.collect::<Vec<_>>().join(", "))
+}
+
+/// `box(geometry) → box2d`
+pub fn signature(name: &str, takes: &str, gives: Option<&str>) -> String {
+    let gives = gives.map_or_else(String::new, |gives| format!(" → {gives}"));
+    format!("{name}({takes}){gives}")
 }
 
 // ------------------------------------------------------------ for a screen reader

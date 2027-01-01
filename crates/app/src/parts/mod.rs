@@ -6,8 +6,10 @@ pub(crate) mod edge;
 pub(crate) mod hidden;
 pub(crate) mod menu;
 mod ring;
+mod words;
 
 pub use ring::ring;
+pub(crate) use words::{bold, tip};
 
 use crate::{
     commands::Command,

@@ -244,7 +244,7 @@ pub fn no_result(why: NoRun, source: &str, connected: bool) -> Said {
 // ------------------------------------------------------------ no tab at all
 
 pub const NONE_OPEN: &str = "No tab is open";
-pub const HOW_TO_OPEN: &str = "Choose a source in the sidebar, or start with an empty tab.";
+pub const HOW_TO_OPEN: &str = "Open a table from the sidebar, or start with an empty tab.";
 pub const CLOSED_LAST: &str = "Closed last";
 
 /// `New tab on prod-replica`

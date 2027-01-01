@@ -10,7 +10,7 @@ use super::{
 use crate::{parts::hidden::written_out, strings::schema as text};
 use gpui_kit::SharedString;
 use std::{collections::BTreeMap, sync::Arc};
-use tandem_core::{RelationRef, RunError, Source, SourceId, TextRange};
+use tandem_core::{Hidden, RelationRef, RunError, Source, SourceId, TextRange};
 use tandem_runtime::{
     Cached, CatalogView, Found, FoundIn, Function, Hit, KeyKind, NoAccess, Partitions, Reading,
     Relation, RelationKind, Schema, SchemaInfo, TypeKind, UserType,
@@ -45,6 +45,11 @@ impl Branch {
             Reading::Idle if self.is_lost() => Mark::Bad,
             Reading::Idle => Mark::None,
         }
+    }
+
+    pub fn was_never_opened(&self) -> bool {
+        let list = &self.view.schemas;
+        list.known.is_none() && matches!(list.reading, Reading::Idle)
     }
 
     /// The schemas that the tree shows. Those of the server itself are left out.
@@ -146,6 +151,7 @@ pub(crate) struct PartitionRow {
     /// The name of the one right above it.
     pub of: String,
     pub relation: RelationRef,
+    pub bound: Hidden<String>,
     pub rows: Option<u64>,
 }
 
@@ -260,6 +266,16 @@ impl Row {
             What::Type(schema, at) => written_out(&user_type(schema, *at).name).into(),
             What::Quiet(_, words) => words.clone(),
             What::Message(_, message) => message.title.clone(),
+        }
+    }
+
+    /// The name as it is, for those that a filter finds.
+    pub fn whole_name(&self) -> &str {
+        match &self.what {
+            What::Relation(relation, _) => &relation.relation.name,
+            What::Function(schema, at) => &function(schema, *at).name,
+            What::Type(schema, at) => &user_type(schema, *at).name,
+            _ => "",
         }
     }
 
@@ -823,6 +839,7 @@ impl<'a> List<'a> {
                 root: root.clone(),
                 of: of.to_owned(),
                 relation: partition.relation.clone(),
+                bound: partition.bound.clone(),
                 rows: partition.rows,
             }));
             let row = self.push(below, what, (at + 1, partitions.all.len()), open);

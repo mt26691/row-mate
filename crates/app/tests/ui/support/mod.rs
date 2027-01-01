@@ -326,3 +326,8 @@ pub fn config(host: &str) -> PostgresConfig {
 pub fn has_focus(window: &Window, id: impl Into<ElementId>) -> bool {
     window.find(id).focused() == Some(true)
 }
+
+/// Whether the next key goes to this row of the schema tree. The tree has the focus, and a row in it is selected.
+pub fn is_on(window: &Window, id: impl Into<ElementId>) -> bool {
+    has_focus(window, "sources") && window.find(id).selected() == Some(true)
+}
