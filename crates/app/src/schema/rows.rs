@@ -67,6 +67,13 @@ impl Branch {
         list.flat_map(|known| &known.content.schemas)
             .filter(|schema| !schema.is_system)
     }
+
+    /// The schemas where the server looks by itself stand first, and the others by name behind them.
+    fn place_of(&self, schema: &str) -> usize {
+        let list = self.view.schemas.known.as_ref();
+        let place = list.and_then(|list| list.content.path.iter().position(|one| one == schema));
+        place.unwrap_or(usize::MAX)
+    }
 }
 
 fn is_connection<T>(cached: &Cached<T>) -> bool {
@@ -560,7 +567,9 @@ impl<'a> List<'a> {
             }
             (Some(_), _) => {}
         }
-        let schemas: Vec<_> = branch.schemas().collect();
+        let mut schemas: Vec<_> = branch.schemas().collect();
+        // Nobody can do anything with those that are closed.
+        schemas.sort_by_key(|info| (info.no_access.is_some(), branch.place_of(&info.name)));
         let mut has_tables = false;
         for (at, info) in schemas.iter().enumerate() {
             has_tables |= self.schema(branch, info, below, (at + 1, schemas.len())) > 0;
@@ -920,7 +929,9 @@ pub(crate) fn found(
             continue;
         }
         let (mut at, of) = (0, schemas(found));
-        for one in visible(found).filter(|one| one.count() > 0) {
+        let mut hits: Vec<_> = visible(found).filter(|one| one.count() > 0).collect();
+        hits.sort_by_key(|one| branch.place_of(&one.schema.name));
+        for one in hits {
             at += 1;
             list.found_in(one, own, (at, of), below);
         }

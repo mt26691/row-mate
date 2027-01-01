@@ -335,3 +335,26 @@ pub(super) fn two_schemas() -> Branch {
         schema("billing", tables("billing", &["d", "e"])),
     ])
 }
+
+#[test]
+fn the_schemas_of_the_path_come_first_and_closed_ones_last() {
+    let names = ["archive", "billing", "public", "zero"];
+    let mut shop = branch(names.map(|name| schema(name, Vec::new())).into());
+    let mut list = schema_list(&names.map(|name| schema(name, Vec::new())));
+    list.path = vec!["public".into(), "billing".into(), "nowhere".into()];
+    list.schemas[0].no_access = Some(NoAccess {
+        role: "tester".into(),
+        owner: "owner".into(),
+        remedy: String::new().into(),
+    });
+    change(&mut shop, |view| view.schemas = known(list));
+    let rows = rows::all(&[shop], &unfolded(&[]));
+    let schemas = rows.iter().filter_map(|row| match &row.what {
+        What::Schema(schema) => Some(schema.name.as_str()),
+        _ => None,
+    });
+    assert_eq!(
+        schemas.collect::<Vec<_>>(),
+        ["public", "billing", "zero", "archive"]
+    );
+}

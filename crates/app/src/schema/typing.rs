@@ -152,8 +152,7 @@ mod tests {
         tabs::Tabs,
     };
     use gpui_kit::{
-        AppContext, ElementInputHandler, Entity, Focusable, TestAppContext,
-        test::{TestInput, TestWindowExt},
+        AppContext, ElementInputHandler, Entity, Focusable, TestAppContext, test::TestInput,
     };
 
     struct Opening {

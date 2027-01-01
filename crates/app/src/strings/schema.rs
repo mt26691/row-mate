@@ -272,6 +272,9 @@ fn unread(schemas: &[String], sources: usize) -> (String, bool) {
     };
     let of_schemas = (!schemas.is_empty()).then(|| list(schemas, "schema"));
     let who = match (of_schemas, of_sources) {
+        (Some(_), Some(sources)) if let [one, other] = schemas => {
+            format!("{one}, {other} and {sources}")
+        }
         (Some(schemas), Some(sources)) => format!("{schemas} and {sources}"),
         (Some(one), None) | (None, Some(one)) => one,
         (None, None) => String::new(),
@@ -581,7 +584,7 @@ mod tests {
     #[test]
     fn what_was_not_searched_is_named_as_long_as_there_is_room() {
         let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
-        let cases: [(Vec<String>, usize, &str); 6] = [
+        let cases: [(Vec<String>, usize, &str); 7] = [
             (
                 names(&["billing"]),
                 0,
@@ -611,6 +614,11 @@ mod tests {
                 names(&["billing"]),
                 1,
                 "billing and one source are not read yet, so nothing of them is here.",
+            ),
+            (
+                names(&["billing", "audit"]),
+                3,
+                "billing, audit and three sources are not read yet, so nothing of them is here.",
             ),
         ];
         for (schemas, sources, expected) in cases {

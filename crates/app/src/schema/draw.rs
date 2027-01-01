@@ -356,6 +356,10 @@ fn marks_as_drawn(row: &Row) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+/// How much sooner than a name the type behind it gives way. With less, the name would lose the smallest part of a pixel
+/// at the same time, and a name that does not quite fit has dots in it.
+const SOFT: f32 = 1e8;
+
 fn end(end: AtEnd, narrow: bool, palette: &Palette) -> Option<AnyElement> {
     let place = div()
         .ml_auto()
@@ -364,7 +368,7 @@ fn end(end: AtEnd, narrow: bool, palette: &Palette) -> Option<AnyElement> {
         .text_color(palette.text_3);
     let soft = |place: Div, words: SharedString| {
         place
-            .flex_shrink(1000.)
+            .flex_shrink(SOFT)
             .min_w(px(40.))
             .overflow_hidden()
             .text_ellipsis()
