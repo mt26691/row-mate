@@ -221,7 +221,6 @@ fn a_run_goes_through_its_states(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(able(&opened, cx), (false, true));
-    assert!(says(&opened, "grid-not-built", cx).is_none());
 
     connected.open();
     opened.settle(cx);
@@ -244,11 +243,6 @@ fn a_run_goes_through_its_states(cx: &mut TestAppContext) {
     opened.settle(cx);
     assert_eq!(progress(&opened, cx).0, "3,501 rows, all loaded");
     assert_eq!(able(&opened, cx), (true, false));
-    let missing = says(&opened, "grid-not-built", cx);
-    assert_eq!(
-        missing.as_deref(),
-        Some("This version cannot show rows yet.")
-    );
 }
 
 #[gpui_kit::test]
@@ -273,13 +267,18 @@ fn a_cancelled_run_waits_for_the_server(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_run_that_never_left_says_that_nothing_was_sent(cx: &mut TestAppContext) {
+fn a_run_that_never_left_says_that_the_statement_was_not_sent(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1", cx);
     opened.connector.on_connect(script().hold(&Gate::new()));
     press(&opened, &["secondary-enter"], cx);
     opened.look(cx, |window, cx| window.click("editor-cancel", cx));
     opened.settle(cx);
-    shows(&opened, "Cancelled", "Nothing was sent to orders-dev.", cx);
+    shows(
+        &opened,
+        "Cancelled",
+        "The statement was not sent to orders-dev.",
+        cx,
+    );
     assert!(sent(&opened).is_empty());
 }
 

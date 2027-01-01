@@ -258,6 +258,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `store` · SRC-1 · after T101
 - **Done when:** after a save, a search of the SQLite file and the log for the password finds nothing. A refusing keychain returns its own error, and the password lasts for the session. The data folder is readable only by the user.
 - **The data** is `tandem.db` and, while the app runs or after a crash, `tandem.db-wal`. All threads share one connection behind one lock: a call holds it for one short transaction, never while it waits for the keychain. The first process keeps the file locked until it ends, so nothing else can read it meanwhile, not even `sqlite3`.
+- **A first start** fills `tandem.db.new` and renames it when it is complete, under a lock on the folder. So an empty `tandem.db` always means that something was lost, and a start that was cut off or two at once do not look like it.
 - **For every task that stores something:** add a migration at the end of `migrations.rs`, whose rules are at its top, and a module like `sources.rs` with `Database::read` and `Database::write`. Update rows with `ON CONFLICT … DO UPDATE`: `REPLACE` deletes the row first, and with it everything that refers to it.
 - **For T107:** ask `password()` only for a source with `InKeychain`. It and `save_password` can wait 60 s† for a human, so they need a blocking thread and must not hold up the other effects. Ids must be new for each data folder, also after a restart, because the keychain entry of a source is named after its id.
 - **For T112:** `Store::open` tells seven cases apart, see `OpenError`, and leaves the data as it was in all of them. For a damaged file, move both files away together and open again; the passwords have to be given again, because a new database does not see the old entries. It also closes a folder that others can read, while the comment in `desktop/src/data.rs` says that such a folder keeps its permissions. The security rule wins, so change the comment.
@@ -322,10 +323,18 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T1107:** `EditorState` is built in `Editor::new`, with `searchable(false)`.
 - **Measured** in a release build with 50,000 lines: a key takes 0.7 ms, 95 of 100 under 1.1 ms; 0.4 ms of that is the kit's editor alone. Our part grows with the text only by the comparison, 0.25 ms. The frame after it is built in 2 ms. While all 4 cores were busy with other work, 5 of 100 keys took more than 7 ms, most likely because they waited for a core.
 
-**T111 · The grid shows rows truthfully** · `todo` · **UI**
+**T111 · The grid shows rows truthfully** · `review` · **UI**
 `app`, module `grid` · GRID-1, RUN-2 · after T116
 - **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
-- **Careful:** beyond row 645,000 slow scrolling can be swallowed, see `facts/gpui-kit.md`. Formatting our cells must fit in the 10 ms the kit leaves.
+- **How it works** is in the header of `grid/mod.rs`. How a value looks is in `grid/value.rs` and, for the person, in `DESIGN.md`.
+- **For S6, copying:** take the text from `value::exact`, never from what is shown. It is what `psql` prints, also where the cell shows `true` for `t` or UTC for another offset. It is tested against the table in `connector-postgres/src/read/values.rs`.
+- **For S6, the rest:** one active cell is all there is. Right click and Shift+F10 do nothing on purpose. Until the value viewer exists, a long value is read by widening its column, up to 2,000 px, or with `substr()`. Sorting needs the numbers of rows between the kit's row and ours in `Rows::look`.
+- **For APP-4:** the time zone is one function, `time::moment`, and the words "Times in UTC" in the status bar. The server's own text in another `DateStyle` is shown as it came, with its own offset or none, so a session should ask for ISO.
+- **For `core` and the connectors:** a statement without a result is named by its first word, "SET is done". The command tag of the server would be better and does not get here. Nor does the memory cap, so the bar says "The memory for results is full" and not "512 MB".
+- **For T113:** ids are `results-bar`, `run-state`, `run-more`, `run-older`, `load-more`, `rerun`, `run-again`, `rows-refused`, `rows-announced`, `rows`, `table`, `rows-empty`, `rows-empty-more`; a cell is `table-cell` with the row times 2³² plus the column, and column 0 has the row numbers. F6 goes between text and rows. What a statement does in the fake connector is in the header of `examples/look.rs`.
+- **Hidden characters** have one list, `parts/hidden.rs`, for cells and for errors, which says what the two treat differently.
+- **Cannot be told apart:** letters of two alphabets that look alike, and two signs for which the machine has no font. A long Hebrew or Arabic text that is cut shows a part from its middle and not its start.
+- **Measured** with `cargo run --release -p tandem-app --example measure`, 4 busy cores, drawing without a GPU, median / 95th percentile: a frame while scrolling near the last row 4 to 7 / 5 to 13 ms with 50 columns and 100,000 rows, 4 to 5 / 5 to 10 ms with 20 columns and 1,000,000 rows. While a million rows arrive in 2 s, a key waits 2 to 15 / 28 to 32 ms and then takes 3 to 10 / 18 to 20 ms with its frame. From the first batch to its drawn rows 7 to 12 / 16 to 32 ms.
 
 **T112 · The app starts as one program** · `review`
 `desktop` · all of S1 · after T105, T106, T107, T109

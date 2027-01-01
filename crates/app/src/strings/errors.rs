@@ -4,6 +4,7 @@
 //! before it stands in one of these.
 
 use super::{form, form::Words, numbers};
+use crate::parts::hidden;
 use std::time::Duration;
 
 fn words(what: impl Into<String>, then: impl Into<String>) -> Words {
@@ -220,7 +221,7 @@ pub fn more(characters: u64) -> String {
 
 /// Stands in the place of a character that nobody would see.
 pub fn number(c: char) -> String {
-    format!("[U+{:04X}]", u32::from(c))
+    format!("[{}]", hidden::number(c))
 }
 
 // The place in the text.

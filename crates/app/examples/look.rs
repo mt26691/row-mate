@@ -29,11 +29,22 @@
 //! | `partition` | a message of 20 lines, a detail of 5,000 characters in one |
 //! | `wrong` | an error without a place and a cause |
 //! | `broken` | Tandem itself has a fault |
+//! | `orders` | 34 rows of several types |
+//! | `difficult` | values that a careless grid shows alike |
+//! | `events` | 25,000 rows, so the run stops at the limit |
+//! | `steadily` | the same, and after the first 10,000 they come twice a second |
+//! | `division` | an error after 300 rows |
+//! | `nobody` | no rows |
+//! | `wide` | 100,000 rows of 50 columns |
+//! | `SET` | no result |
 //! | anything else | two rows |
+//!
+//! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go.
 
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
+use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
 use std::{env, error::Error, future::pending, sync::Arc, time::Duration};
 use store::MemoryStore;
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
@@ -42,10 +53,10 @@ use tandem_core::{
     PostgresConfig, Secret, Source, SourceConfig, SourceId, TlsMode,
 };
 use tandem_runtime::{
-    FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime, SourceDraft,
-    SourceReport, TlsReport, Workers,
+    ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
+    SourceDraft, SourceReport, TlsReport, Workers,
 };
-use tandem_testkit::{FakeConnector, Script, database_error, script};
+use tandem_testkit::{FakeConnector, Script, column, database_error, records, script};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let asked: Vec<_> = env::args().skip(1).collect();
@@ -75,6 +86,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             () if has("lost") => script().rows(3_500).wait(pause).lose_connection(),
             () if has("broken") => script().panic(),
+            () if has("orders") => orders(),
+            () if has("difficult") => difficult(),
+            () if has("events") => script().rows(25_000),
+            () if has("steadily") => {
+                let more = |script: Script, _| script.rows(500).wait(pause);
+                (0..30).fold(script().rows(10_001), more)
+            }
+            () if has("division") => script()
+                .rows(300)
+                .fail(database_error("22012", "division by zero")),
+            () if has("nobody") => script().text(["id", "full_name"], &[] as &[[Option<&str>; 2]]),
+            () if has("wide") => wide(),
+            () if statement.starts_with("SET") => script(),
             () => script().text(["id", "full_name"], &rows),
         })
     });
@@ -113,6 +137,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ids: ids.clone(),
     };
     let (runtime, answers) = Runtime::start(workers.handle(), parts);
+    if asked("little-memory") {
+        runtime.keep_results_within(4 << 20);
+    }
     let closer = runtime.closer();
     let wiring = Wiring {
         sources,
@@ -151,6 +178,100 @@ fn trouble(asked: &impl Fn(&str) -> bool) -> Option<Trouble> {
     ];
     let found = all.into_iter().find(|(name, _)| asked(name));
     found.map(|(_, trouble)| trouble)
+}
+
+fn orders() -> Script {
+    let columns = vec![
+        column("id", "bigint", ColumnKind::Integer),
+        column("customer", "text", ColumnKind::Text),
+        column("status", "order_status", ColumnKind::Other),
+        column("amount", "numeric(14,0)", ColumnKind::Number),
+        column("paid", "boolean", ColumnKind::Boolean),
+        column(
+            "created_at",
+            "timestamp with time zone",
+            ColumnKind::TimestampTz,
+        ),
+        column("note", "text", ColumnKind::Text),
+    ];
+    let names = [
+        "Nguyễn Thị Hằng",
+        "Trần Quốc Bảo",
+        "Lê Ngọc Ánh",
+        "Phạm Hữu Đức",
+        "Hoàng Thuỳ Dương",
+        "Đặng Văn Lộc",
+        "Vũ Khánh Huyền",
+    ];
+    let notes = [
+        None,
+        Some(""),
+        Some("Giao buổi sáng, gọi trước 30 phút"),
+        None,
+        Some("  "),
+    ];
+    script().made(columns, 34, move |rows| {
+        let at = |of: &dyn Fn(usize) -> String| -> ArrayRef {
+            let all = rows.clone().map(|row| of(row as usize));
+            Arc::new(StringArray::from_iter_values(all))
+        };
+        let ids = rows.clone().map(|row| 8_841 - row as i64);
+        let moments = rows
+            .clone()
+            .map(|row| 1_798_773_423_120_000 - row as i64 * 421_000_000);
+        records(vec![
+            Arc::new(Int64Array::from_iter_values(ids)),
+            at(&|row| names[row * 5 % 7].into()),
+            at(&|row| ["paid", "pending", "refunded"][row % 3].into()),
+            at(&|row| (1_290_000 + row * 37_500).to_string()),
+            Arc::new(BooleanArray::from_iter(
+                rows.clone().map(|row| Some(row % 3 != 1)),
+            )),
+            Arc::new(TimestampMicrosecondArray::from_iter_values(moments).with_timezone("UTC")),
+            Arc::new(StringArray::from_iter(
+                rows.clone().map(|row| notes[row as usize % 5]),
+            )),
+        ])
+    })
+}
+
+fn difficult() -> Script {
+    let long = "Chuyển khoản lần hai, khách báo đã trừ tiền. ".repeat(40);
+    let rows = [
+        [Some("NULL"), None],
+        [Some("the word NULL"), Some("NULL")],
+        [Some("empty text"), Some("")],
+        [Some("one space"), Some(" ")],
+        [Some("spaces around and inside"), Some("  paid  twice ")],
+        [Some("tab, line break"), Some("a\tb\r\nc")],
+        [Some("backslash N"), Some("\\N")],
+        [Some("no-break space"), Some("1\u{a0}290\u{a0}000")],
+        [Some("zero-width space"), Some("pa\u{200b}id")],
+        [
+            Some("turns the direction"),
+            Some("\u{202e}diap\u{202c} 1.50"),
+        ],
+        [Some("control characters"), Some("\u{1b}[31mred\0")],
+        [Some("Vietnamese, composed"), Some("Nguyễn Thị Hằng")],
+        [
+            Some("Vietnamese, decomposed"),
+            Some("Nguye\u{302}\u{303}n Thi\u{323} Ha\u{306}\u{300}ng"),
+        ],
+        [Some("Hebrew, Arabic"), Some("שלום, مرحبا")],
+        [Some("Chinese, emoji"), Some("订单 已付款 👍")],
+        [Some("ends with dots"), Some("and so on…")],
+        [Some("long"), Some(long.as_str())],
+        [Some("like an operator"), Some(">= <> != ->")],
+    ];
+    script().text(["what", "value\u{202e}"], &rows)
+}
+
+fn wide() -> Script {
+    let columns = (1..=50).map(|at| column(&format!("column_{at}"), "text", ColumnKind::Text));
+    script().made(columns.collect(), 100_000, |rows| {
+        let of = |at| StringArray::from_iter_values(rows.clone().map(|row| format!("{row} {at}")));
+        records((1..=50).map(|at| Arc::new(of(at)) as _).collect())
+    })
 }
 
 fn source(id: u64, name: &str, environment: Environment) -> Source {

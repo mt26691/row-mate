@@ -1,6 +1,6 @@
 # Architecture
 
-Status: proposal, reviewed independently twice on 2027-01-01. No product code exists yet. Facts behind the choices are in `facts/`, hard-to-reverse choices in `adr/`.
+Status: reviewed independently twice on 2027-01-01, and built slice by slice. What exists is in the status column of `TASKS.md`; everything else here is the plan. Facts behind the choices are in `facts/`, hard-to-reverse choices in `adr/`.
 
 ## 1. In one paragraph
 
@@ -359,6 +359,8 @@ What differs is who decides. An agent write always waits for approval and then f
 - What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
+- **Rows never stand beside the words of another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. From Run to the first row there is no table, and the rows of the run before are let go at once.
+- "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
 - **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 
 The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database.
@@ -367,7 +369,7 @@ The masking engine itself is in `policy`, as plain functions over columns, so it
 
 SQLite, in the user's data folder, readable only by the user: sources without secrets, masks and allowed functions, tabs with their text, values and earlier versions, closed tabs, run history, saved queries, notes, handed-over items, pivot rules, settings and layout, clients with a hash of their token, audit log. Each slice adds its own tables. Secrets go to the OS keychain. Results are never written.
 
-- **One process per data folder.** `desktop` holds a lock there and listens on a local socket. A second start finds the lock, asks the first to show its window, and ends.
+- **One process per data folder.** The lock of SQLite keeps a second one out, which says so and ends. From T210 on, `desktop` also listens on a local socket, and a second start asks the first to show its window.
 - Tab text is saved 500 ms after the last change. After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 

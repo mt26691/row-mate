@@ -71,6 +71,8 @@ fn colors(p: &Palette) -> Vec<(&'static str, String)> {
         ("list.head.background", p.chrome),
         ("table.head.background", p.chrome),
         ("table.foot.background", p.chrome),
+        // Not `hover`, which marks white space in a cell. Under the pointer nobody would see it any more.
+        ("table.hover.background", p.chrome),
         ("description_list.label.background", p.chrome),
         ("popover.background", p.raised),
         ("button.background", p.raised),
@@ -83,7 +85,6 @@ fn colors(p: &Palette) -> Vec<(&'static str, String)> {
         ("button.hover.background", p.hover),
         ("button.active.background", p.hover),
         ("list.hover.background", p.hover),
-        ("table.hover.background", p.hover),
         ("sidebar.accent.background", p.hover),
         ("tab_bar.segmented.background", p.hover),
         // The kit draws these without a border, so they need a fill that shows. Our screens have plain buttons instead:

@@ -180,12 +180,13 @@ fn a_source_that_the_disk_refused_says_so_until_it_is_saved() {
 }
 
 #[test]
-fn a_password_that_did_not_reach_the_keychain_ends_with_the_session() {
+fn a_password_that_the_keychain_refused_ends_with_the_session() {
     let stored = [
         (PasswordState::NotGiven, PasswordState::NotGiven),
         (PasswordState::InKeychain, PasswordState::InKeychain),
         (PasswordState::OnlyThisSession, PasswordState::NotGiven),
-        (PasswordState::Saving, PasswordState::NotGiven),
+        // The app ended while the keychain was asked, so it can be there.
+        (PasswordState::Saving, PasswordState::InKeychain),
     ];
     for (password, after_start) in stored {
         let stored = Source {

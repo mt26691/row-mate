@@ -43,12 +43,12 @@ impl Status {
 impl Render for Status {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let workspace = self.desk.read(cx).workspace();
+        let desk = self.desk.read(cx);
         let tabs = self.tabs.read(cx);
         let left = match tabs.on_top() {
-            Some(tab) => grid::status(workspace, tab),
+            Some(tab) => grid::status(desk, tab),
             None if tabs.shows_unsaved_source(cx) => vec![form::NOT_SAVED.into()],
-            None if workspace.sources().next().is_none() => vec![text::NO_SOURCE.into()],
+            None if desk.workspace().sources().next().is_none() => vec![text::NO_SOURCE.into()],
             None => Vec::new(),
         };
         h_flex()
@@ -71,6 +71,7 @@ impl Render for Status {
                     .map(|(at, words)| piece(("status", at), words)),
             )
             .child(div().flex_1())
+            .children(tabs.on_top().map(|_| piece("status-times", text::TIMES)))
             .child(piece("status-only-reads", text::ONLY_READS))
     }
 }

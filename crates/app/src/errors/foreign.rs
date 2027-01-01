@@ -5,7 +5,10 @@
 //! them, such as the one that turns the writing direction. They are written out as their number. That also shows the
 //! space without a width that made a name unknown to the server.
 
-use crate::strings::errors::{more, number};
+use crate::{
+    parts::hidden::{is_hidden, is_needed_in_a_sentence},
+    strings::errors::{more, number},
+};
 
 /// So much of one text is drawn. Nobody reads more in a pane, and each character costs time in every frame.
 const MOST: usize = 10_000;
@@ -23,7 +26,7 @@ pub(crate) fn whole(text: &str) -> String {
             // A line break from Windows.
             '\r' if characters.peek() == Some(&'\n') => {}
             '\n' | '\t' => shown.push(c),
-            c if is_hidden(c) => shown.push_str(&number(c)),
+            c if is_written_out(c) => shown.push_str(&number(c)),
             c => shown.push(c),
         }
     }
@@ -59,14 +62,8 @@ pub(crate) fn short(text: &str, most: usize) -> String {
     }
 }
 
-/// Without a shape of its own. Two of that kind are missing, because Persian, Hindi and emoji are wrong without them:
-/// U+200C and U+200D.
-fn is_hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}' | '\u{200b}'
-            | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
+fn is_written_out(c: char) -> bool {
+    is_hidden(c) && !is_needed_in_a_sentence(c)
 }
 
 #[cfg(test)]
@@ -102,6 +99,7 @@ mod tests {
             ("a\rb", "a[U+000D]b"),
             ("a\u{2028}b", "a[U+2028]b"),
             ("x\u{e0041}", "x[U+E0041]"),
+            ("a\u{3164}b", "a[U+3164]b"),
         ] {
             assert_eq!(whole(text), expected);
         }

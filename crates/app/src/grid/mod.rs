@@ -1,29 +1,92 @@
 //! The lower half of a SQL tab: how far its newest run has come, and its rows.
 //!
-//! **The rows are not built yet.** T111 puts them here.
+//! | File | |
+//! | --- | --- |
+//! | `value` | what a value looks like, and what a screen reader says for it |
+//! | `time` | dates and times in words |
+//! | `draw` | paints one value in its cell |
+//! | `table` | the rows, in the kit's table |
+//! | `widths` | how wide a column is at first |
+//! | `scroll` | slow scrolling far down in a long result |
+//! | `bar` | the bar above the rows, and what its button does |
+//! | `again` | runs the statement of a result once more |
+//!
+//! **Rows never stand beside the words of another run.** [`Grid::follow`] is the only one that listens to the desk. It
+//! takes the run and its rows in one go and gives both to the bar and the table, before anything is drawn.
 //!
 //! An error stands below the rows that had arrived. It takes as much room as it needs, but leaves them a third of the
 //! pane. `Progress` draws it.
 
+mod again;
+mod bar;
+mod draw;
+mod scroll;
+mod table;
+mod time;
+mod value;
+mod widths;
+
 use crate::{
     desk::Desk,
     editor::{Editor, Progress},
-    errors,
-    strings::grid as text,
-    theme::{self, tokens},
+    errors, parts,
+    strings::{
+        grid as words,
+        progress::{self, Said},
+    },
+    theme::{
+        self,
+        tokens::{self, Palette},
+    },
 };
+use bar::{Bar, Place};
 use gpui_kit::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
-    component::v_flex, div, prelude::FluentBuilder, px, relative,
+    App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Subscription, TestSupportExt, Window, component::v_flex, div,
+    prelude::FluentBuilder, px, relative,
 };
-use tandem_core::{Event, TabId, Workspace};
+use std::sync::Arc;
+use table::Table;
+use tandem_core::{Event, Extent, Run, RunEnd, RunId, RunState, TabId, Workspace};
+use tandem_runtime::ResultRows;
+
+/// The two lines in the place of rows.
+const EMPTY: (&str, &str) = ("rows-empty", "rows-empty-more");
 
 pub struct Grid {
     desk: Entity<Desk>,
     tab: TabId,
+    shown: Shown,
+    /// Stands here while there are no rows, and below them if the run has failed.
     progress: Entity<Progress>,
+    bar: Entity<Bar>,
+    table: Entity<Table>,
+    /// Around all of them. Has the focus while nothing else here can have it.
+    around: FocusHandle,
     _events: Subscription,
+}
+
+/// What fills the lower half.
+#[derive(Clone, PartialEq, Eq)]
+enum Shown {
+    Progress,
+    /// The bar, and the rows below it.
+    Rows(RunId),
+    /// The bar, and words in the place of the rows.
+    Words(Said),
+    /// Only words. There is nothing to count.
+    Nothing(Said),
+}
+
+impl Shown {
+    fn place(&self) -> Place {
+        match self {
+            Self::Progress => Place::Hidden,
+            Self::Rows(_) | Self::Words(_) => Place::Above,
+            Self::Nothing(said) => Place::Alone(said.clone()),
+        }
+    }
 }
 
 impl Grid {
@@ -34,60 +97,207 @@ impl Grid {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let events = cx.subscribe(&desk, move |_, _, event, cx| {
-            if matches!(event, Event::RunChanged { tab: of, .. } if *of == tab) {
-                cx.notify();
+        let events = cx.subscribe_in(&desk, window, |grid, _, event, window, cx| match event {
+            Event::RunChanged { tab, .. } if *tab == grid.tab => grid.follow(window, cx),
+            // Whether the rows are still those of the text, and whether their statement can run again.
+            Event::TabEdited { tab, .. } if *tab == grid.tab => {
+                let place = grid.shown.place();
+                grid.bar.update(cx, |bar, cx| bar.follow(place, window, cx));
             }
+            _ => {}
         });
-        Self {
+        let mut grid = Self {
+            shown: Shown::Progress,
             progress: cx.new(|cx| Progress::new(desk.clone(), editor, tab, window, cx)),
+            bar: cx.new(|cx| Bar::new(desk.clone(), tab, cx)),
+            table: cx.new(|cx| Table::new(window, cx)),
+            around: cx.focus_handle(),
             desk,
             tab,
             _events: events,
+        };
+        grid.follow(window, cx);
+        grid
+    }
+
+    /// Takes over what the newest run is now, also while this tab is hidden.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let desk = self.desk.read(cx);
+        let run = newest_run(desk.workspace(), self.tab).cloned();
+        let rows = run
+            .as_ref()
+            .and_then(|run| desk.runtime().results().rows(run.id));
+        let (shown, rows) = match run.as_deref() {
+            Some(run) => look(run, rows),
+            None => (Shown::Progress, None),
+        };
+        // Before anything changes, because a part that is gone cannot say whether it had the focus.
+        let inside = self.around.contains_focused(window, cx);
+        self.table
+            .update(cx, |table, cx| match (run.as_deref(), rows) {
+                (Some(run), Some((rows, count))) => table.show(run, rows, count, window, cx),
+                _ => table.let_go(cx),
+            });
+        let lost = self
+            .bar
+            .update(cx, |bar, cx| bar.follow(shown.place(), window, cx));
+        let other = std::mem::discriminant(&self.shown) != std::mem::discriminant(&shown);
+        if shown != self.shown {
+            self.shown = shown;
+            cx.notify();
+        }
+        if inside && (other || lost) {
+            self.take_focus(window, cx);
+        }
+    }
+
+    /// Where the keys go in this half.
+    pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
+        let to = match self.shown {
+            Shown::Rows(_) => self.table.focus_handle(cx),
+            Shown::Progress | Shown::Words(_) | Shown::Nothing(_) => self.around.clone(),
+        };
+        window.focus(&to, cx);
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.around.contains_focused(window, cx)
+    }
+}
+
+fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&Arc<Run>> {
+    workspace.run(workspace.tab(tab)?.run?)
+}
+
+/// What to show of a run, and its rows with how many of them the workspace knows.
+fn look(run: &Run, rows: Option<ResultRows>) -> (Shown, Option<(ResultRows, usize)>) {
+    let told = usize::try_from(run.tally.rows).unwrap_or(usize::MAX);
+    let Some(rows) = rows.filter(|_| !run.evicted) else {
+        let still = matches!(run.state, RunState::Paused { .. } | RunState::Finished(_));
+        return match run.evicted || (still && told > 0) {
+            true => (Shown::Nothing(words::evicted(run)), None),
+            false => (Shown::Progress, None),
+        };
+    };
+    // Rows arrive a moment before the workspace hears of them, and the bar counts what the workspace knows.
+    let count = rows.len().min(told);
+    let succeeded = matches!(run.state, RunState::Finished(RunEnd::Succeeded(_)));
+    match (rows.columns().is_empty(), count) {
+        (_, 0) if !succeeded => (Shown::Progress, None),
+        (true, 0) => (Shown::Nothing(words::no_result(run)), None),
+        (true, _) => (Shown::Words(words::no_columns()), None),
+        (false, _) => (Shown::Rows(run.id), Some((rows, count))),
+    }
+}
+
+/// What the status bar says about the newest run of this tab: its rows, and the time it took.
+pub fn status(desk: &Desk, tab: TabId) -> Vec<SharedString> {
+    let Some(run) = newest_run(desk.workspace(), tab) else {
+        return Vec::new();
+    };
+    let has_no_columns = || {
+        let rows = desk.runtime().results().rows(run.id);
+        rows.is_some_and(|rows| rows.columns().is_empty())
+    };
+    let title = || match run.tally.rows {
+        rows if rows > 0 && errors::has_failed(run) => words::failed_after(rows),
+        _ => progress::of(run, progress::THE_SOURCE, std::time::Duration::ZERO).title,
+    };
+    match &run.state {
+        RunState::Queued | RunState::Running | RunState::Cancelling(_) => Vec::new(),
+        RunState::Streaming | RunState::Finished(RunEnd::Cancelled(_) | RunEnd::Failed(_)) => {
+            vec![title().into()]
+        }
+        RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) => {
+            vec![title().into(), progress::took(run).into()]
+        }
+        RunState::Finished(RunEnd::Succeeded(_)) => {
+            let title = match run.tally.rows {
+                0 if has_no_columns() => words::no_result(run).title,
+                _ => title(),
+            };
+            vec![title.into(), progress::took(run).into()]
         }
     }
 }
 
-/// What the status bar says about the newest run of this tab, such as the number of rows and the time it took.
-pub fn status(_: &Workspace, _: TabId) -> Vec<SharedString> {
-    Vec::new()
+/// Words in the middle of the place where the rows would be.
+fn message(ids: (&'static str, &'static str), said: &Said, palette: &Palette) -> Div {
+    let Said { title, more } = said;
+    v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(px(10.))
+        .p(px(16.))
+        .text_center()
+        .text_size(tokens::size::BODY)
+        .child(
+            parts::said(ids.0, Role::Status, title.clone())
+                .text_size(tokens::size::UI)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.clone()),
+        )
+        .child(
+            parts::said(ids.1, Role::Status, more.clone())
+                .max_w(px(420.))
+                .text_color(palette.text_2)
+                .child(more.clone()),
+        )
 }
 
 impl Render for Grid {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let workspace = self.desk.read(cx).workspace();
-        let run = workspace
-            .tab(self.tab)
-            .and_then(|tab| workspace.run(tab.run?));
-        let has_error_below = run.is_some_and(|run| errors::has_rows_above(run));
-        let missing = run.is_some_and(|run| run.tally.rows > 0).then(|| {
-            div()
-                .id("grid-not-built")
-                .role(Role::Label)
-                .aria_label(text::NOT_BUILT)
-                .test_support()
-                .flex_none()
-                .when(has_error_below, |note| note.flex_1())
-                .p(px(14.))
-                .text_center()
-                .text_size(tokens::size::BODY)
-                .text_color(palette.text_2)
-                .child(text::NOT_BUILT)
+        let desk = self.desk.read(cx);
+        let run = newest_run(desk.workspace(), self.tab);
+        if let Shown::Rows(run) = self.shown {
+            desk.runtime().results().viewed(run);
+        }
+        let works = run.is_some_and(|run| {
+            !matches!(run.state, RunState::Finished(_) | RunState::Paused { .. })
         });
-        let progress = v_flex().min_h_0().child(self.progress.clone());
-        let (above, progress, below) = match has_error_below {
-            true => (missing, progress.flex_none().max_h(relative(2. / 3.)), None),
-            false => (None, progress.flex_1(), missing),
-        };
-        v_flex()
+        let half = v_flex()
             .id("grid")
+            .role(Role::Region)
+            .aria_label(progress::RESULTS)
             .test_support()
+            .track_focus(&self.around)
             .size_full()
             .border_t_1()
-            .border_color(palette.line_strong)
+            .border_color(palette.line_strong);
+        let below = match &self.shown {
+            Shown::Progress => {
+                return half.child(div().flex_1().min_h_0().child(self.progress.clone()));
+            }
+            // Drawn only when it changes itself. Above it a time counts ten times a second.
+            Shown::Rows(_) => self
+                .table
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
+            Shown::Words(said) => message(EMPTY, said, palette).into_any_element(),
+            Shown::Nothing(_) => self.bar.clone().into_any_element(),
+        };
+        let above = (!matches!(self.shown, Shown::Nothing(_))).then(|| self.bar.clone());
+        let failed = run.is_some_and(|run| errors::has_rows_above(run));
+        let error = failed.then(|| {
+            v_flex()
+                .flex_none()
+                .min_h_0()
+                .max_h(relative(2. / 3.))
+                .border_t_1()
+                .border_color(palette.line)
+                .child(self.progress.clone())
+        });
+        half.relative()
             .children(above)
-            .child(progress)
-            .children(below)
+            .child(div().flex_1().min_h_0().child(below))
+            .children(error)
+            .when(works, |half| {
+                let line = div().absolute().top_0().left_0().h(px(2.)).w_full();
+                let done = div().h_full().w(relative(0.38)).bg(palette.human);
+                half.child(line.bg(palette.line).child(done))
+            })
     }
 }

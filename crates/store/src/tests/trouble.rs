@@ -3,6 +3,7 @@
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use std::{process, thread};
 
@@ -226,4 +227,52 @@ fn damage_that_appears_later_is_an_error_and_not_an_empty_list() {
         .read(|data| data.execute_batch("PRAGMA shrink_memory"))
         .unwrap();
     assert_eq!(store.sources(), Err(StoreError::NotReadable));
+}
+
+/// Whatever is there when the process is killed, the next start must not take it for data that was lost.
+#[test]
+fn a_first_start_that_was_cut_off_is_no_damage() {
+    for left in ["", "SQLite format 3\0 and no more"] {
+        let place = Place::new();
+        fs::create_dir(place.data()).unwrap();
+        fs::write(place.data().join("tandem.db.new"), left).unwrap();
+        let store = place.open().unwrap();
+        store.save_source(&source(1)).unwrap();
+        drop(store);
+        assert_eq!(place.open().unwrap().sources().unwrap().len(), 1);
+        assert!(!place.data().join("tandem.db.new").exists());
+    }
+}
+
+/// Each of them finds the folder in another moment of its creation.
+#[test]
+fn of_several_first_starts_one_works_and_the_others_say_why_not() {
+    let places: Vec<_> = (0..5).map(|_| Place::new()).collect();
+    let starts: Vec<_> = places
+        .iter()
+        .flat_map(|place| (0..4).map(|_| in_process("trouble::opens_and_stays", &place.data())))
+        .map(|mut start| start.stdout(Stdio::null()).spawn().unwrap())
+        .collect();
+    for mut start in starts {
+        assert!(start.wait().unwrap().success());
+    }
+    for place in places {
+        let opened = fs::read_dir(place.0.join("opened")).unwrap().count();
+        assert_eq!(opened, 1);
+    }
+}
+
+#[test]
+#[ignore = "started by another test, several times at once"]
+fn opens_and_stays() {
+    match Store::open(&folder()) {
+        Ok(_store) => {
+            let opened = folder().parent().unwrap().join("opened");
+            fs::create_dir_all(&opened).unwrap();
+            fs::write(opened.join(process::id().to_string()), "").unwrap();
+            // Longer than the others wait, once for the folder and once for the file.
+            thread::sleep(Duration::from_secs(5));
+        }
+        Err(error) => assert_eq!(error, OpenError::InUse),
+    }
 }

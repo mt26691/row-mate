@@ -15,7 +15,7 @@ pub const HOW_TO_RUN: &str =
 pub const THE_SOURCE: &str = "The source";
 
 /// A short line, and one below it that says more.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Said {
     pub title: String,
     pub more: String,
@@ -64,10 +64,12 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
             format!("Stopped after {rows}"),
             "The memory for results is full. More rows are available.",
         ),
-        // Nothing reached the server, and the time is how long it waited for a connection.
-        RunEnd::Cancelled(_) if run.started_at.is_none() => {
-            said("Cancelled", format!("Nothing was sent to {source}."))
-        }
+        // The server can know who wanted to log in, but not the statement. The time is how long it waited for a
+        // connection.
+        RunEnd::Cancelled(_) if run.started_at.is_none() => said(
+            "Cancelled",
+            format!("The statement was not sent to {source}."),
+        ),
         RunEnd::Cancelled(_) => said(
             format!("Cancelled after {}", took(run)),
             match run.tally.rows {
@@ -88,7 +90,7 @@ pub fn how_far(run: &Run, source: &str) -> String {
     match (run.started_at, run.tally.rows) {
         // The server may have been asked what it is.
         _ if matches!(error, RunError::Refused(_)) => "The statement was not run.".to_owned(),
-        (None, _) => format!("Nothing was sent to {source}."),
+        (None, _) => format!("The statement was not sent to {source}."),
         // What is said about a lost connection names the rows.
         (Some(_), _) if lost => format!("Failed after {}.", took(run)),
         (Some(_), 0) => format!("Failed after {}. No rows had arrived.", took(run)),
@@ -100,7 +102,7 @@ pub fn how_far(run: &Run, source: &str) -> String {
     }
 }
 
-fn took(run: &Run) -> String {
+pub fn took(run: &Run) -> String {
     let between = || Some(run.finished_at?.since(run.started_at?));
     let time = match run.tally.took {
         Duration::ZERO => between().unwrap_or_default(),

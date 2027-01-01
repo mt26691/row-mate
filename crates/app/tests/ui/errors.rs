@@ -316,7 +316,7 @@ fn a_source_that_cannot_be_reached_says_it_as_its_form_does(cx: &mut TestAppCont
         let told = told(&opened, cx).unwrap();
         let plain = told.plain.unwrap();
         assert!(plain.contains(begins), "{plain}");
-        assert_eq!(told.how_far, "Nothing was sent to orders-dev.");
+        assert_eq!(told.how_far, "The statement was not sent to orders-dev.");
         // What the connector said about a certificate explains it, so it stands there once.
         let said = match message == certificate {
             true => {
@@ -517,10 +517,10 @@ fn rows_that_had_arrived_stay_above_the_error(cx: &mut TestAppContext) {
         let error = database_error("22012", message);
         let opened = run(script().rows(300).fail(error), cx);
         let how_far = told(&opened, cx).unwrap().how_far;
-        assert_eq!(how_far, "Failed after 0 ms. 300 rows had arrived.");
+        assert!(how_far.ends_with("300 rows had arrived."), "{how_far}");
         opened.look(cx, |window, _| {
             let bounds = |id: &'static str| window.find(id).bounds();
-            let (grid, rows, error) = (bounds("grid"), bounds("grid-not-built"), bounds("error"));
+            let (grid, rows, error) = (bounds("grid"), bounds("rows"), bounds("error"));
             assert!(rows.bottom() <= error.top());
             assert!(error.bottom() <= grid.bottom() + px(1.));
             assert!(error.size.height <= grid.size.height * (2. / 3.) + px(1.));

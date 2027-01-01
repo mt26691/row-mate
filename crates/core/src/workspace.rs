@@ -22,15 +22,13 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Starts with the sources that were stored. A password that never reached the keychain ended with the session
-    /// that had it.
+    /// Starts with the sources that were stored. A password that the keychain refused ended with the session that had
+    /// it. One whose saving was cut off by the end of the app can be there, so it is looked for when it is needed.
     pub fn new(sources: Vec<Source>) -> Self {
         let sources = sources.into_iter().map(|mut source| {
             source.password = match source.password {
-                PasswordState::InKeychain => PasswordState::InKeychain,
-                PasswordState::NotGiven
-                | PasswordState::Saving
-                | PasswordState::OnlyThisSession => PasswordState::NotGiven,
+                PasswordState::InKeychain | PasswordState::Saving => PasswordState::InKeychain,
+                PasswordState::NotGiven | PasswordState::OnlyThisSession => PasswordState::NotGiven,
             };
             (source.id, source.into())
         });

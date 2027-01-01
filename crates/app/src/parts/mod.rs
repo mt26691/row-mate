@@ -2,6 +2,8 @@
 //!
 //! The kit's controls have a text size of their own, which is not ours. What is here sets it once.
 
+pub(crate) mod hidden;
+
 use crate::{
     commands::Command,
     strings::sources as text,
