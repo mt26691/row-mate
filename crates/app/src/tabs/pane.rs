@@ -14,6 +14,7 @@ pub struct Pane {
     tab: TabId,
     editor: Entity<Editor>,
     grid: Entity<Grid>,
+    around: FocusHandle,
     /// Which half had the focus last. A tab comes back with it there, or the next key would be written into the text.
     in_rows: bool,
     _focus: [Subscription; 2],
@@ -38,9 +39,21 @@ impl Pane {
             grid,
             desk,
             tab,
+            around: cx.focus_handle(),
             in_rows: false,
             _focus: focus,
         }
+    }
+}
+
+impl Pane {
+    pub fn editor(&self) -> &Entity<Editor> {
+        &self.editor
+    }
+
+    /// Anywhere in this tab.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.around.contains_focused(window, cx)
     }
 }
 
@@ -65,6 +78,7 @@ impl Render for Pane {
             _ => gpui_kit::transparent_black(),
         };
         Editor::handle_commands(&self.editor, div())
+            .track_focus(&self.around)
             .flex_1()
             .min_h_0()
             .border_l(px(3.))

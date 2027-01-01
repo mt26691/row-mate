@@ -53,17 +53,26 @@ fn choosing_a_source_opens_a_tab_on_it_and_choosing_it_again_goes_back_there(
     opened.look(cx, |window, cx| window.click(FIRST, cx));
     opened.look(cx, |window, cx| {
         assert_eq!(window.find(FIRST).selected(), Some(true));
-        assert_eq!(window.find("editor-source").label(), Some("orders-dev"));
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: orders-dev, Development")
+        );
         window.click(SECOND, cx);
     });
     opened.look(cx, |window, cx| {
         assert_eq!(window.find(FIRST).selected(), Some(false));
         assert_eq!(window.find(SECOND).selected(), Some(true));
-        assert_eq!(window.find("editor-source").label(), Some("billing-dev"));
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: billing-dev, Development")
+        );
         window.click(FIRST, cx);
     });
     opened.look(cx, |window, cx| {
-        assert_eq!(window.find("editor-source").label(), Some("orders-dev"));
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: orders-dev, Development")
+        );
         assert_eq!(opened.desk.read(cx).workspace().tabs().len(), 2);
     });
     assert_eq!(opened.connector.connections(), 0, "only a run connects");
@@ -90,7 +99,10 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
         window.press("enter", cx);
     });
     opened.look(cx, |window, _| {
-        assert_eq!(window.find("editor-source").label(), Some("billing-dev"));
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: billing-dev, Development")
+        );
     });
 }
 

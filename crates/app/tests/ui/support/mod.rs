@@ -17,14 +17,20 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
     Window, test::TestWindowExt,
 };
-use std::{cell::Cell, future::ready, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    future::ready,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tandem_app::{
     desk::{Desk, NoWiring, Wiring},
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    Command, Environment, PasswordState, PostgresConfig, Rejection, Reply, Source, SourceConfig,
-    SourceId, TlsMode,
+    ClosedTab, Command, Environment, NoRun, PasswordState, PostgresConfig, Rejection, Reply,
+    Revision, RunId, Side, Source, SourceConfig, SourceId, Stored, StoredWorkspace, Tab, TabId,
+    TlsMode,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -34,6 +40,7 @@ pub struct Given {
     pub connector: FakeConnector,
     pub store: MemoryStore,
     sources: Vec<Source>,
+    stored: StoredWorkspace,
 }
 
 impl Given {
@@ -42,6 +49,7 @@ impl Given {
             connector: FakeConnector::new(),
             store: MemoryStore::default(),
             sources: Vec::new(),
+            stored: StoredWorkspace::default(),
         }
     }
 
@@ -62,6 +70,40 @@ impl Given {
         self
     }
 
+    /// A tab from before the start, in which something had run. The first one has the id 1001 and is on top.
+    pub fn tab(mut self, source: u64, name: &str, text: &str) -> Self {
+        let tab = self.stored_tab(source, name, text);
+        self.stored.layout.left.get_or_insert(tab.id);
+        self.stored.tabs.push(tab);
+        self
+    }
+
+    /// The same, closed so long ago. The one that was closed last comes first.
+    pub fn closed_tab(mut self, source: u64, name: &str, text: &str, ago: Duration) -> Self {
+        self.stored.closed.push(ClosedTab {
+            tab: self.stored_tab(source, name, text),
+            closed_at: (SystemTime::now() - ago).into(),
+            index: 0,
+        });
+        self
+    }
+
+    fn stored_tab(&self, source: u64, name: &str, text: &str) -> Arc<Tab> {
+        let number = 1001 + (self.stored.tabs.len() + self.stored.closed.len()) as u64;
+        let tab = Tab {
+            id: TabId::new(number),
+            source: SourceId::new(source),
+            title: (!name.is_empty()).then(|| name.into()),
+            from_text: None,
+            side: Side::Left,
+            text: text.into(),
+            revision: Revision::FIRST,
+            run: Some(RunId::new(1_000 + number)),
+            no_run: NoRun::Never,
+        };
+        tab.into()
+    }
+
     /// What `desktop` hands over, and the tokio in which its runtime works.
     pub fn wiring(&self) -> (Wiring, tokio::runtime::Runtime) {
         // Stopped, so that its time only passes when a test says so.
@@ -78,7 +120,11 @@ impl Given {
         };
         let (runtime, answers) = Runtime::start(tokio.handle(), parts);
         let wiring = Wiring {
-            stored: self.sources.clone().into(),
+            stored: Stored {
+                sources: self.sources.clone().into(),
+                workspace: self.stored.clone(),
+                set_aside: None,
+            },
             runtime,
             answers,
             ids,

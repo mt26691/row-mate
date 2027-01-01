@@ -201,7 +201,10 @@ fn a_source_is_added_with_the_keyboard_alone_and_without_a_test(cx: &mut TestApp
     });
     opened.look(cx, |window, _| {
         assert!(has_focus(window, "editor"));
-        assert_eq!(window.find("editor-source").label(), Some("orders-dev"));
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: orders-dev, Development")
+        );
         assert!(window.try_find("tab-form").is_none(), "the form is done");
     });
     assert_eq!(opened.connector.connections(), 0);

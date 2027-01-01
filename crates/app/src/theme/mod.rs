@@ -8,8 +8,9 @@ mod kit;
 pub mod tokens;
 
 use gpui_kit::{
-    App, Subscription, Window,
+    App, BoxShadow, Subscription, Window,
     component::{ActiveTheme, Theme, ThemeMode},
+    hsla, px,
 };
 use std::rc::Rc;
 use tokens::{DARK, LIGHT, Palette};
@@ -36,6 +37,12 @@ pub fn init(cx: &mut App) -> Result<(), serde_json::Error> {
 /// The colours to draw with now.
 pub fn palette(cx: &App) -> &'static Palette {
     if cx.theme().is_dark() { &DARK } else { &LIGHT }
+}
+
+/// What lies over the window throws this in both themes, or nobody sees where it ends. It is `.pop` of the mockups.
+pub fn shadow() -> Vec<BoxShadow> {
+    let color = hsla(0., 0., 0., 0.18);
+    vec![BoxShadow::new(px(0.), px(6.), color).blur_radius(px(18.))]
 }
 
 /// Light or dark as the system says, also when it changes while the window is open.

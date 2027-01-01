@@ -38,13 +38,16 @@ impl Sidebar {
         let changes = [
             cx.observe(&tabs, |_, _, cx| cx.notify()),
             cx.subscribe(&desk, |_, _, event, cx| match event {
-                Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
-                Event::TabOpened(_) | Event::TabEdited { .. } | Event::RunChanged { .. } => {}
-                // The workspace refuses what leads to these until the interface can show them.
-                Event::SourceRemoved(_)
+                Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
+                    cx.notify();
+                }
+                // Which source is chosen changes with some of them, and the tabs say so.
+                Event::TabOpened(_)
                 | Event::TabChanged(_)
                 | Event::TabClosed(_)
                 | Event::LayoutChanged
+                | Event::TabEdited { .. }
+                | Event::RunChanged { .. }
                 | Event::CatalogChanged(_)
                 | Event::StorageChanged => {}
             }),
