@@ -8,6 +8,7 @@ use std::task::{Context, Poll, ready};
 use rustls::server::ServerConfig;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
@@ -33,6 +34,8 @@ pub struct Server {
     pub outside: Heard,
     /// As it came out of TLS.
     pub inside: Heard,
+    /// How many clients it has finished with.
+    finished: watch::Receiver<usize>,
     task: JoinHandle<()>,
 }
 
@@ -68,6 +71,7 @@ impl Server {
         let port = listener.local_addr().unwrap().port();
         let (outside, inside) = (Heard::default(), Heard::default());
         let heard = (outside.clone(), inside.clone());
+        let (finish, finished) = watch::channel(0);
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let client = Client {
@@ -83,14 +87,21 @@ impl Server {
                 if let Ok(client) = client {
                     let _ = script(client).await;
                 }
+                finish.send_modify(|count| *count += 1);
             }
         });
         Self {
             port,
             outside,
             inside,
+            finished,
             task,
         }
+    }
+
+    pub async fn until_finished_with(&self, clients: usize) {
+        let mut finished = self.finished.clone();
+        finished.wait_for(|count| *count >= clients).await.unwrap();
     }
 }
 

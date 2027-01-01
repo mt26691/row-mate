@@ -5,15 +5,17 @@ use std::time::{Duration, Instant};
 
 use rustls::version::{TLS12, TLS13};
 use tandem_connector_api::{
-    ConnectCause, ConnectError, PostgresConfig, Secret, TlsMode, TlsReport,
+    ConnectCause, ConnectError, Connector, PostgresConfig, Secret, SourceConfig, TlsMode, TlsReport,
 };
 use tokio::net::{TcpSocket, TcpStream};
+use tokio::runtime::Handle;
 
 use super::super::tls::Tls;
 use super::super::way::{Address, reach};
 use super::super::{Deadline, LIMIT, open};
 use super::certificates::{AUTHORITY, Certificates, Version, made};
 use super::server::{Client, Server, error, request, welcome};
+use crate::PostgresConnector;
 use crate::session::PostgresSession;
 use crate::sources::Places;
 
@@ -104,6 +106,46 @@ async fn a_server_that_says_nothing_is_given_up() {
         assert_eq!(error.message, said);
         assert!(start.elapsed() < 3 * SHORT);
     }
+}
+
+/// Whoever closes the dialog does not wait any longer, and the server should not either.
+#[tokio::test]
+async fn giving_up_in_the_middle_hangs_up_and_leaves_no_task() {
+    let silent = Server::start(async |mut client: Client| client.listen().await).await;
+    let silent_behind_tls = Server::behind_tls(
+        made().server("good", &TLS13),
+        Vec::new(),
+        async |mut client: Client| client.listen().await,
+    )
+    .await;
+    let tasks = Handle::current().metrics().num_alive_tasks();
+    for (server, tls, clients) in [
+        (&silent, TlsMode::Off, 1),
+        (&silent, TlsMode::Encrypt, 2),
+        (&silent_behind_tls, TlsMode::Encrypt, 1),
+    ] {
+        let to = config(server.port, tls);
+        let opening = open_within(&to, LIMIT);
+        let waited = tokio::time::timeout(Duration::from_millis(200), opening).await;
+        assert!(waited.is_err());
+        server.until_finished_with(clients).await;
+    }
+    assert!(silent_behind_tls.inside.has(ROLE));
+    assert_eq!(Handle::current().metrics().num_alive_tasks(), tasks);
+}
+
+#[tokio::test]
+async fn a_server_that_lets_in_and_then_says_nothing_is_given_up() {
+    let server = Server::start(async |mut client: Client| client.let_in().await).await;
+    let connector = PostgresConnector::with_limit(nowhere(), SHORT);
+    let to = SourceConfig::Postgres(config(server.port, TlsMode::Off));
+    let error = connector.test(&to, None).await.unwrap_err();
+    assert_eq!(error.cause, ConnectCause::Other);
+    assert_eq!(
+        error.message,
+        "The login worked, but the server did not say what is there within 1s."
+    );
+    server.until_finished_with(1).await;
 }
 
 /// Its queue is full, so the system drops what we send. A firewall does the same.

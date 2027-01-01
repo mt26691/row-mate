@@ -15,12 +15,18 @@ use crate::sources::{self, Places};
 /// PostgreSQL, for all sources of the app.
 pub struct PostgresConnector {
     places: Places,
+    /// For connecting, and once more for looking around.
+    limit: Duration,
 }
 
 impl PostgresConnector {
     /// `places` is where the files of PostgreSQL's own tools are, [`Places::of_this_machine`] in the app.
     pub fn new(places: Places) -> Self {
-        Self { places }
+        Self::with_limit(places, LIMIT)
+    }
+
+    pub(crate) fn with_limit(places: Places, limit: Duration) -> Self {
+        Self { places, limit }
     }
 
     async fn open(
@@ -29,7 +35,7 @@ impl PostgresConnector {
         password: Option<&Secret>,
     ) -> Result<(PostgresSession, Duration), ConnectError> {
         let start = Instant::now();
-        let opened = open(to, password, &self.places, LIMIT).await;
+        let opened = open(to, password, &self.places, self.limit).await;
         let took = start.elapsed();
         match &opened {
             Ok(session) => tracing::info!(?took, tls = ?session.tls, "connected"),
@@ -74,7 +80,7 @@ impl Connector for PostgresConnector {
     ) -> Result<SourceReport, ConnectError> {
         let SourceConfig::Postgres(to) = to;
         let (mut session, took) = self.open(to, password).await?;
-        let report = Deadline::after(LIMIT)
+        let report = Deadline::after(self.limit)
             .keep(
                 "The login worked, but the server did not say what is there",
                 look_around(&session.client),
