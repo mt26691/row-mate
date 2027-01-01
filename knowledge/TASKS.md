@@ -402,7 +402,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 → T205 | T206 | T210 → T207 | T208 → T209 → T211`
+`T201 → T202 | T203 | T204 → T205 | T206 | T210 | T212 → T207 | T208 → T209 → T211`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
@@ -446,6 +446,11 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201
 - **Done when:** two starts at the same moment leave one process. After a crash, the left-over lock does not block the next start.
+
+**T212 · SQL is coloured as PostgreSQL reads it** · `todo` · **UI**
+`connector-api`, `connector-postgres` module `language`, `app` module `editor` · EDIT-1 · beside T201, moved here from S11 by the user's wish on 2027-01-01
+- **How:** `gpui_base::input::InputHighlighter` takes our own colours, so `tree-sitter` is not needed. The rules are those that `language/split.rs` already follows, and the trait `Language` gives them to the editor, because the filter of a log source needs its own in S13.
+- **Done when:** comments inside each other, `$tag$`, `E'\''`, `U&''`, `"Order Items"` and text that is still open at the end are coloured as PostgreSQL reads them, compared with its scanner on random texts. `name`, `type`, `status` and `value` as columns stay plain, and the words of everyday statements do not. With 50,000 lines a key is drawn within one frame, also when it opens a comment on line 1. Composing Telex, the bracket and the underline of an error stay as they are.
 
 **T211 · Proof of S2** · `todo` · **UI**
 
