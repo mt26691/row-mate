@@ -22,7 +22,7 @@ pub struct Places {
 }
 
 /// What came of reading a file that may not be there.
-pub(super) enum Contents {
+pub(crate) enum Contents {
     Missing,
     Ignored(IgnoredFile),
     Bytes(Vec<u8>),
@@ -83,7 +83,7 @@ impl Places {
     }
 
     /// As people write it: `~/.pgpass`.
-    pub(super) fn short(&self, path: &Path) -> String {
+    pub(crate) fn short(&self, path: &Path) -> String {
         let below_home = self
             .home
             .as_ref()
@@ -95,7 +95,7 @@ impl Places {
     }
 }
 
-pub(super) fn read(path: &Path) -> Contents {
+pub(crate) fn read(path: &Path) -> Contents {
     read_if(path, |_| true)
 }
 

@@ -15,8 +15,17 @@ arrow.workspace = true
 async-trait.workspace = true
 pg_query.workspace = true
 rustls.workspace = true
+rustls-native-certs.workspace = true
+socket2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 tracing.workspace = true
+x509-cert.workspace = true
+
+[dev-dependencies]
+tandem-testkit.workspace = true
+
+tokio-rustls.workspace = true
+tracing-subscriber.workspace = true
