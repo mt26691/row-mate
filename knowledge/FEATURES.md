@@ -759,8 +759,8 @@ Databases that exist in a project become ordinary PostgreSQL sources. These rule
 ### GCP-2 See which databases a project has (Phase 1, G1)
 
 - **Rules:** AlloyDB and Cloud SQL are asked at the same time, in all regions, and each shows its own state: a refusal by one never hides the other. A row has name, kind and version, primary, read pool, replica or secondary, region, private and public address, and whether it runs. In a cluster, what can only be read stands above the primary. What is a source already says under which name. MySQL and SQL Server are one folded line: "3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server". A stopped instance is shown and cannot be ticked†. No instance is contacted here.
-- **Fails:** A region that did not answer is named. Nothing found: "No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod", with "Another project".
-- **Check:** With AlloyDB refused and two Cloud SQL instances, both are listed beside the refusal. With a region that does not answer, its name is there and the rest is usable.
+- **Fails:** A region of AlloyDB that did not answer is named. For Cloud SQL gcloud drops that warning without a word, so its list can be short and nobody would know; the folded line under it says so: "Cloud SQL does not say when a region is silent." Nothing found: "No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod", with "Another project".
+- **Check:** With AlloyDB refused and two Cloud SQL instances, both are listed beside the refusal. With a region of AlloyDB that does not answer, its name is there and the rest is usable.
 
 ### GCP-3 Make sources from them (Phase 1, G1)
 
@@ -778,33 +778,33 @@ Databases that exist in a project become ordinary PostgreSQL sources. These rule
 Finding a database is easy, reaching it is not: a private address answers only inside its network. Google's proxies do not change that, they bring no network of their own.
 
 - **Rules:** Only ticked instances are tried. First the private address for 3 s†, then the public one if there is one. What answered is shown and can be changed: "Direct, private", "Direct, public", or "Through a proxy that I run", with its port on this machine. Port 5432, never the port of Google's connection pool, which our sessions do not fit.
-- **Certificate:** Full check first, as in SRC-1. Cloud SQL's list contains the authority of the instance: Tandem takes it and checks against it, and says that the address is not part of that check. AlloyDB's list does not contain one. Then the person chooses a file or "Encrypted only", once for all AlloyDB rows; Tandem never lowers the check by itself.
-- **Fails:** "10.20.0.5 gave no answer in 3 s. A private address answers only inside its network. Connect your VPN, or choose a proxy that runs on this machine." An instance with neither address needs a proxy.
-- **Check:** With a private address that is silent and a public one that answers, the source uses the public one and says so. With both silent, both are named, and the other instances go on. An instance that is not ticked sees no connection.
+- **Certificate:** Full check first, as in SRC-1. Cloud SQL's list contains the authority of the instance: Tandem takes it and checks against it. If each instance has an authority of its own (`GOOGLE_MANAGED_INTERNAL_CA`), that proves the instance, and Tandem says that the address is not part of the check. If many share one (`GOOGLE_MANAGED_CAS_CA`, `CUSTOMER_MANAGED_CAS_CA`), the DNS name from the list has to fit too, or another customer's instance would pass. An unknown kind counts as shared. AlloyDB's list does not contain one. Then the person chooses a file or "Encrypted only", once for all AlloyDB rows; Tandem never lowers the check by itself.
+- **Fails:** "10.20.0.5 gave no answer in 3 s. A private address answers only inside its network. Connect your VPN, or choose a proxy that runs on this machine." An instance with neither address needs a proxy, and so does one that takes only Google's connectors or asks for a client certificate; the row says which.
+- **Check:** With a private address that is silent and a public one that answers, the source uses the public one and says so. With both silent, both are named, and the other instances go on. An instance with a shared authority and the wrong DNS name is refused, and no password was sent. An instance that is not ticked sees no connection.
 
 ### GCP-5 Look again (Phase 1, G1)
 
 "Sync", without surprises: what is new, what is gone, what has moved.
 
-- **Rules:** From the menu of a source or group, the palette, and the error of a source that cannot be reached. Compared by Google's own name and id of the instance. Shows New, Gone, New address, and Now primary or Now read-only, which comes first. New is what was not there at the last look, so Tandem remembers the names and ids it saw; what was there and never added is one folded line. Unchanged ones are only counted. Ticked lines are applied: "Apply 2 changes". Names, groups and environment that the person chose stay. A new address forgets the password, as in SRC-2. An address the person set by hand is shown and not ticked. "Last looked 3 days ago" stands in the window.
-- **Gone** is said only if Google's answer was complete. After an error or a silent region it says "could not be checked". A gone source stays, with a mark, until the person removes it (SRC-2).
+- **Rules:** From the menu of a source or group, the palette, and the error of a source that cannot be reached. Compared by Google's own name and id of the instance. Shows New, Gone, New address, and Now primary or Now read-only, which comes first. New is what was not there at the last look, so Tandem remembers the names and ids it saw; what was there and never added is one folded line. Unchanged ones are only counted. Ticked lines are applied: "Apply 2 changes". Names, groups and environment that the person chose stay. **The source knows its instance by Google's own name,** so a new address that Google names for the same instance and role keeps the password. One typed by hand forgets it, as in SRC-2. An address the person set by hand is shown and not ticked. "Last looked 3 days ago" stands in the window.
+- **Gone** is said only when Google says so. An instance that is missing from the list is asked for by its name: "not found" is gone, everything else is "could not be checked". The list alone is not enough, because Cloud SQL leaves out a silent region without a word. A gone source stays, with a mark, until the person removes it (SRC-2).
 - **Fails:** Closing it or losing the network changes nothing.
-- **Check:** Between two looks the fake gcloud adds one instance, drops one, moves one and turns a replica into a primary: four lines, and no source differs until Apply. With the region silent, nothing is called gone.
+- **Check:** Between two looks the fake gcloud adds one instance, drops one, moves one and turns a replica into a primary: four lines, and no source differs until Apply. With a silent region, in AlloyDB and in Cloud SQL, nothing is called gone. After the new address is applied the source runs without asking for the password; after the same address typed by hand it asks.
 
 ### GCP-6 When Google says no (Phase 1, G1)
 
 - **Rules:** Each case has its own text and next step: gcloud not found, with the places searched and "Choose file…"; no account, or login expired, with the command to copy; no permission, with the role to ask for (`roles/alloydb.viewer`, `roles/cloudsql.viewer`); unknown project; too many requests; no answer for 60 s†, then ended. An API that is off means that the project most likely has nothing there: "AlloyDB is switched off in shop-prod, so there is probably no cluster. Tandem does not switch it on."
-- **Check:** The fake gcloud plays each case, and each text differs. In the case "API is off", no call to switch it on is made and nothing waits for an answer.
+- **Check:** The fake gcloud plays each case, and each text differs. In the case "API is off", no call to switch it on is made, nothing waits for an answer, and all three locks of `facts/gcp-databases.md` are in place.
 
 ### GCP-7 Google's proxy, started by Tandem (Phase 1, G2)
 
 `alloydb-auth-proxy` and `cloud-sql-proxy` take care of certificates and sign-in. Today the person starts one in a terminal for each instance and forgets it there.
 
-- **Rules:** One more way in GCP-4, "Through Google's proxy". Tandem looks for the program as for gcloud and never downloads it; if it is missing, it shows Google's page. Private, public or Private Service Connect is chosen in the source, as the proxy does not find out by itself. It starts with the first connection, one for each instance, and ends 10 minutes after the last one and when Tandem quits. It signs in by itself, so no token passes through Tandem.
+- **Rules:** One more way in GCP-4, "Through Google's proxy". Tandem looks for the program as for gcloud and never downloads it; if it is missing, it shows Google's page. Private, public or Private Service Connect is chosen in the source, as the proxy does not find out by itself. It starts with the first connection, one for each instance, and ends 10 minutes after the last one and when Tandem quits. It signs in by itself, so no token passes through Tandem. It counts as ready after its own connection test, not when it listens.
 - **No open door.** It listens on a socket in a folder that only the user can open, never on a port: with GCP-8 whoever reaches it needs no password.
-- **After a crash** it goes on running. At the next start Tandem ends those that it has on record and can recognise by start time and program. One that the person started is never ended.
+- **After a crash** it would go on running. So a small shell stands between: its input is a pipe from Tandem, and when that closes, however Tandem ended, it ends the proxy. Each start gets a new folder, because a killed proxy leaves its socket file, which would stop the next one. As a second net, at the next start Tandem ends those that it has on record and can recognise by start time and program. One that the person started is never ended.
 - **Fails:** It ends: the tab says so with the proxy's last line, and the next run starts it again. No network: the text of GCP-4, since a proxy does not help there. Not ready after 10 s†: ended, with its words.
-- **Check:** Kill Tandem, start it: the old proxy is gone, and one started by hand still runs. While it runs, no port is open, and another user of the machine cannot connect.
+- **Check:** Kill Tandem: the proxy is gone within 2 s. Kill the shell too, start Tandem: the old proxy is gone, and one started by hand still runs. While it runs, no port is open, and another user of the machine cannot connect.
 
 ### GCP-8 Sign in with the Google account (Phase 1, G2)
 
@@ -983,10 +983,10 @@ Masking and the agent's checks rest on PostgreSQL's own tree of a statement. Big
 | --- | --- |
 | $6.25 per TiB, the first TiB of a month free, at least 10 MB for each query and table, `LIMIT` does not help, errors and cache free, a cancelled query up to the full price | Google's price page, read on 2027-01-01. Prices of other regions were not read. |
 | Above the limit a query fails without charge; what "at most" means | Description of the API inside the SDK |
-| `bq` cuts fractions, sorts fields by name, drops a limit of 0, has no argument for the account, lists 50 by default, reads values from a file if one has that name | Source of `bq`, read, not run |
+| `bq` cuts fractions, sorts fields by name, drops a limit of 0, has no argument for the account, lists 50 by default, reads values from a file if one has that name | Run against a stand-in, `facts/bigquery.md`. The fractions can be had another way. |
 | Cache of about a day, only for exactly the same text; `INFORMATION_SCHEMA` at least 10 MB; 0 bytes for row policies; estimates of clustered tables far too high | Excerpts of Google's documentation and issue tracker from a search. The pages could not be opened. |
-| Google's proxies bring no network, do not end with the program that started them, and take the Cloud SQL sign-in only from the second login | Their own descriptions and source, read, not run |
-| gcloud offers to switch on an API that is off. With its prompts disabled, the answer is no. | Source of gcloud, read, not run |
+| Google's proxies bring no network, do not end with the program that started them, and take the Cloud SQL sign-in only from the second login | Run against a stand-in, `facts/gcp-databases.md` |
+| gcloud offers to switch on an API that is off. With its prompts disabled, the answer is no. | Run against a stand-in. Without that, a `y` in a pipe did switch it on. |
 | A check and a preview are free; the check says when the cache will answer; `CREATE TEMP FUNCTION` with a query counts as `SELECT`; whether the limit covers `AI.` and `ML.`; the names of the roles in GCP-6 | **Not checked.** To be tried on a real project before G1 and B1 are finished. |
 | How DataGrip and Google's console do it | DataGrip's help could not be opened. Plugins for it add the same free check, which suggests that it was missing. |
 
