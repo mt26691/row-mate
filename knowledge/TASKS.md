@@ -13,7 +13,7 @@ A slice is finished and on `main` before the next one starts. The dates only div
 | [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
 | [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `done` |
 | [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables, group sources | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, SRC-8, APP-1, APP-5, the colours of EDIT-1 | 01-02 02:30 | `doing` |
-| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
+| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
 | [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-02 20:30 | `todo` |
 | [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-03 02:00 | `todo` |
@@ -489,7 +489,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T301 · Types for clients, modes and masking** · `todo`
 `core`, `policy`, `runtime` · all of S3 · after S2
-- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
+- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `PauseAgents`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
 - **`policy`:** `MaskRule`, `MaskReason`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
 - **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
 
@@ -533,7 +533,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
-- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells.
+- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own. One word above the rows says what agents get of this result, and its card says why.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
@@ -557,7 +557,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T318 · Agents are listed and revoked, and the server shows its state** · `todo` · **UI**
 `app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
-- **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused.
+- **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused. Pause (AGT-5) stands in the title bar from the first agent on and is still on after a restart; what S4 adds to it is stopping work of an agent that runs. The page of an agent shows its last 50 calls from the audit log in plain words, without a value.
 
 ## S4 The agent works in my tabs
 

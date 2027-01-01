@@ -630,7 +630,7 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 - What Tandem cannot follow is masked. If that is a part, only the columns made from it.
 - The card lists at most 8 columns, masked ones first.
 
-**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
+**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. A copy that also has a reason of its own, such as its name or a mask set by hand, stays masked and is not in that list. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
 
 **Connecting.**
 
