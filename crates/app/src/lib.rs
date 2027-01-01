@@ -36,6 +36,7 @@ pub mod grid;
 pub mod parts;
 pub mod shell;
 pub mod sidebar;
+pub mod sources;
 pub mod status;
 pub mod strings;
 pub mod tabs;

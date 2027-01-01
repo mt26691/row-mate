@@ -259,16 +259,12 @@ fn the_cursor_stays_in_its_statement_when_somebody_else_edits(cx: &mut TestAppCo
 fn a_bracket_that_nobody_confirms_goes_after_a_while(cx: &mut TestAppContext) {
     let tab = Opening::with("SELECT 1", cx);
     assert!(tab.marked(cx).is_some());
-    tab.window.look(cx, |window, cx| window.press("x", cx));
-    let marked = |cx: &mut TestAppContext| {
-        // Without the runtime, which works only while `look` waits for it.
-        cx.run_until_parked();
-        tab.editor
-            .read_with(cx, |editor, _| editor.statements.marked())
-    };
-    assert!(marked(cx).is_some());
-    cx.executor().advance_clock(PATIENCE);
-    assert_eq!(marked(cx), None);
+    tab.window.without_runtime(cx, |cx, window| {
+        window.look(cx, |window, cx| window.press("x", cx));
+        assert!(tab.marked(cx).is_some());
+        cx.executor().advance_clock(PATIENCE);
+        assert_eq!(tab.marked(cx), None);
+    });
     assert!(tab.marked(cx).is_some(), "the answer came late");
 }
 

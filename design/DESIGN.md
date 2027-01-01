@@ -254,6 +254,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown host | No server has this name. | |
 | Closed port | The server refused the connection on port 5433. | |
 | Certificate | This Mac does not trust the server’s certificate. | Choose the certificate file |
+| Certificate that no file helps with | The server’s certificate is not valid. Then why: expired, or for another host | none |
 | Unknown database | There is no database “biling” on this server. | |
 | No free slot | The server has no free connection. | |
 | Wrong password | PostgreSQL refused this password for linh_ro. | Test again |

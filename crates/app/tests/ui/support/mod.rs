@@ -14,10 +14,10 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, Window,
-    test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
+    Window, test::TestWindowExt,
 };
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, sync::Arc, time::Duration};
 use tandem_app::{
     desk::{Desk, Wiring},
     shell::{Shell, window_options},
@@ -55,15 +55,7 @@ impl Given {
             id: SourceId::new(self.sources.len() as u64 + 1),
             name: name.into(),
             environment,
-            config: SourceConfig::Postgres(PostgresConfig {
-                host: "localhost".into(),
-                port: 5432,
-                database: "orders".into(),
-                role: "tester".into(),
-                schema: None,
-                tls: TlsMode::Off,
-                authority: None,
-            }),
+            config: SourceConfig::Postgres(config("localhost")),
             password: PasswordState::NotGiven,
         });
         self
@@ -107,11 +99,15 @@ impl Given {
         });
         cx.run_until_parked();
         let (window, _) = cx.foreground_executor().block_test(window).unwrap();
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .unwrap();
         Opened {
             window,
             desk,
             connector: self.connector,
+            store: self.store,
             tokio,
+            stuck: Cell::new(false),
         }
     }
 }
@@ -121,7 +117,9 @@ pub struct Opened {
     window: AnyWindowHandle,
     pub desk: Entity<Desk>,
     pub connector: FakeConnector,
+    pub store: MemoryStore,
     tokio: tokio::runtime::Runtime,
+    stuck: Cell<bool>,
 }
 
 impl Opened {
@@ -132,15 +130,6 @@ impl Opened {
         look: impl FnOnce(&mut Window, &mut App) -> R,
     ) -> R {
         self.settle(cx);
-        self.look_at_once(cx, look)
-    }
-
-    /// The same while the runtime stands still, for what has to be there before any answer.
-    pub fn look_at_once<R>(
-        &self,
-        cx: &mut TestAppContext,
-        look: impl FnOnce(&mut Window, &mut App) -> R,
-    ) -> R {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
             look(window, cx)
@@ -161,10 +150,30 @@ impl Opened {
         self.settle(cx);
     }
 
+    /// As if the thread of the runtime were stuck: whatever is asked in here gets no answer until it is over.
+    pub fn without_runtime<R>(
+        &self,
+        cx: &mut TestAppContext,
+        act: impl FnOnce(&mut TestAppContext, &Self) -> R,
+    ) -> R {
+        self.stuck.set(true);
+        let result = act(cx, self);
+        self.stuck.set(false);
+        result
+    }
+
+    /// As if the human had gone to the window of another program.
+    pub fn leave_window(&self, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window, cx).deactivate_window();
+    }
+
     /// Lets happen whatever can happen without waiting. An answer can lead to the next question, so more than once.
     pub fn settle(&self, cx: &mut TestAppContext) {
         for _ in 0..5 {
             cx.run_until_parked();
+            if self.stuck.get() {
+                return;
+            }
             // Stopped time jumps to the end of a sleep only when no task has anything left to do, and none that
             // blocks is at work. So this is the shortest way to say: until all is quiet.
             self.sleep(Duration::from_millis(1));
@@ -176,6 +185,19 @@ impl Opened {
         // Inside, because a sleep looks for its clock where it is created.
         self.tokio
             .block_on(async { tokio::time::sleep(time).await });
+    }
+}
+
+/// What the form makes of this host while nobody chooses anything else.
+pub fn config(host: &str) -> PostgresConfig {
+    PostgresConfig {
+        host: host.into(),
+        port: 5432,
+        database: "orders".into(),
+        role: "tester".into(),
+        schema: None,
+        tls: TlsMode::at_first(host),
+        authority: None,
     }
 }
 

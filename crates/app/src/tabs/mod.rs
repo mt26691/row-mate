@@ -5,12 +5,13 @@ mod pane;
 use crate::{
     commands::tabs as commands,
     desk::Desk,
-    parts, shell,
-    strings::tabs as text,
+    parts,
+    sources::{FormEvent, Found, SourceForm, Start, StartEvent},
+    strings::{form, tabs as text},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight,
+    AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     assets::IconName,
@@ -23,17 +24,38 @@ use gpui_kit::{
 use pane::Pane;
 use std::collections::BTreeMap;
 use tandem_core::{Command, Event, Reply, SourceId, Tab, TabId, TabText, Workspace};
+use tandem_runtime::FoundSource;
+
+/// What can be on top.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Only while no tab is open.
+    Start,
+    Tab(TabId),
+    /// The one form for a new source.
+    Form,
+}
 
 /// Every open tab in the order of the bar, and which one is on top.
 pub struct Tabs {
     desk: Entity<Desk>,
+    found: Entity<Found>,
+    start: Entity<Start>,
     panes: Vec<(TabId, Entity<Pane>)>,
-    on_top: Option<TabId>,
+    form: Option<OpenForm>,
+    on_top: Place,
     /// The tab of each source that was on top last.
     last_on: BTreeMap<SourceId, TabId>,
-    /// The start screen has nothing else that could hold the focus.
-    focus: FocusHandle,
+    /// The source that was worked with last.
+    last: Option<SourceId>,
     scroll: ScrollHandle,
+    _events: [Subscription; 2],
+}
+
+struct OpenForm {
+    form: Entity<SourceForm>,
+    /// Where the human was before, and is again once it is closed.
+    opened_from: Place,
     _events: Subscription,
 }
 
@@ -49,14 +71,23 @@ impl Tabs {
             Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
             Event::TabEdited { .. } | Event::RunChanged { .. } => {}
         });
+        let found = cx.new(|cx| Found::new(desk.clone(), cx));
+        let start = cx.new(|cx| Start::new(desk.clone(), found.clone(), cx));
+        let started = cx.subscribe_in(&start, window, |tabs, _, event, window, cx| {
+            let StartEvent::Add(found) = event;
+            tabs.add(found.as_ref(), window, cx);
+        });
         let mut tabs = Self {
             desk: desk.clone(),
+            found,
+            start,
             panes: Vec::new(),
-            on_top: None,
+            form: None,
+            on_top: Place::Start,
             last_on: BTreeMap::new(),
-            focus: cx.focus_handle(),
+            last: None,
             scroll: ScrollHandle::new(),
-            _events: events,
+            _events: [events, started],
         };
         let open: Vec<_> = desk
             .read(cx)
@@ -71,15 +102,90 @@ impl Tabs {
         tabs
     }
 
-    /// The tab that is seen now. `None` on the start screen.
+    /// The tab that is seen now. `None` on the start screen and on the form of a source.
     pub fn on_top(&self) -> Option<TabId> {
-        self.on_top
+        match self.on_top {
+            Place::Tab(tab) => Some(tab),
+            Place::Start | Place::Form => None,
+        }
     }
 
-    /// The source of the tab on top, which a new tab opens on.
+    /// Whether what is seen now is a source that is not saved yet.
+    pub fn shows_unsaved_source(&self, cx: &App) -> bool {
+        self.on_top == Place::Form && self.added(cx).is_none()
+    }
+
+    /// The source that what is on top belongs to.
     pub fn chosen(&self, cx: &App) -> Option<SourceId> {
-        let workspace = self.desk.read(cx).workspace();
-        Some(workspace.tab(self.on_top?)?.source)
+        match self.on_top {
+            Place::Start => None,
+            Place::Tab(tab) => Some(self.desk.read(cx).workspace().tab(tab)?.source),
+            Place::Form => self.added(cx),
+        }
+    }
+
+    /// The source that came of the open form.
+    fn added(&self, cx: &App) -> Option<SourceId> {
+        self.form.as_ref()?.form.read(cx).saved()
+    }
+
+    /// Goes to the form for a new source, filled with one that was found if there is one.
+    pub fn add(
+        &mut self,
+        found: Option<&FoundSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.form.is_none() || self.added(cx).is_some() {
+            let form =
+                cx.new(|cx| SourceForm::new(self.desk.clone(), self.found.clone(), window, cx));
+            let events = cx.subscribe_in(&form, window, |tabs, _, event, window, cx| match event {
+                FormEvent::Added => cx.notify(),
+                FormEvent::OpenTab(source) => {
+                    tabs.form = None;
+                    tabs.choose(*source, window, cx);
+                }
+                FormEvent::Close => tabs.close_form(window, cx),
+            });
+            self.form = Some(OpenForm {
+                form,
+                opened_from: match self.on_top {
+                    Place::Form => self.before_form(),
+                    place => place,
+                },
+                _events: events,
+            });
+            // Somebody may have edited the files since the last look.
+            self.found.update(cx, Found::look);
+        }
+        self.go(Place::Form, window, cx);
+        if let (Some(found), Some(open)) = (found, &self.form) {
+            open.form
+                .update(cx, |form, cx| form.take(found, window, cx));
+        }
+    }
+
+    fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.before_form();
+        self.form = None;
+        self.go(to, window, cx);
+    }
+
+    /// The place from which the form was opened, as far as it is still there.
+    fn before_form(&self) -> Place {
+        let places = self.places();
+        let from = self.form.as_ref().map(|open| open.opened_from);
+        from.filter(|place| places.contains(place))
+            .or(places.first().copied())
+            .unwrap_or(Place::Start)
+    }
+
+    /// Everything in the bar, in its order.
+    fn places(&self) -> Vec<Place> {
+        let start = self.panes.is_empty().then_some(Place::Start);
+        let tabs = self.panes.iter().map(|(tab, _)| Place::Tab(*tab));
+        let form = self.form.is_some().then_some(Place::Form);
+        start.into_iter().chain(tabs).chain(form).collect()
     }
 
     /// Goes to the tab of this source that was used last, and opens one if there is none.
@@ -110,28 +216,42 @@ impl Tabs {
         let Some(source) = workspace.tab(tab).map(|tab| tab.source) else {
             return;
         };
-        self.on_top = Some(tab);
         self.last_on.insert(source, tab);
-        let pane = self.pane(tab, window, cx);
-        if let Some(at) = self.position() {
+        self.last = Some(source);
+        self.pane(tab, window, cx);
+        self.go(Place::Tab(tab), window, cx);
+    }
+
+    fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_top = place;
+        if let Some(at) = self.places().iter().position(|one| *one == place) {
             self.scroll.scroll_to_item(at);
         }
-        pane.focus_handle(cx).focus(window, cx);
+        self.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
     /// Goes that many tabs further, and from the last one to the first.
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.position() else {
+        let places = self.places();
+        let Some(at) = places.iter().position(|place| *place == self.on_top) else {
             return;
         };
-        let to = (at as isize + by).rem_euclid(self.panes.len() as isize);
-        self.show(self.panes[to as usize].0, window, cx);
+        let to = (at as isize + by).rem_euclid(places.len() as isize);
+        self.turn_to(places[to as usize], window, cx);
     }
 
-    fn position(&self) -> Option<usize> {
-        let on_top = self.on_top?;
-        self.panes.iter().position(|(tab, _)| *tab == on_top)
+    /// What a press on a tab does.
+    fn turn_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        match place {
+            Place::Tab(tab) => self.show(tab, window, cx),
+            Place::Start | Place::Form => self.go(place, window, cx),
+        }
+    }
+
+    /// The source that a new tab opens on.
+    fn next_source(&self, cx: &App) -> Option<SourceId> {
+        self.chosen(cx).or(self.last)
     }
 
     fn pane(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) -> Entity<Pane> {
@@ -149,7 +269,7 @@ impl Tabs {
         window
             .on_action(move |_: &commands::New, window, cx| {
                 new.update(cx, |tabs, cx| {
-                    if let Some(source) = tabs.chosen(cx) {
+                    if let Some(source) = tabs.next_source(cx) {
                         tabs.open(source, window, cx);
                     }
                 });
@@ -165,26 +285,37 @@ impl Tabs {
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let workspace = self.desk.read(cx).workspace();
-        let count = self.panes.len();
-        let tabs: Vec<_> = self
-            .panes
-            .iter()
+        let places = self.places();
+        let count = places.len();
+        let tabs: Vec<_> = places
+            .into_iter()
             .enumerate()
-            .map(|(at, (id, _))| {
-                let id = *id;
-                let title = workspace.tab(id).map(|tab| title(tab, workspace));
-                one(
-                    ("tab", id.number()).into(),
-                    title.unwrap_or_default(),
-                    self.on_top == Some(id),
-                    cx,
-                )
-                .set_position(at + 1, count)
-                .on_click(cx.listener(move |tabs, _, window, cx| tabs.show(id, window, cx)))
-                .into_any_element()
+            .map(|(at, place)| {
+                let (id, title, icon): (ElementId, _, _) = match place {
+                    Place::Start => ("tab-start".into(), text::START.into(), None),
+                    Place::Tab(id) => {
+                        let title = workspace.tab(id).map(|tab| title(tab, workspace));
+                        let id = ("tab", id.number()).into();
+                        (id, title.unwrap_or_default(), Some(IconName::Table2))
+                    }
+                    Place::Form => {
+                        let added = self.added(cx).and_then(|id| workspace.source(id));
+                        let title = match added {
+                            Some(source) => (*source.name).clone().into(),
+                            None => form::NEW.into(),
+                        };
+                        ("tab-form".into(), title, Some(IconName::Database))
+                    }
+                };
+                one(id, title, icon, self.on_top == place, cx)
+                    .set_position(at + 1, count)
+                    .on_click(
+                        cx.listener(move |tabs, _, window, cx| tabs.turn_to(place, window, cx)),
+                    )
+                    .into_any_element()
             })
             .collect();
-        let new = self.chosen(cx).map(|source| {
+        let new = self.next_source(cx).map(|source| {
             parts::icon_button("tabs-new", IconName::Plus, text::NEW)
                 .mx(px(6.))
                 .on_click(cx.listener(move |tabs, _, window, cx| tabs.open(source, window, cx)))
@@ -220,7 +351,13 @@ impl Tabs {
 }
 
 /// One tab of the bar.
-fn one(id: gpui_kit::ElementId, title: SharedString, on_top: bool, cx: &App) -> base::Tab {
+fn one(
+    id: ElementId,
+    title: SharedString,
+    icon: Option<IconName>,
+    on_top: bool,
+    cx: &App,
+) -> base::Tab {
     let palette = theme::palette(cx);
     base::Tab::new(id)
         .selected(on_top)
@@ -259,7 +396,7 @@ fn one(id: gpui_kit::ElementId, title: SharedString, on_top: bool, cx: &App) -> 
                 .w(px(1.))
                 .bg(palette.line),
         )
-        .child(parts::small(IconName::Table2).text_color(palette.text_3))
+        .children(icon.map(|icon| parts::small(icon).text_color(palette.text_3)))
         .child(div().max_w(px(220.)).truncate().child(title))
 }
 
@@ -285,29 +422,48 @@ fn title(tab: &Tab, workspace: &Workspace) -> SharedString {
     }
 }
 
+impl Tabs {
+    /// What is on top, to give it the focus or to draw it.
+    fn with_top<R>(
+        &self,
+        start: impl FnOnce(&Entity<Start>) -> R,
+        pane: impl FnOnce(&Entity<Pane>) -> R,
+        form: impl FnOnce(&Entity<SourceForm>) -> R,
+    ) -> R {
+        let open = match self.on_top {
+            Place::Tab(top) => self.panes.iter().find(|(tab, _)| *tab == top),
+            Place::Start | Place::Form => None,
+        };
+        match (open, &self.form) {
+            (Some((_, open)), _) => pane(open),
+            (None, Some(open)) if self.on_top == Place::Form => form(&open.form),
+            _ => start(&self.start),
+        }
+    }
+}
+
 impl Focusable for Tabs {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match self.position() {
-            Some(at) => self.panes[at].1.focus_handle(cx),
-            None => self.focus.clone(),
-        }
+        self.with_top(
+            |start| start.focus_handle(cx),
+            |pane| pane.focus_handle(cx),
+            |form| form.focus_handle(cx),
+        )
     }
 }
 
 impl Render for Tabs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let below: AnyElement = match self.position() {
-            Some(at) => self.panes[at].1.clone().into_any_element(),
-            None => {
-                let sources = self.desk.read(cx).workspace().sources().next().is_some();
-                shell::start(sources, &self.focus, theme::palette(cx)).into_any_element()
-            }
-        };
+        let below: AnyElement = self.with_top(
+            |start| start.clone().into_any_element(),
+            |pane| pane.clone().into_any_element(),
+            |form| form.clone().into_any_element(),
+        );
         v_flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .when(!self.panes.is_empty(), |tabs| tabs.child(self.bar(cx)))
+            .child(self.bar(cx))
             .child(below)
     }
 }

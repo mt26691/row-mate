@@ -3,8 +3,6 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::Hidden;
-
 /// Why there is no connection. `Debug` and `Display` leave out the message, because servers repeat names in it.
 #[derive(Clone, PartialEq, Eq, Error)]
 #[error("no connection: {cause:?}")]
@@ -30,10 +28,10 @@ impl fmt::Debug for ConnectError {
 pub enum ConnectCause {
     UnknownHost,
     ClosedPort,
-    /// The password was not sent.
-    UntrustedCertificate {
-        issuer: Option<Hidden<String>>,
-    },
+    /// Nobody that we trust vouches for it. The right certificate file in the source helps. The password was not sent.
+    UntrustedCertificate,
+    /// For another host, out of date, or not the server's own. No certificate file helps. The password was not sent.
+    BadCertificate,
     /// Or an unknown role: servers do not say which of the two.
     WrongPassword,
     UnknownDatabase,

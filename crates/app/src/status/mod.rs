@@ -3,7 +3,7 @@
 use crate::{
     desk::Desk,
     grid,
-    strings::status as text,
+    strings::{form, status as text},
     tabs::Tabs,
     theme::{self, tokens},
 };
@@ -44,8 +44,10 @@ impl Render for Status {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let workspace = self.desk.read(cx).workspace();
-        let left = match self.tabs.read(cx).on_top() {
+        let tabs = self.tabs.read(cx);
+        let left = match tabs.on_top() {
             Some(tab) => grid::status(workspace, tab),
+            None if tabs.shows_unsaved_source(cx) => vec![form::NOT_SAVED.into()],
             None if workspace.sources().next().is_none() => vec![text::NO_SOURCE.into()],
             None => Vec::new(),
         };

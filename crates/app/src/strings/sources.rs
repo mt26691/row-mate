@@ -3,6 +3,7 @@
 use tandem_core::Environment;
 
 pub const SOURCES: &str = "Sources";
+pub const ADD: &str = "Add source";
 pub const NONE_YET: &str = "Sources you add appear here.";
 
 /// Beside a source of production, where there is little room.

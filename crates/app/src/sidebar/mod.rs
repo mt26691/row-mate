@@ -164,6 +164,13 @@ impl Render for Sidebar {
                             .text_size(tokens::size::BODY)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(text::SOURCES),
+                    )
+                    .child(
+                        parts::icon_button("sidebar-add", IconName::Plus, text::ADD).on_click(
+                            cx.listener(|side, _, window, cx| {
+                                side.tabs.update(cx, |tabs, cx| tabs.add(None, window, cx));
+                            }),
+                        ),
                     ),
             )
             .when(sources.is_empty(), |side| side.child(none_yet(palette)))

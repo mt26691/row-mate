@@ -116,14 +116,16 @@ fn the_bracket_follows_the_cursor_and_run_sends_what_it_marks(cx: &mut TestAppCo
 fn the_bracket_does_not_wait_for_an_answer(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1;\n\nSELECT 2, 3", cx);
     opened.settle(cx);
-    let mut after = |key: &str| {
-        opened.look_at_once(cx, |window, cx| window.press(key, cx));
-        opened.look_at_once(cx, |window, _| label(window, "editor-bracket"))
-    };
-    assert_eq!(after("left").as_deref(), Some("Run sends line 3"));
-    assert_eq!(after("enter").as_deref(), Some("Run sends lines 3 to 4"));
-    assert_eq!(after("x").as_deref(), Some("Run sends lines 3 to 4"));
-    assert_eq!(after("secondary-home"), None, "nobody knows what is there");
+    opened.without_runtime(cx, |cx, opened| {
+        let mut after = |key: &str| {
+            press(opened, &[key], cx);
+            says(opened, "editor-bracket", cx)
+        };
+        assert_eq!(after("left").as_deref(), Some("Run sends line 3"));
+        assert_eq!(after("enter").as_deref(), Some("Run sends lines 3 to 4"));
+        assert_eq!(after("x").as_deref(), Some("Run sends lines 3 to 4"));
+        assert_eq!(after("secondary-home"), None, "nobody knows what is there");
+    });
     let answered = says(&opened, "editor-bracket", cx);
     assert_eq!(answered.as_deref(), Some("Run sends line 1"));
 }

@@ -59,6 +59,18 @@ The scroll position is an `f32`. Beyond 16,777,216 pixels, which is row 645,000 
 - `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux)
 - On macOS an app stays open without windows unless it asks for `QuitMode::LastWindowClosed`, and nothing after `run` is reached. (source)
 
+## Fields, buttons and menus
+
+- **A mouse press on a kit `Button` does not focus it,** so the focus stays in the last field and that field never hears that it was left. Look at what a button needs when it is pressed. (source and tested)
+- Text that appears when a field is left can move a button away between press and release, and the click is lost. A field keeps the release for itself, so a container needs `capture_any_mouse_up`. (tested)
+- `InputState::set_value` empties the undo history and sends no `Change`. Text that is still being composed sends none either, and losing the focus commits it. (tested)
+- `Blur` is also sent when another application comes to the front and when the field is no longer drawn. Only if its focus handle is not focused any more, the human has left it. (tested)
+- Every way of pasting into a field goes through `Input::on_paste`, before the text is in the field. A masked field can be neither copied nor cut from. A pasted line break becomes a space. (source and tested)
+- `Radio::on_change` is not called for the one that is already chosen. (source and tested)
+- A menu gives the focus back to what had it before, which after a click is the last field and not the button. With a checked item the arrow keys start there, otherwise the first `down` takes the first item. (tested)
+- `base::Button` and `base::Tab` have a line height of 1, which cuts the marks of `ỵ` and `Ấ`. Set `.line_height(relative(1.5))`. (tested)
+- `StyledText::with_font_family_overrides` changes only whole runs and does nothing otherwise, **without a word**. Give the same range to `with_highlights` too, even with an empty style. (tested)
+
 ## Testing the interface
 
 - `#[gpui_kit::test]` with `TestAppContext` runs interface tests without a window. Elements are found by role, label or id. (source)

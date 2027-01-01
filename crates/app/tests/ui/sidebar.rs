@@ -1,9 +1,9 @@
-use crate::support::{Given, has_focus};
+use crate::support::{Given, config, has_focus};
 use gpui_kit::{
     Role, TestAppContext,
     test::{TestQueryExt, TestWindowExt},
 };
-use tandem_core::{Command, Environment, PostgresConfig, SourceConfig, TlsMode};
+use tandem_core::{Command, Environment, SourceConfig};
 
 const FIRST: (&str, u64) = ("source", 1);
 const SECOND: (&str, u64) = ("source", 2);
@@ -13,6 +13,11 @@ const THIRD: (&str, u64) = ("source", 3);
 fn without_a_source_it_says_what_will_be_there(cx: &mut TestAppContext) {
     let opened = Given::new().open(cx);
     opened.look(cx, |window, _| {
+        let add = window.find("sidebar-add");
+        assert_eq!(
+            (add.role(), add.label()),
+            (Some(Role::Button), Some("Add source"))
+        );
         assert!(window.find("sources-none").visible());
         assert!(window.try_find("sources").is_none());
     });
@@ -73,6 +78,8 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
         .open(cx);
     opened.look(cx, |window, cx| {
         window.press("tab", cx);
+        assert!(has_focus(window, "sidebar-add"));
+        window.press("tab", cx);
         assert!(has_focus(window, FIRST), "the list is one stop");
         window.press("down", cx);
         window.press("down", cx);
@@ -92,16 +99,8 @@ fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppCont
     let opened = Given::new().source("orders-dev").open(cx);
     opened.look(cx, |window, cx| {
         window.press("tab", cx);
+        window.press("tab", cx);
         assert!(has_focus(window, FIRST));
-    });
-    let config = SourceConfig::Postgres(PostgresConfig {
-        host: "localhost".into(),
-        port: 5432,
-        database: "billing".into(),
-        role: "tester".into(),
-        schema: None,
-        tls: TlsMode::Off,
-        authority: None,
     });
     opened
         .send(
@@ -109,7 +108,7 @@ fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppCont
             Command::AddSource {
                 name: "billing-dev".into(),
                 environment: Environment::Local,
-                config,
+                config: SourceConfig::Postgres(config("localhost")),
                 password: None,
             },
         )
