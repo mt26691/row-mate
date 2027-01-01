@@ -254,18 +254,23 @@ pub fn no_such_schema(schema: &str) -> Words {
 }
 
 /// `write` is the name as it has to stand in a statement, if it can be shown as it is.
-pub fn in_another_schema(name: &str, schemas: &[String], write: Option<&str>) -> Words {
+pub fn in_another_schema(
+    name: &str,
+    schemas: &[String],
+    write: Option<&str>,
+    read_again: bool,
+) -> Words {
     let there = format!("There is {} in {}.", with_article(name), listed(schemas));
     let there = match write {
         Some(write) => format!("{there} Write {write} to use it."),
         None => there,
     };
-    words("", there)
+    words(if read_again { READ_AGAIN } else { "" }, there)
 }
 
-pub fn no_place() -> Words {
+pub fn no_place(read_again: bool) -> Words {
     words(
-        "",
+        if read_again { READ_AGAIN } else { "" },
         "The server did not say where in your statement the error is. \
          The name may stand inside a function or a view that it uses.",
     )

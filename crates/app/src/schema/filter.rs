@@ -237,10 +237,13 @@ impl Tree {
                 }
                 key
             }
-            _ => filter.before.clone(),
+            _ => None,
         };
+        let before = filter.before.clone();
         self.filter = None;
         self.rebuild(cx);
+        // What was selected last may have been the sentence that nothing was found.
+        let goes_to = goes_to.filter(|key| self.at(key).is_some()).or(before);
         self.select_key(goes_to.as_ref(), cx);
         if had_focus {
             self.focus.focus(window, cx);

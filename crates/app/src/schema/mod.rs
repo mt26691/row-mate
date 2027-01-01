@@ -145,11 +145,15 @@ impl Tree {
             cx.observe_in(&tabs, window, |tree, _, window, cx| {
                 tree.follow_tabs(window, cx)
             }),
-            cx.on_focus_in(&focus, window, |tree, _, cx| {
-                tree.select_something(cx);
-                cx.notify();
+            // Both come at the end of a frame, and until it is over nothing can ask for the next one.
+            cx.on_focus_in(&focus, window, |_, _, cx| {
+                let tree = cx.entity();
+                cx.defer(move |cx| tree.update(cx, |tree, cx| tree.select_something(cx)));
             }),
-            cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&focus, window, |_, _, cx| {
+                let tree = cx.entity();
+                cx.defer(move |cx| tree.update(cx, |_, cx| cx.notify()));
+            }),
             cx.on_focus_lost(window, |tree, window, cx| {
                 let buttons = tree.buttons.borrow();
                 // The message that it stood in has gone, or is scrolled away.

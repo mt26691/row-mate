@@ -188,3 +188,14 @@ fn what_is_read_later_is_found_by_itself(cx: &mut TestAppContext) {
     assert!(there(&opened, "1/billing/table/invoices", cx));
     opened.look(cx, |window, _| assert!(has_focus(window, "sources")));
 }
+
+#[gpui_kit::test]
+fn enter_on_nothing_found_goes_back_to_where_it_began(cx: &mut TestAppContext) {
+    let opened = shop().open(cx);
+    unfold_public(&opened, cx);
+    click(&opened, ORDERS, cx);
+    typed(&opened, "paymet", cx);
+    press(&opened, &["down", "down", "enter"], cx);
+    assert!(!there(&opened, "schema-filter", cx));
+    assert_on(&opened, ORDERS, cx);
+}

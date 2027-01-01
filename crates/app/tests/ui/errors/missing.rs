@@ -82,12 +82,12 @@ fn a_table_of_another_schema_is_named_as_it_has_to_be_written(cx: &mut TestAppCo
         (
             "SELECT * FROM settlements",
             "settle",
-            "There is a settlements in billing. Write billing.settlements to use it.",
+            "Tandem has read the schema again. There is a settlements in billing. Write billing.settlements to use it.",
         ),
         (
             "SELECT * FROM public.\"Settled\"",
             "public",
-            "There is a Settled in billing. Write billing.\"Settled\" to use it.",
+            "Tandem has read the schema again. There is a Settled in billing. Write billing.\"Settled\" to use it.",
         ),
     ] {
         let opened = fails(text, Some(at), "42P01", cx);
@@ -110,10 +110,21 @@ fn without_a_place_no_name_is_guessed(cx: &mut TestAppContext) {
     assert_eq!(
         found(&opened, cx).as_deref(),
         Some(
-            "The server did not say where in your statement the error is. The name may stand inside a function or a \
-             view that it uses."
+            "Tandem has read the schema again. The server did not say where in your statement the error is. The name \
+             may stand inside a function or a view that it uses."
         )
     );
+}
+
+#[gpui_kit::test]
+fn a_source_that_was_never_unfolded_is_not_read_for_it(cx: &mut TestAppContext) {
+    let opened = a_tab_with("SELECT total(7)", cx);
+    let error = by(DatabaseCause::DoesNotExist, "42P01", "it does not exist");
+    opened.connector.on("SELECT total(7)", script().fail(error));
+    press(&opened, &["secondary-enter"], cx);
+    let found = found(&opened, cx);
+    assert!(found.is_some_and(|found| found.starts_with("The server did not say where")));
+    assert_eq!(opened.connector.catalogs(), []);
 }
 
 #[gpui_kit::test]
