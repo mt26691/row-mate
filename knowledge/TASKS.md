@@ -365,9 +365,18 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T902:** a pin is one more flag in `Kept` and one more condition in `Store::make_room`, both in `results/store.rs`.
 - **Measured** in `runtime/tests/resident.rs`, on Linux: the count is 0 to 2.4 % below the resident memory. After 15 results have come and gone, the process had held 592 to 594 MB at most for the cap of 512 MB, and up to 159 MB for a cap of 100 MB, because the allocator keeps pages that are partly used. Without `malloc_trim`, which needs `unsafe` in `results/memory.rs`, it was two to three times the cap. Nobody has measured macOS.
 
-**T117 · Errors appear where they happened** · `todo` · **UI**
+**T117 · Errors appear where they happened** · `review` · **UI**
 `app`, module `errors` · EDIT-5 · after T110
 - **Done when:** the right word behind a Vietnamese comment is underlined, and the mark goes when its line changes. F2 jumps to it. The five common causes of EDIT-5 have their sentence, and the server's text stays visible.
+- **How it works** is in the header of `app/src/editor/place.rs`, `errors/mod.rs`, `errors/told.rs` and `errors/foreign.rs`, and in `ARCHITECTURE.md`, section 5.
+- **Decided:** "Run again" sends exactly what failed, wherever the cursor is, and is off once that piece was touched. It is offered only where running again can help. An undo does not bring a mark back. An error without a cause that we know has no sentence of ours, as in the design.
+- **For T111:** an error after some rows stands below them, in `grid/mod.rs`, and takes up to two thirds of the pane. Put the rows where `grid-not-built` is, which then is above it: `errors::has_rows_above(run)` says so. `Progress` goes on drawing the error. The same place can take a cancelled run with rows.
+- **Seen with PostgreSQL 18:** it names no table for a missing privilege, so "linh_ro may not read billing.payouts." of the design never appears and "linh_ro may not do this." stands above the server's text, which does name it. At the end of a statement or on a space the nearest word is marked.
+- **For T113:** ids are `editor-error`, `error`, `error-plain`, `error-said`, `error-more`, `error-how-far`, `error-again`, `error-go` and `error-copy`. Which word in a statement makes it fail, and how, is in the header of `examples/look.rs`.
+- **For T201 and later:** a run belongs to its tab, so the error of the old source stays until `SetTabSource` drops the run or the next one starts. The error's view goes with that of its tab.
+- **For S4:** "Send to agent" is missing. An agent's edit moves the mark like one of the human.
+- **For S7:** two texts hold only while this version reads: "may not read" for every missing privilege with a table, and "Run again" without a question. "Roll back" is missing after an aborted transaction, which cannot happen before.
+- **Not there:** the progress of a run, other than its error, is not announced to a screen reader, see `facts/gpui-kit.md`.
 
 ## S2 Tabs that survive, and a schema to browse
 

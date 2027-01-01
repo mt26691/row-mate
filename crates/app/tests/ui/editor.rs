@@ -5,8 +5,8 @@
 use crate::support::{Given, Opened, has_focus};
 use gpui_kit::{TestAppContext, Window, test::TestWindowExt};
 use std::time::Duration;
-use tandem_core::{ConnectCause, DatabaseError, Environment};
-use tandem_testkit::{Gate, Script, connect_error, database_error, script};
+use tandem_core::Environment;
+use tandem_testkit::{Gate, Script, script};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -17,14 +17,14 @@ fn a_tab(cx: &mut TestAppContext) -> Opened {
     opened
 }
 
-fn a_tab_with(text: &str, cx: &mut TestAppContext) -> Opened {
+pub fn a_tab_with(text: &str, cx: &mut TestAppContext) -> Opened {
     let opened = a_tab(cx);
     paste(&opened, text, cx);
     opened
 }
 
 /// Writing it would close each quote and bracket.
-fn paste(opened: &Opened, text: &str, cx: &mut TestAppContext) {
+pub fn paste(opened: &Opened, text: &str, cx: &mut TestAppContext) {
     let text = gpui_kit::ClipboardItem::new_string(text.to_owned());
     opened.look(cx, |window, cx| {
         cx.write_to_clipboard(text);
@@ -32,7 +32,7 @@ fn paste(opened: &Opened, text: &str, cx: &mut TestAppContext) {
     });
 }
 
-fn press(opened: &Opened, keys: &[&str], cx: &mut TestAppContext) {
+pub fn press(opened: &Opened, keys: &[&str], cx: &mut TestAppContext) {
     opened.look(cx, |window, cx| {
         for key in keys {
             window.press(key, cx);
@@ -45,7 +45,7 @@ fn label(window: &Window, id: &'static str) -> Option<String> {
 }
 
 /// What is written there now.
-fn says(opened: &Opened, id: &'static str, cx: &mut TestAppContext) -> Option<String> {
+pub fn says(opened: &Opened, id: &'static str, cx: &mut TestAppContext) -> Option<String> {
     opened.look(cx, |window, _| label(window, id))
 }
 
@@ -58,24 +58,24 @@ fn progress(opened: &Opened, cx: &mut TestAppContext) -> (String, String) {
 }
 
 #[track_caller]
-fn shows(opened: &Opened, title: &str, more: &str, cx: &mut TestAppContext) {
+pub fn shows(opened: &Opened, title: &str, more: &str, cx: &mut TestAppContext) {
     assert_eq!(progress(opened, cx), (title.to_owned(), more.to_owned()));
 }
 
 /// Whether Run and Cancel can be pressed.
-fn able(opened: &Opened, cx: &mut TestAppContext) -> (bool, bool) {
+pub fn able(opened: &Opened, cx: &mut TestAppContext) -> (bool, bool) {
     opened.look(cx, |window, _| {
         let able = |id: &'static str| window.find(id).disabled() != Some(true);
         (able("editor-run"), able("editor-cancel"))
     })
 }
 
-fn sent(opened: &Opened) -> Vec<String> {
+pub fn sent(opened: &Opened) -> Vec<String> {
     opened.connector.statements()
 }
 
 /// Opens a tab, runs `SELECT 1` in it, which does what `script` says, and waits until all is quiet.
-fn run(script: Script, cx: &mut TestAppContext) -> Opened {
+pub fn run(script: Script, cx: &mut TestAppContext) -> Opened {
     let opened = a_tab_with("SELECT 1", cx);
     opened.connector.on("SELECT 1", script);
     press(&opened, &["secondary-enter"], cx);
@@ -350,54 +350,6 @@ fn at_the_limit_both_run_and_cancel_work(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_run_that_fails_says_so_and_why(cx: &mut TestAppContext) {
-    let missing = || DatabaseError {
-        position: Some(15),
-        ..database_error("42703", "column \"amont\" does not exist")
-    };
-    let failures = [
-        (
-            script().fail(missing()),
-            "The run failed",
-            "orders-dev answered 42703: column \"amont\" does not exist",
-        ),
-        (
-            script().rows(500).wait(SECOND).lose_connection(),
-            "Connection lost after 500 rows",
-            "More rows exist.",
-        ),
-        (
-            script().lose_connection(),
-            "The run failed",
-            "The connection to orders-dev was lost before the first row.",
-        ),
-        (
-            script().panic(),
-            "The run failed",
-            "The fault is in Tandem and not in the statement.",
-        ),
-    ];
-    for (script, title, more) in failures {
-        let opened = run(script, cx);
-        opened.pass(cx, SECOND);
-        shows(&opened, title, more, cx);
-        assert_eq!(able(&opened, cx), (true, false));
-    }
-}
-
-#[gpui_kit::test]
-fn a_source_that_cannot_be_reached_is_named(cx: &mut TestAppContext) {
-    let opened = a_tab_with("SELECT 1", cx);
-    let error = connect_error(ConnectCause::WrongPassword);
-    let message = error.message.clone();
-    opened.connector.on_connect(script().fail(error));
-    press(&opened, &["secondary-enter"], cx);
-    opened.settle(cx);
-    let more = format!("There is no connection to orders-dev: {message}");
-    shows(&opened, "The run failed", &more, cx);
-}
-
-#[gpui_kit::test]
 fn a_tab_keeps_its_cursor_and_its_history_while_another_is_on_top(cx: &mut TestAppContext) {
     let opened = a_tab_with("SELECT 1;\nSELECT 2;", cx);
     press(&opened, &["up", "shift-home"], cx);
@@ -416,7 +368,7 @@ fn a_tab_keeps_its_cursor_and_its_history_while_another_is_on_top(cx: &mut TestA
 }
 
 /// Of the first tab.
-fn text(opened: &Opened, cx: &mut TestAppContext) -> String {
+pub fn text(opened: &Opened, cx: &mut TestAppContext) -> String {
     opened.settle(cx);
     opened
         .desk

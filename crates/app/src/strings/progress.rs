@@ -2,7 +2,7 @@
 
 use super::numbers;
 use std::time::Duration;
-use tandem_core::{ConnectError, Extent, Refusal, Run, RunEnd, RunError, RunState};
+use tandem_core::{Extent, Run, RunEnd, RunError, RunState};
 
 /// What a screen reader calls the lower half of a tab.
 pub const RESULTS: &str = "Results";
@@ -75,38 +75,28 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
                 _ => format!("{rows} had arrived."),
             },
         ),
-        RunEnd::Failed(RunError::ConnectionLost) if run.tally.rows == 0 => said(
-            "The run failed",
-            format!("The connection to {source} was lost before the first row."),
-        ),
-        RunEnd::Failed(RunError::ConnectionLost) => {
-            said(format!("Connection lost after {rows}"), "More rows exist.")
-        }
-        RunEnd::Failed(error) => said("The run failed", why(error, source)),
+        RunEnd::Failed(_) => said("The run failed", how_far(run, source)),
     }
 }
 
-/// T117 puts more in the place of these: what to do about it, and the mark in the text.
-fn why(error: &RunError, source: &str) -> String {
-    match error {
-        RunError::Connect(ConnectError { message, .. }) => {
-            format!("There is no connection to {source}: {message}")
-        }
-        RunError::ConnectionLost => format!("The connection to {source} was lost."),
-        RunError::Database(error) => {
-            format!("{source} answered {}: {}", error.code, error.message)
-        }
-        RunError::Refused(Refusal::NoStatement) => {
-            "There is no statement at the cursor. Nothing was sent.".to_owned()
-        }
-        RunError::Refused(Refusal::SeveralStatements) => {
-            "This is more than one statement, and one run is one. Nothing was sent.".to_owned()
-        }
-        RunError::Refused(Refusal::OnlyReads) => {
-            "This version only reads, and the statement may change something. Nothing was sent."
-                .to_owned()
-        }
-        RunError::Broken => "The fault is in Tandem and not in the statement.".to_owned(),
+/// How far a run came that failed, and nothing for another. Why it did is in [`super::errors`].
+pub fn how_far(run: &Run, source: &str) -> String {
+    let RunState::Finished(RunEnd::Failed(error)) = &run.state else {
+        return String::new();
+    };
+    let lost = *error == RunError::ConnectionLost;
+    match (run.started_at, run.tally.rows) {
+        // The server may have been asked what it is.
+        _ if matches!(error, RunError::Refused(_)) => "The statement was not run.".to_owned(),
+        (None, _) => format!("Nothing was sent to {source}."),
+        // What is said about a lost connection names the rows.
+        (Some(_), _) if lost => format!("Failed after {}.", took(run)),
+        (Some(_), 0) => format!("Failed after {}. No rows had arrived.", took(run)),
+        (Some(_), rows) => format!(
+            "Failed after {}. {} had arrived.",
+            took(run),
+            numbers::rows(rows)
+        ),
     }
 }
 

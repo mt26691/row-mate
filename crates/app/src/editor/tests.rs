@@ -4,12 +4,12 @@
 use super::*;
 use crate::support::{Given, Opened};
 use gpui_kit::{
-    ElementInputHandler, TestAppContext,
+    Bounds, ElementInputHandler, Pixels, TestAppContext,
     test::{TestInput, TestWindowExt},
 };
 use std::ops::Range;
-use tandem_core::{Rope, SourceId, TextEdit};
-use tandem_testkit::Gate;
+use tandem_core::{DatabaseError, Rope, SourceId, TextEdit};
+use tandem_testkit::{Gate, Script, database_error, script};
 
 /// One tab without the rest of the window.
 struct Alone {
@@ -128,6 +128,54 @@ impl Opening {
             let marked = self.editor.read(cx).statements.marked()?;
             Some(self.shown(cx)[Range::from(marked)].to_owned())
         })
+    }
+
+    /// The word that is underlined, after all is quiet.
+    fn wrong(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.window.look(cx, |_, cx| {
+            let Place::Here { word, .. } = self.editor.read(cx).place() else {
+                return None;
+            };
+            Some(self.shown(cx)[Range::from(word)].to_owned())
+        })
+    }
+
+    /// Whether there is a mark. If there is, its line says what it said in the text of the run.
+    fn mark_is_right(&self, cx: &mut TestAppContext) -> bool {
+        let Place::Here { word, at } = self.editor.read_with(cx, |editor, _| editor.place()) else {
+            return false;
+        };
+        let (sent, _) = self.last_run(cx).unwrap();
+        let text = self.text(cx);
+        assert!(!word.is_empty() && word.touches(at));
+        let line = |at: usize| {
+            let (before, after) = (&text[..at], &text[at..]);
+            let start = before.rfind('\n').map_or(0, |at| at + 1);
+            let end = at + after.find('\n').unwrap_or(after.len());
+            text[start..end].trim_end_matches('\r')
+        };
+        assert_eq!(line(word.start()), line(word.end()));
+        let was = sent.split('\n').map(|line| line.trim_end_matches('\r'));
+        assert!(was.into_iter().any(|was| was == line(word.start())));
+        true
+    }
+
+    /// Where the wave is drawn, and where the text and the gutter are.
+    fn wave(&self, cx: &mut TestAppContext) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+        self.window.look(cx, |_, cx| {
+            let editor = self.editor.read(cx);
+            let Place::Here { word, .. } = editor.place() else {
+                return None;
+            };
+            mark::wave(&editor.state, word, cx)
+        })
+    }
+
+    fn select(&self, cx: &mut TestAppContext, range: Range<usize>) {
+        let state = self.editor.read_with(cx, |editor, _| editor.state.clone());
+        self.act(cx, |_, cx| {
+            state.update(cx, |state, cx| state.set_selected_range(range, cx));
+        });
     }
 
     fn refused(&self, cx: &mut TestAppContext) -> Option<String> {
@@ -268,6 +316,133 @@ fn a_bracket_that_nobody_confirms_goes_after_a_while(cx: &mut TestAppContext) {
     assert!(tab.marked(cx).is_some(), "the answer came late");
 }
 
+/// Whatever is sent fails at its first `amont`, after `before`.
+fn fails_at_amont(tab: &Opening, before: Script) {
+    tab.window.connector.on_any(move |statement| {
+        let error = DatabaseError {
+            position: Some(statement.find("amont")?),
+            ..database_error("42703", "column \"amont\" does not exist")
+        };
+        Some(before.clone().fail(error))
+    });
+}
+
+#[gpui_kit::test]
+fn a_selection_inside_a_statement_has_the_mark_at_its_word(cx: &mut TestAppContext) {
+    let text = "-- đối soát\r\nSELECT amont FROM (SELECT 'số', amont FROM orders) o";
+    let tab = Opening::with(text, cx);
+    fails_at_amont(&tab, script());
+    let piece = text.rfind("SELECT").unwrap()..text.rfind(')').unwrap();
+    tab.select(cx, piece);
+    tab.press(cx, "ctrl-enter");
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+    tab.press(cx, "f2");
+    let cursor = tab
+        .editor
+        .read_with(cx, |editor, cx| editor.state.read(cx).cursor());
+    assert_eq!(cursor, text.rfind("amont").unwrap());
+}
+
+#[gpui_kit::test]
+fn a_syllable_that_is_composed_while_the_statement_runs_moves_the_mark(cx: &mut TestAppContext) {
+    let tab = Opening::with("-- \nSELECT amont", cx);
+    let gate = Gate::new();
+    fails_at_amont(&tab, script().hold(&gate));
+    tab.press(cx, "ctrl-end");
+    tab.press(cx, "ctrl-enter");
+    tab.press(cx, "ctrl-home");
+    tab.press(cx, "end");
+    tab.compose(cx, "tiê");
+    gate.open();
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+    tab.compose(cx, "tiến");
+    tab.commit(cx, "tiếng");
+    assert_eq!(tab.text(cx), "-- tiếng\nSELECT amont");
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+}
+
+#[gpui_kit::test]
+fn going_to_the_error_while_composing_loses_no_letter(cx: &mut TestAppContext) {
+    let tab = Opening::with("SELECT amont;\n-- ", cx);
+    fails_at_amont(&tab, script());
+    tab.press(cx, "ctrl-home");
+    tab.press(cx, "ctrl-enter");
+    tab.press(cx, "ctrl-end");
+    tab.compose(cx, "tiê");
+    tab.press(cx, "f2");
+    // The input method knows nothing of it and goes on where it was.
+    tab.commit(cx, "tiếng");
+    assert_eq!(tab.text(cx), "SELECT amont;\n-- tiếng");
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+}
+
+#[gpui_kit::test]
+fn cursors_above_and_below_move_the_mark_between_them(cx: &mut TestAppContext) {
+    let tab = Opening::with("SELECT a,\n  amont,\nb FROM orders", cx);
+    fails_at_amont(&tab, script());
+    tab.press(cx, "ctrl-enter");
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+    let state = tab.editor.read_with(cx, |editor, _| editor.state.clone());
+    tab.act(cx, |window, cx| {
+        // As one step, like typing with several cursors.
+        let edits = [(0..0, "-- ghi chú\n"), (19..19, "c, ")];
+        state.update(cx, |state, cx| state.replace_ranges(edits, window, cx));
+    });
+    assert_eq!(
+        tab.text(cx),
+        "-- ghi chú\nSELECT a,\n  amont,\nc, b FROM orders"
+    );
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+}
+
+#[gpui_kit::test]
+fn the_wave_is_under_the_word_and_stays_inside_the_text(cx: &mut TestAppContext) {
+    let above = "-- dòng\n".repeat(300);
+    let wide = " ".repeat(2_000);
+    let text = format!("{above}SELECT {wide}amont,\n  1;\nSELECT 2");
+    let tab = Opening::with(&text, cx);
+    fails_at_amont(&tab, script());
+    tab.select(cx, above.len()..text.find(';').unwrap());
+    tab.press(cx, "ctrl-enter");
+    tab.press(cx, "ctrl-home");
+    assert_eq!(tab.wrong(cx).as_deref(), Some("amont"));
+    assert_eq!(tab.wave(cx), None, "its line is not on the screen");
+
+    // Far below and far to the right, and all of it comes into view.
+    tab.press(cx, "f2");
+    let seen = |cx: &mut TestAppContext| {
+        let (wave, text) = tab.wave(cx).unwrap();
+        assert!(text.top() < wave.top() && wave.bottom() <= text.bottom());
+        (wave, text)
+    };
+    let (wave, room) = seen(cx);
+    let whole = room.left() <= wave.left() && wave.right() <= room.right();
+    assert!(whole, "{wave:?} in {room:?}");
+    assert!(wave.size.width > px(20.));
+
+    // Scrolled to the side, it would be in the gutter without the mask.
+    tab.press(cx, "down");
+    tab.press(cx, "home");
+    let (wave, room) = seen(cx);
+    assert!(wave.left() > room.right(), "{wave:?} in {room:?}");
+}
+
+#[gpui_kit::test]
+fn the_wave_can_be_seen_where_there_is_nothing_to_underline(cx: &mut TestAppContext) {
+    let tab = Opening::with("SELECT \u{200b}", cx);
+    tab.window.connector.on_any(|_| {
+        let error = DatabaseError {
+            position: Some(7),
+            ..database_error("42703", "column does not exist")
+        };
+        Some(script().fail(error))
+    });
+    tab.press(cx, "ctrl-enter");
+    assert_eq!(tab.wrong(cx).as_deref(), Some("\u{200b}"));
+    let (wave, _) = tab.wave(cx).unwrap();
+    assert!(wave.size.width >= px(8.));
+}
+
 /// Steps through everything a person does to a text, in an order nobody would think of.
 #[gpui_kit::test]
 fn both_texts_stay_the_same_whatever_happens(cx: &mut TestAppContext) {
@@ -355,7 +530,17 @@ fn do_anything(mut dice: Dice, cx: &mut TestAppContext) {
         "escape",
     ];
     let tab = Opening::with("SELECT id, tên\r\nFROM orders;\n\nSELECT 2;\n", cx);
+    // Every run fails somewhere, so that there is always a mark to lead through what comes.
+    tab.window.connector.on_any(|statement| {
+        let error = DatabaseError {
+            position: Some(statement.len() / 2),
+            ..database_error("42601", "syntax error")
+        };
+        Some(script().fail(error))
+    });
+    let mut marked = 0;
     for _ in 0..120 {
+        marked += usize::from(tab.mark_is_right(cx));
         match dice.roll(10) {
             0..3 => {
                 let text = dice.pick(WRITTEN);
@@ -397,4 +582,5 @@ fn do_anything(mut dice: Dice, cx: &mut TestAppContext) {
             _ => tab.press(cx, dice.pick(KEYS)),
         }
     }
+    println!("{marked} steps had a mark");
 }

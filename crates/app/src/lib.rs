@@ -12,6 +12,7 @@
 //! | `tabs` | the tab bar, and what is below it in one tab |
 //! | `editor` | the upper half of a SQL tab |
 //! | `grid` | the lower half |
+//! | `errors` | why a run failed, in the lower half |
 //! | `status` | the bar at the bottom |
 //!
 //! | For all of them | Holds |
@@ -32,6 +33,7 @@ mod assets;
 pub mod commands;
 pub mod desk;
 pub mod editor;
+mod errors;
 pub mod grid;
 pub mod parts;
 pub mod shell;

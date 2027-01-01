@@ -394,7 +394,7 @@ pub fn environment(environment: Environment) -> &'static str {
     sources::environment(environment)
 }
 
-fn capital(text: &str) -> String {
+pub(super) fn capital(text: &str) -> String {
     let mut characters = text.chars();
     characters.next().map_or_else(String::new, |first| {
         first.to_uppercase().collect::<String>() + characters.as_str()

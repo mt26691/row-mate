@@ -279,6 +279,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Cannot format | Not formatted. Line 3 has a bracket that never closes. | Go to line 3 |
 | Stopped by the replica | The replica had to apply a change from the primary and stopped your query. | Run again |
 | Missing privilege | linh_ro may not read billing.payouts. | Go to the error |
+| Error of a run | The server’s own text, whole, and below it how long the run took and how many rows had arrived. An error after some rows stands below them | Go to the error / Copy the error |
+| Line with the error changed | The line with the error has changed since. | Go to the error, switched off |
 | Server time limit | The server stops this role after 30 s. | Run again / Explain |
 | Closing a tab | Close “release stuck orders”? | Roll back and close / Keep the tab open |
 | Restored tab | Results are not kept after a restart. Run again. | Run |
