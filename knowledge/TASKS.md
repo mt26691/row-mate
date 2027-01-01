@@ -129,10 +129,20 @@ The questions in `README.md` all have defaults. Number 1 (SSH) could move SRC-7 
 
 Starts when the knowledge is on `main`. `T001 → T002 | T003 | T004 → T007`, with T005 at any time, also beside S1
 
-**T001 · The workspace builds with its twelve crates** · `todo`
+**T001 · The workspace builds with its twelve crates** · `review`
 all crates · serves everything
 - **Done when:** a fresh clone builds with `--locked`. Packages are called `tandem-*`. Every outside version is exact and stands once, in the root. After a full build, building one crate alone compiles no outside crate again. An `unwrap` outside tests and an `unsafe` without a reason both fail. The size of the target folder is written here.
 - **Careful:** pins are `gpui-kit` 1.2.0, `tokio-postgres` 0.7.19, `pg_query` 18.1.0, `rmcp` 3.17.1, `arrow` 60.3.0, `rusqlite` 0.44.0, `keyring` 4.2.0, Rust 1.100.1. Cut debug information of dependencies: the spike's target folder took 11 GB and 40 GB are free. The app's binary must not be called `Tandem`, since it would overwrite `tandem` from `cli` on a Mac.
+- **Measured** on Linux, 4 cores, downloads not counted:
+
+  | In this order, in one target folder | Time | Size of `target` |
+  | --- | --- | --- |
+  | `cargo build --workspace` | 171 s | 3.0 GB |
+  | `cargo test --workspace` | + 50 s | 3.6 GB |
+  | `cargo clippy --workspace --all-targets` | + 69 s | 4.1 GB |
+
+  No code uses the libraries yet. A debug binary that links all of them has 210 MB, so each interface test binary adds about that much.
+- **One crate alone:** `cargo build-one tandem-core`, also `test-one` and `clippy-one`, from `.cargo/config.toml`. Plain `cargo build -p` compiles dozens of outside crates again (70 for `app`, 77 s), because cargo then chooses other features. Doing that for every crate adds 2.7 GB.
 
 **T002 · One command checks everything** · `doing`
 `scripts/check.sh`, `testkit` · removes the risk of having no CI · after T001
