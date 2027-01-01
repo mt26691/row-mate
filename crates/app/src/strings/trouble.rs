@@ -13,8 +13,8 @@ pub fn words(trouble: Trouble) -> (&'static str, String) {
     let (title, then) = match trouble {
         Trouble::InUse => (
             "Tandem is already open",
-            "Two at once would overwrite each other’s data, so this one stays empty. Go to the other window. If you \
-             have just closed it, wait a few seconds and start Tandem again.",
+            "Two at once would overwrite each other’s data, so this one stays empty. Go to the other window. If it \
+             does not react, or you have just closed it, make sure that it has ended and start Tandem again.",
         ),
         Trouble::Newer => (
             "Your data is from a newer Tandem",

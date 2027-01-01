@@ -447,9 +447,16 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
 - **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
 
-**T210 · A second start brings the first window forward** · `todo`
-`desktop` · APP-1 · after T201
+**T210 · A second start brings the first window forward** · `done`
+`desktop`, `run_with` in `app` · APP-1 · after T201
 - **Done when:** two starts at the same moment leave one process. After a crash, the left-over lock does not block the next start.
+- **How:** `desktop/src/single.rs`. `tandem.lock` in the data folder says who is first, and the first one listens on `tandem.sock` beside it. The second asks before it has a window, and ends with 0 and without a word. Measured: after 0.12 s.
+- **If the first one hangs,** the second opens its window after 3 s† and says "Tandem is already open", as before. It ends with 1 when the person closes it, because a message that leaves by itself may not have been read.
+- **The store keeps its own lock.** It decides alone if the disk takes over 0.3 s† or the folder cannot hold a lock or a socket. Then nobody can ask, and a second start says so in its window.
+- **On another workspace** the window stays there, and openbox only marks it. GPUI cannot ask for more, see `facts/gpui-kit.md`.
+- **For T308:** it can find the app on the same socket, and that answer is never out of date, unlike the file with a port in `MCP.md`, which a crash leaves behind. It needs a second word beside `show`, which tells the port and does nothing, and a decision where `cli` learns the folder: `data::folder` is in `desktop`. Never take `tandem.lock` to find out whether the app runs, or a start in that moment believes that it is the second.
+- **Tried by hand only:** another person of this machine, who gets no answer from our socket, and whose answer we do not believe. That needs root.
+- **To look at on a Mac:** `open -n` twice, once with the window in the Dock and once with another app in front.
 
 **T212 · SQL is coloured as PostgreSQL reads it** · `todo` · **UI**
 `connector-api`, `connector-postgres` module `language`, `app` module `editor` · EDIT-1 · beside T201, moved here from S11 by the user's wish on 2027-01-01

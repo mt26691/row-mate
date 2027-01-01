@@ -1,15 +1,19 @@
 //! How the app starts and ends, with every slice: nothing that was added is lost, and nothing goes wrong in silence.
 
 use crate::{
-    app::{App, data, new_home, run},
+    app::{App, data, in_front, new_home, run},
     s1::{address, until_open_on_the_server},
 };
 use serde_json::Value;
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::mpsc::{Receiver, channel},
+    os::unix::net::UnixStream,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -111,15 +115,178 @@ fn a_slow_disk_holds_up_neither_the_window_nor_its_end() {
     }
 }
 
+/// Ends without a word, and without a window of its own.
+fn assert_handed_over(second: &mut App) {
+    let status = second.end();
+    assert_eq!(status.code(), Some(0), "{}", second.stderr());
+    assert_eq!(second.stderr(), "");
+}
+
+fn windows_opened(app: &App) -> usize {
+    app.log().matches("window open").count()
+}
+
 #[test]
 #[ignore = "run scripts/prove.sh"]
-fn a_second_one_says_so_and_ends_and_the_first_goes_on() {
+fn app_1_a_second_start_brings_the_first_window_forward_and_ends() {
     let home = new_home();
     let mut first = App::start_in(&home, |_| {});
     first.until("id:sidebar");
-    let mut second = App::start_in(&home, |_| {});
-    assert_refused(&mut second, "Tandem is already open");
+    let window = first.window();
+    // With a folder of its own, so it is another Tandem and nobody asks it for anything.
+    let mut other = App::start();
+    other.until("id:sidebar");
+    for hidden in ["behind another window", "minimised"] {
+        if hidden == "minimised" {
+            run("xdotool", &["windowminimize", "--sync", &window]);
+        }
+        let covering = other.window();
+        run("xdotool", &["windowactivate", "--sync", &covering]);
+        assert_eq!(in_front(), Some(covering), "{hidden}");
+
+        let started = Instant::now();
+        assert_handed_over(&mut App::start_again(&home));
+        let ended = started.elapsed();
+        first.wait("window in front", || {
+            (in_front().as_ref() == Some(&window)).then_some(())
+        });
+        println!(
+            "{hidden}: the second start ended after {} ms.",
+            ended.as_millis()
+        );
+        first.photograph(&format!("brought-forward-{}", hidden.replace(' ', "-")));
+    }
+    assert_eq!(windows_opened(&first), 1, "{}", first.log());
+    assert_eq!(windows_opened(&other), 1, "{}", other.log());
     first.add_source("still-there", "postgres://tester@localhost/shop");
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn app_1_of_five_starts_at_the_same_moment_one_is_left() {
+    let home = new_home();
+    let mut starts: Vec<_> = (0..5).map(|_| App::start_again(&home)).collect();
+    let started = Instant::now();
+    while starts.len() > 1 {
+        starts.retain_mut(|start| match start.ended() {
+            None => true,
+            Some(status) => {
+                assert_eq!(status.code(), Some(0), "{}", start.stderr());
+                false
+            }
+        });
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{}",
+            starts.len()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    println!("One is left after {} ms.", started.elapsed().as_millis());
+    let left = &mut starts[0];
+    left.window();
+    left.press("ctrl+q");
+    assert_eq!(left.end().code(), Some(0), "{}", left.stderr());
+    assert_eq!(windows_opened(left), 1, "{}", left.log());
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn app_1_what_a_crash_leaves_is_in_nobodys_way() {
+    let home = new_home();
+    let mut first = App::start_in(&home, |_| {});
+    first.add_source("kept", "postgres://tester@localhost/shop");
+    first.signal("KILL");
+    first.end();
+    for left in ["tandem.lock", "tandem.sock"] {
+        assert!(data(&home).join(left).exists(), "{left} is not there");
+    }
+    let mut next = App::start_in(&home, |_| {});
+    next.until("id:sidebar");
+    next.find("role:ListBoxOption label:kept");
+    assert_handed_over(&mut App::start_again(&home));
+}
+
+/// It still waits for its server when the next one starts.
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn app_1_a_start_right_after_quitting_is_a_new_one() {
+    let home = new_home();
+    let server = SilentServer::start();
+    let mut first = App::start_in(&home, |_| {});
+    first.fill_form(
+        "silent",
+        &format!("postgres://tester@{}/shop", server.address),
+    );
+    first.drive("click id:form-test");
+    let _guest = server.guests.recv_timeout(Duration::from_secs(30)).unwrap();
+    first.press("ctrl+q");
+    let mut next = App::start_in(&home, |_| {});
+    next.until("id:sidebar");
+    assert!(first.end().success(), "{}", first.stderr());
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn app_1_if_the_first_one_hangs_the_second_says_so() {
+    let home = new_home();
+    let mut first = App::start_in(&home, |_| {});
+    first.until("id:sidebar");
+    first.signal("STOP");
+    let started = Instant::now();
+    let mut second = App::start_in(&home, |_| {});
+    second.until("id:trouble-quit");
+    println!("It says so after {} ms.", started.elapsed().as_millis());
+    assert_refused(&mut second, "Tandem is already open");
+    first.signal("CONT");
+    first.add_source("still-there", "postgres://tester@localhost/shop");
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn app_1_nonsense_and_asking_without_end_leave_the_app_usable() {
+    let home = new_home();
+    let mut first = App::start_in(&home, |_| {});
+    first.until("id:sidebar");
+    let socket = data(&home).join("tandem.sock");
+    let (over, asked) = (AtomicBool::new(false), channel());
+    thread::scope(|scope| {
+        for words in [&b"show\n"[..], b"quit\n", &[0xff; 4096]] {
+            let (socket, over, asked) = (&socket, &over, asked.0.clone());
+            scope.spawn(move || {
+                let mut times = 0;
+                while !over.load(Ordering::Relaxed) {
+                    let mut guest = UnixStream::connect(socket).unwrap();
+                    // Whoever writes nonsense can be sent away before all of it is written.
+                    let _ = guest.write_all(words);
+                    let mut answer = Vec::new();
+                    let _ = guest.read_to_end(&mut answer);
+                    let expected: &[u8] = if words == b"show\n" { b"shown\n" } else { b"" };
+                    assert_eq!(answer, expected);
+                    times += 1;
+                }
+                asked.send(times).unwrap();
+            });
+        }
+        let typed = "postgres://tester@localhost/a_name_with_many_letters";
+        first.fill_form("typed-meanwhile", typed);
+        // Through the display as well, where a window that loses the keyboard loses letters.
+        first.drive("click id:form-label");
+        first.drive("key secondary-a");
+        first.take_keyboard();
+        run(
+            "xdotool",
+            &["type", "--delay", "10", "none of these letters is lost"],
+        );
+        first.drive("click id:form-save");
+        first.until("id:form-added");
+        over.store(true, Ordering::Relaxed);
+    });
+    drop(asked.0);
+    let times: Vec<u32> = asked.1.iter().collect();
+    println!("Meanwhile they asked {times:?} times.");
+    assert!(times.iter().all(|times| *times > 3), "{times:?}");
+    first.find("role:ListBoxOption label:\"none of these letters is lost\"");
 }
 
 #[test]

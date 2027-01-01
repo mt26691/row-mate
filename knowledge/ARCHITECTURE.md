@@ -114,7 +114,7 @@ After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged t
 
 A full envelope channel slows the agent, never the human. Human commands do not use it.
 
-**Starting.** The window comes first and waits for nothing. Beside it, on a blocking thread: the folder, the store with its lock, the sources, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
+**Starting.** First, whether there is a Tandem with this folder already: then that one comes forward, and this one ends without a window. Otherwise the window comes first and waits for nothing but this look: 2 ms, 0.3 s at most if the disk is slow, and 3 s only if another one is there and neither answers nor ends. Beside it, on a blocking thread: the folder, the store with its lock, the sources, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
 
 **Ending.** The last window, the key for quitting, SIGTERM, SIGINT and SIGHUP take the same way: the windows close, then the runtime lets servers go and finishes what is being saved, for 2 s at most, then the log is written, for 0.5 s at most. Usually that is under 0.1 s. A second signal, or 5 s, ends the process at once. SIGHUP is left alone under `nohup`. A panic on the UI thread ends the app on the same way.
 
@@ -369,7 +369,7 @@ The masking engine itself is in `policy`, as plain functions over columns, so it
 
 SQLite, in the user's data folder, readable only by the user: sources without secrets, masks and allowed functions, tabs with their text, values and earlier versions, closed tabs, run history, saved queries, notes, handed-over items, pivot rules, settings and layout, clients with a hash of their token, audit log. Each slice adds its own tables. Secrets go to the OS keychain. Results are never written.
 
-- **One process per data folder.** The lock of SQLite keeps a second one out, which says so and ends. From T210 on, `desktop` also listens on a local socket, and a second start asks the first to show its window.
+- **One process per data folder.** `tandem.lock` in the folder is held until the process ends, and its owner listens on `tandem.sock`. A second start asks there for the window, which is all that can be asked for, and ends. If nobody answers for 3 s, it says so in a window. The lock of SQLite stays below that and keeps a second one out also where `tandem.lock` cannot be had.
 - Tab text is saved 500 ms after the last change. After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 
