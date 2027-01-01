@@ -7,19 +7,24 @@
 //! - **Time and ids arrive in the [`Envelope`].** Nothing here reads a clock or rolls dice.
 //! - **`Debug` is safe to log.** Statements, values, hosts and what a server said print as `[hidden]`.
 
+mod characters;
 mod command;
 mod edits;
 mod error;
 mod facts;
+mod group;
 mod hidden;
 mod ids;
+mod layout;
 mod run;
 mod senders;
 mod source;
+mod stored;
 mod tab;
 mod time;
 mod workspace;
 
+pub use characters::is_hidden;
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,
 };
@@ -28,14 +33,18 @@ pub use facts::{
     Answer, CodeRef, ColumnRef, MaskedUse, Origin, Origins, Output, Outputs, ParameterUse,
     RelationRef, SideEffect, StatementClass, StatementFacts, TransactionStep, UnknownPart, UsedFor,
 };
+pub use group::{BadGroupName, GroupName};
 pub use hidden::{Hidden, Secret};
-pub use ids::{ClientId, CommandId, RunId, SourceId, TabId};
+pub use ids::{ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
+pub use layout::{Fills, Layout, Panel, Side, WindowPlace, Within};
 pub use ropey::Rope;
 pub use run::{CancelReason, Extent, Run, RunEnd, RunLimits, RunState, RunTarget, Tally};
 pub use source::{
-    Environment, PasswordState, PostgresConfig, Source, SourceConfig, SourceStore, StoreError,
-    TlsMode,
+    Environment, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed, PasswordQuestion,
+    PasswordState, PostgresConfig, Removal, SessionState, Source, SourceConfig, SourceStore,
+    StoreError, StoredSources, TlsMode, Unreadable, UnreadableSource,
 };
-pub use tab::{Revision, Tab, TabText, TextEdit, TextRange};
+pub use stored::{SetAside, StorageState, Stored, StoredWorkspace, WorkspaceStore};
+pub use tab::{ClosedTab, NoRun, Revision, Tab, TabText, TextEdit, TextRange};
 pub use time::Timestamp;
 pub use workspace::Workspace;

@@ -12,8 +12,8 @@ A slice is finished and on `main` before the next one starts. The dates only div
 | --- | --- | --- | --- | --- |
 | [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
 | [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `done` |
-| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `doing` |
-| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
+| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables, group sources | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, SRC-8, APP-1, APP-5, the colours of EDIT-1 | 01-02 02:30 | `doing` |
+| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
 | [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-02 20:30 | `todo` |
 | [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-03 02:00 | `todo` |
@@ -241,7 +241,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 **T105 · Rows pause at the limit and stop on cancel** · `done`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
-- **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
+- **Done when:** 25,000 rows arrive in three steps with a limit of 10,000. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
 - **Cancelling:** wait until the server has closed the connection that carried the cancel, or it hits the next statement (`facts/postgres.md`, tested). The driver's `cancel_query` does not wait. A paused read whose rows are all sent gets no error, so end it with `Extent::Limit` yourself. `contract::check` tests both.
 - **How a run is kept from writing** is at the top of `read.rs`. The server does it, with a read-only transaction around each run that is rolled back. Our look at the text (`language/plan.rs`) only gives a clear answer early. The server reads the text twice, so the settings that decide how go directly before each reading. A function that reaches out of the transaction is the human's own: another server, a file, an advisory lock, `COPY … TO PROGRAM` inside a function.
@@ -315,7 +315,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
 - **Done when:** the bracket follows the cursor. `⌘↩` runs that statement and `⌘.` cancels, also right after a composition. A run with an old revision says "The text just changed. Press again."
 - **How it works** is in the header of each file in `app/src/editor/` and in `ARCHITECTURE.md`, section 5.
-- **Decided:** with a selection, the bracket marks the one statement in it, and none or several have no bracket and are not sent. Lines do not wrap. The kit's own find bar and folding are off. Results are 10,000 rows at most, as `RunLimits` says.
+- **Decided:** with a selection, the bracket marks the one statement in it, and none or several have no bracket and are not sent. Lines do not wrap. The kit's own find bar and folding are off. `RunLimits` says how many rows a run brings.
 - **For T111:** `editor::Progress` stands in the lower half while there are no rows. It says each state of a run in words from `strings/progress.rs`, which the bar above the rows can use. Numbers and times are written by `strings/numbers.rs`. Remove `grid-not-built` with the first rows. Whoever draws something beside the counting time uses `cached`, as `tabs/pane.rs` does, and then notifies itself for everything it shows. Focus goes to the element `run` when its Cancel button goes; the grid can take that over. Commands for the whole tab have the context `SqlTab`.
 - **For T117:** a failed run is two lines in `strings/progress.rs`, `why`. The place of an error in the text is to be drawn like the bracket, see `editor/bracket.rs`.
 - **For T112:** `Editor::new` takes over whatever text the workspace has.
@@ -325,7 +325,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 **T111 · The grid shows rows truthfully** · `done` · **UI**
 `app`, module `grid` · GRID-1, RUN-2 · after T116
-- **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
+- **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "500 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **How it works** is in the header of `grid/mod.rs`. How a value looks is in `grid/value.rs` and, for the person, in `DESIGN.md`.
 - **For S6, copying:** take the text from `value::exact`, never from what is shown. It is what `psql` prints, also where the cell shows `true` for `t` or UTC for another offset. It is tested against the table in `connector-postgres/src/read/values.rs`.
 - **For S6, the rest:** one active cell is all there is. Right click and Shift+F10 do nothing on purpose. Until the value viewer exists, a long value is read by widening its column, up to 2,000 px, or with `substr()`. Sorting needs the numbers of rows between the kit's row and ours in `Rows::look`.
@@ -402,14 +402,28 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 → T205 | T206 | T210 → T207 | T208 → T209 → T211`
+`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
-**T201 · Types for tab life, catalog and layout** · `todo`
-`core`, `connector-api` · all of S2 · after S1
-- **`core`:** `WorkspaceId` (C7 in `FEATURES.md`), `ClosedTab`, `Layout`, `StorageState`; the commands `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `SetTabSource`, `ChangeSource`, `CopySource`, `RemoveSource`, `SetLayout`, `SourceChanged`, `CatalogChanged`, `StorageChanged`.
-- **`connector-api`:** `CatalogScope`, `CatalogView`, `Relation`, `Column`, `Key`, `Index`, and `StatementWish` with "open a table".
+**T201 · Types for tab life, catalog and layout** · `done`
+`core`, `connector-api` · all of S2, with the groups of SRC-8 · after S1
+- **`core`:** `WorkspaceId` (C7 in `FEATURES.md`), `Stored` with `StoredSources` and `StoredWorkspace`, `ClosedTab`, `NoRun`, `Layout`, `StorageState`, `SetAside`, `GroupName`, `PasswordQuestion`, `SessionState`, `Removal`; the trait `WorkspaceStore`; the commands `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `SetTabSource`, `EndSession`, `SetLayout`, `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `StorePassword`, `AnswerPassword`, `SessionChanged`, `CatalogChanged`, `StorageChanged`.
+- **`connector-api`:** `Session::catalog` with `CatalogScope`, `CatalogPart` and `CatalogSink`; `CatalogView`, `Relation`, `Column`, `Key`, `Index`, `Partitions`; `Language::build` with `StatementWish`.
+- **Changed on the way:** there is no `CopySource`, because a copy is `AddSource` without the password. `EndSession`, `SessionChanged`, `StorePassword` and `AnswerPassword` are new, because the design needs them.
+- **Nobody has this yet,** all of it in `runtime`: saving after 500 ms with `StorageChanged` and "Try saving again" (best with T203); the password question, removing, forgetting, `SessionChanged`, `EndSession`, `SaveSources` and testing a changed source with the password it has (T214). Until then `effects.rs` logs an error, and the workspace refuses what leads there.
+- **For T202:** `apply` answers `NotBuilt`; remove the variant with the last command. `Workspace::new` has to turn the run that a stored tab names into `NoRun::Restarted`, and every change of tabs or layout ends with one `SaveWorkspace`. `Tab::from_text` may look only at the beginning of the text, or a key takes longer than 1 ms. Let the revision of a restored tab jump ahead: up to 500 ms of typing can be lost, and an agent could hold the same number for another text. `SetGroup` and `RenameGroup` change unreadable sources too. Renaming a group also renames it in `Layout::folded`, but joining two or emptying one leaves the old name there, so that Undo brings the group back folded as it was.
+- **For T203:** `Store::stored` is what the app starts with, and `set_aside` belongs there. `group` needs a column. What stands there and cannot be a `GroupName` is no group, and never a reason to lose the source. `save_sources` is one transaction, and writes only the group of a source that it cannot read. A full disk is `StoreError::DiskFull`, which nothing reports yet. In `save_workspace`, compare tabs with `Arc::ptr_eq` first.
+- **For T204:** `contract::check_catalog` is the definition of done, on 15 to 19. Report `DatabaseCause::DoesNotExist` for what a statement or a schema names and nobody finds. `PostgresLanguage::build` quotes every name; it should quote only where that is needed.
+- **For T205:** key the cache by source and config. A catalog that waits for a password is a question with `run: None`, and after "do not connect" its `Reading` is `Idle`. Cloning a `Schema` copies no table, so build the partial view after each piece, and send `CatalogChanged` at most 30 times a second. `app` needs `Language::build` from you. `FakeConnector::set_catalog` and `on_catalog` stand in for a server.
+- **For T206:** whether a tab was visited since its run ended, and so the mark "done, failed, no answer", is state of the interface and is not stored. `Tab::name` is `None` if nothing names it, then show the name of its source. "payments 2" is made when it is drawn: count by id, so that moving a tab renames none.
+- **For T207:** a tab is unchanged if it has the same source and the text of `build`. If its `run` is `None`, run it again.
+- **For T208:** take `Workspace::layout`, change it and send it in the same moment. `Panel::shown` is what the human wants; what a narrow window hides is not stored. Where a window position counts from differs by system, see `facts/gpui-kit.md`.
+- **For T209:** "Close both connections" is `EndSession` for each tab whose `Workspace::session` is `Outdated`.
+- **For T212:** it adds to `Language` too. Besides `PostgresLanguage` and `FakeLanguage`, two stand-ins implement it, in `testkit/tests/contract.rs` and `runtime/tests/runtime/odd.rs`.
+- **For T213:** `SetGroup` and `RenameGroup` alone change them, so a form that was open for a while does not bring an old one back. "Ungroup" is `SetGroup` with `Workspace::in_group` and no group. For Undo, keep that list and the old name from before the change, and send them as one `SetGroup`; it works the same for a join. No command folds or unfolds for you: "a source that you add or move unfolds its group" is a `SetLayout` of yours. Ask `GroupName::is_same`, not `==`. The design wants "test 2" before "test 10", and nothing in `core` sorts like that.
+- **Measured:** looking at all names of 5,000 tables with 20 columns each, lower case and all, takes a debug build less than 50 ms; the test stops there.
+- **Not in here:** checks, triggers and sizes of tables (S3, S11), and the height of the editor in a tab, which no document asks to keep.
 
 **T202 · Tabs open, move, close and come back** · `todo`
 `core` · TAB-1, SRC-2 · after T201
@@ -418,6 +432,10 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T203 · Typed text is on disk after half a second** · `todo`
 `store` · TAB-2, APP-5 · after T201
 - **Done when:** killing the process one second after a change loses nothing. A damaged file is set aside and kept. A read-only folder is reported, and reported again when it works. A change of format keeps a copy.
+
+**T214 · The runtime asks for passwords, removes sources and lets sessions go** · `todo`
+`runtime` · SRC-2, SRC-3 · after T202, T203
+- **Done when:** ten runs that need one password ask once, and one answer lets all of them go on or ends them. A wrong password asks again and says why. What was typed goes to the keychain only after the server has taken it. Removing takes the password out of the keychain first, and if that fails the source stays. Closing a tab, giving it another source and `EndSession` leave no connection on the server. `SessionChanged` is true in both directions. A changed source is tested with the password it has.
 
 **T204 · The catalog is read by schema** · `todo`
 `connector-postgres`, module `catalog` · SCH-1 · after T201
@@ -442,10 +460,34 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 **T209 · A source is changed, copied or removed** · `todo` · **UI**
 `app`, module `sources` · SRC-2 · after T206
 - **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+- **The password of a changed source:** another host, port or role means that the stored one is forgotten (SRC-2). `core` decides that, and the form says it before Save: the field is empty and asks for the password of the new place. `PasswordChange::Keep` holds for every other change.
 
-**T210 · A second start brings the first window forward** · `todo`
-`desktop` · APP-1 · after T201
+**T213 · Sources stand in groups** · `todo` · **UI**
+`app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
+- **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
+
+**T210 · A second start brings the first window forward** · `done`
+`desktop`, `run_with` in `app` · APP-1 · after T201
 - **Done when:** two starts at the same moment leave one process. After a crash, the left-over lock does not block the next start.
+- **How:** `desktop/src/single.rs`. `tandem.lock` in the data folder says who is first, and the first one listens on `tandem.sock` beside it. The second asks before it has a window, and ends with 0 and without a word. Measured: after 0.12 s.
+- **If the first one hangs,** the second opens its window after 3 s† and says "Tandem is already open", as before. It ends with 1 when the person closes it, because a message that leaves by itself may not have been read.
+- **The store keeps its own lock.** It decides alone if the disk takes over 0.3 s† or the folder cannot hold a lock or a socket. Then nobody can ask, and a second start says so in its window.
+- **On another workspace** the window stays there, and openbox only marks it. GPUI cannot ask for more, see `facts/gpui-kit.md`.
+- **For T308:** it can find the app on the same socket, and that answer is never out of date, unlike the file with a port in `MCP.md`, which a crash leaves behind. It needs a second word beside `show`, which tells the port and does nothing, and a decision where `cli` learns the folder: `data::folder` is in `desktop`. Never take `tandem.lock` to find out whether the app runs, or a start in that moment believes that it is the second.
+- **Two displays of one person,** such as a remote desktop beside the local one: the window comes forward on the first display, and the second start ends without a word. A person at the second display sees nothing happen. Left like that, because Linux comes after the Mac.
+- **Tried by hand only:** another person of this machine, who gets no answer from our socket, and whose answer we do not believe. That needs root.
+- **To look at on a Mac:** `open -n` twice, once with the window in the Dock and once with another app in front.
+
+**T212 · SQL is coloured as PostgreSQL reads it** · `done` · **UI**
+`connector-api`, `connector-postgres` module `language`, `app` module `editor` · EDIT-1 · beside T201, moved here from S11 by the user's wish on 2027-01-01
+- **How:** `gpui_base::input::InputHighlighter` takes our own colours, so `tree-sitter` is not needed. The rules are those that `language/split.rs` already follows, and the trait `Language` gives them to the editor, because the filter of a log source needs its own in S13.
+- **Done when:** comments inside each other, `$tag$`, `E'\''`, `U&''`, `"Order Items"` and text that is still open at the end are coloured as PostgreSQL reads them, compared with its scanner on random texts. `name`, `type`, `status` and `value` as columns stay plain, and the words of everyday statements do not. With 50,000 lines a key is drawn within one frame, also when it opens a comment on line 1. Composing Telex, the bracket and the underline of an error stay as they are.
+- **The rule:** words that PostgreSQL reserves are keywords, unless they stand behind a dot or `AS`, where any word is a name. Every other word is a keyword only beside the words it belongs to in the grammar, such as `BY` behind `PARTITION`, and a name everywhere else. The places are one table, `language/words.rs`; 48 everyday statements in `language/tests/color.rs` show it, keywords written large.
+- **Names on purpose:** types and functions, also `bigint` and `coalesce`, which have a grammar of their own. The mockups colour `count` and `timestamptz`; here they are plain. `:name` gets its colour with EDIT-4.
+- **Open:** the rows behind `COPY … FROM stdin` and the commands of `psql` are coloured like SQL. `UPDATE` below a statement without its semicolon is plain, because PostgreSQL reads one statement there. Some words need the next one on the same line, such as `NULLS` its `LAST`.
+- **Measured** in a release build on four cores that were busy with other builds, a key in 50,000 lines and its frame, 200 times: median 2.1 ms, 95 % within 7.5, longest 14.2. When the key opens or closes a comment on line 1: 3.5, 10.4 and 25.6. So the longest one is a frame late. It uses the few colours of `FakeLanguage`; `cargo run --release -p tandem-app --example measure` prints it first.
+- **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
+- **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
 **T211 · Proof of S2** · `todo` · **UI**
 
@@ -455,7 +497,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T301 · Types for clients, modes and masking** · `todo`
 `core`, `policy`, `runtime` · all of S3 · after S2
-- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
+- **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `PauseAgents`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
 - **`policy`:** `MaskRule`, `MaskReason`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
 - **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
 
@@ -500,14 +542,14 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
-- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells.
+- **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own or is also made from another masked column. One word above the rows says what agents get of this result, and its card says why.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
 
 **T314 · Masks reach every copy in the catalog** · `todo`
 `connector-postgres`, module `catalog` · SAFE-1 · after T204, T313
-- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. After `RENAME COLUMN` a mask stays, and the source menu says why. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
+- **Done when:** a mask set by hand on a parent holds for its partitions, and one on a partition for the parent. Views, materialized views and generated columns inherit, through several steps too. One made from `email` and `phone` is masked until neither of them is. After `RENAME COLUMN` a mask stays, and the source menu says why. `phone_2`, added by DDL, is masked without any action. A default, a check, an index condition and a partition bound that touch a masked column come without their literals.
 
 **T315 · A result the human loaded is checked in the background** · `todo`
 `connector-postgres` module `read`, `runtime` · AGT-12 · after T313
@@ -524,7 +566,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 
 **T318 · Agents are listed and revoked, and the server shows its state** · `todo` · **UI**
 `app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
-- **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused.
+- **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused. Pause (AGT-5) stands in the title bar from the first agent on and is still on after a restart; what S4 adds to it is stopping work of an agent that runs. The page of an agent shows its last 50 calls from the audit log in plain words, without a value.
 
 ## S4 The agent works in my tabs
 
@@ -683,7 +725,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 
 **T609 · The grid sorts, filters and finds** · `todo` · **UI**
 `app`, module `grid` · GRID-2 · after T605
-- **Done when:** the bar says that only loaded rows are covered. "Apply in the query" makes one edit and runs nothing. Filtering for a value in row 20,000 of 25,000, with 10,000 loaded, says *loaded*.
+- **Done when:** the bar says that only loaded rows are covered. "Apply in the query" makes one edit and runs nothing. Filtering for a value in row 1,000 of 1,250, with 500 loaded, says *loaded*. A tab can be given larger pages beside "Load more" (RUN-2), up to 1,000,000 rows.
 
 **T610 · A selection is copied in six formats** · `todo` · **UI**
 `app`, module `grid` · GRID-4 · after T604, T609

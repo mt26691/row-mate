@@ -5,7 +5,7 @@ use std::thread;
 use rusqlite::params;
 use tandem_core::{
     Environment, PasswordState, Source, SourceConfig, SourceId, SourceStore, StoreError, TlsMode,
-    Workspace,
+    Unreadable, UnreadableSource, Workspace,
 };
 
 use super::{Place, source};
@@ -22,7 +22,7 @@ fn insert(store: &Store, id: i64, environment: &str, config: &str) {
 #[test]
 fn a_new_folder_has_no_sources() {
     let place = Place::new();
-    assert_eq!(place.open().unwrap().sources(), Ok(Vec::new()));
+    assert_eq!(place.open().unwrap().sources(), Ok(Vec::new().into()));
 }
 
 #[test]
@@ -76,9 +76,43 @@ fn a_source_returns_exactly_as_it_was_saved() {
     }
     drop(store);
 
-    let mut found = place.open().unwrap().sources().unwrap();
-    found.sort_by_key(|source| source.id);
+    let found = place.open().unwrap().sources().unwrap().readable;
     assert_eq!(found, expected);
+}
+
+/// A later source has the larger id, so this is the order in which the human added them. SQLite takes the largest ids
+/// for negative numbers.
+#[test]
+fn sources_come_in_the_order_of_their_ids() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    let largest_positive = i64::MAX as u64;
+    let in_order = [
+        1,
+        2,
+        9 << 32,
+        largest_positive,
+        largest_positive + 1,
+        u64::MAX,
+    ];
+    for number in [3, 5, 1, 4, 0, 2].map(|place| in_order[place]) {
+        store.save_source(&source(number)).unwrap();
+    }
+    let changed = Source {
+        name: "changed".into(),
+        ..source(2)
+    };
+    store.save_source(&changed).unwrap();
+    let ids = |store: &Store| {
+        let found = store.sources().unwrap().readable;
+        found
+            .iter()
+            .map(|source| source.id.number())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&store), in_order);
+    drop(store);
+    assert_eq!(ids(&place.open().unwrap()), in_order, "after a restart");
 }
 
 #[test]
@@ -101,7 +135,7 @@ fn saving_again_replaces_the_source_and_nothing_that_belongs_to_it() {
     };
     store.save_source(&changed).unwrap();
 
-    assert_eq!(store.sources(), Ok(vec![changed]));
+    assert_eq!(store.sources(), Ok(vec![changed].into()));
     let count = "SELECT count(*) FROM tab";
     let tabs: i64 = store
         .database
@@ -128,7 +162,7 @@ fn rows_of_the_first_version_stay_readable() {
         "Local",
         r#"{"Postgres":{"host":"","port":5433,"database":"","role":"","schema":null,"tls":"Off","authority":null}}"#,
     );
-    let found = store.sources().unwrap();
+    let found = store.sources().unwrap().readable;
     assert_eq!(found.len(), 2);
     let SourceConfig::Postgres(config) = &found[0].config;
     assert_eq!(config.host, "db.example.com");
@@ -182,14 +216,42 @@ fn what_this_version_does_not_know_hides_only_itself() {
         ),
     );
 
+    insert(
+        &store,
+        7,
+        "Production",
+        &format!(r#"{{"Postgres":{known}}}"#),
+    );
+    let safe = "UPDATE source SET password_state = 'InASafe' WHERE id = 7";
+    store.database.write(|data| data.execute(safe, [])).unwrap();
+
     let ids = |store: &Store| {
-        let sources = store.sources().unwrap();
+        let sources = store.sources().unwrap().readable;
         sources
             .iter()
             .map(|one| one.id.number())
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(&store), [1, 6]);
+    let unreadable = |id, environment, why| UnreadableSource {
+        id: SourceId::new(id),
+        name: "kept".into(),
+        environment,
+        group: None,
+        why,
+    };
+    let local = Some(Environment::Local);
+    assert_eq!(
+        store.sources().unwrap().unreadable,
+        [
+            unreadable(2, local, Unreadable::Config),
+            unreadable(3, None, Unreadable::Environment),
+            unreadable(4, local, Unreadable::Config),
+            unreadable(5, local, Unreadable::Config),
+            unreadable(7, Some(Environment::Production), Unreadable::PasswordState),
+        ],
+        "each is named, with what is known about it"
+    );
 
     store.save_source(&source(1)).unwrap();
     let count = "SELECT count(*) FROM source";
@@ -197,7 +259,7 @@ fn what_this_version_does_not_know_hides_only_itself() {
         .database
         .read(|data| data.query_row(count, [], |row| row.get(0)))
         .unwrap();
-    assert_eq!(stored, 6, "the others are still there");
+    assert_eq!(stored, 7, "the others are still there");
 }
 
 #[test]
@@ -209,7 +271,7 @@ fn a_path_that_json_cannot_hold_is_an_error_and_changes_nothing() {
     let SourceConfig::Postgres(config) = &mut odd.config;
     config.authority = Some(OsString::from_vec(vec![b'/', 0xff]).into());
     assert_eq!(store.save_source(&odd), Err(StoreError::NotWritable));
-    assert_eq!(store.sources(), Ok(vec![source(1)]));
+    assert_eq!(store.sources(), Ok(vec![source(1)].into()));
 }
 
 #[test]
@@ -227,7 +289,7 @@ fn many_threads_share_one_store() {
             });
         }
     });
-    assert_eq!(store.sources().unwrap().len(), 200);
+    assert_eq!(store.sources().unwrap().readable.len(), 200);
 }
 
 #[test]
@@ -244,7 +306,7 @@ fn a_panic_during_a_write_takes_it_back_and_the_store_goes_on() {
         });
         assert!(broken.join().is_err());
     });
-    assert_eq!(store.sources(), Ok(vec![source(1)]));
+    assert_eq!(store.sources(), Ok(vec![source(1)].into()));
     store.save_source(&source(2)).unwrap();
 }
 
@@ -259,7 +321,7 @@ fn the_workspace_starts_with_what_was_stored() {
     let mut kept = source(2);
     kept.password = PasswordState::InKeychain;
     store.save_source(&kept).unwrap();
-    let workspace = Workspace::new(store.sources().unwrap());
+    let workspace = Workspace::new(store.stored().unwrap());
     let state = |number| {
         let source = workspace.source(SourceId::new(number)).unwrap();
         source.password

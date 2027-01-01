@@ -39,7 +39,7 @@ fn a_second_process_gets_an_error_and_after_a_crash_everything_is_there() {
     assert!(asked.elapsed() < Duration::from_secs(4));
 
     drop(first);
-    assert_eq!(place.open().unwrap().sources(), Ok(vec![source(1)]));
+    assert_eq!(place.open().unwrap().sources(), Ok(vec![source(1)].into()));
 }
 
 #[test]
@@ -76,10 +76,10 @@ fn a_full_disk_is_an_error_and_it_goes_on_once_there_is_room() {
     let mut large = source(2);
     large.name = "x".repeat(100_000).into();
     assert_eq!(store.save_source(&large), Err(StoreError::NotWritable));
-    assert_eq!(store.sources(), Ok(vec![source(1)]));
+    assert_eq!(store.sources(), Ok(vec![source(1)].into()));
     limit(1_000_000);
     store.save_source(&large).unwrap();
-    assert_eq!(store.sources().unwrap().len(), 2);
+    assert_eq!(store.sources().unwrap().readable.len(), 2);
 }
 
 /// `mount -t tmpfs -o size=256k tmpfs /somewhere`, then run this with `TANDEM_STORE_TEST=/somewhere`.
@@ -112,16 +112,16 @@ fn on_a_small_disk() {
         }
     }
     assert!(failed > 0);
-    let kept = store.sources().unwrap();
+    let kept = store.sources().unwrap().readable;
     println!("{failed} refused, {} kept", kept.len());
     drop(store);
     println!(
         "opened again while full: {:?}",
-        open().map(|store| store.sources().unwrap() == kept)
+        open().map(|store| store.sources().unwrap().readable == kept)
     );
     fs::remove_file(&filler).unwrap();
     let store = open().unwrap();
-    assert_eq!(store.sources().unwrap(), kept);
+    assert_eq!(store.sources().unwrap().readable, kept);
     store.save_source(&source(900)).unwrap();
 }
 
@@ -239,7 +239,7 @@ fn a_first_start_that_was_cut_off_is_no_damage() {
         let store = place.open().unwrap();
         store.save_source(&source(1)).unwrap();
         drop(store);
-        assert_eq!(place.open().unwrap().sources().unwrap().len(), 1);
+        assert_eq!(place.open().unwrap().sources().unwrap().readable.len(), 1);
         assert!(!place.data().join("tandem.db.new").exists());
     }
 }

@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::{
-    ConnectError, Extent, Hidden, Language, RowSink, RunError, RunLimits, Secret, SourceConfig,
+    CatalogScope, CatalogSink, ConnectError, Extent, Hidden, Language, RowSink, RunError,
+    RunLimits, Secret, SourceConfig,
 };
 
 /// One kind of server. There is one of these in the app, for all its sources.
@@ -58,6 +59,28 @@ pub trait Session: Send + Sync {
         limits: RunLimits,
         rows: &mut dyn RowSink,
     ) -> Result<RunSummary, RunError>;
+
+    /// Reads one scope of what the source contains, and hands it over piece by piece. Runs nothing that the human wrote,
+    /// and changes nothing.
+    ///
+    /// A schema that does not exist is an error with [`DatabaseCause::DoesNotExist`], and not an empty one. One that
+    /// the role may not look into is an error with [`DatabaseCause::MissingPrivilege`]; why is in
+    /// [`SchemaInfo::no_access`]. Inside an open schema, what the role may not read is there all the same, because the
+    /// human has to know that it exists.
+    ///
+    /// If only the functions or only the types cannot be read, that is no error: [`CatalogPart`] says so.
+    ///
+    /// Dropping the future, [`Self::cancel`] and the errors are as with [`Self::run`].
+    ///
+    /// [`DatabaseCause::DoesNotExist`]: crate::DatabaseCause::DoesNotExist
+    /// [`DatabaseCause::MissingPrivilege`]: crate::DatabaseCause::MissingPrivilege
+    /// [`SchemaInfo::no_access`]: crate::SchemaInfo::no_access
+    /// [`CatalogPart`]: crate::CatalogPart
+    async fn catalog(
+        &self,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError>;
 
     /// Asks the server to end what runs here. Returns once it was asked, and `run` then returns with what the server
     /// said. If nothing runs, nothing happens.

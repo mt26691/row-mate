@@ -4,6 +4,8 @@
 //!
 //! What only the server knows, such as whether a cancelled statement is really gone there, is not checked here.
 
+mod catalog;
+
 use std::future::{Future, poll_fn};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -14,12 +16,15 @@ use std::task::Poll;
 use std::time::Duration;
 
 use tandem_connector_api::{
-    Connector, DatabaseError, Extent, Language, RunError, RunLimits, RunSummary, Session, Statement,
+    Connector, DatabaseError, Extent, Language, LineState, RunError, RunLimits, RunSummary,
+    Session, Statement,
 };
 use tandem_core::Rope;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::{AtLimit, Collector, Gate, Login};
+
+pub use catalog::{GivenCatalog, check_catalog};
 
 /// What the checks have to know about one kind of server. They only read. For PostgreSQL:
 ///
@@ -92,12 +97,28 @@ pub async fn check(connector: &dyn Connector, given: &Given) {
     })
     .await;
 
-    rule("`GoOn` at the limit means as many again", async {
+    rule("`GoOn` at the limit means one page more", async {
         let session = connect().await;
         let rows = expect_end(&*session, &count(25), 10, Collector::new(), Extent::All).await;
         assert_counted(&rows, 25);
-        let asked_after: Vec<u64> = rows.asked().iter().map(|(rows, _)| *rows).collect();
-        assert_eq!(asked_after, [10, 20]);
+        let asked_after =
+            |rows: &Collector| -> Vec<u64> { rows.asked().iter().map(|(rows, _)| *rows).collect() };
+        assert_eq!(asked_after(&rows), [10, 20]);
+
+        let larger_at_first = RunLimits::rows(10).with_another_page(20);
+        let mut rows = Collector::new();
+        let statement = Statement {
+            text: count(45).into(),
+        };
+        let end = session.run(&statement, larger_at_first, &mut rows).await;
+        assert_eq!(
+            end,
+            Ok(RunSummary {
+                extent: Extent::All
+            })
+        );
+        assert_counted(&rows, 45);
+        assert_eq!(asked_after(&rows), [30, 40]);
     })
     .await;
 
@@ -288,6 +309,7 @@ fn check_language(language: &dyn Language, given: &Given) {
         ";;".into(),
     ];
     for text in &texts {
+        check_colors(language, text);
         let rope = Rope::from(text.as_str());
         let mut before = 0;
         for span in language.split(text) {
@@ -311,6 +333,29 @@ fn check_language(language: &dyn Language, given: &Given) {
         !language.split(broken).is_empty(),
         "text that does not parse is a statement too"
     );
+}
+
+/// Nothing but a wrong connector can make an editor draw a color beside its word.
+fn check_colors(language: &dyn Language, text: &str) {
+    let (mut state, mut found) = (LineState::default(), Vec::new());
+    for line in text.split_inclusive('\n') {
+        let (above, rope) = (state, Rope::from(line));
+        state = language.color(line, &above, &mut found);
+        let mut before = 0;
+        for (range, _) in &found {
+            assert!(
+                before <= range.start() && !range.is_empty() && range.fits(&rope),
+                "{text:?}: a color out of its order, empty or outside of the line"
+            );
+            before = range.end();
+        }
+        let first = std::mem::take(&mut found);
+        let again = language.color(line, &above, &mut found);
+        assert!(
+            again == state && std::mem::take(&mut found) == first,
+            "{text:?}: another answer for the same line"
+        );
+    }
 }
 
 async fn run(

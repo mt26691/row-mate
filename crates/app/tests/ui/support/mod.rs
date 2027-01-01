@@ -57,6 +57,7 @@ impl Given {
             environment,
             config: SourceConfig::Postgres(config("localhost")),
             password: PasswordState::NotGiven,
+            group: None,
         });
         self
     }
@@ -77,7 +78,7 @@ impl Given {
         };
         let (runtime, answers) = Runtime::start(tokio.handle(), parts);
         let wiring = Wiring {
-            sources: self.sources.clone(),
+            stored: self.sources.clone().into(),
             runtime,
             answers,
             ids,

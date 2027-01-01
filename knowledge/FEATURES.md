@@ -25,6 +25,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SRC-5 | Show how far a replica is behind | 1 | inferred: production is read through a replica | no |
 | SRC-6 | Give the agent its own role | 2 | brief | part |
 | SRC-7 | SSH tunnel | 4 | brief | no |
+| SRC-8 | Put sources into groups | 1 | the user, 2027-01-01 | yes |
 | SCH-1 | Browse the schema | 1 | brief | part |
 | SCH-2 | Object details and definition | 1 | inferred: daily use in DataGrip | no |
 | SCH-3 | Open a table's rows | 1 | inferred: the usual first step | yes |
@@ -126,7 +127,7 @@ In their own database within two minutes: a form, a pasted URL, or a pick from `
 
 ### SRC-2 Change, copy and remove a source (Phase 1)
 
-- **Rules:** A new host, role or password applies to new sessions. A copy starts with the default agent mode. Removing lists what uses the source and deletes its passwords. Its tabs keep their text: "Source removed. Choose another."
+- **Rules:** A new host, role or password applies to new sessions. With another host, port or role the stored password is forgotten, as in a copy, or it would go to a server that never had it; the form says so before you save. A copy starts with agent mode Off. Removing lists what uses the source and deletes its passwords. Its tabs keep their text: "Source removed. Choose another." A password that Tandem does not have is asked for when the source is used, and goes to the keychain† or is kept until the app quits. A source that this version cannot read is listed, never changed, and can only be removed.
 - **Fails:** An open transaction is asked about first: "Roll back and remove".
 - **Check:** Remove a source with two open tabs: both work on another source, and the keychain entry is gone.
 
@@ -140,7 +141,7 @@ The laptop slept or the VPN dropped. The next run should simply work.
 
 ### SRC-4 Mark environments (Phase 1)
 
-Production brings the pane edge, the label, manual commit (RUN-4) and agent mode Read.
+Production brings the pane edge, the label, manual commit (RUN-4) and agent mode Off.
 
 - **Rules:** A host or label containing `prod` preselects Production†. Relabelling to Production applies all of this at once and cancels waiting requests the mode forbids. Any source can be "Read-only for me"†, which refuses the human's writes too.
 - **Check:** Relabel Staging as Production while a write waits for approval: it can no longer be run.
@@ -158,6 +159,14 @@ Production brings the pane edge, the label, manual commit (RUN-4) and agent mode
 - **Rules:** A source without an agent role shows a warning that leads here. The script follows `SECURITY.md` and the mode: Write with approval also grants writes on tables the human ticks (C6). The app generates the password and stores it in the keychain; only the copied script contains it. "Test agent role" connects as that role.
 - **Fails:** The test names masked columns the role can still read, with the `REVOKE` lines.
 - **Check:** Run the script, then grant one masked column by hand: the test names it.
+
+### SRC-8 Put sources into groups (Phase 1)
+
+Groups with names of your own, such as "prod" and "test", that fold in the sidebar.
+
+- **Rules:** A source has one group or none, and a group exists as long as a source is in it. Renaming it changes all its sources; renaming to a name that exists joins the two. Taking a group away keeps its sources. Folded groups stay folded after a restart. Without groups nothing looks different. A group is **not** the environment of SRC-4: that one decides about safety and keeps its mark on every source, whatever the group is called.
+- **Agent:** Cannot change groups.
+- **Check:** Put three sources into two groups, restart: the same groups, folded as before. Rename one to the name of the other: one group, and no source is lost.
 
 ### SRC-7 SSH tunnel (Phase 4)
 
@@ -248,7 +257,7 @@ New, rename, move, duplicate, close, reopen, change source.
 
 - **Rules:** Named after a comment on the first line, else the main table, until renamed†. Changing the source runs nothing. Closing never asks about text: the last 100† closed tabs can be reopened with text, values and notes. Closing cancels a running read and asks about an open transaction.
 - **Agent:** Opens and edits. Cannot close or rename.
-- **Keys:** ⌘T, ⌘W, ⌘⇧T reopen, ⌃Tab.
+- **Keys:** ⌘T, ⌘W, ⌘⇧T reopen, ⌃Tab, ⌘3† list of all tabs, ⇧F6† rename, ⌃⇧PgUp† and ⌃⇧PgDn† move.
 - **Check:** Close an unsaved tab, restart, reopen it: text and values are back.
 
 ### TAB-2 Never lose typed text (Phase 1)
@@ -287,9 +296,9 @@ A named set of tabs, notes and layout, so last week's incident reopens as it was
 
 ### RUN-2 Row limit and "Load more" (Phase 1)
 
-- **Rules:** 10,000 rows, per tab up to 1,000,000†. The bar says "10,000 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read. Inside an open transaction this never touches what you changed. If the role has a short `statement_timeout`, the time shown is shorter†.
+- **Rules:** 500 rows, as many as a page in DataGrip, and "Load more" brings 500 more. The text of the statement stays as it is: no `LIMIT` is added to it. A tab can have larger pages, up to 1,000,000†. The bar says "500 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read. Inside an open transaction this never touches what you changed. If the role has a short `statement_timeout`, the time shown is shorter†.
 - **Fails:** A result that reaches the memory cap stops there and says so.
-- **Check:** 25,000 rows load in three steps and end as "all loaded". After 61 idle seconds the tab holds no transaction on the server, unless you opened one. Update 37 rows with manual commit, let a read time out, commit: 37 rows changed.
+- **Check:** 1,250 rows load in three steps and end as "all loaded". With pages of 10,000, 25,000 rows do too. After 61 idle seconds the tab holds no transaction on the server, unless you opened one. Update 37 rows with manual commit, let a read time out, commit: 37 rows changed.
 
 ### RUN-3 Run several statements (Phase 1)
 
@@ -339,7 +348,7 @@ The connection drops after `COMMIT` was sent, or during a write that cannot be r
 - **Rules:** On loaded rows, and the bar says so; on a partial result it adds that more rows exist. "Apply in the query" writes the condition into the editor as one edit and does not run it†. Filters: contains, equals, range, NULL, "only this value".
 - **Fails:** "No loaded row matches. Clear the filter or apply it in the query."
 - **Keys:** ⌘F find in the grid.
-- **Check:** With 10,000 of 25,000 rows loaded, filter for a value in row 20,000: the message says *loaded*, and applying it finds the row.
+- **Check:** With 500 of 1,250 rows loaded, filter for a value in row 1,000: the message says *loaded*, and applying it finds the row.
 
 ### GRID-3 Arrange and find columns (Phase 1)
 
@@ -481,7 +490,7 @@ A folder in Saved: active sessions, who blocks whom, long transactions, largest 
 
 ### AGT-4 Agent modes (Phase 2)
 
-- **Rules:** Set per source, from its menu. Going above Read on production needs a separate switch that names the source. A lower mode applies at once and cancels what it forbids. In Draft the human runs the tab with their own role, and the agent may read that result, masked†. Off removes the source, its tabs and its results from every answer.
+- **Rules:** Set per source, from its menu. Every source starts at Off†, also a new one, a copy, and one that becomes production. Draft on production asks first. Going above Read on production needs a separate switch that names the source. A lower mode applies at once and cancels what it forbids. In Draft the human runs the tab with their own role, and the agent may read that result, masked†. Off removes the source, its tabs and its results from every answer.
 - **Agent:** Sees its mode. No tool asks for another.
 - **Check:** With Off, no tool output contains the source's name or id, even while its tab is in front.
 

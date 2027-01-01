@@ -16,6 +16,7 @@ fn source() -> Source {
         environment: Environment::Production,
         config: config(),
         password: PasswordState::InKeychain,
+        group: Some(group()),
     }
 }
 
@@ -88,6 +89,88 @@ fn run() -> Run {
     }
 }
 
+fn tab() -> Tab {
+    Tab {
+        id: TabId::new(2),
+        source: SourceId::new(1),
+        title: Some(MARKER.into()),
+        from_text: Some(MARKER.into()),
+        side: Side::Left,
+        text: MARKER.into(),
+        revision: Revision::FIRST,
+        run: None,
+        no_run: NoRun::Never,
+    }
+}
+
+fn group() -> GroupName {
+    GroupName::new(MARKER).unwrap()
+}
+
+fn layout() -> Layout {
+    Layout {
+        folded: vec![group()],
+        ..Layout::default()
+    }
+}
+
+fn stored_workspace() -> StoredWorkspace {
+    StoredWorkspace {
+        layout: layout(),
+        tabs: vec![Arc::new(tab())],
+        closed: vec![ClosedTab {
+            tab: Arc::new(tab()),
+            closed_at: Timestamp::from_micros(0),
+            index: 0,
+        }],
+        ..StoredWorkspace::default()
+    }
+}
+
+fn stored() -> Stored {
+    Stored {
+        sources: StoredSources {
+            readable: vec![source()],
+            unreadable: vec![UnreadableSource {
+                id: SourceId::new(4),
+                name: MARKER.into(),
+                environment: Some(Environment::Production),
+                group: Some(group()),
+                why: Unreadable::Config,
+            }],
+        },
+        workspace: stored_workspace(),
+        set_aside: Some(SetAside {
+            path: MARKER.into(),
+            last_written: None,
+        }),
+    }
+}
+
+/// Everything that is known about a password question, in every kind.
+fn questions() -> Vec<SourceChange> {
+    let needs = vec![
+        PasswordNeed::Missing(connect_error()),
+        PasswordNeed::Refused(connect_error()),
+        PasswordNeed::NotHandedOver,
+    ];
+    let question = |why| {
+        SourceChange::Question(Some(PasswordQuestion {
+            why,
+            run: Some(RunId::new(3)),
+            answered: false,
+        }))
+    };
+    needs.into_iter().map(question).collect()
+}
+
+fn answer() -> PasswordAnswer {
+    PasswordAnswer::Use {
+        password: Secret::new(MARKER),
+        keep: KeepPassword::InKeychain,
+    }
+}
+
 fn commands() -> Vec<Command> {
     let run = RunId::new(3);
     let tab = TabId::new(2);
@@ -98,11 +181,51 @@ fn commands() -> Vec<Command> {
             environment: Environment::Staging,
             config: config(),
             password: Some(Secret::new(MARKER)),
+            group: Some(group()),
         },
         Command::SetPassword {
             source,
             password: Secret::new(MARKER),
         },
+        Command::SetGroup {
+            sources: vec![source],
+            group: Some(group()),
+        },
+        Command::RenameGroup {
+            from: group(),
+            to: group(),
+        },
+        Command::StorePassword { source },
+        Command::AnswerPassword {
+            source,
+            answer: answer(),
+        },
+        Command::ChangeSource {
+            source,
+            name: MARKER.into(),
+            environment: Environment::Staging,
+            config: config(),
+            password: PasswordChange::New(Secret::new(MARKER)),
+        },
+        Command::RemoveSource {
+            source,
+            leave_password: false,
+        },
+        Command::RenameTab {
+            tab,
+            title: Some(MARKER.into()),
+        },
+        Command::MoveTab {
+            tab,
+            side: Side::Right,
+            index: 0,
+        },
+        Command::DuplicateTab { tab },
+        Command::CloseTab { tab },
+        Command::ReopenTab { tab },
+        Command::SetTabSource { tab, source },
+        Command::EndSession { tab },
+        Command::SetLayout(layout()),
         Command::OpenTab {
             source,
             title: Some(MARKER.into()),
@@ -137,7 +260,15 @@ fn commands() -> Vec<Command> {
             },
         },
         Command::ResultEvicted { run },
+        Command::SessionChanged { tab, open: true },
+        Command::CatalogChanged { source },
+        Command::StorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
     ];
+    all.extend(
+        questions()
+            .into_iter()
+            .map(|change| Command::SourceChanged { source, change }),
+    );
     all.extend(run_errors().into_iter().map(|error| Command::RunFinished {
         run,
         end: RunEnd::Failed(error),
@@ -156,7 +287,24 @@ fn commands() -> Vec<Command> {
             | Command::SourceChanged { .. }
             | Command::RunProgress { .. }
             | Command::RunFinished { .. }
-            | Command::ResultEvicted { .. } => {}
+            | Command::ResultEvicted { .. }
+            | Command::StorePassword { .. }
+            | Command::SetGroup { .. }
+            | Command::RenameGroup { .. }
+            | Command::AnswerPassword { .. }
+            | Command::ChangeSource { .. }
+            | Command::RemoveSource { .. }
+            | Command::RenameTab { .. }
+            | Command::MoveTab { .. }
+            | Command::DuplicateTab { .. }
+            | Command::CloseTab { .. }
+            | Command::ReopenTab { .. }
+            | Command::SetTabSource { .. }
+            | Command::EndSession { .. }
+            | Command::SetLayout(_)
+            | Command::SessionChanged { .. }
+            | Command::CatalogChanged { .. }
+            | Command::StorageChanged(_) => {}
         }
     }
     all
@@ -170,6 +318,21 @@ fn effects() -> Vec<Effect> {
             source: SourceId::new(1),
             password: Secret::new(MARKER),
         },
+        Effect::SaveSources(stored().sources),
+        Effect::StorePassword {
+            source: SourceId::new(1),
+        },
+        Effect::AnswerPassword {
+            source: SourceId::new(1),
+            answer: answer(),
+        },
+        Effect::ForgetPassword {
+            source: SourceId::new(1),
+        },
+        Effect::RemoveSource {
+            source: SourceId::new(1),
+            leave_password: false,
+        },
         Effect::StartRun {
             run: Arc::new(run()),
             source: Arc::new(source()),
@@ -181,6 +344,8 @@ fn effects() -> Vec<Effect> {
             reason: CancelReason::ByHuman,
         },
         Effect::DropResult { run: id },
+        Effect::EndSession { tab: TabId::new(2) },
+        Effect::SaveWorkspace(Arc::new(stored_workspace())),
     ];
     for effect in &all {
         match effect {
@@ -190,7 +355,14 @@ fn effects() -> Vec<Effect> {
             | Effect::ContinueRun { .. }
             | Effect::EndPause { .. }
             | Effect::CancelRun { .. }
-            | Effect::DropResult { .. } => {}
+            | Effect::DropResult { .. }
+            | Effect::SaveSources(_)
+            | Effect::StorePassword { .. }
+            | Effect::AnswerPassword { .. }
+            | Effect::ForgetPassword { .. }
+            | Effect::RemoveSource { .. }
+            | Effect::EndSession { .. }
+            | Effect::SaveWorkspace(_) => {}
         }
     }
     all
@@ -202,6 +374,7 @@ fn rejections() -> Vec<Rejection> {
         Rejection::UnknownSource,
         Rejection::UnknownTab,
         Rejection::UnknownRun,
+        Rejection::UnknownGroup,
         Rejection::IdTaken,
         Rejection::OldRevision {
             current: Revision::FIRST,
@@ -210,6 +383,7 @@ fn rejections() -> Vec<Rejection> {
         Rejection::OutsideText,
         Rejection::AlreadyRunning(RunId::new(3)),
         Rejection::TooLate,
+        Rejection::NotBuilt,
     ];
     for rejection in &all {
         match rejection {
@@ -217,11 +391,13 @@ fn rejections() -> Vec<Rejection> {
             | Rejection::UnknownSource
             | Rejection::UnknownTab
             | Rejection::UnknownRun
+            | Rejection::UnknownGroup
             | Rejection::IdTaken
             | Rejection::OldRevision { .. }
             | Rejection::OutsideText
             | Rejection::AlreadyRunning(_)
-            | Rejection::TooLate => {}
+            | Rejection::TooLate
+            | Rejection::NotBuilt => {}
         }
     }
     all
@@ -258,6 +434,12 @@ fn events_and_effects_hide_them_too() {
             run: RunId::new(3),
             tab: TabId::new(2),
         },
+        Event::SourceRemoved(SourceId::new(1)),
+        Event::TabChanged(TabId::new(2)),
+        Event::TabClosed(TabId::new(2)),
+        Event::LayoutChanged,
+        Event::CatalogChanged(SourceId::new(1)),
+        Event::StorageChanged,
     ];
     let applied = Applied {
         reply: Reply::Done,
@@ -282,21 +464,12 @@ fn errors_hide_them_in_both_ways_of_printing() {
 
 #[test]
 fn what_the_workspace_holds_hides_them() {
-    let tab = Tab {
-        id: TabId::new(2),
-        source: SourceId::new(1),
-        title: Some(MARKER.into()),
-        text: MARKER.into(),
-        revision: Revision::FIRST,
-        run: None,
-    };
-    assert_clean("a tab", format!("{tab:?}"));
+    assert_clean("a tab", format!("{:?}", tab()));
     assert_clean("a run", format!("{:?}", run()));
     assert_clean("a source", format!("{:?}", source()));
-    assert_clean(
-        "the workspace",
-        format!("{:?}", Workspace::new(vec![source()])),
-    );
+    let stored = stored();
+    assert_clean("what was stored", format!("{stored:?} {stored:#?}"));
+    assert_clean("the workspace", format!("{:?}", Workspace::new(stored)));
 }
 
 #[test]

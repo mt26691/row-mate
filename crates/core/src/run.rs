@@ -70,6 +70,7 @@ pub enum RunTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunLimits {
     rows: u64,
+    page: u64,
 }
 
 impl RunLimits {
@@ -77,20 +78,35 @@ impl RunLimits {
 
     /// Pauses after this many rows, at least 1 and at most [`Self::MOST_ROWS`]. "Load more" reads as many again.
     pub fn rows(rows: u64) -> Self {
+        let rows = rows.clamp(1, Self::MOST_ROWS);
+        Self { rows, page: rows }
+    }
+
+    /// For a run that starts again because somebody wants one page more than the `loaded` rows. Its pages stay as large
+    /// as they were.
+    pub fn with_another_page(self, loaded: u64) -> Self {
+        let rows = loaded.saturating_add(self.page);
         Self {
-            rows: rows.clamp(1, Self::MOST_ROWS),
+            rows: rows.min(Self::MOST_ROWS),
+            page: self.page,
         }
     }
 
+    /// Where the run pauses for the first time.
     pub const fn max_rows(self) -> u64 {
         self.rows
     }
+
+    /// How many more there are with every "Load more".
+    pub const fn page(self) -> u64 {
+        self.page
+    }
 }
 
-/// What a human's run gets.
+/// What a human's run gets: as many as a page in DataGrip, by the user's wish.
 impl Default for RunLimits {
     fn default() -> Self {
-        Self { rows: 10_000 }
+        Self::rows(500)
     }
 }
 
@@ -182,4 +198,6 @@ pub enum CancelReason {
     ModeLowered,
     ClientRevoked,
     TabClosed,
+    /// The human was asked for the password of the source and did not want to connect.
+    NoPassword,
 }

@@ -54,7 +54,7 @@ fn a_folder_that_was_open_to_others_is_closed_with_all_its_files() {
     for (name, mode) in modes(&place) {
         assert_eq!(mode & 0o077, 0, "{name}");
     }
-    assert_eq!(store.sources().unwrap().len(), 1);
+    assert_eq!(store.sources().unwrap().readable.len(), 1);
 }
 
 /// Otherwise a wrong `TANDEM_DATA_DIR` closes `/tmp` for the whole machine, if an administrator starts the app.

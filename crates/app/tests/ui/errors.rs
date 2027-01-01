@@ -206,8 +206,8 @@ fn a_run_that_did_not_get_an_answer_says_so(cx: &mut TestAppContext) {
     // All of them wait, because a run that takes no time by the clock of the test is measured by the real one.
     let cases = [
         (
-            script().rows(3_500).wait(SECOND).lose_connection(),
-            "Connection lost after 3,500 rows. More rows may exist. A new run opens a new connection.",
+            script().rows(400).wait(SECOND).lose_connection(),
+            "Connection lost after 400 rows. More rows may exist. A new run opens a new connection.",
             "Failed after 1.0 s.",
             "Connect and run again",
         ),

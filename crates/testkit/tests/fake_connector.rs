@@ -2,20 +2,21 @@
 #![cfg(test)]
 
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use tandem_connector_api::{
-    Answer, ColumnKind, ConnectCause, ConnectError, Connector, DatabaseError, Extent, Language,
-    PostgresConfig, Refusal, RunError, RunLimits, RunSummary, Session, SourceConfig, SourceDraft,
-    Statement, StatementClass, TlsMode, statement_at,
+    Answer, CatalogPart, CatalogScope, CatalogSink, ColumnKind, ConnectCause, ConnectError,
+    Connector, DatabaseError, Extent, Language, PostgresConfig, Refusal, RunError, RunLimits,
+    RunSummary, Schema, Session, SourceConfig, SourceDraft, Statement, StatementClass,
+    StatementWish, TlsMode, statement_at,
 };
 use tandem_testkit::arrow::array::Int64Array;
 use tandem_testkit::{
     AtLimit, Collector, FakeConnector, FakeLanguage, Gate, column, connect_error, database_error,
-    records, script,
+    records, schema_list, script, table,
 };
 use tokio::time::Instant;
 
@@ -41,7 +42,7 @@ async fn run_into(session: &dyn Session, rows: &mut Collector) -> Result<Extent,
     let statement = Statement {
         text: "SELECT 1".into(),
     };
-    let end = session.run(&statement, RunLimits::default(), rows).await;
+    let end = session.run(&statement, RunLimits::rows(10_000), rows).await;
     end.map(|RunSummary { extent }| extent)
 }
 
@@ -365,6 +366,84 @@ fn the_fake_language_finds_the_statement_at_a_cursor() {
     assert_eq!(
         statement_at(&FakeLanguage.split("SELECT 1;\n\n\nSELECT 2"), 11),
         None
+    );
+}
+
+#[test]
+fn the_fake_language_opens_a_table_by_its_name() {
+    let open = |schema: &str, name: &str| {
+        let relation = table(schema, name, &[]).relation;
+        FakeLanguage.build(&StatementWish::OpenTable(relation))
+    };
+    assert_eq!(open("public", "orders_2"), "SELECT * FROM public.orders_2;");
+    assert_eq!(
+        open("Sales", "2nd \"Order\""),
+        r#"SELECT * FROM "Sales"."2nd ""Order""";"#
+    );
+}
+
+/// What a test of the tree needs: a schema that is half there, a cancel in the middle, and a part that cannot be read.
+#[tokio::test(start_paused = true)]
+async fn a_catalog_arrives_as_the_test_says() {
+    #[derive(Default)]
+    struct Names(Arc<Mutex<Vec<String>>>);
+    impl CatalogSink for Names {
+        fn take(&mut self, part: CatalogPart) {
+            let mut names = self.0.lock().unwrap();
+            match part {
+                CatalogPart::Schemas(list) => names.extend(list.path),
+                CatalogPart::Relations(more) => {
+                    names.extend(more.into_iter().map(|one| one.relation.name));
+                }
+                CatalogPart::Functions(functions) => names.push(match functions {
+                    Ok(all) => format!("{} functions", all.len()),
+                    Err(error) => error.code,
+                }),
+                CatalogPart::Types(types) => names.push(format!("{} types", types.unwrap().len())),
+            }
+        }
+    }
+
+    let public = CatalogScope::Schema("public".into());
+    let fake = FakeConnector::new();
+    let tables = ["a", "b", "c"].map(|name| table("public", name, &[]).into());
+    let content = Schema {
+        relations: tables.into(),
+        functions: Err(Box::new(database_error("42501", "permission denied"))),
+        ..Schema::new("public")
+    };
+    fake.set_catalog(schema_list(std::slice::from_ref(&content)), vec![content]);
+    let gate = Gate::new();
+    fake.on_catalog(public.clone(), script().rows(2).hold(&gate));
+
+    let session = connect(&fake).await.unwrap();
+    let mut names = Names::default();
+    let seen = names.0.clone();
+    let (end, ()) = tokio::join!(session.catalog(&public, &mut names), async {
+        gate.reached().await;
+        assert_eq!(*seen.lock().unwrap(), ["a", "b"]);
+        gate.open();
+    });
+    assert_eq!(end, Ok(()));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["a", "b", "c", "42501", "0 types"],
+        "all of it, and why one part is not"
+    );
+
+    fake.on_catalog(public.clone(), script().rows(1).wait(MINUTE));
+    let (end, ()) = tokio::join!(session.catalog(&public, &mut names), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        session.cancel().await;
+    });
+    assert!(matches!(end, Err(RunError::Database(_))), "{end:?}");
+    seen.lock().unwrap().clear();
+    let end = session.catalog(&CatalogScope::Schemas, &mut names).await;
+    assert_eq!(end, Ok(()), "the session goes on");
+    assert_eq!(*seen.lock().unwrap(), ["public"]);
+    assert_eq!(
+        fake.catalogs(),
+        [public.clone(), public, CatalogScope::Schemas]
     );
 }
 

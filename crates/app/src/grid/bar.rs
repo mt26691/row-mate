@@ -270,15 +270,15 @@ fn tick(cx: &mut Context<Bar>) -> Task<()> {
 
 /// What a person can do about the rows that are not there.
 fn offer(run: &Run, can_run_again: bool) -> Option<Offer> {
-    let (loaded, limit) = (run.tally.rows, run.limits.max_rows());
-    let more = RunLimits::rows(loaded.saturating_add(limit));
+    let (loaded, page) = (run.tally.rows, run.limits.page());
+    let more = run.limits.with_another_page(loaded);
     let rerun = (can_run_again && loaded < RunLimits::MOST_ROWS).then_some(Offer::Rerun(more));
     let again = can_run_again.then_some(Offer::RunAgain(run.limits));
     match &run.state {
         // The error below offers what can help.
         RunState::Finished(RunEnd::Failed(_)) => None,
         RunState::Paused { .. } | RunState::Finished(_) if run.evicted => again,
-        RunState::Paused { .. } if loaded.saturating_add(limit) <= RunLimits::MOST_ROWS => {
+        RunState::Paused { .. } if loaded.saturating_add(page) <= RunLimits::MOST_ROWS => {
             Some(Offer::LoadMore(run.id))
         }
         RunState::Paused { .. } | RunState::Finished(RunEnd::Succeeded(Extent::Limit)) => rerun,

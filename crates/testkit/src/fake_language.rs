@@ -1,10 +1,26 @@
 use tandem_connector_api::{
-    Answer, Language, QuickLook, StatementClass, StatementSpan, TextRange, TransactionStep,
+    Answer, Language, LineState, QuickLook, StatementClass, StatementSpan, StatementWish, Syntax,
+    TextRange, TransactionStep,
 };
 
 /// Just enough SQL for tests of an editor: every semicolon ends a statement, also in strings and comments, and the
 /// first word says what it is. In doubt it cannot tell, like a real one.
+///
+/// It colors a few words, numbers, `'…'`, `-- …` and `/* … */`. Strings and comments go over line breaks.
 pub struct FakeLanguage;
+
+const KEYWORDS: [&str; 24] = [
+    "and", "as", "by", "create", "delete", "desc", "from", "group", "in", "insert", "into", "is",
+    "join", "limit", "not", "null", "on", "or", "order", "select", "set", "table", "update",
+    "where",
+];
+
+/// What starts, what ends it, and the code of a line that stands in it.
+const PIECES: [(&str, &str, u64, Syntax); 3] = [
+    ("'", "'", 1, Syntax::String),
+    ("/*", "*/", 2, Syntax::Comment),
+    ("--", "\n", 3, Syntax::Comment),
+];
 
 impl Language for FakeLanguage {
     fn split(&self, text: &str) -> Vec<StatementSpan> {
@@ -64,6 +80,70 @@ impl Language for FakeLanguage {
             class,
             missing_where,
         }
+    }
+
+    fn build(&self, wish: &StatementWish) -> String {
+        match wish {
+            StatementWish::OpenTable(table) => {
+                let schema = table.schema.as_deref().map(|name| quoted(name) + ".");
+                let name = quoted(&table.name);
+                format!("SELECT * FROM {}{name};", schema.unwrap_or_default())
+            }
+        }
+    }
+
+    fn color(
+        &self,
+        line: &str,
+        above: &LineState,
+        found: &mut Vec<(TextRange, Syntax)>,
+    ) -> LineState {
+        let mut at = 0;
+        let mut open = PIECES.into_iter().find(|piece| piece.2 == above.code);
+        while at < line.len() {
+            let rest = &line[at..];
+            let started = PIECES
+                .into_iter()
+                .find(|piece| open.is_none() && rest.starts_with(piece.0));
+            let start = started.map_or(0, |piece| piece.0.len());
+            open = open.or(started);
+            let (length, syntax) = if let Some((_, end, code, syntax)) = open {
+                let end = rest[start..].find(end).map(|at| start + at + end.len());
+                if end.is_none() {
+                    found.push((TextRange::new(at, line.len()), syntax));
+                    return LineState { code, until: None };
+                }
+                open = None;
+                (end.unwrap_or(rest.len()), Some(syntax))
+            } else {
+                let in_word = |letter: char| letter.is_alphanumeric() || letter == '_';
+                let word = &rest[..rest.find(|letter| !in_word(letter)).unwrap_or(rest.len())];
+                match word.chars().next() {
+                    None => (rest.chars().next().map_or(1, char::len_utf8), None),
+                    Some('0'..='9') => (word.len(), Some(Syntax::Number)),
+                    Some(_) => {
+                        let keyword = KEYWORDS.contains(&word.to_lowercase().as_str());
+                        (word.len(), keyword.then_some(Syntax::Keyword))
+                    }
+                }
+            };
+            if let Some(syntax) = syntax {
+                found.push((TextRange::new(at, at + length), syntax));
+            }
+            at += length;
+        }
+        LineState::default()
+    }
+}
+
+/// In quotes unless it is small letters, digits and `_`.
+fn quoted(name: &str) -> String {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    let starts_well = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
+    if starts_well && name.chars().all(plain) {
+        name.to_owned()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
     }
 }
 
