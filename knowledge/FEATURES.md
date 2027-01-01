@@ -25,6 +25,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SRC-5 | Show how far a replica is behind | 1 | inferred: production is read through a replica | no |
 | SRC-6 | Give the agent its own role | 2 | brief | part |
 | SRC-7 | SSH tunnel | 4 | brief | no |
+| SRC-8 | Put sources into groups | 1 | the user, 2027-01-01 | no |
 | SCH-1 | Browse the schema | 1 | brief | part |
 | SCH-2 | Object details and definition | 1 | inferred: daily use in DataGrip | no |
 | SCH-3 | Open a table's rows | 1 | inferred: the usual first step | yes |
@@ -159,6 +160,14 @@ Production brings the pane edge, the label, manual commit (RUN-4) and agent mode
 - **Fails:** The test names masked columns the role can still read, with the `REVOKE` lines.
 - **Check:** Run the script, then grant one masked column by hand: the test names it.
 
+### SRC-8 Put sources into groups (Phase 1)
+
+Groups with names of your own, such as "prod" and "test", that fold in the sidebar.
+
+- **Rules:** A source has one group or none, and a group exists as long as a source is in it. Renaming it changes all its sources; renaming to a name that exists joins the two. Taking a group away keeps its sources. Folded groups stay folded after a restart. Without groups nothing looks different. A group is **not** the environment of SRC-4: that one decides about safety and keeps its mark on every source, whatever the group is called.
+- **Agent:** Cannot change groups.
+- **Check:** Put three sources into two groups, restart: the same groups, folded as before. Rename one to the name of the other: one group, and no source is lost.
+
 ### SRC-7 SSH tunnel (Phase 4)
 
 Host, port, user, key file or SSH agent, or an alias from `~/.ssh/config`. Moves to Phase 1 if README question 1 is answered with SSH.
@@ -287,9 +296,9 @@ A named set of tabs, notes and layout, so last week's incident reopens as it was
 
 ### RUN-2 Row limit and "Load more" (Phase 1)
 
-- **Rules:** 10,000 rows, per tab up to 1,000,000†. The bar says "10,000 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read. Inside an open transaction this never touches what you changed. If the role has a short `statement_timeout`, the time shown is shorter†.
+- **Rules:** 500 rows, as many as a page in DataGrip, and "Load more" brings 500 more. The text of the statement stays as it is: no `LIMIT` is added to it. A tab can have larger pages, up to 1,000,000†. The bar says "500 rows, more available", never a total. "Load more" works for 60 s; then "Rerun to load more" warns that rows may differ. Another statement in the tab ends the paused read. Inside an open transaction this never touches what you changed. If the role has a short `statement_timeout`, the time shown is shorter†.
 - **Fails:** A result that reaches the memory cap stops there and says so.
-- **Check:** 25,000 rows load in three steps and end as "all loaded". After 61 idle seconds the tab holds no transaction on the server, unless you opened one. Update 37 rows with manual commit, let a read time out, commit: 37 rows changed.
+- **Check:** 1,250 rows load in three steps and end as "all loaded". With pages of 10,000, 25,000 rows do too. After 61 idle seconds the tab holds no transaction on the server, unless you opened one. Update 37 rows with manual commit, let a read time out, commit: 37 rows changed.
 
 ### RUN-3 Run several statements (Phase 1)
 
@@ -339,7 +348,7 @@ The connection drops after `COMMIT` was sent, or during a write that cannot be r
 - **Rules:** On loaded rows, and the bar says so; on a partial result it adds that more rows exist. "Apply in the query" writes the condition into the editor as one edit and does not run it†. Filters: contains, equals, range, NULL, "only this value".
 - **Fails:** "No loaded row matches. Clear the filter or apply it in the query."
 - **Keys:** ⌘F find in the grid.
-- **Check:** With 10,000 of 25,000 rows loaded, filter for a value in row 20,000: the message says *loaded*, and applying it finds the row.
+- **Check:** With 500 of 1,250 rows loaded, filter for a value in row 1,000: the message says *loaded*, and applying it finds the row.
 
 ### GRID-3 Arrange and find columns (Phase 1)
 

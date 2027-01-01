@@ -31,6 +31,9 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | 2027-01-01 | Deadline: Tuesday 2027-01-05, 04:00 in Australia. Read as Sydney time, the earliest there: 2027-01-04 17:00 UTC. | user |
 | 2027-01-01 | Finish each feature properly before starting the next one | user |
 | 2027-01-01 | Finished work goes to `main` through a pull request and is merged without waiting. | user |
+| 2027-01-01 | A run of the human stops at 500 rows, as in DataGrip, and no longer at 10,000. Agents keep their 1,000. | user |
+| 2027-01-01 | SQL gets its colours in S2, and no longer in S11 | user |
+| 2027-01-01 | Sources can be put into groups with names of one's own (SRC-8) | user |
 
 The ADRs are proposals until the user accepts them.
 

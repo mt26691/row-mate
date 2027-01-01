@@ -12,7 +12,7 @@ A slice is finished and on `main` before the next one starts. The dates only div
 | --- | --- | --- | --- | --- |
 | [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
 | [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `done` |
-| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, APP-1, APP-5 | 01-02 02:30 | `doing` |
+| [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables, group sources | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, SRC-8, APP-1, APP-5, the colours of EDIT-1 | 01-02 02:30 | `doing` |
 | [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
 | [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-02 20:30 | `todo` |
@@ -241,7 +241,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 **T105 · Rows pause at the limit and stop on cancel** · `done`
 `connector-postgres`, module `read` · RUN-1, RUN-2, EDIT-5 · after T103
-- **Done when:** 25,000 rows arrive in three steps. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
+- **Done when:** 25,000 rows arrive in three steps with a limit of 10,000. Cancelling `pg_sleep(60)` ends it on the server within 1 s. After 60 idle seconds no query is open on the server. With a role whose `statement_timeout` is 2 s, the time left for "Load more" is reported as shorter. An error carries its fields and the position in the original text.
 - **Careful:** until T703, sessions start with `default_transaction_read_only = on`, and an `UPDATE`, a typed `BEGIN` and a `SET` that would lift it are refused with "This version only reads".
 - **Cancelling:** wait until the server has closed the connection that carried the cancel, or it hits the next statement (`facts/postgres.md`, tested). The driver's `cancel_query` does not wait. A paused read whose rows are all sent gets no error, so end it with `Extent::Limit` yourself. `contract::check` tests both.
 - **How a run is kept from writing** is at the top of `read.rs`. The server does it, with a read-only transaction around each run that is rolled back. Our look at the text (`language/plan.rs`) only gives a clear answer early. The server reads the text twice, so the settings that decide how go directly before each reading. A function that reaches out of the transaction is the human's own: another server, a file, an advisory lock, `COPY … TO PROGRAM` inside a function.
@@ -315,7 +315,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `app`, module `editor` · EDIT-3, RUN-1 · after T102, T104
 - **Done when:** the bracket follows the cursor. `⌘↩` runs that statement and `⌘.` cancels, also right after a composition. A run with an old revision says "The text just changed. Press again."
 - **How it works** is in the header of each file in `app/src/editor/` and in `ARCHITECTURE.md`, section 5.
-- **Decided:** with a selection, the bracket marks the one statement in it, and none or several have no bracket and are not sent. Lines do not wrap. The kit's own find bar and folding are off. Results are 10,000 rows at most, as `RunLimits` says.
+- **Decided:** with a selection, the bracket marks the one statement in it, and none or several have no bracket and are not sent. Lines do not wrap. The kit's own find bar and folding are off. `RunLimits` says how many rows a run brings.
 - **For T111:** `editor::Progress` stands in the lower half while there are no rows. It says each state of a run in words from `strings/progress.rs`, which the bar above the rows can use. Numbers and times are written by `strings/numbers.rs`. Remove `grid-not-built` with the first rows. Whoever draws something beside the counting time uses `cached`, as `tabs/pane.rs` does, and then notifies itself for everything it shows. Focus goes to the element `run` when its Cancel button goes; the grid can take that over. Commands for the whole tab have the context `SqlTab`.
 - **For T117:** a failed run is two lines in `strings/progress.rs`, `why`. The place of an error in the text is to be drawn like the bracket, see `editor/bracket.rs`.
 - **For T112:** `Editor::new` takes over whatever text the workspace has.
@@ -325,7 +325,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 **T111 · The grid shows rows truthfully** · `done` · **UI**
 `app`, module `grid` · GRID-1, RUN-2 · after T116
-- **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "10,000 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
+- **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "500 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **How it works** is in the header of `grid/mod.rs`. How a value looks is in `grid/value.rs` and, for the person, in `DESIGN.md`.
 - **For S6, copying:** take the text from `value::exact`, never from what is shown. It is what `psql` prints, also where the cell shows `true` for `t` or UTC for another offset. It is tested against the table in `connector-postgres/src/read/values.rs`.
 - **For S6, the rest:** one active cell is all there is. Right click and Shift+F10 do nothing on purpose. Until the value viewer exists, a long value is read by widening its column, up to 2,000 px, or with `substr()`. Sorting needs the numbers of rows between the kit's row and ours in `Rows::look`.
@@ -439,9 +439,9 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, module `shell` · APP-1, APP-5 · after T203, T206
 - **Done when:** a stored position outside every screen still gives a visible window. Below 1400 px a split hides panels in the order of `DESIGN.md`. The storage banner appears and goes.
 
-**T209 · A source is changed, copied or removed** · `todo` · **UI**
-`app`, module `sources` · SRC-2 · after T206
-- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+**T209 · A source is changed, copied, removed or put into a group** · `todo` · **UI**
+`app`, modules `sources` and `sidebar` · SRC-2, SRC-8 · after T206, T207
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. Sources stand in the groups the person gave them, and who uses none sees no difference. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201
@@ -687,7 +687,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 
 **T609 · The grid sorts, filters and finds** · `todo` · **UI**
 `app`, module `grid` · GRID-2 · after T605
-- **Done when:** the bar says that only loaded rows are covered. "Apply in the query" makes one edit and runs nothing. Filtering for a value in row 20,000 of 25,000, with 10,000 loaded, says *loaded*.
+- **Done when:** the bar says that only loaded rows are covered. "Apply in the query" makes one edit and runs nothing. Filtering for a value in row 1,000 of 1,250, with 500 loaded, says *loaded*. A tab can be given larger pages beside "Load more" (RUN-2), up to 1,000,000 rows.
 
 **T610 · A selection is copied in six formats** · `todo` · **UI**
 `app`, module `grid` · GRID-4 · after T604, T609

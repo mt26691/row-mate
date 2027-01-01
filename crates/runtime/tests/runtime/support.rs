@@ -16,6 +16,11 @@ use tokio::time::{Instant, timeout};
 /// Something that must not be seen anywhere. Every stand-in here says it when it panics.
 pub const MARKER: &str = "zq-marker";
 
+/// Large enough that a run brings several batches before it pauses.
+pub fn limits() -> RunLimits {
+    RunLimits::rows(10_000)
+}
+
 /// What `app` does, without a window: it applies commands, hands on the effects, and listens.
 pub struct App {
     pub workspace: Workspace,
@@ -110,7 +115,7 @@ impl App {
     }
 
     pub fn run(&mut self, tab: TabId) -> RunId {
-        self.run_this(tab, RunTarget::All, RunLimits::default())
+        self.run_this(tab, RunTarget::All, limits())
     }
 
     pub fn run_this(&mut self, tab: TabId, target: RunTarget, limits: RunLimits) -> RunId {

@@ -183,7 +183,7 @@ async fn quitting_ends_what_runs_and_what_waits_on_the_server() {
             let mut app = App::start();
             app.open_source("orders", &address(&db.login()));
             app.run("SELECT i, repeat('x', 1000) FROM generate_series(1, 100000) i");
-            app.until_says("id:run-state", "10,000 rows, more available");
+            app.until_says("id:run-state", "500 rows, more available");
             app.drive("key secondary-t");
             app.run("SELECT pg_sleep(60)");
             app.until_says("id:run-state", "Running for");
@@ -231,11 +231,11 @@ async fn nothing_that_a_server_said_is_in_the_log_or_the_terminal() {
             command.env("TANDEM_LOG", "trace");
         });
         app.open_source("orders", &address(&db.login()));
-        app.run("SELECT 'tandem' || 'marker' FROM generate_series(1, 20000)");
-        app.until_says("id:run-state", "10,000 rows, more available");
+        app.run("SELECT 'tandem' || 'marker' FROM generate_series(1, 1000)");
+        app.until_says("id:run-state", "500 rows, more available");
         assert_eq!(app.cell(0, 0).as_deref(), Some(MARKER));
         app.drive("click id:load-more");
-        app.until_says("id:run-state", "20,000 rows, all loaded");
+        app.until_says("id:run-state", "1,000 rows, all loaded");
         app.run(
             "DO $$ DECLARE marker text := 'tandem' || 'marker'; BEGIN
                RAISE NOTICE '%', marker; RAISE WARNING '%', marker; RAISE LOG '%', marker;

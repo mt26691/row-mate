@@ -519,8 +519,10 @@ async fn run_1_a_cancelled_sleep_is_over_within_a_second_also_on_the_server() {
 async fn run_1_after_a_lost_connection_the_rows_stay_and_a_run_connects_again() {
     on_each_version(async |db| {
         let mut app = a_tab_on(&db);
-        // A few rows at once, and then never another one.
-        app.run("SELECT i, CASE WHEN i > 5000 THEN pg_sleep(60)::text END FROM generate_series(1, 9000) i");
+        // A few rows at once, and then never another one. They are wide, because the server sends only full buffers.
+        app.run(
+            "SELECT i, repeat('x', 1000), CASE WHEN i > 400 THEN pg_sleep(60)::text END FROM generate_series(1, 450) i",
+        );
         app.until_says("id:run-state", "rows so far");
         db.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
@@ -541,21 +543,21 @@ async fn run_1_after_a_lost_connection_the_rows_stay_and_a_run_connects_again() 
 
 #[tokio::test]
 #[ignore = "run scripts/prove.sh S1"]
-async fn run_2_25_000_rows_load_in_three_steps() {
+async fn run_2_1_250_rows_load_in_three_steps() {
     on_each_version(async |db| {
         let mut app = a_tab_on(&db);
-        app.run("SELECT i, 'row ' || i FROM generate_series(1, 25000) i");
-        app.until_says("id:run-state", "10,000 rows, more available");
+        app.run("SELECT i, 'row ' || i FROM generate_series(1, 1250) i");
+        app.until_says("id:run-state", "500 rows, more available");
         app.until_says("id:run-more", "More can be loaded for");
         app.drive("click id:load-more");
-        app.until_says("id:run-state", "20,000 rows, more available");
+        app.until_says("id:run-state", "1,000 rows, more available");
         app.drive("click id:load-more");
-        app.until_says("id:run-state", "25,000 rows, all loaded");
+        app.until_says("id:run-state", "1,250 rows, all loaded");
         assert!(!app.is_there("id:load-more"));
         assert_eq!(open_on_the_server(&db).await, "0");
 
         app.drive("key f6 secondary-down");
-        assert_eq!(app.cell(24_999, 1).as_deref(), Some("row 25000"));
+        assert_eq!(app.cell(1_249, 1).as_deref(), Some("row 1250"));
         app.photograph(&format!("run-2-all-pg{}", db.version()));
     })
     .await;
@@ -573,7 +575,7 @@ async fn run_2_after_61_idle_seconds_no_transaction_is_open_and_a_rerun_gets_mor
         let db = Database::on(version).await;
         app.open_source(&label(&db), &address(&db.login()));
         app.run(MANY);
-        app.until_says("id:run-state", "10,000 rows, more available");
+        app.until_says("id:run-state", "500 rows, more available");
         databases.push(db);
     }
     let idle = Instant::now();
@@ -591,7 +593,7 @@ async fn run_2_after_61_idle_seconds_no_transaction_is_open_and_a_rerun_gets_mor
     assert_eq!(app.says("id:rerun").as_deref(), Some("Rerun to load more"));
     app.photograph("run-2-after-a-minute");
     app.drive("click id:rerun");
-    app.until_says("id:run-state", "20,000 rows, more available");
+    app.until_says("id:run-state", "1,000 rows, more available");
 }
 
 /// The values of a table of many types on their whole way, from the server into the cell. The text beside each type is
@@ -694,7 +696,7 @@ async fn a_person_connects_runs_looks_and_cancels() {
                 "-- Đơn hàng mới nhất\nSELECT * FROM orders ORDER BY id DESC;\n\nSELECT amont FROM orders;\n\nSELECT pg_sleep(60);",
             );
             app.drive("key secondary-home down secondary-enter");
-            app.until_says("id:run-state", "10,000 rows, more available");
+            app.until_says("id:run-state", "500 rows, more available");
             photograph(&mut app, "3-rows");
             app.drive("key f6 down down right");
             photograph(&mut app, "4-in-the-rows");
