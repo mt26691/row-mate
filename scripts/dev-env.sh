@@ -1,6 +1,7 @@
 #!/bin/bash
 # dev-env.sh [check|pg|ui|all] — what the tests need on a Linux machine without a screen. Run as root, safe to repeat.
-#   check  cargo-deny, for scripts/check.sh. Needs neither root nor Linux.
+#   check  cargo-deny, for scripts/check.sh, and a Python with psycopg for knowledge/proof/, which our tests compare
+#          with. It is never part of the app. Needs neither root nor Linux.
 #   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only. And one on 5520
 #       on which a connection can fail in many ways, see dev-pg.sh.
 #   ui  libraries and a virtual display for building, driving and photographing the app.
@@ -9,6 +10,12 @@ D=${TANDEM_DEV:-/opt/tandem-dev}; HERE=$(cd "$(dirname "$0")" && pwd); WHAT=${1:
 
 if [ "$WHAT" = check ] || [ "$WHAT" = all ]; then
   V=0.22.3; [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $V" ] || cargo install -q --locked "cargo-deny@$V"
+  # crates/connector-postgres/src/tree/tests/python.rs knows this place too.
+  V=3.3.11; PY=$HOME/.cache/tandem-dev/python
+  [ "$("$PY/bin/python" -c 'import psycopg; print(psycopg.__version__, psycopg.pq.__impl__)' 2>/dev/null)" = "$V binary" ] || {
+    python3 -m venv --clear "$PY"
+    "$PY/bin/python" -m pip install -q --disable-pip-version-check "psycopg==$V" "psycopg-binary==$V"
+  }
 fi
 [ "$WHAT" != check ] || exit 0
 
