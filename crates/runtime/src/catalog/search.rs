@@ -8,6 +8,8 @@ use tandem_connector_api::{
     Cached, CatalogView, Partitions, Reading, RelationKind, Schema, TextRange, Timestamp,
 };
 use tandem_core::{RunError, SourceId};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// What a search found in one source.
 #[derive(Debug)]
@@ -82,31 +84,31 @@ pub enum WhyNot {
 pub(super) struct Wanted(Vec<Word>);
 
 struct Word {
-    whole: String,
+    whole: Letters,
     /// In front of the dot and behind it, as in `public.orders`.
-    with_schema: Option<(String, String)>,
+    with_schema: Option<(Letters, Letters)>,
 }
 
 impl Wanted {
     /// Quotes are left out, because a name that was copied from a statement can have some.
     pub fn new(text: &str) -> Self {
-        let text = fold(text).replace('"', "");
+        let text = text.replace('"', "");
         let words = text.split_whitespace().map(|word| Word {
-            whole: word.to_owned(),
+            whole: Letters::of(word),
             with_schema: word
                 .split_once('.')
-                .map(|(schema, name)| (schema.to_owned(), name.to_owned())),
+                .map(|(schema, name)| (Letters::of(schema), Letters::of(name))),
         });
         Self(words.collect())
     }
 
     /// Nothing is found if nothing is wanted.
     fn in_schema<'a>(&'a self, schema: &str) -> Option<InSchema<'a>> {
-        let schema = fold(schema);
+        let schema = Letters::of(schema);
         let words = self.0.iter().map(|word| {
-            let fits = |(before, _): &&(String, String)| schema.contains(before.as_str());
+            let fits = |(before, _): &&(Letters, Letters)| schema.find(before).is_some();
             let behind = word.with_schema.as_ref().filter(fits);
-            (word.whole.as_str(), behind.map(|(_, name)| name.as_str()))
+            (&word.whole, behind.map(|(_, name)| name))
         });
         let words: Vec<_> = words.collect();
         (!words.is_empty()).then_some(InSchema(words))
@@ -114,66 +116,116 @@ impl Wanted {
 }
 
 /// The words, and what is left of each if the schema has the rest of it.
-struct InSchema<'a>(Vec<(&'a str, Option<&'a str>)>);
+struct InSchema<'a>(Vec<(&'a Letters, Option<&'a Letters>)>);
 
 impl InSchema<'_> {
     fn find(&self, name: &str) -> Option<Vec<TextRange>> {
-        let folded = fold(name);
-        let mut places = Vec::with_capacity(self.0.len());
-        for (whole, behind) in &self.0 {
-            let place = |word: &str| folded.find(word).map(|at| at..at + word.len());
-            places.push(place(whole).or_else(|| place((*behind)?))?);
-        }
-        Some(marks(name, places))
-    }
-
-    /// Without the marks, which nobody sees of a partition.
-    fn is_in(&self, name: &str) -> bool {
-        let folded = fold(name);
-        self.0.iter().all(|(whole, behind)| {
-            folded.contains(whole) || behind.is_some_and(|word| folded.contains(word))
-        })
+        let name = Letters::of(name);
+        let places = self.0.iter().map(|(whole, behind)| {
+            let place = name.find(whole);
+            place.or_else(|| name.find((*behind)?))
+        });
+        Some(marks(places.collect::<Option<_>>()?))
     }
 
     fn count(&self, partitions: Option<&Partitions>) -> usize {
         let all = partitions.iter().flat_map(|partitions| &partitions.all);
         all.map(|one| {
-            usize::from(self.is_in(&one.relation.name)) + self.count(one.partitions.as_ref())
+            let is_found = self.find(&one.relation.name).is_some();
+            usize::from(is_found) + self.count(one.partitions.as_ref())
         })
         .sum()
     }
 }
 
-/// Letter by letter, so that the place of a letter in the name can be found again.
-fn fold(text: &str) -> String {
-    if text.is_ascii() {
-        text.to_ascii_lowercase()
-    } else {
-        text.chars().flat_map(char::to_lowercase).collect()
+/// A text as it is compared: small, and with the marks of each letter apart from it.
+enum Letters {
+    /// Most names, and much faster.
+    Ascii(String),
+    Other(Vec<Letter>),
+}
+
+struct Letter {
+    base: char,
+    /// What stands above, below or across it.
+    marks: Vec<char>,
+    /// Its place in the text as it was written, with its marks.
+    at: Range<usize>,
+}
+
+impl Letter {
+    /// Somebody who types no mark means every letter, and who types one means that one (EDIT-6). So a word is found at
+    /// every moment while Telex puts it together.
+    fn is_meant_by(&self, typed: &Self) -> bool {
+        self.base == typed.base && typed.marks.iter().all(|mark| self.marks.contains(mark))
     }
 }
 
-/// Turns places in the folded name into places in the name, in order and without touching each other.
-fn marks(name: &str, mut places: Vec<Range<usize>>) -> Vec<TextRange> {
-    if !name.is_ascii() {
-        // Some letters have another length when they are small.
-        let mut letters = Vec::new();
-        let mut at = 0;
-        for (start, letter) in name.char_indices() {
-            let length: usize = letter.to_lowercase().map(char::len_utf8).sum();
-            letters.push((at..at + length, start..start + letter.len_utf8()));
-            at += length;
+impl Letters {
+    fn of(text: &str) -> Self {
+        if text.is_ascii() {
+            return Self::Ascii(text.to_ascii_lowercase());
         }
-        for place in &mut places {
-            let inside = letters
-                .iter()
-                .filter(|(small, _)| small.start < place.end && place.start < small.end);
-            let inside = inside.map(|(_, letter)| letter.clone());
-            *place = inside
-                .reduce(|first, last| first.start..last.end)
-                .unwrap_or(0..0);
+        let mut letters: Vec<Letter> = Vec::with_capacity(text.len());
+        for (start, written) in text.char_indices() {
+            let end = start + written.len_utf8();
+            for part in written.to_lowercase().nfd() {
+                match (part, letters.last_mut()) {
+                    (mark, Some(letter)) if is_combining_mark(mark) => {
+                        letter.marks.push(mark);
+                        letter.at.end = end;
+                    }
+                    // Unicode takes this one for a letter of its own. Nobody who leaves out the marks does.
+                    ('đ', _) => letters.push(Letter {
+                        base: 'd',
+                        marks: vec!['đ'],
+                        at: start..end,
+                    }),
+                    (base, _) => letters.push(Letter {
+                        base,
+                        marks: Vec::new(),
+                        at: start..end,
+                    }),
+                }
+            }
+        }
+        Self::Other(letters)
+    }
+
+    fn find(&self, word: &Self) -> Option<Range<usize>> {
+        match (self, word) {
+            (Self::Ascii(name), Self::Ascii(word)) => {
+                name.find(word.as_str()).map(|at| at..at + word.len())
+            }
+            // Something in it is not in this name.
+            (Self::Ascii(_), Self::Other(_)) => None,
+            (Self::Other(name), Self::Ascii(word)) => {
+                let typed = word.chars().map(|base| Letter {
+                    base,
+                    marks: Vec::new(),
+                    at: 0..0,
+                });
+                find(name, &typed.collect::<Vec<_>>())
+            }
+            (Self::Other(name), Self::Other(word)) => find(name, word),
         }
     }
+}
+
+fn find(name: &[Letter], word: &[Letter]) -> Option<Range<usize>> {
+    let [_, ..] = word else {
+        return Some(0..0);
+    };
+    let mut places = name.windows(word.len());
+    let place = places.find(|place| {
+        let mut both = place.iter().zip(word);
+        both.all(|(letter, typed)| letter.is_meant_by(typed))
+    })?;
+    Some(place.first()?.at.start..place.last()?.at.end)
+}
+
+/// In order, and without touching each other.
+fn marks(mut places: Vec<Range<usize>>) -> Vec<TextRange> {
     places.retain(|place| !place.is_empty());
     places.sort_unstable_by_key(|place| place.start);
     let mut marks: Vec<Range<usize>> = Vec::with_capacity(places.len());
@@ -482,6 +534,28 @@ mod tests {
             ("payment", &["[payment]s"]),
             ("", &[]),
             ("  ", &[]),
+        ] {
+            assert_eq!(found_in(&view, text), expected, "{text}");
+        }
+    }
+
+    /// EDIT-6: `doi soat` finds `Đối soát`. A mark that was typed is meant.
+    #[test]
+    fn vietnamese_is_found_with_its_marks_and_without() {
+        // The second has its marks as characters of their own.
+        let view = tables(&["Đối soát", "Đo\u{302}\u{301}i", "doi", "đơn_hàng"]);
+        for (text, expected) in [
+            ("doi soat", &["[Đối] [soát]"][..]),
+            ("DOI", &["[Đối] soát", "[Đo\u{302}\u{301}i]", "[doi]"]),
+            ("đối", &["[Đối] soát", "[Đo\u{302}\u{301}i]"]),
+            ("đo\u{302}\u{301}i", &["[Đối] soát", "[Đo\u{302}\u{301}i]"]),
+            // On the way there, as Telex writes it.
+            ("đ", &["[Đ]ối soát", "[Đ]o\u{302}\u{301}i", "[đ]ơn_hàng"]),
+            ("đo", &["[Đố]i soát", "[Đo\u{302}\u{301}]i", "[đơ]n_hàng"]),
+            ("đôi", &["[Đối] soát", "[Đo\u{302}\u{301}i]"]),
+            ("đồi", &[]),
+            ("hang", &["đơn_[hàng]"]),
+            ("hăng", &[]),
         ] {
             assert_eq!(found_in(&view, text), expected, "{text}");
         }

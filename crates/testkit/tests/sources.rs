@@ -21,6 +21,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
     ),
     (
         "runtime/tests/runtime/speed.rs",
+        "speed_of_a_large_catalog",
+        "cargo test -p tandem-runtime --test runtime speed_of_a -- --ignored --nocapture",
+    ),
+    (
+        "runtime/tests/runtime/speed.rs",
         "speed_of_reading_while_rows_arrive",
         "cargo test --release -p tandem-runtime --test runtime speed -- --ignored --nocapture",
     ),
