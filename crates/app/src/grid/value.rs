@@ -12,7 +12,7 @@ use crate::{
     parts::hidden::{is_hidden, number},
     strings::{errors, grid as words, numbers},
 };
-use std::{fmt::Write, ops::Range};
+use std::{borrow::Cow, fmt::Write, ops::Range};
 use tandem_runtime::{Cell, ColumnKind};
 use unicode_normalization::{
     char::{canonical_combining_class, compose},
@@ -54,48 +54,54 @@ impl Text {
 
 /// How to draw a value. Looks at no more than `room` characters, because a value can have 300 MB.
 pub fn look(cell: Cell<'_>, kind: ColumnKind, room: usize) -> Look {
-    match one_form(cell, kind) {
-        Cell::Null => Look::Null,
-        Cell::Text("") => Look::Empty,
-        Cell::Text(text) => Look::Text(visible(text, room)),
-        other => Look::Text(Text::plain(written(other, kind))),
+    match shown(cell, kind).as_deref() {
+        None => Look::Null,
+        Some("") => Look::Empty,
+        Some(text) => Look::Text(visible(text, room)),
     }
 }
 
 /// For a cell of a screen reader. Here too, what is different is said differently.
 pub fn spoken(cell: Cell<'_>, kind: ColumnKind) -> String {
-    match one_form(cell, kind) {
-        Cell::Null => words::NO_VALUE.to_owned(),
-        Cell::Text("") => words::EMPTY_TEXT.to_owned(),
-        Cell::Text(text) => spoken_text(text),
-        other => written(other, kind),
+    match shown(cell, kind).as_deref() {
+        None => words::NO_VALUE.to_owned(),
+        Some("") => words::EMPTY_TEXT.to_owned(),
+        Some(text) => spoken_text(text),
     }
 }
 
-/// A column can arrive as numbers in one batch and as the server's text in the next. The same value has to look the same
-/// in both. Dates, integers and times without a zone do already.
-fn one_form(cell: Cell<'_>, kind: ColumnKind) -> Cell<'_> {
-    match (kind, cell) {
-        (ColumnKind::Boolean, Cell::Text("t")) => Cell::Boolean(true),
-        (ColumnKind::Boolean, Cell::Text("f")) => Cell::Boolean(false),
-        (ColumnKind::TimestampTz, Cell::Text(text)) => {
-            time::read_moment(text).map_or(cell, Cell::Timestamp)
-        }
-        _ => cell,
-    }
+/// The text of the server to the letter, which is what `psql` prints. `None` is NULL.
+///
+/// **Whatever is copied has to come from here** (S6). What is shown differs from it in two kinds, see [`shown`]. The
+/// numbers can be written as the text that they were, because the connector takes only those that can, see
+/// `connector-postgres/src/read/values.rs`.
+pub fn exact(cell: Cell<'_>, kind: ColumnKind) -> Option<Cow<'_, str>> {
+    Some(match cell {
+        Cell::Null => return None,
+        Cell::Text(text) => text.into(),
+        Cell::Boolean(true) => "t".into(),
+        Cell::Boolean(false) => "f".into(),
+        Cell::Integer(value) => value.to_string().into(),
+        Cell::Date(days) => time::date(days).into(),
+        // No connector sends it as a number yet, because the offset of the server is lost in one.
+        Cell::Timestamp(micros) if kind == ColumnKind::TimestampTz => time::moment(micros).into(),
+        Cell::Timestamp(micros) => time::timestamp(micros).into(),
+    })
 }
 
-/// Everything that the runtime keeps as a number.
-fn written(cell: Cell<'_>, kind: ColumnKind) -> String {
-    match cell {
-        Cell::Null => String::new(),
-        Cell::Boolean(value) => value.to_string(),
-        Cell::Integer(value) => value.to_string(),
-        Cell::Date(days) => time::date(days),
-        Cell::Timestamp(micros) if kind == ColumnKind::TimestampTz => time::moment(micros),
-        Cell::Timestamp(micros) => time::timestamp(micros),
-        Cell::Text(text) => text.to_owned(),
-    }
+/// Like [`exact`], but a boolean is a word, and a moment is in the one zone of this app. Whether a value has arrived as
+/// a number or as text can change from batch to batch, and makes no difference here.
+fn shown(cell: Cell<'_>, kind: ColumnKind) -> Option<Cow<'_, str>> {
+    let exact = exact(cell, kind)?;
+    Some(match (kind, &*exact) {
+        (ColumnKind::Boolean, "t") => "true".into(),
+        (ColumnKind::Boolean, "f") => "false".into(),
+        (ColumnKind::TimestampTz, text) => match time::read_moment(text) {
+            Some(micros) => time::moment(micros).into(),
+            None => exact,
+        },
+        _ => exact,
+    })
 }
 
 /// Also for the names of columns, which a statement can choose.
@@ -520,6 +526,58 @@ mod tests {
                 assert_eq!(look(cell, kind, 200), Look::Text(Text::plain(expected)));
             }
         }
+    }
+
+    /// Each row of the table at the top of `connector-postgres/src/read/values.rs`, with the texts at its edges.
+    #[test]
+    fn what_was_read_as_a_number_is_the_text_of_the_server_again() {
+        use ColumnKind::{Boolean, Date, Integer, Number, Timestamp, TimestampTz};
+        let texts = [
+            (Boolean, Cell::Boolean(true), "t"),
+            (Boolean, Cell::Boolean(false), "f"),
+            (Integer, Cell::Integer(0), "0"),
+            (Integer, Cell::Integer(-32_768), "-32768"),
+            (Integer, Cell::Integer(4_294_967_295), "4294967295"),
+            (Integer, Cell::Integer(i64::MIN), "-9223372036854775808"),
+            (Date, Cell::Date(-719_162), "0001-01-01"),
+            (Date, Cell::Date(20_485), "2026-02-01"),
+            (Date, Cell::Date(2_932_896), "9999-12-31"),
+            (
+                Timestamp,
+                Cell::Timestamp(-62_135_596_800_000_000),
+                "0001-01-01 00:00:00",
+            ),
+            (
+                Timestamp,
+                Cell::Timestamp(1_769_940_727_000_000),
+                "2026-02-01 10:12:07",
+            ),
+            (
+                Timestamp,
+                Cell::Timestamp(1_769_940_727_120_000),
+                "2026-02-01 10:12:07.12",
+            ),
+            (
+                Timestamp,
+                Cell::Timestamp(253_402_300_799_999_999),
+                "9999-12-31 23:59:59.999999",
+            ),
+        ];
+        for (kind, cell, text) in texts {
+            assert_eq!(exact(cell, kind).as_deref(), Some(text));
+        }
+        // And what came as text stays as it came, also where something else is shown.
+        for (kind, text) in [
+            (Boolean, "t"),
+            (Date, "0044-03-15 BC"),
+            (Timestamp, "infinity"),
+            (TimestampTz, "1890-06-01 14:13:00+07:06:30"),
+            (Number, "1.50"),
+            (ColumnKind::Text, ""),
+        ] {
+            assert_eq!(exact(Cell::Text(text), kind).as_deref(), Some(text));
+        }
+        assert_eq!(exact(Cell::Null, Integer), None);
     }
 
     #[test]

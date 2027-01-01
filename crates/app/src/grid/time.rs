@@ -23,40 +23,48 @@ pub fn moment(micros: i64) -> String {
 }
 
 /// Reads a moment that the server has written itself, in the zone of its session, so that one column has one zone.
-/// `None` for everything that is not exactly in this form, such as `infinity`.
+/// `None` for everything that is not exactly in the form of its ISO style, such as `infinity` or a time in another
+/// style: whoever guessed there could be wrong by months.
 pub fn read_moment(text: &str) -> Option<i64> {
-    let (text, before_christ) = match text.strip_suffix(" BC") {
-        Some(text) => (text, true),
+    let (moment, before_christ) = match text.strip_suffix(" BC") {
+        Some(moment) => (moment, true),
         None => (text, false),
     };
-    let (date, time) = text.split_once(' ')?;
-    let [year, month, day] = parts(date, '-')?;
+    let (date, time) = moment.split_once(' ')?;
+    let (time, offset) = time.split_at(time.find(['+', '-'])?);
+    let [year, month, day] = numbers(date, '-')?;
     let year = if before_christ { 1 - year } else { year };
-    let (time, east, offset) = match time.split_once('+') {
-        Some((time, offset)) => (time, 1, offset),
-        None => time
-            .split_once('-')
-            .map(|(time, offset)| (time, -1, offset))?,
-    };
-    let mut offset = offset.split(':').map(number);
-    let mut next = || offset.next().unwrap_or(Some(0));
-    let offset = next()? * 3600 + next()? * 60 + next()?;
     let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
-    let [hour, minute, second] = parts(time, ':')?;
+    let [hour, minute, second] = numbers(time, ':')?;
     let fraction = match fraction.len() {
         1..=6 => number(fraction)? * 10_i64.pow(6 - fraction.len() as u32),
         _ => return None,
     };
-    let asked = Day { year, month, day };
-    let days = asked.since_1970();
-    let seconds = days * 24 * 3600 + hour * 3600 + minute * 60 + second - east * offset;
-    let micros = seconds.checked_mul(SECOND)?.checked_add(fraction)?;
-    // The last years that PostgreSQL knows do not fit, and a day such as February 30 would become another one.
-    let day = Day::of(days);
-    (day == asked).then_some(micros)
+    let days = Day { year, month, day }.since_1970();
+    let seconds = days * 24 * 3600 + hour * 3600 + minute * 60 + second;
+    // The last years that PostgreSQL knows do not fit.
+    let here = seconds.checked_mul(SECOND)?.checked_add(fraction)?;
+    let east = seconds_east(offset)?;
+    // Written again it has to be the same, or it was another form, or a day such as February 30.
+    let exact = written(here, offset) == text;
+    exact.then(|| here.checked_sub(east * SECOND)).flatten()
 }
 
-fn parts(text: &str, between: char) -> Option<[i64; 3]> {
+/// Of `+07`, `-03:30` or `+07:06:30`.
+fn seconds_east(offset: &str) -> Option<i64> {
+    let (sign, parts) = offset.split_at_checked(1)?;
+    let two = |part: &str| (part.len() == 2).then(|| number(part)).flatten();
+    let parts: Vec<_> = parts.split(':').map(two).collect::<Option<_>>()?;
+    let seconds = match parts[..] {
+        [hours] => hours * 3600,
+        [hours, minutes] => hours * 3600 + minutes * 60,
+        [hours, minutes, seconds] => hours * 3600 + minutes * 60 + seconds,
+        _ => return None,
+    };
+    Some(if sign == "-" { -seconds } else { seconds })
+}
+
+fn numbers(text: &str, between: char) -> Option<[i64; 3]> {
     let mut parts = text.split(between).map(number);
     let all = [parts.next()??, parts.next()??, parts.next()??];
     parts.next().is_none().then_some(all)
@@ -85,7 +93,6 @@ fn written(micros: i64, offset: &str) -> String {
 }
 
 /// A day of the Gregorian calendar, which PostgreSQL uses for all years.
-#[derive(PartialEq)]
 struct Day {
     /// 0 is the year 1 BC.
     year: i64,
@@ -234,6 +241,13 @@ mod tests {
             "2027-01-01 03:17:03+00 ",
             "2027-01-01  03:17:03+00",
             "٢٠٢٧-01-01 03:17:03+00",
+            "2027-01-01 03:17:03.50+00",
+            "2027-1-1 03:17:03+00",
+            "2027-01-01 24:00:00+00",
+            "2027-01-01 03:17:03+7",
+            "2027-01-01 03:17:03+07:00:00:00",
+            "2027-01-01 03:17:03+00 BC BC",
+            "0000-01-01 03:17:03+00",
         ] {
             assert_eq!(read_moment(text), None, "{text}");
         }
