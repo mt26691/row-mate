@@ -359,6 +359,8 @@ What differs is who decides. An agent write always waits for approval and then f
 - What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
+- **Rows never stand beside the words of another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. From Run to the first row there is no table, and the rows of the run before are let go at once.
+- "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
 - **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 
 The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database.

@@ -430,6 +430,11 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - A thin bracket beside the line numbers shows which statement `⌘↩` will run. Other statements are not dimmed, so their text keeps its contrast.
 - When the text is newer than the result, the results bar says so.
 - NULL is grey italic, an empty string is a dashed `empty` label, whitespace is shown as dots on a grey patch. The word NULL as data is plain text.
+- Whatever else nobody would see stands on the same grey patch: a tab as `→`, a line break as `↵`, a no-break space as `␣`, an accent that is a character of its own as `◌̂`, and all others as their number, such as `U+200B`. Single spaces between words stay as they are. The same holds for the names of columns.
+- A value that does not fit ends with `…` on that patch, never in the middle of a letter. `⌥→`, `⌥←` and `⌥↓` widen, narrow and fit the column of the active cell, and so does its edge with the mouse.
+- No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts are, such as 10,000 rows. The mockups still draw `1,290,000`.
+- Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".
+- There is one results bar, above the rows, with at most one button. "Load more" stands there and not in a line below the rows as in the mockups, where it would be 10,000 rows away.
 - Masked columns say "masked for agents" in the header, and "sent to agent" where you allowed it. You always see full values.
 - Notes put a small corner on the cell in the colour of whoever wrote them.
 - The results bar states the scope: "Filter and sort apply to loaded rows".
