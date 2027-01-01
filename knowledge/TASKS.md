@@ -402,7 +402,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 → T205 | T206 | T210 | T212 → T207 | T208 → T209 → T211`
+`T201 → T202 | T203 | T204 → T205 | T206 | T210 | T212 → T207 | T208 | T209 → T213 → T211`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
@@ -439,9 +439,13 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, module `shell` · APP-1, APP-5 · after T203, T206
 - **Done when:** a stored position outside every screen still gives a visible window. Below 1400 px a split hides panels in the order of `DESIGN.md`. The storage banner appears and goes.
 
-**T209 · A source is changed, copied, removed or put into a group** · `todo` · **UI**
-`app`, modules `sources` and `sidebar` · SRC-2, SRC-8 · after T206, T207
-- **Done when:** removing lists what uses the source, and its keychain entry is gone. Sources stand in the groups the person gave them, and who uses none sees no difference. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+**T209 · A source is changed, copied or removed** · `todo` · **UI**
+`app`, module `sources` · SRC-2 · after T206
+- **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
+
+**T213 · Sources stand in groups** · `todo` · **UI**
+`app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
+- **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
 
 **T210 · A second start brings the first window forward** · `todo`
 `desktop` · APP-1 · after T201

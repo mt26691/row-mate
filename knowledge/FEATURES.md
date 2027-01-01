@@ -25,7 +25,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SRC-5 | Show how far a replica is behind | 1 | inferred: production is read through a replica | no |
 | SRC-6 | Give the agent its own role | 2 | brief | part |
 | SRC-7 | SSH tunnel | 4 | brief | no |
-| SRC-8 | Put sources into groups | 1 | the user, 2027-01-01 | no |
+| SRC-8 | Put sources into groups | 1 | the user, 2027-01-01 | yes |
 | SCH-1 | Browse the schema | 1 | brief | part |
 | SCH-2 | Object details and definition | 1 | inferred: daily use in DataGrip | no |
 | SCH-3 | Open a table's rows | 1 | inferred: the usual first step | yes |
