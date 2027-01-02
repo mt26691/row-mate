@@ -687,7 +687,7 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 - **What is in already goes again.** Nobody can take a question of the keychain back, so the password is stored when the human says yes to it. If it is not wanted by then, it is taken out at once, and if that fails, the source says that a password was left behind. This is so after every newer word, also if a newer password waits for the disk. Another host is the exception (T222).
 - **Not tested:** the real keychain.
 
-**T222 · What the disk says about the keychain is so** · `review`
+**T222 · What the disk says about the keychain is so** · `done`
 `runtime`, module `passwords`; two effects in `core` · SRC-2 · after T221. Found in its review, and older: the disk was full, somebody gave a source another host, and then chose "Quit without saving". The next start had the old host, said that its password is in the keychain, and found nothing.
 - **Done when:**
   - After another host, port or role, the old password goes only when the disk has the source like that. Until then the source shows that it has none, and says nothing of one left behind. "Forget the password" and removing the source do not wait.
@@ -699,7 +699,12 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 - **Known, and left like that:** only the form of a source says that a password was left behind, and the next start does not know it any more.
 - **Not tested:** the real keychain.
 
-**T223 · A group keeps its spelling over a start** · `review`
+**T224 · Tests about restarts wait for events, and a password left behind is said** · `todo`
+`runtime`, module `passwords` and `tests/runtime/restarts.rs` · SRC-2 · after T222. Found in its review.
+- **The tests:** four of them wait 50 ms of real time for a write, and fail on a slow disk although the app is right (the next start asks once more, as documented): `an_older_copy_of_the_file_gives_the_old_host_no_newer_password`, `a_password_for_a_source_that_nobody_has_used_yet…`, `a_new_host_never_gets…` and `the_same_if_the_app_ends_in_order…`. The first two can wait on the paused clock. The other two hold the keychain, so they wait for the state on the disk.
+- **Left in the keychain, and nobody says so:** the keychain is busy, the disk takes a new host and refuses the next one, and somebody quits without saving. Or an instance has moved, and the human declines or the keychain refuses the new password (T2012). No start reads such a password.
+
+**T223 · A group keeps its spelling over a start** · `done`
 `core`, module `workspace/groups` · SRC-8 · after T220. Random orders found it. The disk refused to rename "prod" to "Prod", took one of the sources later, and somebody quit without the rest. The next start calls all of them "Prod". Once the first one had left the group, the start after that said "prod", though every save had worked.
 - **Done when:** what a start has spelled like the rest of its group is saved with the first command after it. A source that is being removed is left out, or it would come back, and gets its turn if it stays. If the disk refuses, those sources count as not saved, like any other.
 - **How:** `with_one_spelling` returns the sources that had another spelling, and `Workspace::apply` adds one `SaveSources`. Every random play starts with such a disk.
