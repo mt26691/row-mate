@@ -80,8 +80,12 @@ fn app_5_what_is_closed_to_agents_and_not_saved_is_said_and_asked_about() {
     app.photograph("app-5-agents-not-saved-dark");
 
     app.press("alt+F4");
-    app.until_says("id:quit-question", "about agents is not saved");
-    println!("{}", app.until_says("id:quit-closed-0", "orders-staging"));
+    // The other one is the source itself.
+    app.until_says(
+        "id:quit-question",
+        "What you decided about “orders-staging” and 1 more are not saved",
+    );
+    println!("{}", app.until_says("id:quit-decided-0", "orders-staging"));
     app.photograph("app-5-quit-dark");
     app.drive("appearance light");
     app.photograph("app-5-quit-light");
