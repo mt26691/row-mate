@@ -116,6 +116,25 @@ fn a_tab_without_any_text_does_not_speak_of_what_had_run() {
     }
 }
 
+/// Its text was emptied after it had lost its run. What is here and what comes back after a restart must agree.
+#[test]
+fn a_tab_that_is_emptied_later_does_not_speak_of_it_either() {
+    let (mut desk, tab) = Desk::with_tab("SELECT 1");
+    let run = desk.started(tab);
+    desk.finish(run, RunEnd::Succeeded(Extent::All), tally(3))
+        .unwrap();
+    desk.human(Command::CloseTab { tab }).unwrap();
+    desk.human(Command::ReopenTab { tab }).unwrap();
+    assert_eq!(desk.tab(tab).unwrap().no_run, NoRun::Reopened);
+
+    let revision = desk.tab(tab).unwrap().revision;
+    desk.human(edit_tab(tab, revision, vec![edit(0, 8, "")]))
+        .unwrap();
+    let saved = desk.human(Command::CloseTab { tab }).unwrap();
+    assert_eq!(desk.closed_tabs()[0].tab.no_run, NoRun::Never);
+    assert_eq!(desk.restarted(&saved).closed_tabs(), desk.closed_tabs());
+}
+
 /// What was typed in the last half second is lost after a crash, and an agent may have read it. If its number came
 /// again for another text, the agent would change or run something that it has never seen.
 #[test]
