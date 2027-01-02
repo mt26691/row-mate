@@ -592,7 +592,17 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
-**T211 · Proof of S2** · `todo` · **UI**
+**T211 · Proof of S2** · `review` · **UI**
+`desktop`, and what the walk found in `app`, `core` and `connector-api` · all of S2 · after every other task of S2
+- **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
+- **Where:** `proof/s2.rs` has one test or more per check, and the table at its top names the ordinary tests that prove what a display shows no better. New here: a monitor that is gone (APP-1, on a display of its own without a window manager), 5,000 tables with 400 partitions on 15 to 19 (SCH-1, SCH-3), and the colours of SQL as pixels in both themes.
+- **Repaired:** a tooltip lay over the menu of a tab. Two cut tabs of one name lost the number that tells them apart. The tab on top slid out of view when its name grew. A tab without any text said "Run again" after a restart. `Language::name` writes the name of a table with its quotes, so nobody cuts it out of a statement any more.
+- **Measured:** on Linux, 4 cores that were busy with other builds (load 16 to 20). The release is 90 MB, 66 MB without its symbols and 25 MB packed. In 11 starts with priority its window was there after 191 to 275 ms and its first picture after 580 to 656 ms, as in S1. Without priority it took 2.2 to 3.9 s on the same busy machine. The proof of S2 takes 11 minutes there, without the builds.
+- **For the design:** the smallest window is 1240 × 680, so 1024 px cannot be reached. The number of a tab can go to another tab when one to its left takes the name. After "Read public too" the first table that was found is not chosen, as it is after typing. `+` does not suggest the group that is selected.
+- **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
+- **Left for EDIT-3 and EDIT-6:** with Unikey a closing quote or bracket stands there twice, see `facts/gpui-kit.md`.
+- **Left for S7:** after a crash a tab does not say whether its statement was still running. For a statement that reads this is harmless.
+- **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
 
 ## G1 The databases of a Google Cloud project
 
