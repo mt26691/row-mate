@@ -11,6 +11,12 @@ Proposed, 2027-01-02.
 - **Only one command brings an address named by Google:** `FollowInstances`, which comes from "Look again" and needs the human's tick. `ChangeSource` with another host or port always counts as typed by hand, whatever the form sends. So does a proxy that the human runs, and then the password is forgotten as before. `core` decides this, not the form.
 - **Facts about the instance are not in the source:** whether it is a replica, gone, and when somebody looked. They stand in a memory of looks, one for each project, and may be lost without harm.
 
+- **The entry in the keychain names host, port and role (T218), and never the instance.** So the password has to be taken along, with what the trait `SourceStore` already has: one errand of the source in `runtime/src/passwords/keychain.rs` reads it for the old login and stores it for the new one, which replaces the entry in one step. It stands in the same queue as all others, so whoever connects afterwards finds it.
+  - *Before or after the record of the source* makes no difference. As long as the two name different addresses, nobody gets the password and Tandem asks once. So an end of the app in between, or a keychain that refuses, costs one question and nothing else.
+  - *Only the command that Google's answer leads to does this.* It names both logins. Nothing else may read for one login and store for another.
+  - *`entry.rs` stops compiling* when `PostgresConfig` learns its instance. Put "none" there: an old address can belong to somebody else tomorrow, and an older copy of our file still names it.
+  - *Open for G2:* the folder of a socket is new at each start, and storing the password each time would be wrong. That entry has to name the instance in the place of the folder, as a field of its own. This version hands out no entry with a field that it does not know, so an older Tandem only asks.
+
 **Rejected.**
 - *Forget the password at every new address.* The rule of SRC-2, strict and simple. But the human then types the same password for the same server, and learns to do so without reading.
 - *Compare the name alone.* A deleted instance that was made again under its name belongs to somebody else's data, and would get the password.

@@ -263,7 +263,8 @@ pub fn selection(from: usize, to: usize) -> RunTarget {
 #[derive(Default)]
 pub struct FakeStore {
     pub sources: Mutex<BTreeMap<SourceId, Source>>,
-    pub passwords: Mutex<BTreeMap<SourceId, Secret>>,
+    /// Each with the login that it was given for, as in the real one.
+    pub passwords: Mutex<BTreeMap<SourceId, (SourceConfig, Secret)>>,
     pub disk: Mutex<Mood>,
     pub keychain: Mutex<Mood>,
     /// How often the keychain was asked for a password.
@@ -367,8 +368,17 @@ impl FakeStore {
         self.history.lock().unwrap().push((sources, passwords));
     }
 
+    /// Whoever it was given for.
     pub fn stored_password(&self, source: SourceId) -> Option<Secret> {
-        self.passwords.lock().unwrap().get(&source).cloned()
+        let passwords = self.passwords.lock().unwrap();
+        passwords.get(&source).map(|(_, password)| password.clone())
+    }
+
+    /// For where the stored source leads, and without a word to anybody.
+    pub fn put_password(&self, source: SourceId, password: &str) {
+        let login = self.stored(source).unwrap().config;
+        let entry = (login, Secret::new(password));
+        self.passwords.lock().unwrap().insert(source, entry);
     }
 }
 
@@ -395,20 +405,29 @@ impl SourceStore for FakeStore {
         Ok(())
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
-        self.passwords
-            .lock()
-            .unwrap()
-            .insert(source, password.clone());
+        let entry = (login.clone(), password.clone());
+        self.passwords.lock().unwrap().insert(source, entry);
         self.remember();
         Ok(())
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
         *self.asked.lock().unwrap() += 1;
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
-        Ok(self.stored_password(source))
+        let found = self.passwords.lock().unwrap().get(&source).cloned();
+        let found = found.filter(|(given_for, _)| given_for.is_same_login(login));
+        Ok(found.map(|(_, password)| password))
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {

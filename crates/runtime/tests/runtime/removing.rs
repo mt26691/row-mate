@@ -23,8 +23,7 @@ fn world() -> (FakeConnector, Arc<FakeStore>, App) {
     fake.on("SELECT 1", script().rows(1));
     fake.on("SELECT 2", script().rows(1).wait(Duration::from_secs(900)));
     let store = Arc::new(FakeStore::holding(stored(7, PasswordState::InKeychain)));
-    let password = Secret::new("right");
-    store.passwords.lock().unwrap().insert(ID, password);
+    store.put_password(ID, "right");
     let app = App::with(Arc::new(fake.clone()), store.clone());
     (fake, store, app)
 }

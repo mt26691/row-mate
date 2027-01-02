@@ -17,7 +17,7 @@ use tokio::task::JoinSet;
 pub(crate) use self::login::NotConnected;
 pub(crate) use self::ticket::Ticket;
 
-use self::keychain::{Errand, Keychain};
+use self::keychain::{Errand, GivenFor, Keychain};
 use self::login::{Login, Using};
 use crate::catalog::Catalogs;
 use crate::disk::Disk;
@@ -74,13 +74,26 @@ impl Passwords {
     pub fn save(&mut self, source: SourceId, password: Secret) {
         let (login, errands) = self.of(source);
         let save = login.change(|login| login.given(password.clone()));
-        let _ = errands.send(Errand::Save(save, password));
+        let _ = errands.send(self.order(&login, save, password));
     }
 
     pub fn store_again(&mut self, source: SourceId) {
         let (login, errands) = self.of(source);
         if let Some((save, password)) = login.change(|login| login.held()) {
-            let _ = errands.send(Errand::Save(save, password));
+            let _ = errands.send(self.order(&login, save, password));
+        }
+    }
+
+    /// For where the source leads now, in the order of the effects.
+    fn order(&self, login: &Login, save: u64, password: Secret) -> Errand {
+        let given_for = match login.look(|login| login.place().cloned()) {
+            Some(place) => GivenFor::Known(place),
+            None => GivenFor::AsStored(self.disk.leads_to(login.id)),
+        };
+        Errand::Save {
+            save,
+            given_for,
+            password,
         }
     }
 
@@ -110,7 +123,9 @@ impl Passwords {
     ) {
         let (login, errands) = self.of(of.id);
         let found = match login.look(|login| login.for_another_try(of, to)) {
-            Using::Keychain => return drop(errands.send(Errand::Read(answer))),
+            Using::Keychain => {
+                return drop(errands.send(Errand::Read(to.clone(), answer)));
+            }
             Using::Held(password) | Using::Typed(password, _) => Some(password),
             Using::Nothing => None,
         };

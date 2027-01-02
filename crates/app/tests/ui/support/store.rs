@@ -8,8 +8,8 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    Secret, Source, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, WorkspaceId,
-    WorkspaceStore,
+    Secret, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
+    StoredWorkspace, WorkspaceId, WorkspaceStore,
 };
 
 /// Keeps sources, passwords and tabs as long as the test runs. Clones are the same store.
@@ -24,7 +24,8 @@ pub struct MemoryStore {
 #[derive(Default)]
 struct Kept {
     sources: Vec<Source>,
-    passwords: Vec<(SourceId, Secret)>,
+    /// With the login that each was given for. One that was there before the test is for whoever asks.
+    passwords: Vec<(SourceId, Option<SourceConfig>, Secret)>,
     workspace: Option<StoredWorkspace>,
 }
 
@@ -47,21 +48,22 @@ impl MemoryStore {
 
     /// As if it had been stored before.
     pub fn keep_password(&self, source: SourceId, password: &str) {
-        self.kept().passwords.push((source, Secret::new(password)));
+        let entry = (source, None, Secret::new(password));
+        self.kept().passwords.push(entry);
     }
 
     /// Whether it has exactly this one. It does not say which one it has.
     pub fn has_password(&self, source: SourceId, password: &str) -> bool {
         let kept = self.kept();
         let mut passwords = kept.passwords.iter();
-        passwords.any(|(other, kept)| *other == source && kept.expose() == password)
+        passwords.any(|(other, _, kept)| *other == source && kept.expose() == password)
     }
 
     pub fn has_any_password(&self, source: SourceId) -> bool {
         self.kept()
             .passwords
             .iter()
-            .any(|(other, _)| *other == source)
+            .any(|(other, ..)| *other == source)
     }
 
     /// The tabs and the layout as they are on the disk now.
@@ -99,23 +101,36 @@ impl SourceStore for MemoryStore {
             .try_for_each(|source| self.save_source(source))
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
         if self.keychain_is_locked.load(Ordering::Relaxed) {
             return Err(StoreError::KeychainRefused);
         }
         let mut kept = self.kept();
-        kept.passwords.retain(|(other, _)| *other != source);
-        kept.passwords.push((source, password.clone()));
+        kept.passwords.retain(|(other, ..)| *other != source);
+        let entry = (source, Some(login.clone()), password.clone());
+        kept.passwords.push(entry);
         Ok(())
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
         if self.keychain_is_locked.load(Ordering::Relaxed) {
             return Err(StoreError::KeychainRefused);
         }
         let kept = self.kept();
-        let found = kept.passwords.iter().find(|(other, _)| *other == source);
-        Ok(found.map(|(_, password)| password.clone()))
+        let found = kept.passwords.iter().find(|(other, given_for, _)| {
+            let given_for = given_for.as_ref();
+            *other == source && given_for.is_none_or(|one| one.is_same_login(login))
+        });
+        Ok(found.map(|(.., password)| password.clone()))
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
@@ -126,7 +141,7 @@ impl SourceStore for MemoryStore {
         if self.keychain_is_locked.load(Ordering::Relaxed) {
             return Err(StoreError::KeychainRefused);
         }
-        self.kept().passwords.retain(|(other, _)| *other != source);
+        self.kept().passwords.retain(|(other, ..)| *other != source);
         Ok(())
     }
 

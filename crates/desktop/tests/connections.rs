@@ -31,7 +31,7 @@ const SECOND: Duration = Duration::from_secs(1);
 struct Kept {
     store: Store,
     /// It tells whoever listens what it holds.
-    keychain: watch::Sender<BTreeMap<SourceId, Secret>>,
+    keychain: watch::Sender<BTreeMap<SourceId, (SourceConfig, Secret)>>,
 }
 
 impl SourceStore for Kept {
@@ -47,15 +47,26 @@ impl SourceStore for Kept {
         self.store.save_sources(sources)
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
         self.keychain.send_modify(|all| {
-            all.insert(source, password.clone());
+            all.insert(source, (login.clone(), password.clone()));
         });
         Ok(())
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
-        Ok(self.keychain.borrow().get(&source).cloned())
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
+        let found = self.keychain.borrow().get(&source).cloned();
+        let found = found.filter(|(given_for, _)| given_for.is_same_login(login));
+        Ok(found.map(|(_, password)| password))
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
@@ -251,7 +262,8 @@ impl App {
     }
 
     fn in_keychain(&self, source: SourceId) -> Option<Secret> {
-        self.kept.password(source).unwrap()
+        let keychain = self.kept.keychain.borrow();
+        keychain.get(&source).map(|(_, password)| password.clone())
     }
 
     /// Nobody waits for the keychain: it can ask the human before it lets go of a password.

@@ -1,12 +1,13 @@
-//! The app ends at a bad moment and starts again with what is on the disk. A password goes to nobody but the server that
-//! it was typed for.
+//! The app ends at a bad moment and starts again with what is on the disk, or with an older copy of it. A password goes
+//! to nobody but the server that it was typed for.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use proptest::prelude::*;
-use proptest::sample::select;
+use proptest::sample::{Index, select};
 use tandem_core::{
     Command, Environment, GroupName, KeepPassword, PasswordAnswer, PasswordChange, PasswordState,
     Removal, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
@@ -86,14 +87,23 @@ impl SourceStore for Life {
         self.store.save_sources(sources)
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
         self.keychain()?;
-        self.store.save_password(source, password)
+        self.store.save_password(source, login, password)
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
         self.keychain()?;
-        self.store.password(source)
+        self.store.password(source, login)
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
@@ -130,8 +140,7 @@ fn world() -> (Door, Arc<FakeStore>) {
     }
     door.fake.on("SELECT 1", script().rows(1));
     let store = Arc::new(FakeStore::holding(stored(7, PasswordState::InKeychain)));
-    let first = Secret::new(right(HERE));
-    store.passwords.lock().unwrap().insert(ID, first);
+    store.put_password(ID, &right(HERE));
     (door, store)
 }
 
@@ -279,6 +288,59 @@ async fn what_stayed_in_the_keychain_after_such_an_end_goes_with_the_source() {
     assert_eq!(store.stored_password(ID), None);
 }
 
+/// A backup, a copied folder, or what an update has kept. The old file says that the keychain has the password.
+#[tokio::test(start_paused = true)]
+async fn an_older_copy_of_the_file_gives_the_old_host_no_newer_password() {
+    let (door, store) = world();
+    let mut copy = store.sources.lock().unwrap().clone();
+    let (life, mut app) = Life::starts(&store, &door);
+    app.press(to(ELSEWHERE, new(ELSEWHERE)));
+    app.until(|app| app.password(ID) == PasswordState::InKeychain)
+        .await;
+    app.listen_really(A_WHILE).await;
+    life.ends(app);
+
+    // And the newer file comes back after that, and so on.
+    for host in [HERE, ELSEWHERE, HERE] {
+        std::mem::swap(&mut *store.sources.lock().unwrap(), &mut copy);
+        let source = store.stored(ID).unwrap();
+        assert_eq!(source.password, PasswordState::InKeychain);
+        assert!(!store.stored_password(ID).unwrap().expose().contains(host));
+        let (life, mut app, asked) = use_it_after_the_start(&door, &store).await;
+        assert!(asked);
+        assert_eq!(app.password(ID), PasswordState::NotGiven);
+
+        // Once. What is typed now takes the place of the other one.
+        app.answer(ID, keep(host));
+        app.until(|app| app.password(ID) == PasswordState::InKeychain)
+            .await;
+        app.listen_really(A_WHILE).await;
+        life.ends(app);
+        let (life, app, asked) = use_it_after_the_start(&door, &store).await;
+        assert!(!asked);
+        life.ends(app);
+    }
+}
+
+/// Only the disk knows where it leads.
+#[tokio::test(start_paused = true)]
+async fn a_password_for_a_source_that_nobody_has_used_yet_is_there_after_the_start() {
+    let (door, store) = world();
+    store.sources.lock().unwrap().get_mut(&ID).unwrap().password = PasswordState::NotGiven;
+    store.passwords.lock().unwrap().clear();
+    let (life, mut app) = Life::starts(&store, &door);
+    app.press(Command::SetPassword {
+        source: ID,
+        password: Secret::new(right(HERE)),
+    });
+    app.until(|app| app.password(ID) == PasswordState::InKeychain)
+        .await;
+    app.listen_really(A_WHILE).await;
+    life.ends(app);
+    let (.., asked) = use_it_after_the_start(&door, &store).await;
+    assert!(!asked);
+}
+
 // ------------------------------------------------------------ in any order
 
 #[derive(Clone, Debug)]
@@ -300,7 +362,12 @@ enum Step {
     Disk(Does),
     /// Lets happen what happens in this many milliseconds.
     Listen(u64),
-    End,
+    End {
+        /// Which of the files that there ever were is there at the next start, if it is not the last one.
+        older: Option<Index>,
+        /// Before anything else can happen.
+        is_used: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -339,7 +406,8 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         4 => does().prop_map(Step::Keychain),
         2 => does().prop_map(Step::Disk),
         6 => (0..3_u64).prop_map(Step::Listen),
-        3 => Just(Step::End),
+        3 => (any::<Option<Index>>(), prop::bool::weighted(0.8))
+            .prop_map(|(older, is_used)| Step::End { older, is_used }),
     ];
     prop::collection::vec(step, 1..30)
 }
@@ -369,6 +437,8 @@ impl Waiting {
 struct World {
     door: Door,
     store: Arc<FakeStore>,
+    /// Each state that the file with the sources had between two steps.
+    files: Vec<BTreeMap<SourceId, Source>>,
     life: Arc<Life>,
     app: App,
     keychain: Waiting,
@@ -379,8 +449,10 @@ impl World {
     fn new() -> Self {
         let (door, store) = world();
         let (life, app) = Life::starts(&store, &door);
+        let first = store.sources.lock().unwrap().clone();
         Self {
             door,
+            files: vec![first],
             store,
             life,
             app,
@@ -473,11 +545,25 @@ impl World {
                 self.store.set_disk(mood);
             }
             Step::Listen(time) => self.app.listen_really(Duration::from_millis(*time)).await,
-            Step::End => self.end_and_start().await,
+            Step::End { older, is_used } => {
+                self.end_and_start(older.as_ref()).await;
+                if *is_used {
+                    self.use_it().await;
+                }
+            }
+        }
+        let now = self.store.sources.lock().unwrap().clone();
+        if self.files.last() != Some(&now) {
+            self.files.push(now);
         }
     }
 
-    async fn end_and_start(&mut self) {
+    async fn end_and_start(&mut self, older: Option<&Index>) {
+        // From here on the old one writes nothing.
+        self.life.is_over.store(true, Ordering::SeqCst);
+        if let Some(older) = older {
+            *self.store.sources.lock().unwrap() = older.get(&self.files).clone();
+        }
         let (life, app) = Life::starts(&self.store, &self.door);
         let old = std::mem::replace(&mut self.app, app);
         std::mem::replace(&mut self.life, life).ends(old);
@@ -485,7 +571,10 @@ impl World {
         self.disk.let_go();
         self.store.set_keychain(Mood::Works);
         self.store.set_disk(Mood::Works);
-        // Before it can change anything, it uses what is there.
+    }
+
+    /// Until the server has answered or the human is asked.
+    async fn use_it(&mut self) {
         let tab = self.app.tab_of(ID, "SELECT 1");
         let run = self.app.run(tab);
         self.app
@@ -498,7 +587,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(150))]
 
     #[test]
-    fn no_server_gets_a_password_that_was_typed_for_another(steps in steps()) {
+    fn no_server_gets_a_password_that_was_typed_for_another(steps in steps(), older in any::<Index>()) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
@@ -510,8 +599,11 @@ proptest! {
                 world.play(step).await;
                 nobody_else_got_one(&world.door);
             }
-            world.end_and_start().await;
-            nobody_else_got_one(&world.door);
+            for older in [None, Some(&older)] {
+                world.end_and_start(older).await;
+                world.use_it().await;
+                nobody_else_got_one(&world.door);
+            }
 
             // Whatever stayed in the keychain, it goes with the source.
             world.press(Command::RemoveSource { source: ID, leave_password: false });
