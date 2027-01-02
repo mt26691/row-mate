@@ -983,15 +983,21 @@ Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every stat
 - **Done when:** the fake and the stand-in for the API, asked by the real `gcloud`, give the same for each case: 2,500 entries of which 1,200 have one timestamp; short and empty pages; a page that comes late; `[]` with exit code 1; ten entries and then a quota error, so a whole array with exit code 1; a filter that Google refuses; an expired login; silence from the start and after the first page, which lasts until the test ends it; an entry that is no entry. The filter is accepted as an argument and from the input. A test can ask how many requests were made and with which filter, limit and bucket.
 - **Careful:** it needs no reader for filters. It knows the range and the bound that we add, and takes entries by them. What it does not know is a fault of the test. The real `gcloud` runs only as in T2004, and the endpoint for logging joins the list of those that must be on this machine.
 
-**T2202 · Entries are read out of a stream** · `todo`
+**T2202 · Entries are read out of a stream** · `review`
 `connector-gcloud`, module `entries` · LOG-5 · after T2001
 - **Done when:** the same bytes, cut at any place, give the same entries, each as soon as its last byte is there. Something that is JSON and no entry comes out raw, and the ones after it are right. Random bytes and 100,000 open brackets neither panic nor fill the stack. The message comes from `textPayload`, then from the usual fields of `jsonPayload`, then from `protoPayload`, else from the first fields. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type. The JSON of an entry keeps every field and every digit, because it is what the human copies.
 - **Careful:** a timestamp has up to nine digits, and the grid keeps six. Keep its text, because paging needs it exactly. Whole numbers above 2^53 arrive whole, so do not read them as a float. An entry may be 16 MiB† at most; a larger one is named and skipped.
+- **Decided here:** an entry is an object with a time in `timestamp`. What lacks that comes raw. The JSON is without the space that gcloud writes around names and values, up to a quarter of it, so whoever shows or copies it lays it out. The usual fields are `message`, `msg`, `log` and `event`, in small letters or capitals. An audit log says what was called, on what, and what went wrong. An entry without any payload, as in the log of requests of Cloud Run, says method, status and address of its `httpRequest`.
+- **For T2205:** compare `time.moment`, send `time.text`. What came raw or was too large has neither, so it can come again with the next page.
+- **For T2209:** `End` says whether the list was closed. Whether the call worked, only the exit code says.
+- **For T2216:** the picture shows the name of a first field dim. In `message` it is plain text, `capture_id: cap_5`.
 
-**T2203 · The filter is read as a language** · `todo`
+**T2203 · The filter is read as a language** · `review`
 `connector-gcloud`, module `language` · LOG-2, LOG-3 · after T2001
 - **Done when:** a text is one statement, whatever is in it, also with blank lines and semicolons. Without anything but space and comments it is an empty filter, which is allowed. Strings, numbers, `AND`, `OR`, `NOT` and `--` comments have their colours, and a `--` inside a string is none. It says whether the filter sets `timestamp` itself: if it compares that field with something, in capitals or not, also behind `NOT` or in a part of an `OR`. The word alone, in a string or in a comment does not count, and neither do `receiveTimestamp` and `jsonPayload.timestamp`. It finds the place of an open string or of a bracket without its partner.
 - **Careful:** `build` is asked only to open tables, which logs do not have. Whatever is not certain gets no colour.
+- **For T2204:** `unpaired` answers for `compose`, and its test says what follows: such a filter can neither end our brackets nor hide their end. `is_empty` says when there is nothing to put into brackets. If the filter sets `timestamp` and the word is not in it in small letters, gcloud adds a day by itself, see the facts.
+- **For T2208:** `split` gives nothing for an empty filter, as the contract wants it, and today `runtime` then refuses the run with "no statement". For a source of logs it has to run. `sets_range` is a function in the module and waits for its place in `Language`.
 
 **T2204 · Filter and range become one** · `todo`
 `connector-gcloud`, module `compose` · LOG-2, LOG-3, LOG-1 · after T2201, T2203
@@ -999,15 +1005,22 @@ Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every stat
 - **The way in:** `--flags-file=-` and two lines of YAML with the filter as a key, in ASCII, are measured and in the facts. Nobody documents it, so a test with the real `gcloud` stays. If a newer one refuses it, that is an error with its own text, and not a quiet change to the argument.
 - **Careful:** `a) OR (b` between our brackets would escape the range and read everything. A filter with a bracket or string left open is refused by us. Our bracket makes Google count one line more than the human sees, so the place of an error moves up by one.
 
-**T2205 · Older entries come without gap or double** · `todo`
+**T2205 · Older entries come without gap or double** · `review`
 `connector-gcloud`, module `pages` · LOG-5 · after T2202
 - **Done when:** random worlds of entries, read with random page sizes, give each entry once and in order. 2,500 entries with 1,200 on one timestamp are 2,500. It asks up to and with the oldest timestamp, drops what it had, and asks with a higher limit if a full page brought nothing new. Fewer entries than asked for, with exit code 0, mean that the range is complete.
 - **Careful:** `…59.12Z` and `…59.120Z` are the same moment. An entry is known by log name, timestamp and `insertId`, and never by its text: two equal lines are two entries. An entry that Google receives late, older than what is loaded, is missing until the next run. Say that in the documentation, not in the app.
+- **Decided here:** the next page asks for the wanted number plus what will come again. So a full page always brings something new, and no second call at a higher limit is needed. What is late and older than the oldest entry we have does come: only what is newer than that one is missing.
+- **Raw and too large items** are known by their bytes or their size, and by the border. The same again is dropped, because coming twice is worse than being named once. So of two equal ones at one border the second may be missing.
+- **An ordinary "Load older" costs one request.** If at most 100 come again, 1,000 are asked for and 900 to 999 are new. With more at the border it is 1,000 new ones on top.
+- **For T2209:** so a full page can bring less than wanted. Pause there, and do not ask for the rest at once. `all_came` counts only after exit code 0. Of what came after a failure nothing is taken back.
 
-**T2206 · Each project has its budget** · `todo`
+**T2206 · Each project has its budget** · `review`
 `connector-gcloud`, module `budget` · LOG-9 · waits for nothing
 - **Done when,** with a clock of the test: 40 requests in any 60 s for one project, over all its sources. One is reserved for each 1,000 entries. Who finds none learns the second in which one is free. The 41st waits. If Google says that its limit is reached, nothing is left until the next minute. Of 21 requests of agents in a minute the last is refused, and the human still has 20.
 - **Careful:** what a run really costs is known neither before nor after. gcloud asks on by itself when pages are short or empty, and five times when Google says that the quota is used up. So the number in the status bar is ours and not Google's. Agents have no caller before S5; the rule for them is here because it is the same table.
+- **Decided here:** after Google's word nothing is left for 60 s from that moment, not until the clock shows a new minute. A call that costs more than a whole budget gets a whole one, or it would wait forever. Agents get at most 20, and only what the human leaves.
+- **For T2209:** `take` gives the moment in which to ask again. It keeps no place in a queue, so ask again then, and not before.
+- **For T2208:** `left` answers from memory, for a human or an agent.
 
 **T2207 · A call hands its output on as it arrives** · `todo`
 `google`, module `call` · LOG-5, LOG-10 · after T2005, T2201
