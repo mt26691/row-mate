@@ -571,7 +571,12 @@ impl World {
                 .tab(run.tab)
                 .is_some_and(|tab| tab.run == Some(id));
             let ends = matches!(run.state, RunState::Cancelling(_));
-            assert!(shown || ends || run.evicted, "{id} keeps rows for nobody");
+            let before = workspace.rows_before(run.tab);
+            let stays = before.is_some_and(|before| before.id == id);
+            assert!(
+                shown || stays || ends || run.evicted,
+                "{id} keeps rows for nobody"
+            );
             assert!(shown || ends || is_over(run), "{id} goes on for nobody");
             assert_eq!(run.finished_at.is_some(), is_over(run));
             let started = matches!(
@@ -579,6 +584,27 @@ impl World {
                 RunState::Running | RunState::Streaming | RunState::Paused { .. }
             );
             assert!(!started || run.started_at.is_some());
+        }
+        self.check_rows_before();
+    }
+
+    /// Rows of an earlier run are only there while the newest one has neither rows nor an answer of the server.
+    fn check_rows_before(&self) {
+        let workspace = &self.workspace;
+        for &id in &self.runs {
+            let tab = workspace.run(id).unwrap().tab;
+            let Some(before) = workspace.rows_before(tab) else {
+                continue;
+            };
+            assert!(is_over(before) && !before.evicted && before.tally.rows > 0);
+            let newest = workspace.tab(tab).and_then(|tab| tab.run);
+            let newest = workspace.run(newest.unwrap()).unwrap();
+            assert!(newest.id != before.id && newest.source == before.source);
+            let answered = matches!(
+                newest.state,
+                RunState::Finished(RunEnd::Succeeded(_) | RunEnd::Failed(RunError::Database(_)))
+            );
+            assert!(!answered && (newest.tally.rows == 0 || newest.evicted));
         }
     }
 

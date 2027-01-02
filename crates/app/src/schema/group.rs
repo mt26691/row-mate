@@ -32,7 +32,7 @@ use gpui_kit::{
     base::ElementExt,
     component::{
         h_flex,
-        input::{Escape, Input, InputEvent, InputState},
+        input::{Escape, InputEvent, InputState},
         menu::PopupMenu,
         v_flex,
     },
@@ -624,11 +624,10 @@ impl Tree {
         });
         let hint = wrong.map(|words| (Tone::Error, words)).or(joins);
         let (heights, measured) = (self.place.heights.clone(), key.clone());
-        let field = Input::new(&rename.field)
+        let field = parts::field(&rename.field, cx)
             .id("group-name")
             .aria_label(text::NAME)
             .px(px(6.))
-            .text_size(tokens::size::BODY)
             .when(is_wrong, |field| field.border_color(palette.error));
         let icon = match row.open {
             Some(true) => IconName::ChevronDown,

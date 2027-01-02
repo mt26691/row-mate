@@ -75,6 +75,30 @@ fn a_new_source_gets_its_group_and_unfolds_it(cx: &mut TestAppContext) {
     );
 }
 
+/// Whoever stands in a group means it, and can still write another one.
+#[gpui_kit::test]
+fn a_new_source_begins_in_the_group_of_the_row_that_is_selected(cx: &mut TestAppContext) {
+    let opened = given().open(cx);
+    for (row, group) in [
+        (ElementId::from(PROD), "prod"),
+        (STAGING.into(), "test"),
+        (LOOSE.into(), ""),
+    ] {
+        go_to(&opened, row, cx);
+        opened.click("sidebar-add", cx);
+        assert_eq!(value(&opened, cx), group);
+        // Nobody has typed it, so nobody would miss it.
+        opened.press("secondary-w", cx);
+        assert!(!there(&opened, FIELD, cx), "{group}");
+    }
+    opened.click("sidebar-add", cx);
+    opened.click(FIELD, cx);
+    write(&opened, "mine", cx);
+    go_to(&opened, PROD, cx);
+    opened.click("sidebar-add", cx);
+    assert_eq!(value(&opened, cx), "mine");
+}
+
 #[gpui_kit::test]
 fn a_source_gets_another_group_in_its_form(cx: &mut TestAppContext) {
     let opened = given().open(cx);

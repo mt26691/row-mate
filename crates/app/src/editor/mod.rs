@@ -21,6 +21,7 @@ mod statements;
 #[cfg(test)]
 mod tests;
 mod text;
+mod typing;
 
 pub(crate) use place::Place;
 pub(crate) use progress::{Asked, Progress};
@@ -36,7 +37,7 @@ use crate::{
 };
 use colors::Colors;
 use gpui_kit::{
-    App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures,
+    App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     component::{
@@ -685,16 +686,11 @@ impl Render for Editor {
                         .gutter_style(gutter)
                         .h(relative(1.))
                         .line_height(relative(tokens::line::EDITOR))
-                        .font_features(plain()),
+                        .font_features(theme::no_ligatures()),
                 )
+                .child(typing::typing(self.state.clone()))
                 .children(self.bracket(cx))
                 .children(self.mark(cx)),
         )
     }
-}
-
-/// `>=` has to look like what was typed. GPUI's own list leaves out `liga`, where some fonts keep theirs.
-fn plain() -> FontFeatures {
-    let off = ["calt", "liga", "clig", "dlig"].map(|feature| (feature.to_owned(), 0));
-    FontFeatures(Arc::new(off.into()))
 }

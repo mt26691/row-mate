@@ -10,7 +10,7 @@ use std::{env, fs, process};
 
 use tandem_connector_postgres::PostgresConnector;
 use tandem_connector_postgres::sources::Places;
-use tandem_runtime::{Answers, CatalogScope, CatalogView, Cell, Ids, Parts, Runtime};
+use tandem_runtime::{Answers, CatalogScope, CatalogView, Cell, Ids, Parts, Runtime, Sought};
 use tandem_store::Store;
 use tandem_testkit::connector_api::{PostgresConfig, Secret, SourceConfig, TlsMode};
 use tandem_testkit::core::{
@@ -560,7 +560,7 @@ async fn a_catalog_whose_connection_was_cut_still_answers_and_reads_again() {
         app.until(|_| (name(&catalogs.view(&of)) == "order_notes").then_some(()))
             .await;
         let text = "SELECT * FROM public.orders";
-        let missing = catalogs.missing(&of, text, error.position.unwrap());
+        let missing = catalogs.missing(&of, Sought::Relation, text, error.position.unwrap());
         let missing = missing.unwrap();
         assert_eq!(
             (missing.name.as_str(), missing.not_in),

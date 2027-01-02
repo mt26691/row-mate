@@ -5,14 +5,16 @@
 use super::newest_run;
 use crate::{
     desk::Desk,
-    editor::{self, Editor},
+    editor::{self, Asked, Editor},
     errors::{self, foreign},
     parts,
     strings::{
         errors::RUN_AGAIN,
         grid as words,
         progress::{self, Said},
+        tabs::ago_in_words,
     },
+    tabs,
     theme::{
         self,
         tokens::{self, Palette},
@@ -36,19 +38,23 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use tandem_core::{
-    Command, Extent, Revision, Run, RunEnd, RunId, RunLimits, RunState, TabId, Timestamp,
+    Command, Extent, Revision, Run, RunEnd, RunId, RunLimits, RunState, TabId, Timestamp, Workspace,
 };
 
 /// Where this view stands.
 pub enum Place {
     Hidden,
     Above,
+    /// Above the rows of this run, while the newest one has none.
+    AboveEarlier(RunId),
     /// There are no rows, and these words fill the whole half.
     Alone(Said),
 }
 
 /// The time is written in tenths of a second.
 const TICK: Duration = Duration::from_millis(100);
+/// And how long ago something was, in minutes.
+const MINUTE: Duration = Duration::from_secs(60);
 /// How long the words for a screen reader are there.
 const TOLD_FOR: Duration = Duration::from_secs(3);
 
@@ -58,8 +64,10 @@ pub struct Bar {
     editor: Entity<Editor>,
     tab: TabId,
     alone: Option<Said>,
+    /// The rows below are those of this run, and the newest one has none.
+    earlier: Option<Arc<Run>>,
     clock: Option<Clock>,
-    ticking: Option<Task<()>>,
+    ticking: Option<(Duration, Task<()>)>,
     /// What its button does. At most one fits in one moment.
     offer: Option<Offer>,
     /// The revision the rows are of, if the person sees another text now.
@@ -120,6 +128,7 @@ impl Bar {
             editor,
             tab,
             alone: None,
+            earlier: None,
             clock: None,
             ticking: None,
             offer: None,
@@ -137,22 +146,31 @@ impl Bar {
         let workspace = self.desk.read(cx).workspace();
         let hidden = matches!(place, Place::Hidden);
         let newest = newest_run(workspace, self.tab).cloned();
-        let run = newest.clone().filter(|_| !hidden);
+        self.earlier = match place {
+            Place::AboveEarlier(run) => workspace.run(run).cloned(),
+            _ => None,
+        };
+        let run = newest.clone().filter(|_| !hidden && self.earlier.is_none());
         let run = run.as_deref();
         let can_run_again = self.editor.read(cx).can_run_again();
         let offer = run.and_then(|run| offer(run, can_run_again));
         let changed = |run: &&Run| editor::has_changed(workspace, self.tab, run);
-        self.older = run.filter(changed).map(|run| run.revision);
+        let of_rows = run.or(self.earlier.as_deref());
+        self.older = of_rows.filter(changed).map(|run| run.revision);
         self.alone = match place {
             Place::Alone(said) => Some(said),
-            Place::Hidden | Place::Above => None,
+            Place::Hidden | Place::Above | Place::AboveEarlier(_) => None,
         };
         // Also while this is hidden, because the time counts from the start of the run and not from its first row.
         self.clock = newest.as_deref().and_then(|run| self.clock(run, cx));
-        match self.clock.is_some() && !hidden {
-            true if self.ticking.is_none() => self.ticking = Some(tick(cx)),
-            true => {}
-            false => self.ticking = None,
+        let ticks = match (self.clock.is_some(), self.earlier.is_some()) {
+            _ if hidden => None,
+            (true, _) => Some(TICK),
+            (false, true) => Some(MINUTE),
+            (false, false) => None,
+        };
+        if ticks != self.ticking.as_ref().map(|(every, _)| *every) {
+            self.ticking = ticks.map(|every| (every, tick(every, cx)));
         }
         let gone = self.offer.is_some() && offer.is_none() && self.button.is_focused(window);
         if offer != self.offer {
@@ -257,10 +275,20 @@ impl Bar {
     }
 }
 
-fn tick(cx: &mut Context<Bar>) -> Task<()> {
+/// Whether the bar alone says what this run does, while the rows of an earlier one stand below it. Everything else has
+/// more words, or a button.
+pub fn says_enough(workspace: &Workspace, run: &Run) -> bool {
+    match run.state {
+        RunState::Queued => Asked::about(workspace, run).is_none(),
+        RunState::Running | RunState::Streaming | RunState::Cancelling(_) => true,
+        RunState::Paused { .. } | RunState::Finished(_) => false,
+    }
+}
+
+fn tick(every: Duration, cx: &mut Context<Bar>) -> Task<()> {
     cx.spawn(async move |bar, cx| {
         loop {
-            cx.background_executor().timer(TICK).await;
+            cx.background_executor().timer(every).await;
             if bar.update(cx, |_, cx| cx.notify()).is_err() {
                 return;
             }
@@ -351,7 +379,9 @@ impl Render for Bar {
         let workspace = self.desk.read(cx).workspace();
         let now = cx.background_executor().now();
         let clock = self.clock.as_ref();
-        let said = newest_run(workspace, self.tab).map(|run| {
+        let newest = newest_run(workspace, self.tab)
+            .filter(|run| self.earlier.is_none() || says_enough(workspace, run));
+        let said = newest.map(|run| {
             let since = clock.map_or(Duration::ZERO, |clock| now - clock.since);
             let left = clock.and_then(|clock| clock.until);
             let left = left.map_or(Duration::ZERO, |until| until.saturating_duration_since(now));
@@ -364,9 +394,18 @@ impl Render for Bar {
                         | RunEnd::Failed(_)
                 )
             );
-            (self.said(run, since, left, cx), strong)
+            let mut said = self.said(run, since, left, cx);
+            // One line has no room for both, and below it nobody waits before an empty place.
+            if self.earlier.is_some() && !matches!(run.state, RunState::Cancelling(_)) {
+                said.more.clear();
+            }
+            (said, strong)
         });
-        let (Said { title, more }, strong) = said.unwrap_or_default();
+        let earlier = self.earlier.as_ref().map(|run| {
+            let when = tabs::ago(run.finished_at.unwrap_or(run.created_at));
+            let words = words::from_before(run, &ago_in_words(when));
+            parts::said("rows-before", Role::Label, words.clone()).child(words)
+        });
         let older = self.older.map(|revision| {
             let older = words::older(revision);
             parts::quiet("run-older", older, palette)
@@ -389,21 +428,22 @@ impl Render for Bar {
                     .min_w_0()
                     .flex_wrap()
                     .gap_x(px(8.))
-                    .child(
-                        parts::said("run-state", Role::Label, title.clone())
-                            .flex_none()
-                            // Digits of one width, or the line would tremble while the time counts.
-                            .font_features(tabular())
-                            .when(strong, |title| title.font_weight(FontWeight::SEMIBOLD))
-                            .child(title),
-                    )
-                    .child(
-                        parts::said("run-more", Role::Label, more.clone())
-                            .min_w_0()
-                            .font_features(tabular())
-                            .text_color(palette.text_2)
-                            .child(more),
-                    )
+                    .children(said.into_iter().flat_map(|(Said { title, more }, strong)| {
+                        [
+                            parts::said("run-state", Role::Label, title.clone())
+                                .flex_none()
+                                // Digits of one width, or the line would tremble while the time counts.
+                                .font_features(tabular())
+                                .when(strong, |title| title.font_weight(FontWeight::SEMIBOLD))
+                                .child(title),
+                            parts::said("run-more", Role::Label, more.clone())
+                                .min_w_0()
+                                .font_features(tabular())
+                                .text_color(palette.text_2)
+                                .child(more),
+                        ]
+                    }))
+                    .children(earlier)
                     .children(older),
             )
             .children(self.refused(palette))

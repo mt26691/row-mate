@@ -116,6 +116,8 @@ fn colors(mode: ThemeMode, p: &Palette) -> Vec<(&'static str, String)> {
         ("secondary.active.background", p.line),
         ("input.border", p.line_strong),
         ("switch.background", p.line_strong),
+        // What stands in an empty field, and what cannot be chosen in a menu.
+        ("muted.foreground", p.text_3),
         ("foreground", p.text),
         ("accent.foreground", p.text),
         ("popover.foreground", p.text),
@@ -128,7 +130,6 @@ fn colors(mode: ThemeMode, p: &Palette) -> Vec<(&'static str, String)> {
         ("tab.active.foreground", p.text),
         ("sidebar.foreground", p.text),
         ("sidebar.accent.foreground", p.text),
-        ("muted.foreground", p.text_2),
         ("tab.foreground", p.text_2),
         ("group_box.title.foreground", p.text_2),
         ("table.head.foreground", p.text_2),

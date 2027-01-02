@@ -248,6 +248,36 @@ fn what_is_read_later_is_found_by_itself(cx: &mut TestAppContext) {
     opened.look(cx, |window, _| assert!(has_focus(window, "sources")));
 }
 
+/// The name was typed to get there, and it was only found one reading later.
+#[gpui_kit::test]
+fn the_first_one_that_is_read_later_is_chosen_if_there_was_none(cx: &mut TestAppContext) {
+    for keys in [&[][..], &["down", "down"]] {
+        let opened = shop().open(cx);
+        unfold_public(&opened, cx);
+        typed(&opened, "invoices", cx);
+        press(&opened, keys, cx);
+        click(&opened, "nothing-found/1", cx);
+        assert_eq!(selected(&opened, cx).as_deref(), Some("invoices, table"));
+        press(&opened, &["enter"], cx);
+        assert_eq!(
+            opened.connector.statements(),
+            ["SELECT * FROM billing.invoices"]
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_that_was_chosen_stays_when_more_is_read(cx: &mut TestAppContext) {
+    let opened = shop().open(cx);
+    unfold_public(&opened, cx);
+    typed(&opened, "i", cx);
+    let chosen = selected(&opened, cx);
+    assert!(chosen.is_some());
+    click(&opened, "schema-foot/0", cx);
+    assert!(there(&opened, "1/billing/table/invoices", cx));
+    assert_eq!(selected(&opened, cx), chosen);
+}
+
 #[gpui_kit::test]
 fn enter_on_nothing_found_goes_back_to_where_it_began(cx: &mut TestAppContext) {
     let opened = shop().open(cx);

@@ -2,9 +2,9 @@
 
 use crate::theme::{self, tokens};
 use gpui_kit::{
-    AnyView, App, FontWeight, HighlightStyle, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, TestSupportExt, Window,
-    component::tooltip::Tooltip, div, px, relative,
+    AnyView, App, AppContext, EmptyView, FontWeight, HighlightStyle, InteractiveElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledText, TestSupportExt,
+    Window, component::tooltip::Tooltip, div, px, relative,
 };
 use std::ops::Range;
 
@@ -26,13 +26,16 @@ pub(crate) fn bold(words: &SharedString, parts: &[Range<usize>]) -> StyledText {
     StyledText::new(words.clone()).with_highlights(apart.into_iter().map(|part| (part, strong)))
 }
 
-/// Above the mouse, in the colours of the design, one line under the other.
+/// Above the mouse, in the colours of the design, one line under the other. Without lines there is none.
 pub(crate) fn tip(
     id: &'static str,
     lines: Vec<String>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    if lines.is_empty() {
+        return cx.new(|_| EmptyView).into();
+    }
     let palette = theme::palette(cx);
     Tooltip::element(move |_, _| {
         div()
@@ -49,6 +52,7 @@ pub(crate) fn tip(
     .bg(palette.text)
     .text_color(palette.canvas)
     .text_size(tokens::size::META)
+    .font_features(theme::no_ligatures())
     .line_height(relative(1.5))
     .build(window, cx)
 }

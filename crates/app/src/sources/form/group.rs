@@ -61,6 +61,23 @@ impl SourceForm {
         choose.update(cx, |choose, cx| choose.set(group, window, cx));
     }
 
+    /// For a new source, from where the person was. What somebody has written there stays.
+    pub fn suggest_group(
+        &mut self,
+        group: Option<GroupName>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_other_group(self.group.was.as_ref(), cx) {
+            self.set_group(group, window, cx);
+            // Nobody has typed it, so nobody is asked about it. About the other fields nothing is decided here.
+            let group = self.chosen_group(cx);
+            if let Some(first) = &mut self.at_first {
+                first.group = group;
+            }
+        }
+    }
+
     /// The source has another group since, and nobody has touched the field.
     pub(super) fn follow_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(now) = self.old(cx).map(|old| old.group.clone()) else {

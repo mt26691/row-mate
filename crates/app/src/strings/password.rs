@@ -67,15 +67,13 @@ pub fn refused(which: Refused, role: &str) -> Words {
 
 pub const NOTHING_TYPED: &str = "Type the password first.";
 
-// What the tab says behind the question, and the other tabs that wait for the same one.
+// What the other tabs say that wait for the same question.
 
 pub fn waiting(source: &str) -> String {
     format!("Waiting for the password of {source}")
 }
 
-pub const NOTHING_SENT: &str = "Nothing was sent yet.";
-
-/// `tab` is the one with the question, and `None` if it stands over this one.
+/// `tab` is the one with the question.
 pub fn asked_in(tab: &str) -> String {
     format!("The question is in “{tab}”. This runs as soon as you have answered it.")
 }

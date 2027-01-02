@@ -10,11 +10,12 @@
 //! | `scroll` | slow scrolling far down in a long result |
 //! | `bar` | the bar above the rows, and what its button does |
 //!
-//! **Rows never stand beside the words of another run.** [`Grid::follow`] is the only one that listens to the desk. It
-//! takes the run and its rows in one go and gives both to the bar and the table, before anything is drawn.
+//! **Rows never seem to belong to another run.** [`Grid::follow`] is the only one that listens to the desk. It takes the
+//! run and its rows in one go and gives both to the bar and the table, before anything is drawn. Rows that are still
+//! there from an earlier run stand below a bar that says so.
 //!
-//! An error stands below the rows that had arrived. It takes as much room as it needs, but leaves them a third of the
-//! pane. `Progress` draws it.
+//! An error stands below the rows that had arrived, and above those of an earlier run. It takes as much room as it
+//! needs, but leaves them a third of the pane. `Progress` draws it.
 
 mod bar;
 mod draw;
@@ -71,6 +72,8 @@ enum Shown {
     Progress,
     /// The bar, and the rows below it.
     Rows(RunId),
+    /// What the newest run says, which has brought nothing, and below it the rows of this one before it.
+    Before(RunId),
     /// The bar, and words in the place of the rows.
     Words(Said),
     /// Only words. There is nothing to count.
@@ -82,6 +85,7 @@ impl Shown {
         match self {
             Self::Progress => Place::Hidden,
             Self::Rows(_) | Self::Words(_) => Place::Above,
+            Self::Before(run) => Place::AboveEarlier(*run),
             Self::Nothing(said) => Place::Alone(said.clone()),
         }
     }
@@ -127,16 +131,24 @@ impl Grid {
     /// Takes over what the newest run is now, also while this tab is hidden.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let desk = self.desk.read(cx);
-        let run = newest_run(desk.workspace(), self.tab).cloned();
-        let rows = run
-            .as_ref()
-            .and_then(|run| desk.runtime().results().rows(run.id));
-        let (shown, rows) = match run.as_deref() {
-            Some(run) => look(run, rows),
+        let workspace = desk.workspace();
+        let results = desk.runtime().results();
+        let mut run = newest_run(workspace, self.tab).cloned();
+        let (mut shown, mut rows) = match run.as_deref() {
+            Some(run) => look(run, results.rows(run.id)),
             None => (Shown::Progress, None),
         };
+        if shown == Shown::Progress
+            && let Some(before) = workspace.rows_before(self.tab)
+            && let (Shown::Rows(id), earlier) = look(before, results.rows(before.id))
+        {
+            (run, shown, rows) = (Some(before.clone()), Shown::Before(id), earlier);
+        }
         // Before anything changes, because a part that is gone cannot say whether it had the focus.
         let inside = self.around.contains_focused(window, cx);
+        let above = matches!(shown, Shown::Before(_));
+        self.progress
+            .update(cx, |progress, cx| progress.stand_above_rows(above, cx));
         self.table
             .update(cx, |table, cx| match (run.as_deref(), rows) {
                 (Some(run), Some((rows, count))) => table.show(run, rows, count, window, cx),
@@ -182,7 +194,7 @@ impl Grid {
 impl Focusable for Grid {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.shown {
-            Shown::Rows(_) => self.table.focus_handle(cx),
+            Shown::Rows(_) | Shown::Before(_) => self.table.focus_handle(cx),
             Shown::Progress | Shown::Words(_) | Shown::Nothing(_) => self.around.clone(),
         }
     }
@@ -286,12 +298,17 @@ impl Render for Grid {
         let palette = theme::palette(cx);
         let desk = self.desk.read(cx);
         let run = newest_run(desk.workspace(), self.tab);
-        if let Shown::Rows(run) = self.shown {
-            desk.runtime().results().viewed(run);
-        }
         let works = run.is_some_and(|run| {
             !matches!(run.state, RunState::Finished(_) | RunState::Paused { .. })
         });
+        // A run that works may need the memory of the rows before it, and will take their place anyway.
+        if let Shown::Rows(run) = self.shown {
+            desk.runtime().results().viewed(run);
+        } else if let Shown::Before(run) = self.shown
+            && !works
+        {
+            desk.runtime().results().viewed(run);
+        }
         let half = v_flex()
             .id("grid")
             .role(Role::Region)
@@ -306,7 +323,7 @@ impl Render for Grid {
                 return half.child(div().flex_1().min_h_0().child(self.progress.clone()));
             }
             // Drawn only when it changes itself. Above it a time counts ten times a second.
-            Shown::Rows(_) => self
+            Shown::Rows(_) | Shown::Before(_) => self
                 .table
                 .clone()
                 .cached(StyleRefinement::default().size_full())
@@ -315,20 +332,24 @@ impl Render for Grid {
             Shown::Nothing(_) => self.bar.clone().into_any_element(),
         };
         let above = (!matches!(self.shown, Shown::Nothing(_))).then(|| self.bar.clone());
-        let failed = run.is_some_and(|run| errors::has_rows_above(run));
-        let error = failed.then(|| {
+        let words = || {
             v_flex()
                 .flex_none()
                 .min_h_0()
                 .max_h(relative(2. / 3.))
-                .border_t_1()
                 .border_color(palette.line)
                 .child(self.progress.clone())
-        });
+        };
+        let bar_is_enough = run.is_some_and(|run| bar::says_enough(desk.workspace(), run));
+        let first = (matches!(self.shown, Shown::Before(_)) && !bar_is_enough)
+            .then(|| words().border_b_1());
+        let failed = run.is_some_and(|run| errors::has_rows_above(run));
+        let last = failed.then(|| words().border_t_1());
         half.relative()
+            .children(first)
             .children(above)
             .child(div().flex_1().min_h_0().child(below))
-            .children(error)
+            .children(last)
             .when(works, |half| {
                 half.child(parts::running_line(palette).absolute().top_0().left_0())
             })

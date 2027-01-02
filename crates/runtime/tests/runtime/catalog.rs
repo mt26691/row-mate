@@ -9,7 +9,7 @@ use tandem_core::{
     SourceChange, SourceConfig, SourceId, TabId, TextEdit, TextRange, Timestamp,
 };
 use tandem_runtime::{
-    Cached, CatalogScope, CatalogView, Catalogs, Reading, Relation, Thing, WhyNot,
+    Cached, CatalogScope, CatalogView, Catalogs, Reading, Relation, Sought, Thing, WhyNot,
 };
 use tandem_testkit::connector_api::{Connector, Schema, SchemaList};
 use tandem_testkit::{
@@ -1090,7 +1090,7 @@ async fn the_sentence_below_an_error_can_be_written() {
     let fake = shop();
     let mut app = opened(&fake, &["public", "billing"]).await;
     let source = app.source();
-    let missing = |at, text: &str| app.catalogs().missing(&source, text, at);
+    let missing = |at, text: &str| app.catalogs().missing(&source, Sought::Relation, text, at);
     let found = missing(14, "SELECT * FROM invoices").unwrap();
     assert_eq!((found.name.as_str(), &found.schema), ("invoices", &None));
     assert_eq!(
@@ -1101,7 +1101,7 @@ async fn the_sentence_below_an_error_can_be_written() {
     change(&mut app, "stored", "db.example.com");
     let found = app
         .catalogs()
-        .missing(&app.source(), "invoices", 0)
+        .missing(&app.source(), Sought::Relation, "invoices", 0)
         .unwrap();
     assert!(found.not_in.is_empty() && found.is_in.is_empty());
 }

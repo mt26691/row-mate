@@ -20,7 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 use tokio::time::sleep;
 
-pub use self::names::Missing;
+pub use self::names::{Missing, Sought};
 pub(crate) use self::reader::{Order, Reader};
 pub use self::search::{Found, FoundIn, Hit, Thing, Unread, WhyNot};
 pub(crate) use self::state::Wish;
@@ -123,13 +123,19 @@ impl Catalogs {
     /// The name that stands at the place of an error in its statement, and where else something has this name. For the
     /// sentence below "does not exist", so ask when nothing in [`Self::view`] is under way any more. `None` if there is
     /// no name at this place. Columns are not looked for, so it is no help if the server misses one of those.
-    pub fn missing(&self, source: &Source, statement: &str, at: usize) -> Option<Missing> {
+    pub fn missing(
+        &self,
+        source: &Source,
+        sought: Sought,
+        statement: &str,
+        at: usize,
+    ) -> Option<Missing> {
         let view = self.view(source);
         let list = view.schemas.known.as_ref();
         let path = list.map_or(&[][..], |list| &list.content.path);
         let known = view.contents.values().filter_map(|one| one.known.as_ref());
         let known: Vec<&Schema> = known.map(|known| &*known.content).collect();
-        names::missing(statement, at, path, &known)
+        names::missing(sought, statement, at, path, &known)
     }
 
     /// The source is another one now, or its name is. What was read from another database goes, and so does the

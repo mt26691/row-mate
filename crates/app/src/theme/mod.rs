@@ -8,11 +8,11 @@ mod kit;
 pub mod tokens;
 
 use gpui_kit::{
-    App, BoxShadow, Subscription, Window,
+    App, BoxShadow, FontFeatures, Subscription, Window,
     component::{ActiveTheme, Theme, ThemeMode},
     hsla, px,
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 use tokens::{DARK, LIGHT, Palette};
 
 /// Gives the kit our two themes. Call it after `gpui_kit::init`.
@@ -37,6 +37,13 @@ pub fn init(cx: &mut App) -> Result<(), serde_json::Error> {
 /// The colours to draw with now.
 pub fn palette(cx: &App) -> &'static Palette {
     if cx.theme().is_dark() { &DARK } else { &LIGHT }
+}
+
+/// For what was typed or came from a server, where `>=`, `->` and `//` have to look like what they are. GPUI's own list
+/// leaves out `liga`, where some fonts keep theirs.
+pub fn no_ligatures() -> FontFeatures {
+    let off = ["calt", "liga", "clig", "dlig"].map(|feature| (feature.to_owned(), 0));
+    FontFeatures(Arc::new(off.into()))
 }
 
 /// What lies over the window throws this in both themes, or nobody sees where it ends. It is `.pop` of the mockups.

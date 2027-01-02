@@ -79,6 +79,7 @@ impl Editor {
         };
         let now = tab.source;
         let goes = newest_run(workspace, self.tab).filter(|run| run.tally.rows > 0);
+        let goes = goes.or_else(|| workspace.rows_before(self.tab));
         let goes = goes.and_then(|run| workspace.source(run.source));
         let changing = text::changing(goes.map(|source| foreign::name(&source.name)).as_deref());
         let all = groups::in_order(workspace);

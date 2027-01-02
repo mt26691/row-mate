@@ -312,7 +312,7 @@ A named set of tabs, notes and layout, so last week's incident reopens as it was
 ### RUN-1 Run and cancel (Phase 1)
 
 - **Rules:** One active run per tab. Running a tab where an agent read is active cancels that read†. A run keeps its exact text, values, source, author, times, rows and error. Cancel drops the connection after 5 s, but asks first if a transaction is open. Human runs have no time limit unless the source sets one†.
-- **Fails:** Connection lost: rows so far stay, marked partial, and Run reconnects (C9).
+- **Fails:** Connection lost: rows so far stay, marked partial, and Run reconnects (C9). A run that gets no answer from the server leaves the rows of an earlier one, which say so.
 - **Keys:** ⌘↩; ⌘. cancels in the focused tab (C10).
 - **Check:** Cancel `SELECT pg_sleep(60)`: over within 1 s, also on the server.
 

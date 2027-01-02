@@ -302,7 +302,7 @@ fn another_run_ends_a_paused_one_where_it_is() {
     );
     assert_eq!(ended.finished_at, Some(desk.now));
     assert_eq!(ended.tally, tally(10_000));
-    assert!(ended.evicted, "nobody can see its rows any more");
+    assert!(!ended.evicted, "its rows stay until there are others");
     assert_eq!(
         applied.events,
         [
@@ -316,7 +316,6 @@ fn another_run_ends_a_paused_one_where_it_is() {
         work(&applied),
         [
             Effect::EndPause { run: old },
-            Effect::DropResult { run: old },
             Effect::StartRun { run, source },
         ]
     );
@@ -327,30 +326,124 @@ fn another_run_ends_a_paused_one_where_it_is() {
     );
 }
 
-#[test]
-fn the_rows_of_the_run_before_are_dropped_once() {
+/// A run of three rows, and another one behind it that has brought nothing yet.
+fn rows_and_a_newer_run() -> (Desk, TabId, RunId, RunId) {
     let (mut desk, tab) = Desk::with_tab("SELECT 1");
     let old = desk.started(tab);
     desk.finish(old, RunEnd::Succeeded(Extent::All), tally(3))
         .unwrap();
     let applied = desk.run_all(tab).unwrap();
     assert!(
-        matches!(&work(&applied)[..], [Effect::DropResult { run }, Effect::StartRun { .. }] if *run == old),
+        matches!(&work(&applied)[..], [Effect::StartRun { .. }]),
         "{applied:?}"
     );
-    assert_eq!(desk.run(old).unwrap().tally, tally(3), "the record stays");
+    let new = desk.tab(tab).unwrap().run.unwrap();
+    desk.report(new, Progress::Started).unwrap();
+    (desk, tab, old, new)
+}
 
-    let Reply::RunStarted(second) = applied.reply else {
-        panic!("{applied:?}")
+fn before(desk: &Desk, tab: TabId) -> Option<RunId> {
+    desk.rows_before(tab).map(|run| run.id)
+}
+
+/// Two thousand rows are not lost because a password was wrong.
+#[test]
+fn the_rows_before_stay_when_the_new_run_gets_no_answer() {
+    let connect = || ConnectError {
+        cause: ConnectCause::WrongPassword,
+        code: None,
+        message: String::new(),
     };
-    desk.finish(second, RunEnd::Succeeded(Extent::All), tally(3))
-        .unwrap();
-    desk.system(Command::ResultEvicted { run: second }).unwrap();
-    let applied = desk.run_all(tab).unwrap();
-    assert!(
-        matches!(&work(&applied)[..], [Effect::StartRun { .. }]),
-        "the rows of both are gone already: {applied:?}"
-    );
+    let no_answer = [
+        RunEnd::Failed(connect().into()),
+        RunEnd::Failed(RunError::ConnectionLost),
+        RunEnd::Failed(RunError::Refused(Refusal::OnlyReads)),
+        RunEnd::Failed(RunError::Broken),
+        RunEnd::Cancelled(CancelReason::ByHuman),
+        RunEnd::Cancelled(CancelReason::NoPassword),
+        RunEnd::Abandoned(Some(CancelReason::ByHuman)),
+    ];
+    for end in no_answer {
+        let (mut desk, tab, old, new) = rows_and_a_newer_run();
+        assert_eq!(before(&desk, tab), Some(old), "while it works");
+        let applied = desk.finish(new, end.clone(), tally(0)).unwrap();
+        assert_eq!(work(&applied), [], "{end:?}");
+        assert_eq!(before(&desk, tab), Some(old), "{end:?}");
+
+        // And once more, as when the password is wrong again.
+        let third = desk.started(tab);
+        assert_eq!(before(&desk, tab), Some(old), "{end:?}");
+        let applied = desk
+            .finish(third, RunEnd::Succeeded(Extent::All), tally(1))
+            .unwrap();
+        assert!(
+            work(&applied).contains(&Effect::DropResult { run: old }),
+            "{applied:?}"
+        );
+        assert_eq!(before(&desk, tab), None);
+        assert!(desk.run(old).unwrap().evicted);
+        assert_eq!(desk.run(old).unwrap().tally, tally(3), "the record stays");
+    }
+}
+
+#[test]
+fn the_rows_before_go_once_with_the_first_answer() {
+    let drops = |applied: &Applied, run| {
+        assert_eq!(work(applied), [Effect::DropResult { run }]);
+        assert!(
+            applied
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::RunChanged { run: one, .. } if *one == run))
+        );
+    };
+    let (mut desk, tab, old, new) = rows_and_a_newer_run();
+    let nothing_yet = desk.report(new, Progress::Rows(tally(0))).unwrap();
+    assert_eq!(work(&nothing_yet), []);
+    let applied = desk.report(new, Progress::Rows(tally(1))).unwrap();
+    drops(&applied, old);
+    assert_eq!(before(&desk, tab), None);
+    let applied = desk.report(new, Progress::Rows(tally(2))).unwrap();
+    assert_eq!(work(&applied), []);
+
+    let error = DatabaseError {
+        code: "42601".into(),
+        message: String::new(),
+        detail: None,
+        hint: None,
+        position: None,
+        schema: None,
+        table: None,
+        column: None,
+        constraint: None,
+        cause: None,
+        ran: false,
+    };
+    for end in [RunEnd::Failed(error.into()), RunEnd::Succeeded(Extent::All)] {
+        let (mut desk, tab, old, new) = rows_and_a_newer_run();
+        drops(&desk.finish(new, end, tally(0)).unwrap(), old);
+        assert_eq!(before(&desk, tab), None);
+    }
+}
+
+#[test]
+fn the_rows_before_go_with_their_tab_their_source_and_the_memory() {
+    let (mut desk, tab, old, _) = rows_and_a_newer_run();
+    let applied = desk.human(Command::CloseTab { tab }).unwrap();
+    assert!(work(&applied).contains(&Effect::DropResult { run: old }));
+    assert_eq!(before(&desk, tab), None);
+
+    let (mut desk, tab, old, _) = rows_and_a_newer_run();
+    let Reply::SourceAdded(source) = desk.human(add_source(None)).unwrap().reply else {
+        panic!("no other source")
+    };
+    let applied = desk.human(Command::SetTabSource { tab, source }).unwrap();
+    assert!(work(&applied).contains(&Effect::DropResult { run: old }));
+    assert_eq!(before(&desk, tab), None);
+
+    let (mut desk, tab, old, _) = rows_and_a_newer_run();
+    desk.system(Command::ResultEvicted { run: old }).unwrap();
+    assert_eq!(before(&desk, tab), None);
 }
 
 /// The paused read still holds its rows when the new run is refused.

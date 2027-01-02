@@ -192,6 +192,7 @@ impl Workspace {
         now: Timestamp,
         applied: &mut Applied,
     ) {
+        self.let_go_of_rows_before(tab.id, applied);
         if let Some(run) = tab.run {
             self.let_go(run, reason, now, applied);
             let tab = Arc::make_mut(tab);
