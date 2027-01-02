@@ -823,7 +823,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **Done when:** all 605 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
 - **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
 
-**T304 · Everything an agent does passes one door** · `todo`
+**T304 · Everything an agent does passes one door** · `review`
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
 - **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
 
@@ -845,7 +845,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **Everybody has 5 s† to show a token that we know, and a known client 5 s† for a body of 256 KiB† at most.** 64 connections† are open at once, 48† of agents and 16† of one agent. `http/guests.rs` says who goes when one more comes, and `SECURITY.md` what that prevents.
 - **The port has a thread of its own,** because `rmcp` reads the JSON of a request inside of `handle` and has no way to do it elsewhere. Before, one call of 4 MiB took 270 MB, and a task of somebody else waited up to 1.6 s (debug build, found in the review).
 - **For S4:** a text that an agent writes into a tab can need more than 256 KiB. Raise `MOST_BODY` for that, and measure what the JSON takes.
-- **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `ClientId` in `Parts::extensions` of the request. The token is taken out of the head before, because `rmcp` hands all of it on.
+- **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `Visitor` in `Parts::extensions` of the request and gives it to `AgentView::call`. The token is taken out of the head before, because `rmcp` hands all of it on.
 - **For T307:** a panic in a tool is an error for the client, and no test looks at what it prints yet, because nothing can panic before there is a tool. `nothing_leaks.rs` in `mcp` is the place.
 - **For T308:** the client of `rmcp` obeys `HTTP_PROXY`, also for this machine, so the bridge has to switch that off.
 - **For T309:** the command says `127.0.0.1` and not `localhost`, which can also mean `[::1]`, where another program may listen.
@@ -1366,7 +1366,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1010 · The agent's day is reviewed in a minute** · `todo` · **UI**
 `app`, module `audit` · SAFE-3 · after T1006
-- **Done when:** writes and refusals come first. The export warns about literals. "Agents are stopped" appears with its reason.
+- **Done when:** writes and refusals come first. The export warns about the names and words in it, and not about values, because the log has none of a statement. "Agents are stopped" appears with its reason.
 
 ## S11 Know the database
 

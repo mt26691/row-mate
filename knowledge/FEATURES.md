@@ -639,7 +639,7 @@ The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must
 
 "What did it do yesterday?" in one minute.
 
-- **Rules:** One entry per agent call with the fields in `SECURITY.md`. Each day opens with counts: reads, writes by outcome, refusals, rows received, masked columns touched; then writes and refusals, then the rest. Filter by agent, source and decision. Export as JSON Lines warns about literals. Kept until the human deletes up to a date, which is itself recorded†.
+- **Rules:** One entry per agent call with the fields in `SECURITY.md`. Each day opens with counts: reads, writes by outcome, refusals, rows received, masked columns touched; then writes and refusals, then the rest. Filter by agent, source and decision. Export as JSON Lines warns that it holds names and words: of tables and columns, and what an agent has searched for. It holds no values of statements. Kept until the human deletes up to a date, which is itself recorded†.
 - **Fails:** Not writable: "Agent activity cannot be recorded, so agents are stopped", with the reason and Try again. The human's work continues.
 - **Check:** Make the file read-only: agent runs are refused, human runs work, and agents work after the fix without a restart. For a scripted day, counts and export agree.
 

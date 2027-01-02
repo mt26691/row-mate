@@ -13,6 +13,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use super::answer::Done;
+use super::answer::{fitting, length_in_json};
 use super::ground::{Ground, known, nobody, not_paused};
 use super::journal::{Journal, NotWritten};
 use super::limits::{Limits, TooMany};
@@ -29,7 +30,8 @@ const AT_WORK: usize = 2;
 /// An answer is made anew when the human changes what it stands on. Nobody does that all the time.
 const TRIES: usize = 3;
 
-/// Names in one call, and the bytes of everything that an agent has written in it.† It all goes into the log.
+/// Names in one call, and the bytes of everything that an agent has written in it, as they stand in JSON.† All of it goes
+/// into the log like that, and there a control character takes six.
 const MOST_NAMES: usize = 50;
 const MOST_TEXT: usize = 2_000;
 
@@ -302,7 +304,7 @@ async fn is_over(shared: &mut watch::Receiver<Shared>) {
 
 fn asks_too_much(call: &Call) -> bool {
     let texts = texts(call);
-    let length: usize = texts.iter().map(|text| text.len()).sum();
+    let length: usize = texts.iter().map(|text| length_in_json(text)).sum();
     texts.len() > MOST_NAMES || length > MOST_TEXT
 }
 
@@ -365,15 +367,15 @@ fn beginnings(names: &[Hidden<String>]) -> Vec<Hidden<String>> {
     let mut left = MOST_TEXT;
     let names = names.iter().take(MOST_NAMES).map(|name| {
         let name = beginning(name, left);
-        left -= name.len();
+        left -= length_in_json(&name);
         name
     });
     names.collect()
 }
 
 fn beginning(text: &Hidden<String>, most: usize) -> Hidden<String> {
-    let end = text.floor_char_boundary(most);
-    text.get(..end).unwrap_or_default().into()
+    let fits: String = text.chars().take(fitting(text, most)).collect();
+    fits.into()
 }
 
 #[cfg(test)]

@@ -15,8 +15,8 @@ use tandem_runtime::{Answers, CatalogScope, CatalogView, Cell, Ids, Parts, Runti
 use tandem_store::Store;
 use tandem_testkit::connector_api::{PostgresConfig, Secret, SourceConfig, TlsMode};
 use tandem_testkit::core::{
-    Actor, AgentStore, AuditEntry, AuditLog, CancelReason, ClientId, Command, ConnectCause,
-    Environment, Extent, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed,
+    Actor, AgentStore, AuditEntry, AuditLog, CallId, CancelReason, ClientId, Command, Conclusion,
+    ConnectCause, Environment, Extent, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed,
     PasswordQuestion, PasswordState, Reply, RunEnd, RunError, RunId, RunLimits, RunState,
     RunTarget, Source, SourceId, SourceStore, StoreError, StoredAgents, StoredSources,
     StoredWorkspace, TabId, Timestamp, Workspace, WorkspaceId, WorkspaceStore,

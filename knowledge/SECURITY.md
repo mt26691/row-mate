@@ -189,11 +189,25 @@ The agent can read what the human loads, masked, in every mode except Off. That 
 
 ## One door for the agent
 
-Everything an agent does passes `AgentView` in `runtime`, reads as well as commands, in this order: client known, agents not paused, source visible and mode sufficient, masking, size, audit. The `mcp` crate receives nothing else, so a forgotten check is not possible there.
+Everything an agent does passes `AgentView` in `runtime`, reads as well as commands. The `mcp` crate receives nothing else, so a forgotten check is not possible there. The order, each step with a test that fails if it is missing or stands elsewhere:
+
+1. **The token is known.** Whoever has none that we know hears nothing else, not even that agents are paused.
+2. **Agents are not paused,** and not too many calls: 120 a minute† and 8 at once† for each client. Calls while agents are paused or stopped count too.
+3. **The call is not too large:** 50 names† and 2,000 bytes† of its own text, counted as it stands in the log, because all of it goes there.
+4. **The source is there and its mode is enough.** A source that is Off is not in what the door looks at, so the door itself cannot tell it from one that never was. Its tabs and runs are not there either.
+5. **The call is written into the log.** If the log does not take it, nothing is done.
+6. **The work,** for 5 s† at most, on two threads† for all agents together. Hanging up gives no place back before the work is over.
+7. **Masking, and then the size.** `policy` masks a text as a whole, and only what it has masked can be cut. So it makes no difference where an agent begins to read. An answer has 16 KB† at most and says what is missing.
+8. **The answer is written into the log,** in numbers. If the log does not take that, the answer is kept back.
+9. **Everything is asked once more:** the token, the pause, the source, its mode and its masks. What the human has closed in the meantime stays closed, also if the rows are there already, and a changed mask makes the answer anew. During the work the same is asked at every change, and the agent hears it at once.
+
+- **A value of a row cannot pass by mistake.** An answer is made of our own words, ids, counts and what `policy` has let through, and nothing else fits into it: no text, no number and no `bool`. A message of the server does not fit either.
+- **Whatever somebody else has written is marked by itself:** the object around a name, a comment or the text of a tab begins with `"untrusted":true`. Nobody has to remember that, because the mark comes with the type.
+- **The human does not wait for agents.** They compute on two threads of their own, hold no lock while they search, and the interface never waits for the log of agents. A test measures a press of the human beside six agents that ask without a pause.
 
 - Approve, commit, resume, change a mode, unmask: no tool does this, and `core` refuses these commands from an agent.
 - The approval card ignores Enter and never takes focus.
-- Text from rows, logs, comments and errors is wrapped as untrusted and never used in tool descriptions, policy or button labels.
+- Text from rows, logs, comments and errors is never used in tool descriptions, policy or button labels.
 - **Pausing** cancels agent work that is queued, being checked or running. Requests waiting for approval stay but cannot be run. A write waiting for commit stays with its countdown: it holds locks, and the human decides.
 - **A source that is being removed is Off for agents from that moment on,** and this is saved at once, beside the question to the keychain, which can take as long as the human takes to answer it. So a crash or a refusal leaves a source that agents do not see. If the disk does not take it, the line about the disk and the question before quitting name it. It stays Off if it stays, and only the human opens it again. Quitting waits for a removal and names it.
 - **Rules that cannot be read** stop all agents. The human can start them over: every source is Off then, no mask by hand is left, and every agent has to connect again.
@@ -207,7 +221,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 - **Nothing before the token costs or tells anything.** A foreign `Host` and any `Origin` get an empty 403, and no token an empty 401, whatever the path, the method and the size. Nobody has more than 5 s to show a token that we know, and a stranger only ever takes the place of another stranger.
 - **No agent can keep another one out, and no stranger can.** Of the 64 places for connections, agents have 48 at most and each of them 16. An agent that comes when all are taken gets the place of one that has more, first a place where nobody waits for an answer, and a request that is not there as a whole does not wait. Whoever has 16 requests waiting hears that it has too many. What programs without a token can do is to open connections so fast that the system itself makes others wait. Against up to eight threads that do nothing else, every answer came, the slowest after two seconds.
 - **What an agent sends is read on a thread of its own,** 256 KiB at most. So JSON that is made to take long holds up other agents and not the human.
-- **Whoever takes the port while Tandem is closed gets the tokens of the agents that call it.** Another program of the same person can do that, and it could read their configuration just as well. Another user of the same machine could not read it, and can take the port. What they get is the token of an agent, which opens what that agent may see and nothing else, and only while Tandem runs again. A taken port is shown, never passed over.
+- **Whoever takes the port while Tandem is closed gets the tokens of the agents that call it.** Another program of the same person can do that, and it could read their configuration just as well. Another user of the same machine could not read it, and can take the port. What they get is the token of an agent, which opens what that agent may see and nothing else, and only while Tandem runs again. A taken port is shown, never passed over. **What the human can do:** give every agent that may have called a new token, and the old one is worth nothing from that moment on. **A client cannot notice it:** it has nothing by which it could tell us from somebody else. Our answer to an unknown token proves nothing, because whoever holds the port can give the same one.
 - The token stands in clear text in the agent's own configuration. Whoever reads that file can call the port as that agent, and nothing more than that agent.
 
 ## Secrets and logs
@@ -235,9 +249,13 @@ Statements go in through standard input and parameter values through a file with
 
 ## Audit
 
-One line per agent call, reads included: time, client, tool, source, statement without its values, class, decision and who made it, duration, rows loaded, rows sent, columns masked. If the log cannot be written, agents stop.
+One entry per agent call, reads included: time, client, tool, source, statement without its values, class, decision and who made it, duration, rows loaded, rows sent, columns masked. If the log cannot be written, agents stop.
 
-- **A call is on the disk before its answer leaves.** If it cannot be written or read, that is an error and not a warning.
+- **An entry is written in two steps:** what was asked before anything is done, and what became of it before the answer leaves. A call whose second step is missing reads "not answered": nothing has left, and nobody knows whether its work was done. That is so if Tandem ends in between, and if the disk did not take the second step.
+- **A refusal is an entry too,** also for a source that is Off or never was. The agent hears the same for both, and the human can read which one it asked for.
+- **A wrong token makes no entry.** Nobody knows whose it is. The page of agents counts them.
+- **Refusals for too many calls have one entry together.** The first one writes it, and a minute† later it gets their number. So a client that calls a thousand times a second writes as much as one that stays at its limit: 121 entries a minute. One entry takes 220 bytes, and 4.2 KB if the agent uses all the text that it may write (measured with the tables of `store`, 20,000 entries). An agent that does nothing else for a whole day leaves 40 MB, and 740 MB at worst. Nothing stops that one but the human, who sees it on the page of agents.
+- **If the disk takes nothing,** the first error stops agents, and nothing more is written for them until one entry has gone through. Tandem tries that every 5 s†, and when the human presses Try again. A disk that says nothing for 5 s† counts as broken. The human is told once, and agents go on by themselves.
 - **No value of a row has a place in it.** What is there: the name of the client at that time, what it searched for, names of tabs, tables and columns, our own reasons, and numbers. What an agent searches for is its own text, so it can be a value that the human has typed into a tab.
 - **Entries are added and read.** Nothing outside `store` can change one or take one away, and the file refuses it too. They stay when the client is revoked or the source is removed. Deleting up to a date comes with SAFE-3.
 - **Of a statement, everything but its values is written.** With them, the log would have values of customers in it that no mask has seen, and it is kept until the human deletes it. So a placeholder stands for each literal, and comments are left out. Names stay, also those that the agent made up, such as aliases: they are its words and not rows. The tab keeps the full text.

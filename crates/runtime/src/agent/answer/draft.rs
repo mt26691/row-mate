@@ -118,8 +118,13 @@ const fn around(key: &str) -> usize {
     key.len() + "\"\":,".len()
 }
 
+/// Without the quotes around it.
+pub(in crate::agent) fn length_in_json(text: &str) -> usize {
+    text.chars().map(in_json).sum()
+}
+
 /// How many characters of this text take no more bytes than that in JSON.
-fn fitting(text: &str, room: usize) -> usize {
+pub(in crate::agent) fn fitting(text: &str, room: usize) -> usize {
     let mut left = room;
     let fits = text.chars().take_while(|sign| {
         let rest = left.checked_sub(in_json(*sign));

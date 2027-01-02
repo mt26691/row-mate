@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
+use std::thread;
 
 use tandem_core::{
     Actor, AgentMode, AuditLog, ClientId, Code, Command, Effect, Environment, FoundColumns,
@@ -523,14 +524,15 @@ async fn work_that_hangs_takes_no_more_than_two_threads() {
         }
         yes()
     });
-    let mut calls: Vec<_> = (0..2 * AT_WORK).map(|_| house.call(search(OPEN))).collect();
+    let calls: Vec<_> = (0..2 * AT_WORK).map(|_| house.call(search(OPEN))).collect();
     until(|| house.begun() == AT_WORK).await;
-    // The time of the others begins later, because one after the other is written down.
-    while !calls.is_empty() {
-        advance(DEADLINE).await;
-        for call in calls.drain(..AT_WORK) {
-            assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
-        }
+    // Slowly, because what the calls write down in between has a limit too, and a thread that needs real time.
+    while !calls.iter().all(JoinHandle::is_finished) {
+        advance(SECOND / 100).await;
+        thread::sleep(SECOND / 1_000);
+    }
+    for call in calls {
+        assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
     }
     assert_eq!(house.begun(), AT_WORK);
     drop(finish);
@@ -686,21 +688,16 @@ async fn a_call_that_asks_too_much_does_not_fill_the_log() {
         many(MOST_NAMES + 1, ""),
         many(MOST_NAMES, &"ế".repeat(100)),
         many(1, &"ế".repeat(100_000)),
+        // Six times as long in the log.
+        many(MOST_NAMES, &"\u{1}".repeat(7)),
+        many(1, &"\u{1}\"".repeat(MOST_TEXT / 3)),
         too_long(),
     ] {
         assert_eq!(house.gets(call).await, Err(Code::NotAllowed));
     }
     for entry in &*house.log.calls.lock().unwrap() {
-        let (number, length) = match &entry.asked {
-            Request::SchemaDescribe { names } => {
-                (names.len(), names.iter().map(|name| name.len()).sum())
-            }
-            Request::SchemaSearch { text } => (1, text.len()),
-            other => panic!("{other:?}"),
-        };
-        assert!(
-            number <= MOST_NAMES && length <= MOST_TEXT,
-            "{number} {length}"
-        );
+        let length = serde_json::to_string(&entry.asked).unwrap().len();
+        let most = MOST_TEXT + 3 * MOST_NAMES + 100;
+        assert!(length <= most, "{length}");
     }
 }
