@@ -595,8 +595,8 @@ pub(super) fn passwords_in_addresses(signs: &[u8], finds: &mut Vec<Find<'_>>) ->
 
 // ------------------------------------------------------------ names with a value
 
-/// Names that say so in an address or a list of settings. As the name of a column they would not.
-const SIGNATURES: [&str; 3] = ["pwd", "sig", "signature"];
+/// Names that say so in an address. As the name of a column they would not.
+const SIGNATURES: [&str; 2] = ["sig", "signature"];
 
 /// The value behind a sensitive name, as in `?token=…`, `password='…'` and `email: "…"`.
 ///

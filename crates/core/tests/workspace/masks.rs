@@ -126,6 +126,51 @@ fn the_list_that_everyone_starts_with_has_the_words_that_we_promise() {
     }
 }
 
+/// Two words next to each other count as one, so a pair must not become a word of the list by accident.
+#[test]
+fn everyday_names_with_keys_and_access_and_passes_stay() {
+    let rule = NameRule::default();
+    for (name, word) in [
+        ("accessKey", "accesskey"),
+        ("aws_access_key_id", "accesskey"),
+        ("PRIVATE_KEYS", "privatekey"),
+        ("door_passcode", "passcode"),
+        ("pwd_changed_at", "pwd"),
+        ("dbPwd", "pwd"),
+        // Nothing to hide in these, perhaps, and nobody can tell from the name. `SECURITY.md` says so.
+        ("bus_pass_code", "passcode"),
+        ("pass_code_review", "passcode"),
+        ("is_private_key", "privatekey"),
+    ] {
+        assert_eq!(rule.word_in(name), Some(word), "{name}");
+    }
+    for name in [
+        "public_key",
+        "public_key_access",
+        "key_access_count",
+        "access_count",
+        "last_access_at",
+        "access_level_key",
+        "access_keyword",
+        "primary_key",
+        "foreign_key_name",
+        "is_private",
+        "private_note_key",
+        "private_keyboard",
+        "pass",
+        "bypass_code",
+        "passed_code",
+        "compass_codes",
+        "tests_passed",
+        "code_pass_rate",
+        "pw_date",
+        "cwd",
+        "fwd_count",
+    ] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
+}
+
 #[test]
 fn a_name_counts_as_it_reads() {
     let rule = NameRule::default();

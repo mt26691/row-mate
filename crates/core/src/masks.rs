@@ -25,7 +25,8 @@ pub struct NameRule(Arc<[String]>);
 impl NameRule {
     /// What every source starts with. Until S5 nobody can change it. Names of people and addresses are left out on
     /// purpose, see `SECURITY.md`.
-    const WORDS: [&str; 29] = [
+    const WORDS: [&str; 33] = [
+        "accesskey",
         "apikey",
         "birthdate",
         "birthday",
@@ -44,11 +45,14 @@ impl NameRule {
         "medicare",
         "mobile",
         "otp",
+        "passcode",
         "passport",
         "passwd",
         "password",
         "phone",
         "pin",
+        "privatekey",
+        "pwd",
         "sdt",
         "secret",
         "ssn",

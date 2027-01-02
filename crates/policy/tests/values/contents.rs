@@ -192,6 +192,10 @@ fn keys_and_passwords() {
         ),
         ("pin=1", "pin=[masked:pin]"),
         (
+            "Server=db;Uid=app;Pwd=hunter2;Port=1433",
+            "Server=db;Uid=app;Pwd=[masked:pwd];Port=1433",
+        ),
+        (
             "password = 'it''s me' AND secret='a\\'b'",
             "password = [masked:password] AND secret=[masked:secret]",
         ),

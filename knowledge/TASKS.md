@@ -724,10 +724,8 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T304 and T307:** `AgentValue::of_tab` is for the text of a tab, which leaves as it was typed. Everything else that is no cell goes through `text_for_agent`: names, comments, titles, messages of the server, parameter values. Only `AgentValue::cut_to` cuts, and so always after masking.
 - **For T313:** the keys in JSON follow the `NameRule` of the source. `for_agent` takes it, so the connector and the way out must get the same one.
 - **For T315:** `policy` masks each `Output::Unknown`. For a source that masks nothing, say `Clean`. `Output::Json` is for what the server calls JSON, also in an array or a record, and for text that the statement casts. Other text can stay `Clean`: JSON in it is found anyway.
-- **For T310 and T316:** an unmasked `email` still reads `[masked:email]`, because its contents are looked at. The question before unmasking must not promise that agents will see emails, tokens, keys or card numbers.
 - **For T317:** mask off the thread of the interface, row by row, and stop when the answer is full.
 - **Cost,** optimised: a megabyte of log lines, JSON or pictures in base64 takes 0.11 to 0.16 s, and the worst that we could make up 1.3 s (`ﷺ`, which stands for 18 letters). Time grows with the length for each of about 110 hostile patterns, also inside JSON and as bytes.
-- **Could be added to the words:** `pwd`, `passcode`, `privatekey`, `accesskey`. In `pwd=…` the first one is known already.
 
 **T303 · The server's statement tree is fetched and read strictly** · `todo`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
@@ -766,6 +764,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
 - **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own or is also made from another masked column. One word above the rows says what agents get of this result, and its card says why.
+- **Careful:** unmasking a column never shows an email, and no token, key or card number either, because every value is looked into and nothing switches that off. So the question before unmasking must not promise it. What opens is the rest: an unmasked `email_verified` shows `true`, and an unmasked `email` still reads `[masked:email]`.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
@@ -782,6 +781,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `connector-postgres`, module `facts` · SAFE-1 · after T313
 - **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
 - **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
+- **Careful:** a key that is unmasked opens its value and nothing more. An email, a token, a key or a card number in it still leaves as a mask, because every value is looked into and nothing switches that off.
 
 **T317 · Rows, cells, errors and definitions leave masked** · `todo`
 `runtime`, module `agent` · AGT-12, SAFE-1 · after T302, T304, T315
