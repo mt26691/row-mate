@@ -203,9 +203,15 @@ fn a_source_that_becomes_one_of_production_is_off_again_and_somebody_is_told(
 
 /// Whoever lets agents in again must not believe that they get what they got before.
 #[gpui_kit::test]
-fn what_was_unmasked_is_masked_again_with_another_address_and_somebody_is_told(
+fn what_was_unmasked_is_masked_again_with_another_label_or_address_and_somebody_is_told(
     cx: &mut TestAppContext,
 ) {
+    for is_label in [true, false] {
+        masked_again(is_label, cx);
+    }
+}
+
+fn masked_again(is_label: bool, cx: &mut TestAppContext) {
     let opened = given().open(cx);
     choose_in(&opened, FIRST, TURN_TO_DRAFT, cx);
     let email = ColumnRef {
@@ -226,12 +232,19 @@ fn what_was_unmasked_is_masked_again_with_another_address_and_somebody_is_told(
     let change = opened.desk.read_with(cx, |desk, _| {
         let source = desk.workspace().source(DEV).unwrap();
         let mut config = source.config.clone();
-        let SourceConfig::Postgres(postgres) = &mut config;
-        postgres.port += 1;
+        let environment = match is_label {
+            true => Environment::Staging,
+            false => source.environment,
+        };
+        match &mut config {
+            SourceConfig::Postgres(config) if !is_label => config.port += 1,
+            SourceConfig::Postgres(_) => {}
+            SourceConfig::BigQuery(_) => panic!("not PostgreSQL"),
+        }
         Command::ChangeSource {
             source: DEV,
             name: source.name.clone(),
-            environment: source.environment,
+            environment,
             config,
             password: PasswordChange::Keep,
         }
@@ -240,6 +253,7 @@ fn what_was_unmasked_is_masked_again_with_another_address_and_somebody_is_told(
     opened.settle(cx);
     assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
     assert_eq!(says(&opened, "line-says", cx), Some(off_again(true)));
+    opened.close_window(cx);
 }
 
 #[gpui_kit::test]

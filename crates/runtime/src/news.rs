@@ -13,7 +13,7 @@ use crate::answers::Reply;
 pub(crate) struct News(UnboundedSender<Told>);
 
 enum Told {
-    News(Command),
+    News(Box<Command>),
     Everything(oneshot::Sender<()>),
 }
 
@@ -26,7 +26,7 @@ impl News {
 
     pub fn tell(&self, news: Command) {
         // The task listens for as long as this exists.
-        let _ = self.0.send(Told::News(news));
+        let _ = self.0.send(Told::News(news.into()));
     }
 
     pub fn about(&self, source: SourceId, change: SourceChange) {
@@ -45,7 +45,7 @@ impl News {
 async fn pass_on(mut told: UnboundedReceiver<Told>, reply: Reply) {
     while let Some(told) = told.recv().await {
         match told {
-            Told::News(news) => reply.send(news).await,
+            Told::News(news) => reply.send(*news).await,
             Told::Everything(answer) => {
                 let _ = answer.send(());
             }

@@ -254,7 +254,11 @@ impl Connect {
         let seen = seen.filter(|source| workspace.agent_mode(source.id) > AgentMode::Off);
         let mut roles: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for source in seen {
-            let SourceConfig::Postgres(config) = &source.config;
+            let config = match &source.config {
+                SourceConfig::Postgres(config) => config,
+                // It has no role and no such setting.
+                SourceConfig::BigQuery(_) => continue,
+            };
             let sources = roles.entry(config.role.clone()).or_default();
             sources.push(foreign::name(&source.name));
         }

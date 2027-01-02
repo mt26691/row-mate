@@ -1,17 +1,23 @@
+mod not_built;
+
 use std::sync::Arc;
 
 use tandem_connector_api::{Capabilities, Connector, Language};
 use tandem_core::SourceConfig;
 
+pub(crate) use self::not_built::NotBuilt;
+
 /// One connector for each kind of source.
 pub(crate) struct Connectors {
     pub postgres: Kind,
+    pub big_query: Kind,
 }
 
 impl Connectors {
     pub fn of(&self, source: &SourceConfig) -> &Kind {
         match source {
             SourceConfig::Postgres(_) => &self.postgres,
+            SourceConfig::BigQuery(_) => &self.big_query,
         }
     }
 }

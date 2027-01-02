@@ -154,6 +154,7 @@ impl Settings {
                 schema,
                 tls,
                 authority,
+                instance: None,
             }),
             password: (!password.is_empty()).then(|| Secret::new(password)),
         })

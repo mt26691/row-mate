@@ -295,7 +295,9 @@ fn use_passwords() {
     store.save_password(ID, &login(), &new).unwrap();
     assert_eq!(store.password(ID, &login()), Ok(Some(new)));
     // And one that is for somebody else, which the log mentions.
-    let SourceConfig::Postgres(mut other) = login();
+    let SourceConfig::Postgres(mut other) = login() else {
+        panic!("not PostgreSQL")
+    };
     other.host = ANOTHER_HOST.to_owned();
     assert_eq!(store.password(ID, &SourceConfig::Postgres(other)), Ok(None));
 }

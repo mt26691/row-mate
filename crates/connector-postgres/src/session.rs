@@ -14,11 +14,12 @@ use tandem_connector_api::{
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-use tokio_postgres::{CancelToken, Client, Connection};
+use tokio_postgres::{AsyncMessage, CancelToken, Client, Connection};
 
 use crate::catalog;
 use crate::connect::{Deadline, Heard, Line, Ready, Way};
 use crate::read::{self, PATIENCE};
+use crate::tree::Notices;
 
 const CANCEL_LIMIT: Duration = Duration::from_secs(10);
 
@@ -33,6 +34,7 @@ pub(crate) struct PostgresSession {
     /// What was agreed on when the session started.
     pub tls: Option<TlsReport>,
     pub heard: Arc<Heard>,
+    pub notices: Arc<Notices>,
     /// How long a read waits at its limit.
     pub patience: Duration,
     /// How long a cancel may take. It opens a connection of its own, so it needs as many round trips as a login
@@ -63,10 +65,13 @@ impl PostgresSession {
             token: client.cancel_token(),
             is_doubtful: AtomicBool::new(false),
         };
+        let notices = Arc::<Notices>::default();
+        let driver = tokio::spawn(drive(connection, notices.clone(), unwanted));
         Self {
             client,
             tls,
             heard,
+            notices,
             patience: PATIENCE,
             cancel_limit: CANCEL_LIMIT,
             asking: Arc::new(asking),
@@ -74,7 +79,7 @@ impl PostgresSession {
             is_running: AtomicBool::new(false),
             cancelled: watch::Sender::new(false),
             wanted,
-            driver: tokio::spawn(drive(connection, unwanted)),
+            driver,
         }
     }
 
@@ -88,6 +93,12 @@ impl PostgresSession {
         } = self;
         drop((client, wanted));
         let _ = driver.await;
+    }
+
+    /// Closes the connection without waiting for anything. The only thing that stops a server while it sends, which
+    /// neither a cancel nor its own limits do. Nobody can use the session after that.
+    pub fn hang_up(&self) {
+        self.driver.abort();
     }
 
     /// For a run. Until the answer is dropped, a cancel means this run.
@@ -177,11 +188,19 @@ impl Drop for Turn<'_> {
 }
 
 /// Sends and receives for the session, until the connection ends or nobody wants it any more.
-async fn drive(mut connection: Connection<Line, Line>, unwanted: oneshot::Receiver<Infallible>) {
+async fn drive(
+    mut connection: Connection<Line, Line>,
+    notices: Arc<Notices>,
+    unwanted: oneshot::Receiver<Infallible>,
+) {
     // The connection is a future itself, but that one writes every notice of the server into the log, and a notice can
     // hold anything, such as a row.
     let messages = async {
-        while let Some(Ok(_)) = poll_fn(|context| connection.poll_message(context)).await {}
+        while let Some(Ok(message)) = poll_fn(|context| connection.poll_message(context)).await {
+            if let AsyncMessage::Notice(notice) = message {
+                notices.hear(&notice);
+            }
+        }
     };
     tokio::pin!(messages);
     tokio::select! {

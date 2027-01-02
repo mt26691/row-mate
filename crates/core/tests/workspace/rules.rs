@@ -407,6 +407,14 @@ fn the_rows_before_go_once_with_the_first_answer() {
     let applied = desk.report(new, Progress::Rows(tally(2))).unwrap();
     assert_eq!(work(&applied), []);
 
+    let (mut desk, tab, old, new) = rows_and_a_newer_run();
+    let waits = Progress::Paused {
+        tally: tally(0),
+        left: SECOND,
+    };
+    drops(&desk.report(new, waits).unwrap(), old);
+    assert_eq!(before(&desk, tab), None);
+
     let error = DatabaseError {
         code: "42601".into(),
         message: String::new(),

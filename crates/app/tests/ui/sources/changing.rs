@@ -10,7 +10,8 @@ use crate::{
 };
 use gpui_kit::{ElementId, MouseButton, TestAppContext, test::TestWindowExt};
 use tandem_core::{
-    ConnectCause, Environment, PasswordState, SessionState, SourceConfig, SourceId, SourceStore,
+    ConnectCause, Environment, InstanceLink, InstanceName, PasswordState, SessionState, Source,
+    SourceConfig, SourceId, SourceStore, Way,
 };
 use tandem_testkit::{connect_error, script};
 
@@ -128,7 +129,9 @@ fn changes_apply_where_the_source_is_and_nothing_connects(cx: &mut TestAppContex
     assert_eq!(source.id, SOURCE);
     assert_eq!(**source.name, *"billing-primary");
     assert_eq!(source.environment, Environment::Production);
-    let SourceConfig::Postgres(config) = &source.config;
+    let SourceConfig::Postgres(config) = &source.config else {
+        panic!("not PostgreSQL")
+    };
     assert_eq!(config.schema.as_deref(), Some("billing"));
     assert_eq!(source.password, PasswordState::InKeychain, "it stays");
     assert_eq!(opened.store.sources().unwrap().readable[0], *source);
@@ -182,6 +185,64 @@ fn what_is_changed_back_is_not_changed(cx: &mut TestAppContext) {
         fill(&opened, cx, field, stored);
         assert!(is_off("form-save", &opened, cx), "{field}");
     }
+}
+
+/// The form does not show it. So saving something else must not lose it, and another host must not stay Google's.
+#[gpui_kit::test]
+fn a_source_stays_the_instance_that_it_was_found_by(cx: &mut TestAppContext) {
+    let link = InstanceLink {
+        name: InstanceName::CloudSql {
+            project: "shop-dev".into(),
+            region: "asia-southeast1".into(),
+            instance: "billing-db".into(),
+        },
+        id: Some("2026-11-03T09:00:00Z".into()),
+        way: Way::Private,
+        certificate: None,
+    };
+    let instance = |source: &Source| match &source.config {
+        SourceConfig::Postgres(config) => config.instance.as_deref().cloned(),
+        SourceConfig::BigQuery(_) => None,
+    };
+    let given = Given::new()
+        .source("billing-replica")
+        .password(PASSWORD)
+        .instance(link.clone());
+    given.connector.demand_password(PASSWORD);
+    let opened = changing(given, cx);
+    assert!(is_off("form-save", &opened, cx));
+    fill(&opened, cx, "form-schema", "billing");
+    save(&opened, cx);
+    assert!(is_off("form-save", &opened, cx));
+    let source = sources(&opened, cx).remove(0);
+    assert_eq!(instance(&source), Some(link.clone()));
+    assert_eq!(source.password, PasswordState::InKeychain);
+    test(&opened, cx);
+    assert!(says(&opened, cx, "form-connected").is_some());
+
+    press_button(&opened, FIRST, MouseButton::Right, cx);
+    tabs::choose(&opened, "Copy…", cx);
+    save(&opened, cx);
+    let copy = sources(&opened, cx).remove(1);
+    assert_eq!(copy.config, source.config);
+
+    press_button(&opened, FIRST, MouseButton::Right, cx);
+    tabs::choose(&opened, "Edit…", cx);
+    fill(&opened, cx, "form-host", "db.example.com");
+    leave(&opened, cx);
+    assert!(
+        says(&opened, cx, "form-password-fate")
+            .unwrap()
+            .starts_with(WAS_FOR)
+    );
+    save(&opened, cx);
+    let source = sources(&opened, cx).remove(0);
+    assert_eq!(source.password, PasswordState::NotGiven);
+    let typed = InstanceLink {
+        way: Way::ByHand,
+        ..link
+    };
+    assert_eq!(instance(&source), Some(typed));
 }
 
 /// On the way from one host to the next there is always another one, so it is told when the field is left.

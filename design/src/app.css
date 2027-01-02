@@ -72,6 +72,7 @@ svg.ic{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-wid
 .side{width:256px;border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none;overflow:hidden}
 .panel{width:300px;border-left:1px solid var(--line);display:flex;flex-direction:column;flex:none;overflow:hidden}
 .centre{flex:1;display:flex;min-height:0;background:var(--canvas)}
+.s-btn{border:0;background:none;padding:0;white-space:nowrap}.s-btn:is(:hover,[aria-expanded=true]){color:var(--text);background:var(--hover);box-shadow:0 0 0 4px var(--hover)}
 .status{height:24px;display:flex;align-items:center;gap:16px;padding:0 12px;border-top:1px solid var(--line);font-size:11px;color:var(--text-2);flex:none;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .sec{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 4px;font-size:12px;font-weight:600}

@@ -3,6 +3,7 @@ mod look;
 mod names;
 mod properties;
 pub(crate) mod psql;
+mod queue;
 mod reach;
 mod split;
 

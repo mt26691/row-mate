@@ -247,6 +247,48 @@ fn a_value_that_begins_with_a_bracket_is_masked_to_the_end() {
             r#"secrets=["hunter2zq","b"] user=app"#,
             "secrets=[masked:secret] user=app",
         ),
+        // So does one that closes with neither a quote nor another bracket in it.
+        (
+            "password=[FILTERED] user=5",
+            "password=[masked:password] user=5",
+        ),
+        (
+            "token=(nil) err=timeout",
+            "token=[masked:token] err=timeout",
+        ),
+        (
+            "WHERE email=($1) AND id=$2",
+            "WHERE email=[masked:email] AND id=$2",
+        ),
+        ("secret={{ vault }} user=5", "secret=[masked:secret]"),
+    ]);
+}
+
+/// Where a text ends and the next one begins can be read in more ways than one, and then the farther end counts.
+#[test]
+fn a_text_that_could_end_at_two_places_is_masked_to_the_second() {
+    each(&[
+        (
+            r#"msg="mobile=no" password="hunter2zq""#,
+            r#"msg="mobile=[masked:mobile]"#,
+        ),
+        (
+            r#"msg="token=" password="hunter2zq" id=5"#,
+            r#"msg="token=[masked:token] id=5"#,
+        ),
+        // What stands between the two ends goes as well, whatever it is.
+        (
+            r#"msg="mobile=no" user="anna""#,
+            r#"msg="mobile=[masked:mobile]anna""#,
+        ),
+        (
+            "/*route='%2Fu%2Fanna%40example.com'*/ SELECT 1",
+            "/*route='%2Fu%2F[masked:email]'*/ SELECT 1",
+        ),
+        (
+            "/* token%3Dhunter2zq */ SELECT 1",
+            "/* token%3D[masked:token] */ SELECT 1",
+        ),
     ]);
 }
 

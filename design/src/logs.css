@@ -116,3 +116,24 @@
 .l-ind{padding-left:106px}
 .l-fp{display:grid;gap:2px}.l-fp code{font-size:12px;overflow-wrap:anywhere}
 .l-upd{left:auto;right:8px;bottom:30px;width:330px;padding:12px;display:grid;gap:10px}.l-upd p+p{margin-top:4px}
+
+/* the logs that are built now: as many columns as the human added, and the zone of all times */
+.log.l-cols{grid-template-columns:14px 92px 30px 116px var(--cols,) minmax(180px,1fr)}
+.log.fl-daybar{grid-template-columns:1fr;background:var(--chrome);font-family:var(--ui)}.fl-daybar b{font-weight:600}
+.l-col{gap:2px;min-width:0}.l-col.num{justify-content:flex-end}.l-col.num .btn{order:-1}.l-col .btn{flex:none;margin:0!important;display:none}.l-col:is(:hover,:focus-within,.over) .btn{display:inline-flex}
+.l-entry{padding-left:34px}.l-entry .btn kbd{font-size:10px}.json div.l-eacts{height:auto;min-height:28px;flex-wrap:wrap;gap:4px;font-family:var(--ui)}.l-eacts .dim{margin-left:2px}
+.fl-text{margin:2px 0;padding:4px 8px;font:12px/1.5 var(--mono);border-left:2px solid var(--line-strong)}
+.l-line{border-top:1px solid var(--line-strong)}
+.pop .l-wraps{white-space:normal}
+.l-zones{width:250px}
+.l-sidebox{width:100%;border:0;position:relative;flex:1;overflow:visible}.tiles.l-fit .box.l-h420{min-height:420px}
+.modes li[aria-disabled=true] .mid{color:var(--text-3)}
+.l-tools .env+.env{display:none}
+@container (max-width:700px){.l-tools [aria-haspopup=menu]{display:none}}
+@container (max-width:580px){.l-tools .env{display:none}.l-tools .env+.env{display:inline-flex}}
+.ed+.l-bar{border-top:1px solid var(--line-strong)}.l-bar>.dim{margin-left:10px}
+.fl-pick{left:0;top:28px;width:430px}.fl-pick .pick.gc-pick li{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr) 88px}
+.fl-short .log.l-cols{grid-template-columns:14px 92px 30px 1fr}:is(.fl-short,.fl-two) .log.l-cols>:nth-child(4){display:none}
+.fl-two .log.l-cols{grid-template-columns:14px 92px 30px 92px 1fr}
+.fl-sev{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 12px;padding:14px;font-size:12px;flex:1;align-content:start}.fl-sev li{display:flex;gap:10px}
+.fl-ex{width:560px;text-align:left;border:1px solid var(--line-strong);border-radius:6px;overflow:hidden}.fl-ex li{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:12px;padding:0 12px;height:30px;align-items:center;border-top:1px solid var(--line)}.fl-ex li:first-child{border-top:0}.fl-ex li:hover{background:var(--hover)}

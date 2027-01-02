@@ -166,6 +166,15 @@ fn number(id: SourceId) -> i64 {
     id.number().cast_signed()
 }
 
+/// A newer version has made the other ones. They are kept as they are and shown as what this version cannot use, until it
+/// has a connector for them (T2112).
+fn can_be_opened(config: &SourceConfig) -> bool {
+    match config {
+        SourceConfig::Postgres(_) => true,
+        SourceConfig::BigQuery(_) => false,
+    }
+}
+
 /// The other one if this version does not know what is written there. Nothing is guessed, because a source with less TLS
 /// than it was stored with would be dangerous.
 fn source(row: &Row<'_>) -> rusqlite::Result<Result<Source, UnreadableSource>> {
@@ -174,7 +183,7 @@ fn source(row: &Row<'_>) -> rusqlite::Result<Result<Source, UnreadableSource>> {
     let id = SourceId::new(row.get::<_, i64>("id")?.cast_unsigned());
     let name = Hidden::from(name?);
     let environment = from_word(environment?);
-    let config = serde_json::from_str(&config?).ok();
+    let config = serde_json::from_str(&config?).ok().filter(can_be_opened);
     let password = from_word(password?);
     // What cannot be a name is no group, and never a reason to lose the source.
     let group: Option<String> = row.get("group_name")?;
