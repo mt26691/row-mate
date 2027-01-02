@@ -12,6 +12,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::agent::Journal;
 use crate::answers::Reply;
 use crate::catalog::{self, Catalogs, Reader, Wish};
 use crate::connectors::Connectors;
@@ -43,6 +44,7 @@ pub(crate) enum Work {
 pub(crate) struct Effects {
     reply: Reply,
     connectors: Arc<Connectors>,
+    journal: Journal,
     passwords: Passwords,
     disk: Disk,
     workspaces: UnboundedSender<Ask<StoredWorkspace>>,
@@ -70,13 +72,14 @@ impl Effects {
         memory: Arc<Memory>,
         catalogs: Catalogs,
         on_disk: watch::Sender<OnDisk<StoredWorkspace>>,
+        journal: Journal,
     ) -> Self {
         let (workspaces, asked) = mpsc::unbounded_channel();
-        let saving = Saving::new(store.clone(), Some(on_disk));
+        let saving = Saving::new(store.clone(), Some(on_disk), None);
         let save_workspaces = tokio::spawn(saving.work(asked, reply.clone()));
         let (agents, asked) = mpsc::unbounded_channel();
         // The workspace itself knows what the disk has of these.
-        let saving = Saving::new(store.clone(), None);
+        let saving = Saving::new(store.clone(), None, Some(journal.state()));
         let save_agents = tokio::spawn(saving.work(asked, reply.clone()));
         let (disk, save_sources) = Disk::new(store.clone(), reply.clone());
         let (news, tell_news) = News::new(reply.clone());
@@ -86,6 +89,7 @@ impl Effects {
         Self {
             reply,
             connectors,
+            journal,
             passwords: Passwords::new(store, disk.clone(), news.clone(), catalogs.clone()),
             disk,
             workspaces,
@@ -278,5 +282,6 @@ impl Effects {
         for helper in self.helpers {
             let _ = helper.await;
         }
+        self.journal.close().await;
     }
 }

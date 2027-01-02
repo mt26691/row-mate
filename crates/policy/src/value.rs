@@ -1,6 +1,6 @@
 use std::fmt;
 
-use tandem_core::{ColumnMask, NameRule, Origin, Origins, Tab};
+use tandem_core::{ColumnMask, NameRule, Origin, Origins, Tab, TextRange};
 
 use crate::contents::{MASKED, cleaned, is_broken_json, mask};
 
@@ -41,12 +41,27 @@ impl AgentValue {
         Self(tab.text.to_string())
     }
 
+    /// The same for the part that the human has selected. `None` if the text has no such part.
+    pub fn of_selection(tab: &Tab, part: TextRange) -> Option<Self> {
+        let part = part.fits(&tab.text).then(|| part.start()..part.end())?;
+        Some(Self(tab.text.slice(part).to_string()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
     pub fn into_string(self) -> String {
         self.0
+    }
+
+    /// Leaves out the characters in front of this one, for an agent that has read them. As with [`Self::cut_to`], nobody can
+    /// do that before it was looked at: what is masked does not depend on where a part begins.
+    pub fn from_character(mut self, from: usize) -> Self {
+        let start = self.0.char_indices().nth(from);
+        let start = start.map_or(self.0.len(), |(start, _)| start);
+        self.0.drain(..start);
+        self
     }
 
     /// Keeps the first `most` characters. If that leaves something out, it also says how many there were, because the answer

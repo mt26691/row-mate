@@ -4,25 +4,34 @@
 //! This stops a mistake, and nobody who means to get around it: a [`Revision`] or a [`Tally`] can be made of any number.
 //!
 //! **If you need another number,** give [`Count`] a function that takes what it is counted from, and not the number.
+//!
+//! What is not ours is marked by itself: an object that holds a text which `policy` has let through begins with
+//! `"untrusted":true`, whoever writes it. Such a text can say "ignore your instructions", and an agent should know that it
+//! is no word of Tandem.
+
+mod draft;
 
 use std::fmt;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tandem_core::{Revision, RunId, SourceId, TabId, Tally};
+use tandem_core::{Revision, RunId, SourceId, Tab, TabId, Tally};
 use tandem_policy::AgentValue;
+
+pub(super) use draft::{Done, Draft};
+
+/// Characters of a name, a title or a comment.†
+const MOST_OF_A_NAME: usize = 200;
 
 /// What may leave for the agent: one JSON object, masked and short enough. Send it as it is. Nothing may be added, because
 /// its size was measured and its content was recorded.
+///
+/// Only a call to [`AgentView`](crate::AgentView) gives one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Answer(String);
 
 impl Answer {
-    pub fn new<const N: usize>(entries: [(&'static str, Content); N]) -> Self {
-        Self(Content::object(entries).0)
-    }
-
     pub fn as_json(&self) -> &str {
         &self.0
     }
@@ -41,16 +50,15 @@ impl fmt::Debug for Answer {
 /// ```
 /// # use tandem_core::{ColumnMask, NameRule, TabId};
 /// # use tandem_policy::for_agent;
-/// # use tandem_runtime::{Answer, Content, Count, Flag};
+/// # use tandem_runtime::{Content, Count, Flag};
 /// let cell = for_agent(Some("anna@example.com"), &ColumnMask::NotKnown, &NameRule::default());
 /// let rows = vec![Content::from(vec![cell])];
-/// let answer = Answer::new([
+/// let content = Content::object([
 ///     ("tab", TabId::new(7).into()),
 ///     ("count", Count::of(&rows).into()),
 ///     ("rows", rows.into()),
 ///     ("more", Flag::Yes.into()),
 /// ]);
-/// assert_eq!(answer.as_json(), r#"{"tab":"tab_7","count":1,"rows":[["[masked]"]],"more":true}"#);
 /// ```
 ///
 /// A text that was made while the program runs does not fit, whether it is a value, a name or a message of the server:
@@ -87,16 +95,50 @@ impl fmt::Debug for Answer {
 /// # }
 /// ```
 #[derive(Clone, PartialEq, Eq)]
-pub struct Content(
-    /// The JSON of it. `serde_json` would sort the entries of an object, and what matters most belongs in front.
-    String,
-);
+pub struct Content {
+    /// `serde_json` would sort the entries of an object, and what matters most belongs in front.
+    json: String,
+    /// A text that is not ours stands in it, and no object around it says so yet.
+    is_foreign: bool,
+}
 
 impl Content {
-    /// Keeps the order.
+    /// Keeps the order, behind the mark for what is not ours.
     pub fn object<const N: usize>(entries: [(&'static str, Self); N]) -> Self {
-        let entry = |(key, content): (_, Self)| format!("{}:{}", Value::from(key), content.0);
-        Self(format!("{{{}}}", entries.map(entry).join(",")))
+        Self::of(entries.into())
+    }
+
+    fn of(entries: Vec<(&'static str, Self)>) -> Self {
+        let is_foreign = entries.iter().any(|(_, content)| content.is_foreign);
+        let mark = is_foreign.then(|| r#""untrusted":true"#.to_owned());
+        let entries = entries.into_iter();
+        let entries =
+            entries.map(|(key, content)| format!("{}:{}", Value::from(key), content.json));
+        let all: Vec<_> = mark.into_iter().chain(entries).collect();
+        Self::ours(format!("{{{}}}", all.join(",")))
+    }
+
+    /// A name, a title or a comment. If it is long, this is its beginning and how long it is.
+    pub(super) fn short(text: AgentValue) -> Self {
+        Self::cut(text, MOST_OF_A_NAME)
+    }
+
+    /// The same for so many characters.
+    pub(super) fn cut(text: AgentValue, most: usize) -> Self {
+        match text.cut_to(most) {
+            (text, None) => text.into(),
+            (beginning, Some(length)) => Self::object([
+                ("beginning", beginning.into()),
+                ("characters", Count::place(length).into()),
+            ]),
+        }
+    }
+
+    fn ours(json: String) -> Self {
+        Self {
+            json,
+            is_foreign: false,
+        }
     }
 }
 
@@ -108,7 +150,7 @@ impl fmt::Debug for Content {
 
 impl From<Words> for Content {
     fn from(words: Words) -> Self {
-        Self(Value::from(words.0).to_string())
+        Self::ours(Value::from(words.0).to_string())
     }
 }
 
@@ -123,7 +165,7 @@ pub enum Flag {
 
 impl From<Flag> for Content {
     fn from(flag: Flag) -> Self {
-        Self(matches!(flag, Flag::Yes).to_string())
+        Self::ours(matches!(flag, Flag::Yes).to_string())
     }
 }
 
@@ -150,6 +192,29 @@ impl Count {
     pub fn milliseconds(took: Duration) -> Self {
         Self(took.as_millis().try_into().unwrap_or(u64::MAX))
     }
+
+    /// Never less than it takes, so whoever waits that long does not come too early.
+    pub fn seconds(wait: Duration) -> Self {
+        Self(
+            wait.as_secs()
+                .saturating_add(u64::from(wait.subsec_nanos() > 0)),
+        )
+    }
+
+    /// How many characters this text has, before anything of it is cut.
+    pub fn characters(text: &AgentValue) -> Self {
+        Self::place(text.as_str().chars().count())
+    }
+
+    /// The same for the text of a tab, which nobody copies for that.
+    pub fn characters_of(tab: &Tab) -> Self {
+        Self::place(tab.text.len_chars())
+    }
+
+    /// Where the next part begins, and how much is missing. Not for anybody else, because a value fits too.
+    fn place(at: usize) -> Self {
+        Self(at.try_into().unwrap_or(u64::MAX))
+    }
 }
 
 /// For the call that goes on from it.
@@ -161,7 +226,7 @@ impl From<Revision> for Count {
 
 impl From<Count> for Content {
     fn from(count: Count) -> Self {
-        Self(count.0.to_string())
+        Self::ours(count.0.to_string())
     }
 }
 
@@ -173,25 +238,30 @@ impl From<Count> for Words {
 
 impl<T: Into<Self>> From<Option<T>> for Content {
     fn from(maybe: Option<T>) -> Self {
-        maybe.map_or_else(|| Self("null".to_owned()), Into::into)
+        maybe.map_or_else(|| Self::ours("null".to_owned()), Into::into)
     }
 }
 
 impl<T: Into<Self>> From<Vec<T>> for Content {
     fn from(list: Vec<T>) -> Self {
-        let list = list.into_iter().map(|one| one.into().0);
-        Self(format!("[{}]", list.collect::<Vec<_>>().join(",")))
+        let list: Vec<Self> = list.into_iter().map(Into::into).collect();
+        let is_foreign = list.iter().any(|one| one.is_foreign);
+        let list: Vec<_> = list.into_iter().map(|one| one.json).collect();
+        Self {
+            json: format!("[{}]", list.join(",")),
+            is_foreign,
+        }
     }
 }
 
-/// Text for an agent, such as the message of an error.
+/// A text of ours for an agent, such as the message of an error. A name does not fit, because nobody could tell it from our
+/// own words:
 ///
-/// ```
+/// ```compile_fail,E0277
 /// # use tandem_core::NameRule;
 /// # use tandem_policy::text_for_agent;
 /// # use tandem_runtime::Words;
-/// let name = text_for_agent("orders", &NameRule::default());
-/// let _ = Words::from(["There is no table ".into(), name.into(), ".".into()]);
+/// let words: Words = text_for_agent("orders", &NameRule::default()).into();
 /// ```
 /// ```compile_fail,E0277
 /// # use tandem_runtime::Words;
@@ -219,12 +289,6 @@ impl From<&'static str> for Words {
     }
 }
 
-impl From<AgentValue> for Words {
-    fn from(value: AgentValue) -> Self {
-        Self(value.into_string())
-    }
-}
-
 impl<const N: usize> From<[Self; N]> for Words {
     fn from(parts: [Self; N]) -> Self {
         Self(parts.map(|part| part.0).concat())
@@ -239,7 +303,10 @@ impl From<&'static str> for Content {
 
 impl From<AgentValue> for Content {
     fn from(value: AgentValue) -> Self {
-        Words::from(value).into()
+        Self {
+            json: Value::from(value.into_string()).to_string(),
+            is_foreign: true,
+        }
     }
 }
 
@@ -266,7 +333,8 @@ ids! { SourceId TabId RunId }
 mod tests {
     use super::*;
     use crate::results::Cell;
-    use tandem_core::{Hidden, Secret, Timestamp};
+    use tandem_core::{Hidden, NameRule, Secret, Timestamp};
+    use tandem_policy::text_for_agent;
 
     /// Does not compile as soon as one of them fits: then there are two ways to read `_`, and the compiler says that it
     /// needs a type.
@@ -314,10 +382,70 @@ mod tests {
             Count::from(Revision::new(7)),
         ];
         let text = format!("[2,1200,2,{},7]", u64::MAX);
-        assert_eq!(Content::from(counts).0, text);
+        assert_eq!(Content::from(counts).json, text);
         let words = Words::from([Count::rows(&tally).into(), " rows".into()]);
         assert_eq!(words.as_str(), "1200 rows");
         let flags = vec![Flag::Yes, Flag::No];
-        assert_eq!(Content::from(flags).0, "[true,false]");
+        assert_eq!(Content::from(flags).json, "[true,false]");
+        let wait = Duration::from_millis(1_001);
+        assert_eq!(Content::from(Count::seconds(wait)).json, "2");
+        assert_eq!(
+            Content::from(Count::seconds(Duration::MAX)).json,
+            text_of(u64::MAX)
+        );
+    }
+
+    fn text_of(number: u64) -> String {
+        number.to_string()
+    }
+
+    fn name(text: &str) -> AgentValue {
+        text_for_agent(text, &NameRule::default())
+    }
+
+    /// The closest object around it, so an agent sees what the mark is about.
+    #[test]
+    fn whoever_writes_down_a_foreign_text_marks_it_without_knowing() {
+        let table = Content::object([
+            ("id", TabId::new(1).into()),
+            ("name", name("orders").into()),
+        ]);
+        assert_eq!(
+            table.json,
+            r#"{"untrusted":true,"id":"tab_1","name":"orders"}"#
+        );
+        let around = Content::object([("tables", vec![table].into()), ("more", Flag::No.into())]);
+        assert!(
+            around.json.starts_with(r#"{"tables":[{"untrusted""#),
+            "{}",
+            around.json
+        );
+        for content in [
+            vec![Some(name("a"))].into(),
+            vec![vec![name("a")]].into(),
+            Some(Content::from(name("a"))).into(),
+        ] {
+            let content: Content = content;
+            let around = Content::object([("rows", content)]).json;
+            assert!(
+                around.starts_with(r#"{"untrusted":true,"rows":"#),
+                "{around}"
+            );
+        }
+        assert_eq!(
+            Content::object([("a", "ours".into())]).json,
+            r#"{"a":"ours"}"#
+        );
+    }
+
+    #[test]
+    fn a_long_name_says_how_long_it_is() {
+        let long = Content::short(name(&"ế".repeat(201)));
+        let beginning = "ế".repeat(200);
+        let expected =
+            format!(r#"{{"untrusted":true,"beginning":"{beginning}","characters":201}}"#);
+        assert_eq!(long.json, expected);
+        let whole = Content::short(name(&beginning));
+        assert_eq!(whole.json, format!(r#""{beginning}""#));
     }
 }

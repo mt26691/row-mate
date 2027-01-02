@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tandem_connector_api::{CatalogScope, CatalogView, Schema, StatementClass};
-use tandem_core::{Command, Run, RunEnd, Source, SourceId, TextRange};
+use tandem_core::{Command, Run, RunEnd, SharedSource, Source, SourceId, TextRange};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
@@ -22,6 +22,7 @@ use tokio::time::sleep;
 
 pub use self::names::{Missing, Sought};
 pub(crate) use self::reader::{Order, Reader};
+pub(crate) use self::search::FoundColumn;
 pub use self::search::{Found, FoundIn, Hit, Thing, Unread, WhyNot};
 pub(crate) use self::state::Wish;
 use self::state::{State, Why};
@@ -118,6 +119,20 @@ impl Catalogs {
             });
             found.await.unwrap_or_default()
         })
+    }
+
+    /// The same for an agent, and its columns too. The thread of the caller does the work, and the human never waits for
+    /// it: their searches take their turns among themselves.
+    pub(crate) fn search_for_agent(
+        &self,
+        source: &SharedSource,
+        text: &str,
+    ) -> (Found, Vec<FoundColumn>) {
+        let view = self.look(|state| state.view_for_agent(source));
+        let wanted = search::Wanted::new(text);
+        let found = search::search(source.id(), &view, &wanted);
+        let columns = search::columns(&found, &wanted);
+        (found, columns)
     }
 
     /// The name that stands at the place of an error in its statement, and where else something has this name. For the

@@ -77,6 +77,24 @@ impl SharedSource {
         self.source.config == *config
     }
 
+    /// Whether an answer that was made for the one can leave for the other: nobody has changed the source or what agents
+    /// may see of it. Every change makes a new one, also one that changes nothing.
+    pub fn is_unchanged_in(&self, other: &Self) -> bool {
+        let same_list = match (&self.masked, &other.masked) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        let same_policy = Arc::ptr_eq(&self.policy, &other.policy);
+        Arc::ptr_eq(&self.source, &other.source) && same_policy && same_list
+    }
+
+    /// What speaks at its address, in the words of the protocol.
+    pub fn kind(&self) -> &'static str {
+        match self.source.config {
+            SourceConfig::Postgres(_) => "postgres",
+        }
+    }
+
     pub fn mode(&self) -> AgentMode {
         self.policy.mode
     }

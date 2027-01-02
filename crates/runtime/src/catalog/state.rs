@@ -7,7 +7,8 @@ use tandem_connector_api::{
     TransactionStep,
 };
 use tandem_core::{
-    DatabaseCause, DatabaseError, RunEnd, RunError, Source, SourceConfig, SourceId, TabId,
+    DatabaseCause, DatabaseError, RunEnd, RunError, SharedSource, Source, SourceConfig, SourceId,
+    TabId,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -123,6 +124,13 @@ impl State {
     pub fn view(&self, source: &Source) -> Arc<CatalogView> {
         let entry = self.entries.get(&source.id);
         let entry = entry.filter(|entry| entry.source.config == source.config);
+        entry.map(|entry| entry.view.clone()).unwrap_or_default()
+    }
+
+    /// The same for an agent, and empty too if the human has changed the address since.
+    pub fn view_for_agent(&self, source: &SharedSource) -> Arc<CatalogView> {
+        let entry = self.entries.get(&source.id());
+        let entry = entry.filter(|entry| source.leads_to(&entry.source.config));
         entry.map(|entry| entry.view.clone()).unwrap_or_default()
     }
 

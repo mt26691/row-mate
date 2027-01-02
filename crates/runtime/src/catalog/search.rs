@@ -279,6 +279,33 @@ pub(super) fn search(source: SourceId, view: &CatalogView, wanted: &Wanted) -> F
     found
 }
 
+/// A column with the name, by the places in [`Found::schemas`], in the schema and in the table.
+pub(crate) struct FoundColumn {
+    pub schema: usize,
+    pub relation: usize,
+    pub column: usize,
+}
+
+/// In everything that was searched. `orders.em` finds `email` in `orders`, as `sales.ord` finds `orders` in `sales`.
+pub(super) fn columns(found: &Found, wanted: &Wanted) -> Vec<FoundColumn> {
+    let mut columns = Vec::new();
+    for (schema, one) in found.schemas.iter().enumerate() {
+        for (relation, table) in one.schema.relations.iter().enumerate() {
+            let Some(words) = wanted.in_schema(&table.relation.name) else {
+                return columns;
+            };
+            let all = table.columns.iter().enumerate();
+            let have_it = all.filter(|(_, column)| words.find(&column.name).is_some());
+            columns.extend(have_it.map(|(column, _)| FoundColumn {
+                schema,
+                relation,
+                column,
+            }));
+        }
+    }
+    columns
+}
+
 /// While a schema is read for the first time, what has arrived can be searched already.
 fn to_search(cached: &Cached<Schema>) -> Option<(&Arc<Schema>, Option<Timestamp>)> {
     match (&cached.known, &cached.reading) {

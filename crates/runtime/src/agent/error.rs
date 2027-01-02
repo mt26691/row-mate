@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 use serde::Serialize;
 use tandem_core::{AgentMode, Code, Reason};
 
-use super::Words;
+use super::{Count, Words};
 
 /// What an agent is told if it does not get what it asked for. As JSON it has the form that `MCP.md` describes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -48,9 +50,38 @@ impl AgentError {
     }
 }
 
+impl AgentError {
+    /// `None` if it has to wait for its own calls, and not for a minute to pass.
+    pub(super) fn too_many(wait: Option<Duration>) -> Self {
+        let hint = match wait {
+            Some(wait) => Words::from([
+                "Try again in ".into(),
+                Count::seconds(wait).into(),
+                " seconds.".into(),
+            ]),
+            None => "Wait for an answer before you ask for more.".into(),
+        };
+        let message = "You have called too often, or too much at once.";
+        Self::new(Code::RateLimited, message.into(), hint)
+    }
+}
+
 impl From<Reason> for AgentError {
     fn from(reason: Reason) -> Self {
         let (message, hint) = match &reason {
+            Reason::TooManyCalls { .. } => return Self::too_many(None),
+            Reason::AsksTooMuch => (
+                "There are too many names in this call, or they are too long.",
+                "Ask for fewer things in one call.",
+            ),
+            Reason::TookTooLong => (
+                "Tandem could not answer in time.",
+                "Ask again, and for less if you can.",
+            ),
+            Reason::Broken => (
+                "Tandem itself has a fault here.",
+                "Tell the human. The log of Tandem says where it is.",
+            ),
             Reason::UnknownClient => (
                 "Tandem does not know this token. It may have been revoked.",
                 "Ask the human to connect you again in Tandem.",
