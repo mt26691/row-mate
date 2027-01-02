@@ -634,7 +634,8 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Checked against the servers:** every table and view of both schemas opens on 15 to 19 and has the columns that the tree shows, without the views about NUMA, which the server refuses on a machine without it. Every function and type is found by the name that `⌘C` copies.
 - **Measured:** nothing of them is read before somebody opens one, and then only that one. With 5,000 tables of a person the row makes no difference that shows: 0.6 to 4 ms for all rows in a debug build, with and without it.
 - **For `runtime`:** after every DDL and every "does not exist", `want_contents` reads again all that was ever opened, in the order of the names. Whoever has opened these two waits for them before `public`, 30 to 240 ms on this machine. They change only with the version of the server, so they can come last or stay as they are.
-- **Not tested:** the pictures and the proof `sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree`, and the changed keys of the one with 5,000 tables. Both compile. They wait for the display.
+- **Proof:** `sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree` in `proof/s2.rs`, on 15 to 19. In the proofs a source is found by its words, because the store does not number the first one 1.
+- **Not tested:** both schemas as an ordinary role. By hand, such a role may not read about 20 of their tables and views, and their rows do not say so before the server refuses.
 
 **T218 · The keychain says for whom a password is** · `done`
 `store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.

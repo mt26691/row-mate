@@ -447,8 +447,11 @@ async fn sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree() {
         app.drive("key secondary-1");
         app.drive("key escape");
         app.drive("key right end right");
-        app.until("id:1/pg_catalog/table/pg_aggregate");
         app.photograph(&format!("sch-1-system-open-pg{pg}"));
+        let rows = elements(&mut app, "role:treeitem");
+        let has = |row: &str| rows.iter().any(|one| label(one).starts_with(row));
+        assert!(has("information_schema, schema, 4 tables"), "{rows:?}");
+        assert!(has("pg_aggregate, table, ") && !has("pg_toast"), "{rows:?}");
     })
     .await;
 }
