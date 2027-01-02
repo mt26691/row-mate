@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tandem_connector_api::*;
+use tandem_testkit::Watch;
 
 const MARKER: &str = "zq-marker";
 
@@ -123,7 +124,7 @@ fn view(schema: Schema) -> CatalogView {
 #[test]
 fn looking_at_every_name_of_5_000_tables_leaves_most_of_the_time() {
     let view = view(large());
-    let start = Instant::now();
+    let watch = Watch::start();
     let schema = &view.contents["public"].known.as_ref().unwrap().content;
     let has = |name: &String| name.to_lowercase().contains("pay");
     let relations = schema.relations.iter().map(|one| &one.relation.name);
@@ -131,7 +132,7 @@ fn looking_at_every_name_of_5_000_tables_leaves_most_of_the_time() {
     let types = schema.types.iter().flatten().map(|one| &one.name);
     let found = relations.chain(functions).chain(types);
     let found = found.filter(|name| has(name)).count();
-    let took = start.elapsed();
+    let took = watch.worked();
     assert_eq!(found, 199 + 1 + 1 + 1);
     assert!(took < Duration::from_millis(50), "{took:?}");
 }

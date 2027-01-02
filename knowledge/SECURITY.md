@@ -176,7 +176,9 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 - **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and **the entry itself says for which login its password is.** Whoever reads it names the login that he wants it for, and a password of another login counts as not there. This is one rule in one place, `store/src/entry.rs`. So our own file decides nothing here: an older copy that comes back, or a host that somebody has written into it, gets no password, and Tandem asks once. The record of the source only says whether there is one to look for: after the keychain has confirmed it, and no longer once the source leads elsewhere. So an app that ends halfway also asks once more. Tests with random orders, ends of the app and older files look for a server that got one of another.
 - Database, TLS and certificate authority are not part of the login. Whoever can write our file can still turn TLS off for the same host.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
-- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
+- gcloud access tokens are never read. What wins over the chosen account, in the environment or in gcloud's configuration, is set to nothing for each call: an access token, a file with one, a file with another login, a service account to act as. So the chosen account answers, or nobody does.
+- **Tandem does not act as a service account** ("impersonation") in this version. If gcloud is set to do that, a refusal for a missing role says so, because the same command works in the terminal of the person.
+- gcloud can be set to print its requests, with tokens. Tandem overrules every such setting, and shows only what gcloud marks as an error, never the rest.
 
 ### Programs of Google that Tandem starts
 

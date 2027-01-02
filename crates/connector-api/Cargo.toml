@@ -14,3 +14,6 @@ tandem-core.workspace = true
 arrow.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tandem-testkit.workspace = true

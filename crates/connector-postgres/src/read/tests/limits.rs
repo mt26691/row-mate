@@ -1,12 +1,12 @@
 use std::time::Instant;
 
 use tandem_connector_api::DatabaseCause;
-use tandem_testkit::{AtLimit, Gate};
+use tandem_testkit::{AtLimit, Gate, Watch};
 use tokio::join;
 use tokio::time::timeout;
 
 use super::*;
-use crate::read::PATIENCE;
+use crate::read::{AHEAD, PATIENCE};
 
 const MINUTE: &str = "SELECT pg_sleep(60)";
 /// Far more than the network and the server keep for us, so the server has to wait while nobody reads. Behind `FROM`,
@@ -218,21 +218,34 @@ async fn a_shorter_limit_of_the_server_shortens_the_pause() {
         for setting in settings {
             let (name, _) = setting.split_once('_').unwrap();
             let login = role_with(&db, name, &format!("{setting} = '2s'")).await;
-            let session = session(&login).await;
-            let gate = Gate::new();
-            let start = Instant::now();
-            let (end, rows) = run_into(&session, ENDLESS, 100, holding(&gate)).await;
-            assert_eq!(end, Ok(Extent::Limit), "{setting}");
-            let (_, left) = rows.asked()[0];
-            assert!(
-                left < Duration::from_secs(2) && left > Duration::from_millis(500),
-                "{setting}: {left:?}"
-            );
-            assert!(start.elapsed() < Duration::from_secs(2), "{setting}");
-            still_works(&session, setting).await;
+            ends_before_the_server(&login, Duration::from_secs(2), setting).await;
         }
     })
     .await;
+}
+
+async fn ends_before_the_server(login: &Login, limit: Duration, setting: &str) {
+    let session = session(login).await;
+    let (gate, start) = (Gate::new(), Instant::now());
+    let asked = async {
+        let reached = timeout(PATIENCE, gate.reached()).await;
+        reached.expect("there was no time for a pause");
+        (start.elapsed(), Instant::now(), Watch::start())
+    };
+    let run = run_into(&session, ENDLESS, 100, holding(&gate));
+    let ((end, rows), (before, clock, watch)) = join!(run, asked);
+    let (pause, pause_on_the_clock) = (watch.elapsed(), clock.elapsed());
+    let ((_, left), ours) = (rows.asked()[0], limit - AHEAD);
+    // However slowly the first rows came. The server ends it only after that and `AHEAD`.
+    assert!(left <= ours && left + before >= ours, "{setting}: {left:?}");
+    assert!(pause < left + AHEAD, "{setting}: {pause:?} for {left:?}");
+    if pause_on_the_clock < left + AHEAD {
+        assert_eq!(end, Ok(Extent::Limit), "{setting}");
+        still_works(&session, setting).await;
+    } else {
+        // We were in time, but for the wait for a core. So the server has ended it, and that is right.
+        println!("{setting}: this machine was busy for {pause_on_the_clock:?}");
+    }
 }
 
 /// It counts from the start of the statement, so the second pause is shorter than the first one.

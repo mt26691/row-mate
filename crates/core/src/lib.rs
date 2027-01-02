@@ -8,6 +8,7 @@
 //! - **`Debug` is safe to log.** Statements, values, hosts and what a server said print as `[hidden]`.
 
 mod characters;
+mod cloud;
 mod command;
 mod edits;
 mod error;
@@ -26,6 +27,11 @@ mod time;
 mod workspace;
 
 pub use characters::is_hidden;
+pub use cloud::{
+    Admission, Authority, CloudRefusal, CloudService, FoundCertificate, FoundInstance,
+    FoundInstances, GoogleCertificate, InstanceKind, InstanceLink, InstanceName, InstanceState,
+    NotPostgres, Presence, Searched, SilentRegions, Way, WhyProxy,
+};
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,
 };

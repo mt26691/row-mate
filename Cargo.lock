@@ -7892,7 +7892,24 @@ dependencies = [
  "arrow",
  "async-trait",
  "tandem-core",
+ "tandem-testkit",
  "thiserror 2.0.30",
+]
+
+[[package]]
+name = "tandem-connector-bigquery"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tandem-connector-api",
+ "tandem-google",
+ "tandem-testkit",
+ "thiserror 2.0.30",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -7953,13 +7970,31 @@ dependencies = [
  "gpui-kit",
  "serde_json",
  "tandem-app",
+ "tandem-connector-bigquery",
  "tandem-connector-gcloud",
  "tandem-connector-postgres",
+ "tandem-google",
  "tandem-mcp",
  "tandem-policy",
  "tandem-runtime",
  "tandem-store",
  "tandem-testkit",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "tandem-google"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "tandem-connector-api",
+ "tandem-testkit",
+ "thiserror 2.0.30",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -8024,6 +8059,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "async-trait",
+ "serde",
  "serde_json",
  "tandem-connector-api",
  "tandem-core",

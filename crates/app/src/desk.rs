@@ -24,8 +24,9 @@ use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, W
 use on_disk::SourcesOnDisk;
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Envelope, Event, Layout, PasswordChange, Rejection, Removal, Reply,
-    Side, Source, SourceChange, SourceId, Stored, StoredWorkspace, Tab, TabId, Workspace,
+    Actor, Applied, Command, Effect, Envelope, Event, Layout, PasswordState, Rejection, Removal,
+    Reply, Side, SourceChange, SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId,
+    Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -86,6 +87,8 @@ pub struct Desk {
     /// What the disk has of the tabs until something is saved: only what could be read from it.
     read: Arc<StoredWorkspace>,
     sources: SourcesOnDisk,
+    /// The disk has taken these, and maybe a password has waited for that. The runtime has not said so yet.
+    passwords: Vec<SourceId>,
     _listening: Task<()>,
 }
 
@@ -104,12 +107,13 @@ impl Desk {
         let read = Arc::new(stored.workspace.clone());
         let workspace = Workspace::new(stored);
         cx.new(|cx| Self {
-            sources: SourcesOnDisk::new(workspace.sources()),
+            sources: SourcesOnDisk::new(&workspace),
             workspace,
             runtime,
             ids,
             account,
             read,
+            passwords: Vec::new(),
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -182,16 +186,15 @@ impl Desk {
     }
 
     /// The sources of which the disk does not have what somebody typed or chose, because it has refused that or has not
-    /// answered yet.
-    pub fn unsaved_sources(&self) -> Vec<Arc<Source>> {
-        let goes = |source: &Source| {
-            let removal = self.workspace.removal(source.id);
-            removal == Some(Removal::UnderWay)
-        };
-        let all = self.workspace.sources();
-        all.filter(|source| !self.sources.has(source) && !goes(source))
-            .cloned()
-            .collect()
+    /// answered yet. Last those that this version cannot read: they too can have been given another group.
+    pub fn unsaved_sources(&self) -> Vec<SourceId> {
+        let mut unsaved = self.sources.lacks(&self.workspace);
+        unsaved.retain(|source| !self.goes(*source));
+        unsaved
+    }
+
+    fn goes(&self, source: SourceId) -> bool {
+        self.workspace.removal(source) == Some(Removal::UnderWay)
     }
 
     /// Whether the disk has not answered yet about some source. When it has, [`Event::StorageChanged`] says so.
@@ -199,22 +202,40 @@ impl Desk {
         self.sources.is_at_work()
     }
 
-    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form.
-    pub fn save_sources_again(&mut self, cx: &mut Context<Self>) {
-        for source in self.unsaved_sources() {
-            if self.sources.is_at_work_on(source.id) {
-                continue;
-            }
-            let again = Command::ChangeSource {
-                source: source.id,
-                name: source.name.clone(),
-                environment: source.environment,
-                config: source.config.clone(),
-                password: PasswordChange::Keep,
-            };
-            // Refused only while the source is being removed.
-            let _ = self.send(again, cx);
+    /// Whether some password is on its way to the keychain. When none is, [`Event::StorageChanged`] says so.
+    pub fn is_storing_passwords(&self) -> bool {
+        let saving = self.workspace.sources();
+        let saving = saving.filter(|one| one.password == PasswordState::Saving);
+        let mut saving = saving.map(|one| one.id);
+        let mut waiting = self.passwords.iter().copied();
+        saving.any(|one| !self.goes(one)) || waiting.any(|one| !self.goes(one))
+    }
+
+    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form. Without a
+    /// command, because nothing changes, and because none of them saves a group again that stays as it is.
+    ///
+    /// Also what is no reason to ask anybody: where the password is. The next start would ask for one that it has.
+    pub fn save_sources_again(&mut self) {
+        let unsaved = self.unsaved_sources();
+        let is_idle = |source: SourceId| !self.sources.is_at_work_on(source) && !self.goes(source);
+        let readable = self.workspace.sources();
+        let readable = readable.filter(|one| {
+            let lacks_something = unsaved.contains(&one.id) || !self.workspace.is_saved(one.id);
+            lacks_something && is_idle(one.id)
+        });
+        let mut effects: Vec<_> = readable.cloned().map(Effect::SaveSource).collect();
+        let unreadable = self.workspace.unreadable_sources().iter();
+        let unreadable: Vec<_> = unreadable
+            .filter(|one| unsaved.contains(&one.id) && is_idle(one.id))
+            .cloned()
+            .collect();
+        if !unreadable.is_empty() {
+            effects.push(Effect::SaveSources(StoredSources {
+                readable: Vec::new(),
+                unreadable,
+            }));
         }
+        self.carry_out(effects);
     }
 
     /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
@@ -233,28 +254,77 @@ impl Desk {
     }
 
     fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
-        // Also if the workspace does not know the source any more.
-        if let Command::SourceChanged {
-            source,
-            change: SourceChange::Saved(saved),
-        } = envelope.command
-        {
-            self.sources.has_answered(source, saved);
-            if !self.sources.is_at_work() {
-                cx.emit(Event::StorageChanged);
+        let has_room = match &envelope.command {
+            Command::SourceChanged { source, change } => {
+                self.hears(*source, change, cx).then_some(*source)
             }
-        }
+            _ => None,
+        };
         let Applied {
             reply,
             events,
             effects,
         } = self.workspace.apply(envelope)?;
-        self.sources.is_asked(&effects);
-        self.runtime.carry_out(effects);
+        self.carry_out(effects);
         for event in events {
             cx.emit(event);
         }
+        if let Some(source) = has_room {
+            self.store_refused_password(source, cx);
+        }
         Ok(reply)
+    }
+
+    /// If one has waited for the disk. Only the runtime knows that: a source can have a password "until you quit" for
+    /// other reasons, and then it may not go to the keychain by itself.
+    fn store_refused_password(&mut self, source: SourceId, cx: &mut Context<Self>) {
+        let now = self.workspace.source(source).map(|one| one.password);
+        if now != Some(PasswordState::OnlyThisSession) {
+            return;
+        }
+        self.passwords.push(source);
+        let waited = self.runtime.store_refused_password(source);
+        let answered = cx.spawn(async move |desk, cx| {
+            // If there is one, its state says so, and until then it counts as on its way.
+            if waited.await {
+                return;
+            }
+            // The only error is that the window is gone.
+            let _ = desk.update(cx, |desk, cx| {
+                let mut passwords = desk.passwords.iter();
+                if let Some(at) = passwords.position(|one| *one == source) {
+                    desk.passwords.swap_remove(at);
+                }
+                cx.emit(Event::StorageChanged);
+            });
+        });
+        answered.detach();
+    }
+
+    fn carry_out(&mut self, effects: Vec<Effect>) {
+        self.sources.is_asked(&effects);
+        self.runtime.carry_out(effects);
+    }
+
+    /// Also if the workspace does not know the source any more. Returns whether the disk has taken it.
+    fn hears(&mut self, source: SourceId, change: &SourceChange, cx: &mut Context<Self>) -> bool {
+        match change {
+            SourceChange::Saved(saved) => {
+                self.sources.has_answered(source, *saved);
+                if !self.sources.is_at_work() {
+                    cx.emit(Event::StorageChanged);
+                }
+                *saved
+            }
+            SourceChange::Password(state) => {
+                if *state == PasswordState::Saving {
+                    self.passwords.retain(|waiting| *waiting != source);
+                }
+                cx.emit(Event::StorageChanged);
+                false
+            }
+            _ => false,
+        }
     }
 }
 

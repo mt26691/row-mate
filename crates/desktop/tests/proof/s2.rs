@@ -371,17 +371,17 @@ async fn sch_1_and_sch_3_a_table_is_found_among_5_000_in_a_moment() {
         app.until("label:\"public, schema, 5,000 tables\"");
         app.drive("key down right");
         app.until_says("id:schema-told", "public, 5,000 tables");
-        // The last one is the other schema.
-        app.drive("key end up");
+        // Behind it are the other schema and what PostgreSQL itself has.
+        app.drive("key end up up");
         app.until("label:\"payments, table\"");
         app.drive("key right");
         // Below it, and so below the window.
-        app.drive("key end up");
+        app.drive("key end up up");
         app.until("label:\"Partitions, 400\"");
         app.photograph(&format!("sch-1-partitions-pg{}", db.version()));
 
         // The filter looks only into what was read.
-        app.drive("key end right");
+        app.drive("key end up right");
         app.until_says("id:schema-told", "Sales, 1 table");
 
         let mut took = Vec::new();
@@ -412,6 +412,46 @@ async fn sch_1_and_sch_3_a_table_is_found_among_5_000_in_a_moment() {
         app.drive("key enter");
         app.wait_for_cell("7");
         assert_eq!(text(&mut app), "SELECT * FROM \"Sales\".\"Order Items\";");
+    })
+    .await;
+}
+
+/// Every version has other views, and all of them stand behind one folded row.
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree() {
+    on_each_version(async |db| {
+        let pg = db.version();
+        let mut app = App::start_in(&new_home(), |_| {});
+        app.add_source("orders-dev", &address(&db.login()));
+        app.drive("key escape secondary-1 right");
+        app.until("label:\"public, schema, 0 tables\"");
+        app.drive("key down right");
+        app.until_says("id:schema-told", "public, 0 tables");
+        app.drive("key end");
+        app.photograph(&format!("sch-1-system-folded-pg{pg}"));
+
+        app.drive("type pg_stat_activity");
+        app.until_says("id:nothing-found", "The system schemas are not read yet");
+        app.photograph(&format!("sch-1-system-not-read-pg{pg}"));
+        app.drive("click id:nothing-found/1");
+        app.until("label:\"pg_stat_activity, view\"");
+        app.photograph(&format!("sch-1-system-found-pg{pg}"));
+        app.drive("key enter");
+        // The server itself has some sessions, and so have we.
+        app.until_says("id:run-state", " rows, all loaded");
+        let expected = "SELECT * FROM pg_catalog.pg_stat_activity;";
+        assert_eq!(text(&mut app), expected);
+
+        // And without a filter.
+        app.drive("key secondary-1");
+        app.drive("key escape");
+        app.drive("key right end right");
+        app.photograph(&format!("sch-1-system-open-pg{pg}"));
+        let rows = elements(&mut app, "role:treeitem");
+        let has = |row: &str| rows.iter().any(|one| label(one).starts_with(row));
+        assert!(has("information_schema, schema, 4 tables"), "{rows:?}");
+        assert!(has("pg_aggregate, table, ") && !has("pg_toast"), "{rows:?}");
     })
     .await;
 }

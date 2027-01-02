@@ -2,13 +2,13 @@
 
 use std::{
     sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 use tandem_core::{
-    Secret, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
+    GroupName, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
     StoredWorkspace, WorkspaceId, WorkspaceStore,
 };
 
@@ -21,12 +21,49 @@ pub struct MemoryStore {
     room_for: Arc<Mutex<Option<usize>>>,
     keychain_is_locked: Arc<AtomicBool>,
     takes: Arc<Mutex<Duration>>,
-    source_takes: Arc<Mutex<Duration>>,
+    pub sources_gate: Gate,
+    pub tabs_gate: Gate,
+    pub keychain_gate: Gate,
+    tab_saves: Arc<AtomicUsize>,
+    /// Each password that the keychain ever took, one after the other.
+    stored: Arc<Mutex<Vec<(SourceId, Secret)>>>,
+}
+
+/// Before a part of the store that can hang.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<Option<usize>>, Condvar)>);
+
+#[allow(dead_code, reason = "only the tests about quitting need it")]
+impl Gate {
+    /// So many more saves come through, also one that hangs already, and then one takes until [`Self::open`].
+    pub fn close_after(&self, saves: usize) {
+        *self.0.0.lock().expect("nobody panics with it") = Some(saves);
+        self.0.1.notify_all();
+    }
+
+    pub fn open(&self) {
+        *self.0.0.lock().expect("nobody panics with it") = None;
+        self.0.1.notify_all();
+    }
+
+    fn pass(&self) {
+        let (left, opened) = &*self.0;
+        let left = left.lock().expect("nobody panics with it");
+        // Not for ever: the runtime waits for its threads, and a test that has failed has to end.
+        let most = Duration::from_secs(20);
+        let passed = opened.wait_timeout_while(left, most, |left| *left == Some(0));
+        let (mut left, _) = passed.expect("nobody panics with it");
+        if let Some(left) = &mut *left {
+            *left = left.saturating_sub(1);
+        }
+    }
 }
 
 #[derive(Default)]
 struct Kept {
     sources: Vec<Source>,
+    /// Of sources that this version cannot read.
+    groups: Vec<(SourceId, Option<GroupName>)>,
     /// With the login that each was given for. One that was there before the test is for whoever asks.
     passwords: Vec<(SourceId, Option<SourceConfig>, Secret)>,
     workspace: Option<StoredWorkspace>,
@@ -69,12 +106,6 @@ impl MemoryStore {
         *self.takes.lock().expect("nobody panics with it") = takes;
     }
 
-    /// How long it takes to save a source. The tabs are saved as fast as before.
-    #[allow(dead_code, reason = "only the tests about quitting need it")]
-    pub fn take_time_for_sources(&self, takes: Duration) {
-        *self.source_takes.lock().expect("nobody panics with it") = takes;
-    }
-
     /// As if it had been stored before.
     pub fn keep_password(&self, source: SourceId, password: &str) {
         let entry = (source, None, Secret::new(password));
@@ -95,11 +126,35 @@ impl MemoryStore {
             .any(|(other, ..)| *other == source)
     }
 
+    /// The passwords that the keychain took after the first so many.
+    #[allow(dead_code, reason = "only the tests about passwords need it")]
+    pub fn stored_after(&self, count: usize) -> Vec<(SourceId, Secret)> {
+        let stored = self.stored.lock().expect("nobody panics with it");
+        stored[count..].to_vec()
+    }
+
     /// A source as it is on the disk now.
     pub fn saved_source(&self, source: SourceId) -> Option<Source> {
         let kept = self.kept();
         let mut sources = kept.sources.iter();
         sources.find(|kept| kept.id == source).cloned()
+    }
+
+    /// The group of any source, as it is on the disk now.
+    #[allow(dead_code, reason = "only the tests about quitting need it")]
+    pub fn saved_group(&self, source: SourceId) -> Option<GroupName> {
+        let kept = self.kept();
+        let mut groups = kept.groups.iter();
+        let group = groups.find(|(other, _)| *other == source);
+        let group = group.and_then(|(_, group)| group.clone());
+        drop(kept);
+        group.or_else(|| self.saved_source(source)?.group)
+    }
+
+    /// How often somebody wanted to save the tabs.
+    #[allow(dead_code, reason = "only the tests about quitting need it")]
+    pub fn tab_saves(&self) -> usize {
+        self.tab_saves.load(Ordering::Relaxed)
     }
 
     /// The tabs and the layout as they are on the disk now.
@@ -120,7 +175,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn save_source(&self, source: &Source) -> Result<(), StoreError> {
-        std::thread::sleep(*self.source_takes.lock().expect("nobody panics with it"));
+        self.sources_gate.pass();
         if !self.has_room() {
             return Err(StoreError::NotWritable);
         }
@@ -135,7 +190,20 @@ impl SourceStore for MemoryStore {
         sources
             .readable
             .iter()
-            .try_for_each(|source| self.save_source(source))
+            .try_for_each(|source| self.save_source(source))?;
+        if sources.unreadable.is_empty() {
+            return Ok(());
+        }
+        self.sources_gate.pass();
+        if !self.has_room() {
+            return Err(StoreError::NotWritable);
+        }
+        let mut kept = self.kept();
+        for source in &sources.unreadable {
+            kept.groups.retain(|(other, _)| *other != source.id);
+            kept.groups.push((source.id, source.group.clone()));
+        }
+        Ok(())
     }
 
     fn save_password(
@@ -144,6 +212,7 @@ impl SourceStore for MemoryStore {
         login: &SourceConfig,
         password: &Secret,
     ) -> Result<(), StoreError> {
+        self.keychain_gate.pass();
         if self.keychain_is_locked.load(Ordering::Relaxed) {
             return Err(StoreError::KeychainRefused);
         }
@@ -151,6 +220,8 @@ impl SourceStore for MemoryStore {
         kept.passwords.retain(|(other, ..)| *other != source);
         let entry = (source, Some(login.clone()), password.clone());
         kept.passwords.push(entry);
+        let mut stored = self.stored.lock().expect("nobody panics with it");
+        stored.push((source, password.clone()));
         Ok(())
     }
 
@@ -183,7 +254,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
-        if self.disk_is_full.load(Ordering::Relaxed) {
+        if !self.has_room() {
             return Err(StoreError::NotWritable);
         }
         self.kept().sources.retain(|other| other.id != source);
@@ -201,6 +272,8 @@ impl WorkspaceStore for MemoryStore {
         now: &StoredWorkspace,
         _before: Option<&StoredWorkspace>,
     ) -> Result<(), StoreError> {
+        self.tab_saves.fetch_add(1, Ordering::Relaxed);
+        self.tabs_gate.pass();
         if !self.has_room() {
             return Err(StoreError::DiskFull);
         }

@@ -1,11 +1,12 @@
 //! What holds for every text, however broken, and how long it takes.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use tandem_connector_api::{Language, StatementClass};
+use tandem_testkit::Watch;
 
 use super::{split, statements};
 use crate::language::{PostgresLanguage, parser};
@@ -171,16 +172,10 @@ proptest! {
     }
 }
 
-/// The best of five, so that other work on the machine does not count.
 fn time_to_split(text: &str) -> Duration {
-    (0..5)
-        .map(|_| {
-            let started = Instant::now();
-            split(text);
-            started.elapsed()
-        })
-        .min()
-        .unwrap()
+    let watch = Watch::start();
+    split(text);
+    watch.worked()
 }
 
 /// The editor asks after every change. In a release build the whole answer has to stay far below 100 ms.

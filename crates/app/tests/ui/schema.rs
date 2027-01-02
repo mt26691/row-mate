@@ -5,6 +5,7 @@ mod keys;
 mod moving;
 mod names;
 mod states;
+mod system;
 mod tables;
 
 use crate::{
@@ -266,4 +267,15 @@ fn told(opened: &Opened, cx: &mut TestAppContext) -> String {
 
 fn copied(cx: &mut TestAppContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// What the tooltip says of this row after the mouse has stood there.
+fn tip(opened: &Opened, row: impl Into<ElementId>, cx: &mut TestAppContext) -> Option<String> {
+    let row = row.into();
+    opened.look(cx, |window, cx| window.hover("editor-run", cx));
+    opened.pass(cx, Duration::from_secs(1));
+    assert_eq!(says(opened, "schema-tip", cx), None);
+    opened.look(cx, |window, cx| window.hover(row, cx));
+    opened.pass(cx, Duration::from_secs(1));
+    says(opened, "schema-tip", cx)
 }

@@ -19,9 +19,9 @@ flowchart TD
   policy["policy: gate, masking rules"]
   capi["connector-api: Connector trait"]
   pg["connector-postgres"]
-  bq["connector-bigquery (new)"]
+  bq["connector-bigquery"]
   gc["connector-gcloud"]
-  google["google (new): starts gcloud and bq, finds databases"]
+  google["google: starts gcloud and bq, finds databases"]
   core["core: Workspace, commands, events"]
   testkit["testkit"]
   desktop --> app & mcp & runtime & store & policy & pg & bq & gc & google
@@ -126,7 +126,7 @@ A full envelope channel slows the agent, never the human. Human commands do not 
 
 **Starting.** First, whether there is a Tandem with this folder already: then that one comes forward, and this one ends without a window. Otherwise the window comes first and waits for nothing but this look: 2 ms, 0.3 s at most if the disk is slow, and 3 s only if another one is there and neither answers nor ends. Beside it, on a blocking thread: the folder, the store with its lock, everything that was stored, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
 
-**Before the end.** The key for quitting, the menu and the button of the window ask first whether the disk has every text and every name of a tab (`Desk::unsaved_tabs`, which compares with `Runtime::saved_tabs`) and everything that somebody typed into a source (`Desk::unsaved_sources`). If not, everything is saved at once, and then the window goes by itself. If that fails or takes longer than 0.3 s, the human is asked, and the app still ends by itself when saving works before the answer. Before that comes the question about forms of sources that nobody has saved, because nothing saves those by itself. The window goes only if the disk has all of it at that moment: a save that worked says nothing about what was typed after it began. A signal and the end of the computer's session ask nobody.
+**Before the end.** The key for quitting, the menu and the button of the window ask first whether the disk has every text and every name of a tab (`Desk::unsaved_tabs`, which compares with `Runtime::saved_tabs`) and everything that somebody typed into a source (`Desk::unsaved_sources`). If not, everything is saved at once, and then the window goes by itself. If that fails or takes longer than 0.3 s, the human is asked, and the app still ends by itself when saving works before the answer. Before that comes the question about forms of sources that nobody has saved, because nothing saves those by itself. The window goes only if the disk has all of it at that moment: a save that worked says nothing about what was typed after it began. Then a password that is on its way to the keychain gets another 0.3 s, and nobody is asked about it: once the window is gone, nobody writes down that the keychain has it. A signal and the end of the computer's session ask nobody.
 
 **Ending.** The last window, SIGTERM, SIGINT and SIGHUP take the same way: the windows close, then the runtime lets servers go and finishes what is being saved, for 2 s at most, then the log is written, for 0.5 s at most. Usually that is under 0.1 s. A second signal, or 5 s, ends the process at once. SIGHUP is left alone under `nohup`. A panic on the UI thread ends the app on the same way.
 
@@ -368,8 +368,14 @@ pub struct InstanceLink {                     // PostgresConfig::instance: Optio
     pub name: InstanceName,                   // AlloyDb { project, region, cluster, instance } or CloudSql { project, region, instance }
     pub id: Option<String>,                   // None is never the same instance as another
     pub way: Way,                             // Private, Public, ByHand
-    pub certificate: Option<GoogleCertificate>,   // the authority as text, and the DNS name if others share that authority
+    pub certificate: Option<GoogleCertificate>,   // Own { authority } or Shared { authority, dns_name }; an authority has Google's fingerprint for the human
 }
+pub struct FoundInstances {                   // what one service says about one project
+    pub instances: Vec<FoundInstance>,        // what it is, its two addresses, its certificate, whom it lets in, `needs_proxy()`
+    pub silent: SilentRegions,                // Named(regions), or NeverSaid for Cloud SQL
+    pub not_postgres: NotPostgres,            // how many of MySQL and SQL Server
+}
+pub enum Presence { There, NotFound }         // only NotFound means gone; "could not be checked" is a CloudRefusal
 pub struct BigQueryConfig {                   // no password, and agents are always Off
     pub account: String, pub project: String, pub shown: Vec<String>, pub dataset: Option<String>,
     pub limits: CostLimits,                   // ask above, refuse above, price per TiB if the human typed one
@@ -398,12 +404,13 @@ pub trait Cloud {                             // `google` implements it, `runtim
     async fn accounts(&self) -> Result<Vec<CloudAccount>, CloudRefusal>;
     async fn projects(&self, account: &str) -> Result<Vec<CloudProject>, CloudRefusal>;
     async fn instances(&self, of: &CloudPlace, service: CloudService) -> Result<FoundInstances, CloudRefusal>;
-    async fn is_there(&self, account: &str, name: &InstanceName) -> Result<bool, CloudRefusal>;
+    async fn is_there(&self, account: &str, name: &InstanceName) -> Result<Presence, CloudRefusal>;
 }
 ```
 
 - **`Capabilities`** says what `app` shows: new are `password`, `estimate` and `rows_later`. `cancel` becomes `Option<Duration>`, the time that a server has to answer one: 5 seconds for PostgreSQL, 30 for BigQuery. `databases`, `estimate` and `read` have a default body that reports a fault of ours: nobody calls the last two without their capability, and the first only for an instance that Google named.
 - **A cancel is recognised by its cause,** `DatabaseCause::Cancelled`, and no longer by the code `57014`.
+- **What an instance is and what Google said about it is in `core`,** not only the link of a source, because `core` remembers a look and compares two of them. `connector-api` hands it on and adds the calls. Whether it is the same instance is asked with `InstanceLink::is_same_instance`, never with `==`: two unknown ids are equal and say nothing.
 - **`CloudRefusal`** is in `core`, one case for each text of GCP-6, and is also a cause of `ConnectError`. So an expired login reads the same in a list, in a test and in a run. `ConnectCause::NoAnswer` is new too: today silence is among the others.
 - **The password** of a source without one is `PasswordState::NotNeeded`. The runtime then asks neither the keychain nor the human.
 - **Two configs lead to the same place** if they differ only in `CostLimits`. Sessions, catalog and estimates compare the place, or a new price would throw the catalog away.
@@ -452,7 +459,7 @@ What differs is who decides. An agent write always waits for approval and then f
 
 `google` starts every `gcloud` and every `bq`, and with G2 the proxies. Nobody else may use `tokio::process` for them. A call says what it wants, and never which environment it gets.
 
-- **Found** in this order: the file that the human chose, the `PATH` of the login shell, the usual folders. A file that was chosen and does not work is an error, and no other is taken in its place. `bq` is the one beside that `gcloud`. Asking the login shell has a limit of 3 seconds and happens once.
+- **Found** in this order: the file that the human chose, the `PATH` of the login shell, the usual folders. A file that was chosen and does not work is an error, and no other is taken in its place. `bq` is the one beside that `gcloud`. Asking the login shell has a limit of 3 seconds and happens once; only if gcloud was not found, the next look asks again.
 - **Each call** has an array of arguments, account and project always among them, the environment of `facts/gcp-databases.md` and `facts/bigquery.md`, `/dev/null` or the statement as its input, and a time limit: 60 seconds for a list, 30 for the state of a job. None of Google's programs has one that helps.
 - **Ended** as a whole group, when the limit is reached, when nobody waits for the answer any more, and when Tandem quits. `rustix` does that without `unsafe`, and is in `Cargo.lock` already. If Tandem is killed, a call goes on to its end and only reads; the shell of `bq` ends, because its input closes.
 - **Read strictly:** first the exit code, then the output. Exit code 0 with something that is not the JSON we expect is an error and never an empty list.
@@ -467,13 +474,6 @@ What was seen in a project is kept as a **look**: account, time, and name, id, k
 ### BigQuery connector
 
 See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The connector keeps the shells, one for each pair of account and paying project, so a `Session` is only a handle and opens at once. `connect` starts the shell in the background. Its module `raw` reads the answers of the API, `values` makes rows of them, `jobs` checks, starts, watches and cancels, `catalog` and `language` are what they are in `connector-postgres`.
-
-**Rules for `google` and `connector-bigquery`,** until `CRATES.md` has them:
-
-- No shell string, no token, no change of the configuration, and nothing that switches on an API. `--quiet` and `--bigqueryrc=/dev/null` are in every call.
-- A statement goes in through the input of the process. A limit of 0 is never passed on, because `bq` drops it in silence.
-- No job without an id that is on the disk, and no second job for one run.
-- Tests use the fakes of `testkit`. Nothing here ever speaks to Google's real servers.
 
 ### Logs
 

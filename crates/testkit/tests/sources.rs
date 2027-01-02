@@ -20,6 +20,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "cargo test --release -p tandem-core typing",
     ),
     (
+        "google/tests/google/real.rs",
+        "the_real_gcloud_leads_to_the_same_answers",
+        "cargo test-one tandem-google --test google -- --ignored --nocapture",
+    ),
+    (
         "runtime/tests/runtime/speed.rs",
         "speed_of_a_large_catalog",
         "cargo test -p tandem-runtime --test runtime speed_of_a -- --ignored --nocapture",
@@ -33,6 +38,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "store/src/tests/speed.rs",
         "speed_of_saving",
         "cargo test --release -p tandem-store speed -- --ignored --nocapture",
+    ),
+    (
+        "testkit/tests/google/real.rs",
+        "the_real_gcloud_says_the_same",
+        "cargo test-one tandem-testkit --test google -- --ignored --nocapture",
     ),
 ];
 

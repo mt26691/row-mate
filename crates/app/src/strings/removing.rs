@@ -126,6 +126,8 @@ pub enum Gone {
     No,
     /// Nobody knows whether there was one.
     Maybe,
+    /// Somebody has typed it since the start, so it still works.
+    ExceptHere,
     Yes,
 }
 
@@ -137,6 +139,9 @@ pub fn disk_refused(is_full: bool, password: Gone) -> Words {
     let then = match password {
         Gone::No => "The source is still there and works as before.",
         Gone::Maybe => "The source is still there. If it had a password, that is deleted already.",
+        Gone::ExceptHere => {
+            "The source is still there, but its password is deleted from the keychain already. Tandem keeps it until you quit. After that it asks when you use the source."
+        }
         Gone::Yes => {
             "The source is still there, but its password is deleted already. Tandem asks for it when it needs it."
         }

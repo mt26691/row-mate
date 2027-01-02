@@ -193,10 +193,14 @@ impl Workspace {
         applied: &mut Applied,
     ) {
         self.let_go_of_rows_before(tab.id, applied);
+        // Also without a run: its text can have been emptied since.
+        let no_run = tab.no_run_after(NoRun::Reopened);
         if let Some(run) = tab.run {
             self.let_go(run, reason, now, applied);
+        }
+        if tab.run.is_some() || tab.no_run != no_run {
             let tab = Arc::make_mut(tab);
-            tab.no_run = tab.no_run_after(NoRun::Reopened);
+            tab.no_run = no_run;
             tab.run = None;
         }
         self.sessions.remove(&tab.id);

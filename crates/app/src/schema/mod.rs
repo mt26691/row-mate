@@ -12,6 +12,7 @@
 //! | `draw` | one row |
 //! | `says` | what it says at its end, to a screen reader, in the tooltip and to the clipboard |
 //! | `filter` | what was typed, and what was found |
+//! | `system` | when the filter looks into the schemas of PostgreSQL itself |
 //! | `typing` | letters that are typed in the tree and not in the field |
 //! | `foot` | what stands below the tree |
 //! | `group` | groups of sources: their names, their menu, and how what was done is undone |
@@ -27,6 +28,7 @@ mod message;
 mod place;
 pub(crate) mod rows;
 mod says;
+pub(crate) mod system;
 #[cfg(test)]
 mod tests;
 mod typing;

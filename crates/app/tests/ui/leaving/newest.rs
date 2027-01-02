@@ -9,7 +9,7 @@ use crate::{
 use gpui_kit::TestAppContext;
 use std::time::Duration;
 use tandem_app::desk::Desk;
-use tandem_core::{Command, Environment, PasswordChange, SourceConfig, SourceId, TabId};
+use tandem_core::{Command, Environment, GroupName, PasswordChange, SourceConfig, SourceId, TabId};
 
 /// Longer than anybody waits for the question.
 const ASKED_AFTER: Duration = Duration::from_millis(301);
@@ -118,17 +118,45 @@ fn what_comes_while_everything_is_saved_is_saved_too(cx: &mut TestAppContext) {
             press(opened, &["ctrl-q"], cx);
             opened.begin(steps);
             if opened.is_open(cx) {
-                let rename = Command::RenameTab {
-                    tab: TabId::new(1003),
-                    title: Some("yearly totals".into()),
-                };
-                opened.send(cx, rename).unwrap();
+                opened.send(cx, rename("yearly totals")).unwrap();
             }
         });
         opened.settle(cx);
         assert!(!opened.is_open(cx), "{steps} steps");
         let unsaved = |desk: &Desk| desk.unsaved_tabs().len();
         assert_eq!(opened.desk.read_with(cx, |desk, _| unsaved(desk)), 0);
+    }
+}
+
+/// Each try has a clock of its own. But the human has waited since `⌘Q`, however many of them there are.
+#[gpui_kit::test]
+fn the_question_is_there_in_time_also_during_a_second_try(cx: &mut TestAppContext) {
+    let opened = three().open(cx);
+    opened.pass(cx, SAVED_AFTER);
+    press(&opened, &["ctrl-end", "x"], cx);
+    opened.store.tabs_gate.close_after(0);
+    opened.without_runtime(cx, |cx, opened| {
+        press(opened, &["ctrl-q"], cx);
+        opened.begin(12);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        opened.send(cx, rename("yearly totals")).unwrap();
+        opened.store.tabs_gate.close_after(1);
+        opened.until(cx, "the first save", |_| is_on_disk(opened, "SELECT 1x"));
+        opened.begin(12);
+        assert!(opened.is_open(cx));
+        assert_eq!(asks(opened, cx), None);
+        cx.executor().advance_clock(Duration::from_millis(101));
+        let title = asks(opened, cx);
+        assert_eq!(title.as_deref(), Some("Saving “yearly totals”…"));
+        opened.store.tabs_gate.open();
+        opened.until(cx, "the end", |cx| !opened.is_open(cx));
+    });
+}
+
+fn rename(title: &str) -> Command {
+    Command::RenameTab {
+        tab: TabId::new(1003),
+        title: Some(title.into()),
     }
 }
 
@@ -148,6 +176,9 @@ impl Dice {
         self.0 % sides
     }
 }
+
+/// The source that only a newer version can read.
+const UNREADABLE: SourceId = SourceId::new(3);
 
 /// One round with everything that somebody, the disk and the time can do.
 struct Round {
@@ -171,9 +202,10 @@ impl Round {
             0..=3 if asked => "stay",
             4 if asked => "try again",
             0..=3 => "type",
-            4 => match self.dice.roll(3) {
+            4 => match self.dice.roll(4) {
                 0 => "add a source",
                 1 => "change a source",
+                2 => "move sources",
                 _ if there(opened, "storage-again", cx) => "try again in the line",
                 _ => "type",
             },
@@ -221,6 +253,15 @@ impl Round {
                 let name = format!("other {}", self.sources);
                 opened.send(cx, change(SourceId::new(1), &name)).unwrap();
             }
+            "move sources" => {
+                self.sources += 1;
+                let sources = [vec![UNREADABLE], vec![SourceId::new(1), UNREADABLE]];
+                let sources = sources[self.dice.roll(2) as usize].clone();
+                let group = GroupName::new(&format!("group {}", self.sources)).ok();
+                opened
+                    .send(cx, Command::SetGroup { sources, group })
+                    .unwrap();
+            }
             _ => {
                 let time = [100, 400, 6_000][self.dice.roll(3) as usize];
                 cx.executor().advance_clock(Duration::from_millis(time));
@@ -251,14 +292,15 @@ impl Round {
                 true => opened.without_runtime(cx, &mut several)?,
                 false => several(cx, opened)?,
             }
-            opened.settle(cx);
+            // No time after the end: the runtime would go on saving, and nobody would see what was lost.
             if !opened.is_open(cx) {
                 break;
             }
-            opened.pass(
-                cx,
-                Duration::from_millis([1, 600, 6_000][self.dice.roll(3) as usize]),
-            );
+            let time = [1, 600, 6_000][self.dice.roll(3) as usize];
+            opened.pass(cx, Duration::from_millis(time));
+            if !opened.is_open(cx) {
+                break;
+            }
         }
         if opened.is_open(cx) {
             return Ok(());
@@ -285,7 +327,13 @@ impl Round {
                 let kept = opened.store.saved_source(source.id);
                 is_new(&source.name) && kept.is_none_or(|kept| kept.name != source.name)
             });
-            lost || source
+            let readable = workspace.sources().map(|one| (one.id, &one.group));
+            let unreadable = workspace.unreadable_sources().iter();
+            let mut groups = readable.chain(unreadable.map(|one| (one.id, &one.group)));
+            let moved = |(id, group): (SourceId, &Option<GroupName>)| {
+                group.is_some() && opened.store.saved_group(id) != *group
+            };
+            lost || source || groups.any(moved)
         });
         match (texts, sources, differs) {
             (0, 0, false) => Ok(()),
@@ -328,7 +376,7 @@ fn in_any_order_nothing_goes_that_nobody_gave_up(cx: &mut TestAppContext) {
     let mut ended = 0;
     let mut wrong = Vec::new();
     for seed in from..from + seeds {
-        let opened = three().open(cx);
+        let opened = three().unreadable("from tomorrow", None).open(cx);
         opened.pass(cx, SAVED_AFTER);
         let mut round = Round {
             dice: Dice::new(seed),
@@ -343,7 +391,7 @@ fn in_any_order_nothing_goes_that_nobody_gave_up(cx: &mut TestAppContext) {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(
-        ended > 15,
+        ended > seeds / 4,
         "only {ended} of them ended, which proves little"
     );
 }

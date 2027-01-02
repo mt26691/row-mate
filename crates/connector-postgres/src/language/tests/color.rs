@@ -1,7 +1,7 @@
 //! What has which color.
 
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pg_query::protobuf::{KeywordKind, ScanToken, Token};
 use proptest::collection::vec;
@@ -10,6 +10,7 @@ use proptest::sample::select;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use tandem_connector_api::{Language, LineState, Syntax};
+use tandem_testkit::Watch;
 
 use crate::language::PostgresLanguage;
 use crate::language::scan::{Open, Scanner};
@@ -435,11 +436,11 @@ fn fifty_thousand_lines_take_no_time_to_speak_of() {
     let text = text.repeat(50_000 / text.lines().count() + 1);
     let lines: Vec<&str> = text.split_inclusive('\n').take(50_000).collect();
     let (mut state, mut found) = (LineState::default(), Vec::new());
-    let start = Instant::now();
+    let watch = Watch::start();
     for line in &lines {
         state = PostgresLanguage.color(line, &state, &mut found);
     }
-    let took = start.elapsed();
+    let took = watch.worked();
     eprintln!("{} lines, {} colors: {took:?}", lines.len(), found.len());
     assert!(took < Duration::from_secs(3), "{took:?}");
 }

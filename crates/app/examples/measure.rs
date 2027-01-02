@@ -12,6 +12,9 @@
 //! It needs a display, and prints the median, the 95th percentile and the longest time. A frame is built as the window
 //! does it, without the time that the graphics card takes for it, and without the wait for the next refresh of the
 //! screen.
+//!
+//! The numbers of the tree are also without the wait for a core. Only Linux counts that: elsewhere "what the thread does"
+//! has the whole pause in it.
 
 #[path = "../tests/ui/support/store.rs"]
 #[expect(dead_code, reason = "nothing goes wrong in here")]
@@ -42,7 +45,7 @@ use tandem_core::{
 };
 use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Schema, Workers};
 use tandem_testkit::{
-    FakeConnector, Script, column, records, schema_list, script, table as relation,
+    FakeConnector, Script, Watch, column, records, schema_list, script, table as relation,
 };
 
 const SELECT_ALL: &str = if cfg!(target_os = "macos") {
@@ -704,50 +707,6 @@ impl Hand {
     /// Lets the app work in the meantime, so never zero.
     async fn pause(&self, time: Duration) {
         self.cx.background_executor().timer(time).await;
-    }
-}
-
-/// The time of this thread. What it waits for a core that others have is left out, or a busy machine would be measured
-/// and not Tandem. Only Linux counts that.
-struct Watch {
-    begun: Instant,
-    worked: Duration,
-    waited: Duration,
-}
-
-impl Watch {
-    fn start() -> Self {
-        // The system brings the first number up to date when a thread gives its core away.
-        std::thread::yield_now();
-        let begun = Instant::now();
-        // After the clock here and before it in `elapsed`, so that no wait is left out that was not in the time.
-        let (worked, waited) = Self::counted();
-        Self {
-            begun,
-            worked,
-            waited,
-        }
-    }
-
-    /// How long this thread has had a core and how long it has waited for one.
-    fn counted() -> (Duration, Duration) {
-        let counted = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
-        let mut numbers = counted.split(' ').map(|number| {
-            let number = number.parse().unwrap_or_default();
-            Duration::from_nanos(number)
-        });
-        let mut next = || numbers.next().unwrap_or_default();
-        (next(), next())
-    }
-
-    fn elapsed(&self) -> Duration {
-        let waited = Self::counted().1.saturating_sub(self.waited);
-        self.begun.elapsed().saturating_sub(waited)
-    }
-
-    fn worked(&self) -> Duration {
-        std::thread::yield_now();
-        Self::counted().0.saturating_sub(self.worked)
     }
 }
 

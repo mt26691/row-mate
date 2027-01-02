@@ -24,6 +24,9 @@ pub(super) enum Errand {
         given_for: GivenFor,
         password: Secret,
     },
+    /// The one that the disk refused together with its source, and no other. Whether there still is one shows only when
+    /// everything that was wanted before is done. Says whether it is on its way.
+    SaveRefused(oneshot::Sender<bool>),
     Forget,
     RemoveSource {
         leave_password: bool,
@@ -66,6 +69,13 @@ impl Keychain {
                     given_for,
                     password,
                 } => self.save(save, given_for, password).await,
+                Errand::SaveRefused(answer) => {
+                    let refused = self.login.change(|login| login.try_refused());
+                    let _ = answer.send(refused.is_some());
+                    if let Some((save, given_for, password)) = refused {
+                        self.save(save, GivenFor::Known(given_for), password).await;
+                    }
+                }
                 Errand::Forget => {
                     // First the source that no longer says that there is one.
                     self.disk.is_as_saved(self.login.id).await;
@@ -92,7 +102,12 @@ impl Keychain {
         if !self.login.look(|login| login.is_newest(save)) {
             return;
         }
-        let stored = match given_for.filter(|_| has_source) {
+        let stored = match given_for {
+            Some(login) if !has_source => {
+                return self
+                    .login
+                    .change(|state| state.waits_for_the_disk(save, login, password));
+            }
             Some(login) => {
                 let save =
                     move |store: &dyn SourceStore| store.save_password(id, &login, &password);
@@ -110,6 +125,7 @@ impl Keychain {
 
     /// The password first. Otherwise one can be left whose source nobody knows any more.
     async fn remove_source(&self, leave_password: bool) -> Result<(), StoreError> {
+        self.login.change(|login| login.is_not_wanted());
         // Who leaves it has just refused the keychain's question, and would get it once more.
         let is_out = !leave_password && self.take_out().await;
         if is_out {

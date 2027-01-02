@@ -13,8 +13,9 @@ use tandem_runtime::{
 };
 use tandem_testkit::connector_api::{Connector, Schema, SchemaList};
 use tandem_testkit::{
-    FakeConnector, Gate, Script, connect_error, database_error, schema_list, script, table,
+    FakeConnector, Gate, Script, Watch, connect_error, database_error, schema_list, script, table,
 };
+use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
 
 use crate::odd::{Odd, Way};
@@ -1124,26 +1125,37 @@ fn large() -> (SchemaList, Vec<Schema>) {
     (schema_list(std::slice::from_ref(&public)), vec![public])
 }
 
-/// The promise of SCH-1, for a build that is not optimized, and with time to spare for a machine that has other work.
-#[tokio::test]
-async fn filtering_5_000_tables_takes_under_100_ms() {
-    let fake = FakeConnector::new();
-    let (list, contents) = large();
-    fake.set_catalog(list, contents);
-    let app = opened(&fake, &["public"]).await;
-    let mut times = Vec::new();
-    for (text, count) in [
-        ("o", 2_500),
-        ("PAY", 1_250),
-        ("hàng 9", 260),
-        ("paymet", 0),
-        ("public.t_1", 250),
-    ] {
-        let began = Instant::now();
-        let found = app.catalogs().search(&[app.source()], text).await;
-        times.push(began.elapsed());
-        assert_eq!(found[0].schemas[0].count(), count, "{text}");
-    }
-    let slowest = times.iter().max().unwrap();
-    assert!(*slowest < Duration::from_millis(100), "{times:?}");
+/// The promise of SCH-1, for a build that is not optimized. The work can be on the thread that asks and on the only one
+/// beside it, and what these two compute is the time.
+#[test]
+fn filtering_5_000_tables_takes_under_100_ms() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fake = FakeConnector::new();
+        let (list, contents) = large();
+        fake.set_catalog(list, contents);
+        let app = opened(&fake, &["public"]).await;
+        let mut times = Vec::new();
+        for (text, count) in [
+            ("o", 2_500),
+            ("PAY", 1_250),
+            ("hàng 9", 260),
+            ("paymet", 0),
+            ("public.t_1", 250),
+        ] {
+            let there = spawn_blocking(Watch::start).await.unwrap();
+            let here = Watch::start();
+            let found = app.catalogs().search(&[app.source()], text).await;
+            let here = here.worked();
+            let there = spawn_blocking(move || there.worked()).await.unwrap();
+            times.push(here + there);
+            assert_eq!(found[0].schemas[0].count(), count, "{text}");
+        }
+        let slowest = times.iter().max().unwrap();
+        assert!(*slowest < Duration::from_millis(100), "{times:?}");
+    });
 }

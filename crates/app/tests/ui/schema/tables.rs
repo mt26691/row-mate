@@ -302,17 +302,6 @@ fn the_right_button_opens_the_menu_of_the_row_below_it(cx: &mut TestAppContext) 
     assert_eq!(told(&opened, cx), "public, 2 tables");
 }
 
-/// What the tooltip says of this row after the mouse has stood there.
-fn tip(opened: &Opened, row: impl Into<ElementId>, cx: &mut TestAppContext) -> Option<String> {
-    let row = row.into();
-    opened.look(cx, |window, cx| window.hover("editor-run", cx));
-    opened.pass(cx, Duration::from_secs(1));
-    assert_eq!(says(opened, "schema-tip", cx), None);
-    opened.look(cx, |window, cx| window.hover(row, cx));
-    opened.pass(cx, Duration::from_secs(1));
-    says(opened, "schema-tip", cx)
-}
-
 #[gpui_kit::test]
 fn a_tooltip_says_only_what_the_row_does_not(cx: &mut TestAppContext) {
     const LONG: &str = "payment_attempts_of_the_partner_before_2019";
