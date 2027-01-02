@@ -302,6 +302,86 @@ fn the_right_button_opens_the_menu_of_the_row_below_it(cx: &mut TestAppContext) 
     assert_eq!(told(&opened, cx), "public, 2 tables");
 }
 
+/// What the tooltip says of this row after the mouse has stood there.
+fn tip(opened: &Opened, row: impl Into<ElementId>, cx: &mut TestAppContext) -> Option<String> {
+    let row = row.into();
+    opened.look(cx, |window, cx| window.hover("editor-run", cx));
+    opened.pass(cx, Duration::from_secs(1));
+    assert_eq!(says(opened, "schema-tip", cx), None);
+    opened.look(cx, |window, cx| window.hover(row, cx));
+    opened.pass(cx, Duration::from_secs(1));
+    says(opened, "schema-tip", cx)
+}
+
+#[gpui_kit::test]
+fn a_tooltip_says_only_what_the_row_does_not(cx: &mut TestAppContext) {
+    const LONG: &str = "payment_attempts_of_the_partner_before_2019";
+    let given = Given::new().source("orders-dev");
+    let noted = Relation {
+        comment: Some("One row for each refund".to_owned().into()),
+        ..table("public", "refunds", &[])
+    };
+    let public = Schema {
+        name: "public".into(),
+        relations: relations([
+            table("public", "don", &[("id", "int8")]),
+            table("public", LONG, &[]),
+            with_rows(640, table("public", "payments", &[])),
+            noted,
+        ]),
+        functions: Ok(Vec::new()),
+        types: Ok(Vec::new()),
+    };
+    let list = schema_list(&[public.clone(), billing()]);
+    given.connector.set_catalog(list, vec![public, billing()]);
+    let opened = given.tab(1, "orders", "SELECT 1").open(cx);
+    assert_eq!(tip(&opened, SOURCE, cx), None, "it was never read");
+
+    unfold_public(&opened, cx);
+    click(&opened, arrow("1/public/table/don"), cx);
+    let mut tip = |row: &'static str| tip(&opened, row, cx);
+    assert_eq!(tip("1/public/table/don"), None);
+    assert_eq!(tip("1/public/table/don/column/id"), None);
+    assert_eq!(
+        tip("1/public/table/refunds").as_deref(),
+        Some("One row for each refund")
+    );
+    assert_eq!(
+        tip("1/public/table/payments").as_deref(),
+        Some("payments, table, about 640 rows"),
+        "what the number counts"
+    );
+    assert_eq!(tip(PUBLIC).as_deref(), Some("public, schema, 4 tables"));
+    let all = "payment_attempts_of_the_partner_before_2019, table";
+    assert_eq!(
+        tip("1/public/table/payment_attempts_of_the_partner_before_2019").as_deref(),
+        Some(all)
+    );
+}
+
+/// The message stands where the tooltip would.
+#[gpui_kit::test]
+fn a_tooltip_does_not_lie_over_the_message_of_its_row(cx: &mut TestAppContext) {
+    let given = Given::new().source("orders-dev");
+    let mut list = schema_list(&[public(), billing()]);
+    list.schemas[1].comment = Some("What partners owe".to_owned().into());
+    given.connector.set_catalog(list, vec![public(), billing()]);
+    let opened = given.tab(1, "orders", "SELECT 1").open(cx);
+    click(&opened, arrow("1"), cx);
+    assert_eq!(
+        tip(&opened, "1/billing", cx).as_deref(),
+        Some("billing, schema, 1 table. What partners owe")
+    );
+
+    let error = connect_error(ConnectCause::ClosedPort);
+    opened.connector.lose_connections();
+    opened.connector.on_connect(script().fail(error));
+    click(&opened, arrow("1/billing"), cx);
+    let last = rows(&opened, cx).pop().unwrap();
+    assert!(last.starts_with("billing could not be read"), "{last}");
+    assert_eq!(tip(&opened, "1/billing", cx), None);
+}
+
 /// Most people press the button before the tooltip has come.
 #[gpui_kit::test]
 fn a_tooltip_does_not_lie_over_the_menu(cx: &mut TestAppContext) {

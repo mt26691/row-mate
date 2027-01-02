@@ -7,9 +7,9 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Anchored, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, ParentElement, Pixels, Point, SharedString, Styled, Subscription, Window,
-    anchored,
+    Anchored, AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Subscription,
+    Window, anchored,
     component::{
         h_flex,
         menu::{PopupMenu, PopupMenuItem},
@@ -64,8 +64,23 @@ impl OpenMenu {
         let menu = anchored()
             .when_some(self.at, Anchored::position)
             .snap_to_window_with_margin(px(8.))
-            .child(self.menu.clone());
+            .child(div().relative().child(self.menu.clone()).child(Edge));
         deferred(menu).with_priority(1).into_any_element()
+    }
+}
+
+/// The kit draws its own line around a menu, and in dark it can hardly be seen. This one lies over it.
+#[derive(IntoElement)]
+struct Edge;
+
+impl RenderOnce for Edge {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset(px(-1.))
+            .border_1()
+            .border_color(theme::palette(cx).line_strong)
+            .rounded(tokens::radius::CARD)
     }
 }
 

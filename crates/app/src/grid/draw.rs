@@ -8,13 +8,16 @@
 use super::value::{Look, Text};
 use crate::{
     strings::grid as words,
-    theme::tokens::{self, Palette},
+    theme::{
+        self,
+        tokens::{self, Palette},
+    },
 };
 use gpui_kit::{
-    App, BorderStyle, Bounds, ContentMask, Element, ElementId, Font, FontFeatures, FontStyle,
-    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine,
-    SharedString, Style, TextAlign, TextRun, Window, component::ActiveTheme, fill, font, point, px,
-    quad, relative, size,
+    App, BorderStyle, Bounds, ContentMask, Element, ElementId, Font, FontStyle, FontWeight,
+    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Style,
+    TextAlign, TextRun, Window, component::ActiveTheme, fill, font, point, px, quad, relative,
+    size,
 };
 use std::{ops::Range, panic::Location, sync::Arc};
 use unicode_bidi::{Direction, get_base_direction};
@@ -43,11 +46,8 @@ pub struct Faces {
 
 impl Faces {
     pub fn of(cx: &App) -> Self {
-        // Ligatures off, or `>=` in a value would be one sign. GPUI's own list leaves out `liga`.
-        let off = ["calt", "liga", "clig", "dlig"].map(|feature| (feature.to_owned(), 0));
-        let features = FontFeatures(Arc::new(
-            off.into_iter().chain([("tnum".to_owned(), 1)]).collect(),
-        ));
+        let mut features = theme::no_ligatures();
+        Arc::make_mut(&mut features.0).push(("tnum".to_owned(), 1));
         let face = |family: &SharedString| Font {
             features: features.clone(),
             ..font(family.clone())
@@ -551,7 +551,7 @@ impl Element for Drawn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{grid::value, theme};
+    use crate::grid::value;
     use gpui_kit::{
         AvailableSpace, DevicePixels, FontId, FontMetrics, FontRun, GlyphId, LineLayout,
         NoopTextSystem, PlatformTextSystem, RenderGlyphParams, ShapedGlyphs, Size, TestAppContext,

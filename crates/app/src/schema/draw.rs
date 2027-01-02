@@ -7,7 +7,7 @@ use super::{
     message::Message,
     place::{HEADING, Heights, ROW},
     rows::{Mark, Row, What},
-    says::{self, AtEnd},
+    says::{self, AtEnd, Seen, Shown},
 };
 use crate::{
     parts,
@@ -21,7 +21,7 @@ use crate::{
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt,
     assets::IconName,
     base::ElementExt,
     component::{ActiveTheme, h_flex, v_flex},
@@ -117,16 +117,25 @@ impl Tree {
             .when(!look.selected, |line| {
                 line.hover(|style| style.bg(palette.hover))
             });
+        let (name, name_as_drawn) = name(row, cx);
+        let mut seen = Seen {
+            name: name_as_drawn,
+            end: Shown::All,
+        };
         let line = match quiet {
             true => line.child(div().min_w_0().truncate().child(row.name())),
             false => line
                 .children(self.arrow(row, cx))
                 .children(icon(row, palette))
-                .child(name(row, cx))
+                .child(name)
                 .children(production(row, palette))
                 .children(match &row.what {
                     What::Group(group) if !group.needs.is_empty() => needs(group, palette),
-                    _ => end(says::at_end(row, look.filtering), look.narrow, palette),
+                    _ => {
+                        let end = end(says::at_end(row, look.filtering), look.narrow, palette);
+                        seen.end = end.1;
+                        end.0
+                    }
                 }),
         };
         let line = line.when(self.is_held(row, cx), |line| line.opacity(0.5));
@@ -151,7 +160,7 @@ impl Tree {
             .when(self.menu.is_none(), |line| {
                 let tree = cx.entity();
                 line.tooltip(move |window, cx| {
-                    let lines = tree.read(cx).tip(&key);
+                    let lines = tree.read(cx).tip(&key, &seen);
                     parts::tip("schema-tip", lines, window, cx)
                 })
             })
@@ -338,12 +347,13 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
     }
 }
 
-fn name(row: &Row, cx: &App) -> Div {
+fn name(row: &Row, cx: &App) -> (Div, Shown) {
     let name = row.name();
     let marks: Vec<_> = marks_as_drawn(row);
     let words = parts::bold(&name, &marks);
+    let shown = Shown::As(name, words.layout().clone());
     let place = div().min_w(px(24.)).whitespace_nowrap().overflow_hidden();
-    match &row.what {
+    let place = match &row.what {
         What::Folder(..) | What::Part(..) | What::Extension(..) => place.text_ellipsis(),
         // Its table stands above it, and the end tells it from the others.
         What::Partition(_) => place.text_ellipsis_start(),
@@ -357,7 +367,8 @@ fn name(row: &Row, cx: &App) -> Div {
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(tokens::size::META)
     })
-    .child(words)
+    .child(words);
+    (place, shown)
 }
 
 /// Behind the name of a source.
@@ -393,29 +404,29 @@ fn marks_as_drawn(row: &Row) -> Vec<std::ops::Range<usize>> {
 /// at the same time, and a name that does not quite fit has dots in it.
 const SOFT: f32 = 1e8;
 
-fn end(end: AtEnd, narrow: bool, palette: &Palette) -> Option<AnyElement> {
+fn end(end: AtEnd, narrow: bool, palette: &Palette) -> (Option<AnyElement>, Shown) {
     let place = div()
         .ml_auto()
         .whitespace_nowrap()
         .text_size(tokens::size::META)
         .text_color(palette.text_3);
-    let soft = |place: Div, words: SharedString| {
-        place
-            .flex_shrink(SOFT)
-            .min_w(px(40.))
-            .overflow_hidden()
-            .text_ellipsis()
-            .text_right()
-            .child(words)
-    };
-    Some(
-        match end {
-            AtEnd::Nothing => return None,
-            AtEnd::Word(_) | AtEnd::SoftWord(_) if narrow => return None,
-            AtEnd::Whole(words) => place.flex_none().child(words),
-            AtEnd::Word(word) => place.flex_none().child(word),
-            AtEnd::Soft(words) | AtEnd::SoftWord(words) => soft(place, words),
+    let (place, shown) = match end {
+        AtEnd::Nothing => return (None, Shown::All),
+        AtEnd::Word(_) | AtEnd::SoftWord(_) if narrow => return (None, Shown::Nothing),
+        AtEnd::Whole(words) => (place.flex_none().child(words), Shown::All),
+        AtEnd::Word(word) => (place.flex_none().child(word), Shown::All),
+        AtEnd::Soft(words) | AtEnd::SoftWord(words) => {
+            let drawn = StyledText::new(words.clone());
+            let shown = Shown::As(words, drawn.layout().clone());
+            let place = place
+                .flex_shrink(SOFT)
+                .min_w(px(40.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_right()
+                .child(drawn);
+            (place, shown)
         }
-        .into_any_element(),
-    )
+    };
+    (Some(place.into_any_element()), shown)
 }

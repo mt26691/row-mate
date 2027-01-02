@@ -119,7 +119,9 @@ impl Tree {
         if let Some(branch) = branch.filter(|branch| branch.is_lost()) {
             return Some(lost(branch, selected.and_then(|row| row.schema())));
         }
-        let nothing = self.turned.is_empty() && self.branches.iter().all(Branch::was_never_opened);
+        let nothing = self.turned.is_empty()
+            && !self.has_run
+            && self.branches.iter().all(Branch::was_never_opened);
         nothing.then(|| Foot {
             text: vec![text::NOTHING_CONNECTS.into()],
             ..Foot::default()

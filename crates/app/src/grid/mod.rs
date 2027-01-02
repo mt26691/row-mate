@@ -12,9 +12,9 @@
 //!
 //! **Rows never seem to belong to another run.** [`Grid::follow`] is the only one that listens to the desk. It takes the
 //! run and its rows in one go and gives both to the bar and the table, before anything is drawn. Rows that are still
-//! there from the run before stand below a bar that says so.
+//! there from an earlier run stand below a bar that says so.
 //!
-//! An error stands below the rows that had arrived, and above those of the run before. It takes as much room as it
+//! An error stands below the rows that had arrived, and above those of an earlier run. It takes as much room as it
 //! needs, but leaves them a third of the pane. `Progress` draws it.
 
 mod bar;
@@ -340,9 +340,9 @@ impl Render for Grid {
                 .border_color(palette.line)
                 .child(self.progress.clone())
         };
-        let waits = run.is_some_and(|run| bar::says_enough(desk.workspace(), run));
-        let first =
-            (matches!(self.shown, Shown::Before(_)) && !waits).then(|| words().border_b_1());
+        let bar_is_enough = run.is_some_and(|run| bar::says_enough(desk.workspace(), run));
+        let first = (matches!(self.shown, Shown::Before(_)) && !bar_is_enough)
+            .then(|| words().border_b_1());
         let failed = run.is_some_and(|run| errors::has_rows_above(run));
         let last = failed.then(|| words().border_t_1());
         half.relative()

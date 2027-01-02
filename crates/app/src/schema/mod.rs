@@ -61,7 +61,7 @@ use gpui_kit::{
     assets::IconName,
     canvas,
     component::{
-        input::{Escape, Input, MoveDown, MoveUp},
+        input::{Escape, MoveDown, MoveUp},
         live_region::LiveRegion,
         menu::{PopupMenuItem, ShowContextMenu},
         scroll::ScrollableElement,
@@ -77,7 +77,7 @@ use key::{Thing, Turned};
 use message::{Act, Button};
 use place::{Place, ROW};
 use rows::{Branch, Mark, Row, What};
-use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, mem, sync::Arc, time::Duration};
 use tandem_core::{Event, GroupName, Source, SourceId};
 use tandem_runtime::{CatalogScope, Reading};
 
@@ -125,6 +125,8 @@ pub(crate) struct Tree {
     asked: Vec<(SourceId, Option<String>)>,
     /// What a screen reader says, whether at once, and its number: a region whose id is new is read.
     told: (usize, SharedString, bool),
+    /// Somebody has run something since the window is open.
+    has_run: bool,
     going: Going,
     copied: Option<Task<()>>,
     /// The source of the tab on top.
@@ -155,8 +157,12 @@ impl Tree {
                 | Event::TabChanged(_)
                 | Event::TabClosed(_)
                 | Event::TabEdited { .. }
-                | Event::RunChanged { .. }
                 | Event::StorageChanged => {}
+                Event::RunChanged { .. } => {
+                    if !mem::replace(&mut tree.has_run, true) {
+                        cx.notify();
+                    }
+                }
             }),
             cx.observe_in(&tabs, window, |tree, _, window, cx| {
                 tree.follow_tabs(window, cx)
@@ -213,6 +219,7 @@ impl Tree {
             done: None,
             asked: Vec::new(),
             told: (0, SharedString::default(), false),
+            has_run: false,
             going: Going::default(),
             copied: None,
             chosen: None,
@@ -856,9 +863,18 @@ impl Tree {
 
     // ------------------------------------------------------------ for what is drawn
 
-    fn tip(&self, key: &Key) -> Vec<String> {
-        let row = self.rows.iter().find(|row| row.is(key));
-        row.map_or_else(Vec::new, |row| says::tip(row, self.branch_of(row)))
+    /// Only what the row does not say already, which depends on how much of it there was room for.
+    fn tip(&self, key: &Key, seen: &says::Seen) -> Vec<String> {
+        let Some(at) = self.at(key) else {
+            return Vec::new();
+        };
+        let row = &self.rows[at];
+        let below = self.rows.get(at + 1);
+        // It would lie over it.
+        if below.is_some_and(|below| below.level > row.level && below.speaks()) {
+            return Vec::new();
+        }
+        says::tip(row, self.branch_of(row), seen, self.is_filtering())
     }
 
     /// Those of a message or of the foot. `of` is its id.
@@ -935,7 +951,7 @@ impl Tree {
             return;
         }
         self.narrow = narrow;
-        if std::mem::take(&mut self.reveal)
+        if mem::take(&mut self.reveal)
             && let Some(at) = self.selected
         {
             self.place.reveal(&self.rows, at);
@@ -1106,7 +1122,7 @@ impl Render for Tree {
                 .pt(px(2.))
                 .pb(px(6.))
                 .child(Styled::h(
-                    Input::new(&filter.field)
+                    parts::field(&filter.field, cx)
                         .id("schema-filter")
                         .aria_label(text::FILTER)
                         .prefix(parts::small(IconName::Search).text_color(palette.text_3))
@@ -1115,9 +1131,7 @@ impl Render for Tree {
                                 .on_click(
                                     cx.listener(|tree, _, window, cx| tree.leave(window, cx)),
                                 ),
-                        )
-                        .px(px(8.))
-                        .text_size(tokens::size::BODY),
+                        ),
                     px(26.),
                 ))
         });
@@ -1126,6 +1140,7 @@ impl Render for Tree {
             .id("schema")
             .size_full()
             .text_color(palette.text)
+            .font_features(theme::no_ligatures())
             .on_key_down(cx.listener(Self::on_key))
             .capture_action(cx.listener(|tree, _: &MoveUp, window, cx| {
                 tree.step_from_field(-1, window, cx);

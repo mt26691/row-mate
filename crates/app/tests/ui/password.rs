@@ -92,13 +92,10 @@ fn a_run_without_a_password_asks_for_it_in_its_tab(cx: &mut TestAppContext) {
             "the keychain is the default"
         );
     });
-    // Behind it the tab does not say that somebody is connecting.
-    shows(
-        &opened,
-        "Waiting for the password of prod-primary",
-        "Nothing was sent yet.",
-        cx,
-    );
+    // Behind it nothing is said that the question does not say, and below it is the line of a run that waits.
+    for id in ["run-state", "run-more", "run-cancel", "run-password"] {
+        assert!(says(&opened, id, cx).is_none(), "{id}");
+    }
     opened.look(cx, |window, _| {
         assert_eq!(
             window.find(("status", 0usize)).label(),

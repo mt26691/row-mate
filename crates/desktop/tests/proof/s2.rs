@@ -489,7 +489,7 @@ async fn run_1_rows_stay_when_the_next_run_cannot_connect() {
         app.open_source("orders-dev", &address(&db.login_as(&role)));
         app.run("SELECT id FROM generate_series(1, 2000) AS id");
         app.until_says("id:run-state", "500 rows, more available");
-        db.execute(&format!("ALTER ROLE {role} NOLOGIN")).await;
+        db.execute(&format!("ALTER ROLE {role} CONNECTION LIMIT 0")).await;
         let cut = format!(
             "SELECT count(pg_terminate_backend(pid))::text FROM pg_stat_activity WHERE usename = '{role}'"
         );
@@ -497,7 +497,7 @@ async fn run_1_rows_stay_when_the_next_run_cannot_connect() {
         // The first one finds out that its connection is gone, and the second one gets no other.
         for (part, says) in [
             ("id:error-plain", "was lost before the first row"),
-            ("id:error-said", "is not permitted to log in"),
+            ("id:error-said", "53300"),
         ] {
             app.drive("key secondary-enter");
             app.until_says(part, says);
@@ -506,7 +506,8 @@ async fn run_1_rows_stay_when_the_next_run_cannot_connect() {
         }
         app.photograph(&format!("run-1-rows-stay-pg{}", db.version()));
 
-        db.execute(&format!("ALTER ROLE {role} LOGIN")).await;
+        db.execute(&format!("ALTER ROLE {role} CONNECTION LIMIT -1"))
+            .await;
         app.drive("key secondary-enter");
         app.until_says("id:run-state", "500 rows, more available");
         assert!(!app.is_there("id:rows-before") && !app.is_there("id:error-again"));

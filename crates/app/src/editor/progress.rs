@@ -253,24 +253,25 @@ impl Asked {
         })
     }
 
-    fn says(&self, source: &str, workspace: &Workspace) -> Said {
+    /// `None` behind the question. It says all of it, and covers only some of what stands below it.
+    fn says(&self, source: &str, workspace: &Workspace) -> Option<Said> {
         let more = match self {
-            Self::Here => password::NOTHING_SENT.to_owned(),
+            Self::Here => return None,
             Self::In(tab) => tabs::name(*tab, workspace)
                 .map(|tab| password::asked_in(&tab))
                 .unwrap_or_default(),
             Self::ForSchema => password::ASKED_ELSEWHERE.to_owned(),
             Self::Answered => {
-                return Said {
+                return Some(Said {
                     title: words::CONNECTING.to_owned(),
                     more: password::answered(source),
-                };
+                });
             }
         };
-        Said {
+        Some(Said {
             title: password::waiting(source),
             more,
-        }
+        })
     }
 }
 
@@ -328,8 +329,8 @@ impl Render for Progress {
             true => None,
             false => self.without_source(workspace, run),
         };
-        let Said { title, more } = match run {
-            _ if let Some(said) = without_source => said,
+        let said = match run {
+            _ if let Some(said) = without_source => Some(said),
             None => {
                 let tab = workspace.tab(self.tab);
                 let source = tab.and_then(|tab| workspace.source(tab.source));
@@ -337,11 +338,11 @@ impl Render for Progress {
                 let works =
                     |tab: &Arc<Tab>| tab.run.is_some() || workspace.session(tab.id).is_some();
                 let connected = workspace.tabs().iter().any(works);
-                no_result(
+                Some(no_result(
                     tab.map_or(NoRun::Never, |tab| tab.no_run),
                     source.as_deref().unwrap_or(words::THE_SOURCE),
                     connected,
-                )
+                ))
             }
             Some(run) => {
                 let source = workspace.source(run.source);
@@ -351,13 +352,22 @@ impl Render for Progress {
                 let since = self.since.as_ref();
                 match Asked::about(workspace, run) {
                     Some(asked) => asked.says(source, workspace),
-                    None => words::of(
+                    None => Some(words::of(
                         run,
                         source,
                         since.map_or(Duration::ZERO, |since| now - since.at),
-                    ),
+                    )),
                 }
             }
+        };
+        let region = region
+            .when(!self.above_rows, |region| region.h_full())
+            .child(match works {
+                true => parts::running_line(palette),
+                false => div().flex_none().h(px(2.)),
+            });
+        let Some(Said { title, more }) = said else {
+            return region.into_any_element();
         };
         let (title, more) = (SharedString::from(title), SharedString::from(more));
         // A screen reader reads a status whenever it changes, and the time changes ten times a second.
@@ -377,11 +387,6 @@ impl Render for Progress {
                 .text_center(),
         };
         region
-            .when(!self.above_rows, |region| region.h_full())
-            .child(match works {
-                true => parts::running_line(palette),
-                false => div().flex_none().h(px(2.)),
-            })
             .child(
                 words
                     .gap(px(10.))

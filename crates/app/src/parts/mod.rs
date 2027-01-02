@@ -18,20 +18,26 @@ pub(crate) use words::{bold, tip};
 use crate::{
     commands::Command,
     strings::sources as text,
-    theme::tokens::{self, Palette},
+    theme::{
+        self,
+        tokens::{self, Palette},
+    },
 };
 use gpui_kit::{
-    Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
-    TestSupportExt,
+    App, Div, ElementId, Entity, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    Keystroke, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt, Window,
     base::ObservedElement,
     component::{
-        Icon, Sizable, Size,
+        ActiveTheme, Icon, Sizable, Size,
         button::{Button, ButtonVariants},
         h_flex,
+        input::{Input, InputState},
         kbd::Kbd,
     },
-    div, px,
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use tandem_core::Environment;
 
@@ -47,7 +53,10 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         .small()
         .px(px(10.))
         .accessibility_label(label.clone())
-        .child(div().text_size(tokens::size::BODY).child(label))
+        .child(OnButton {
+            label,
+            size: tokens::size::BODY,
+        })
 }
 
 /// As high and with the same edge, for a content of its own. `says` is for a screen reader.
@@ -79,7 +88,46 @@ pub fn big_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> B
         .h(px(28.))
         .px(px(14.))
         .accessibility_label(label.clone())
-        .child(div().text_size(tokens::size::UI).child(label))
+        .child(OnButton {
+            label,
+            size: tokens::size::UI,
+        })
+}
+
+/// What a button says. Whether it is the main one is decided only after it has its words, and then the kit gives them
+/// nothing but their colour. So they are strong where they have the one that is for a blue ground alone.
+#[derive(IntoElement)]
+struct OnButton {
+    label: SharedString,
+    size: Pixels,
+}
+
+impl RenderOnce for OnButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .text_size(self.size)
+            .when(is_on_blue(window, cx), |words| {
+                words.font_weight(FontWeight::SEMIBOLD)
+            })
+            .child(self.label)
+    }
+}
+
+fn is_on_blue(window: &Window, cx: &App) -> bool {
+    let colors = &cx.theme().colors;
+    let on_blue = colors.button_primary_foreground;
+    // As the kit mixes it for a button that cannot be pressed. It must not be narrower than one that can.
+    let faded = colors.background.alpha(1.).blend(on_blue.opacity(0.5));
+    [on_blue, faded].contains(&window.text_style().color)
+}
+
+/// A field for one line. In dark the kit would mix a ground of its own, on which our edge is hard to see.
+pub fn field(state: &Entity<InputState>, cx: &App) -> Input {
+    Input::new(state)
+        .bg(theme::palette(cx).raised)
+        .px(px(8.))
+        .text_size(tokens::size::BODY)
+        .font_features(theme::no_ligatures())
 }
 
 /// Only an icon, without an edge. `name` is what a screen reader says and what the tooltip shows.
@@ -196,5 +244,71 @@ pub fn environment(
     match production {
         true => label.bg(palette.production_tint),
         false => label,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme;
+    use gpui_kit::{
+        Context, Render, TestAppContext,
+        component::{Disableable, Theme, ThemeMode},
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    type Found = Rc<RefCell<Vec<(&'static str, bool)>>>;
+
+    /// Stands where the words of a button do.
+    #[derive(IntoElement)]
+    struct Probe(&'static str, Found);
+
+    impl RenderOnce for Probe {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            self.1.borrow_mut().push((self.0, is_on_blue(window, cx)));
+            div()
+        }
+    }
+
+    struct Buttons(Found);
+
+    impl Render for Buttons {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button = |name| Button::new(name).child(Probe(name, self.0.clone()));
+            div()
+                .child(button("main").primary())
+                .child(button("main, off").primary().disabled(true))
+                .child(button("other"))
+                .child(button("other, off").disabled(true))
+                .child(button("bare").ghost())
+                .child(button("bare, off").ghost().disabled(true))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn only_the_words_of_a_blue_button_are_strong(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::init(cx).unwrap();
+        });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| Theme::change(mode, None, cx));
+            let found = Found::default();
+            cx.add_window(|_, _| Buttons(found.clone()));
+            cx.run_until_parked();
+            let found = found.borrow();
+            assert_eq!(
+                found[..6],
+                [
+                    ("main", true),
+                    ("main, off", true),
+                    ("other", false),
+                    ("other, off", false),
+                    ("bare", false),
+                    ("bare, off", false)
+                ],
+                "{mode:?}"
+            );
+        }
     }
 }

@@ -222,6 +222,11 @@ pub(crate) struct PartitionRow {
 }
 
 impl Row {
+    /// Whether it is words of ours about the row above it.
+    pub fn speaks(&self) -> bool {
+        matches!(self.what, What::Message(..) | What::Quiet(..))
+    }
+
     pub fn key(&self) -> Key {
         let within = |schema: &str, thing| match self.source {
             Some(source) => Key::In(source, schema.to_owned(), thing),
