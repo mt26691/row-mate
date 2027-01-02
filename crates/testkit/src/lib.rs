@@ -4,6 +4,8 @@
 //! | --- | --- |
 //! | a screen or a run | [`FakeConnector`] and [`script`], [`Gate`] to hold things back |
 //! | the tree or a search | [`FakeConnector::set_catalog`] with [`table`] and [`schema_list`] |
+//! | what Google says | [`FakeCloud`] with [`alloy_db`] and [`cloud_sql`] |
+//! | what calls `gcloud` | [`FakeGoogle`], a program that plays it and writes down each call |
 //! | the workspace | [`Headless`] |
 //! | a connector | [`contract`], [`Collector`] for the rows |
 //! | SQL on real servers | [`on_each_version`], [`Database`] |
@@ -16,9 +18,11 @@ pub mod contract;
 mod database;
 mod difficult_server;
 mod fake_catalog;
+mod fake_cloud;
 mod fake_connector;
 mod fake_language;
 mod gate;
+mod google;
 mod headless;
 mod script;
 mod servers;
@@ -27,9 +31,11 @@ pub use collector::{AtLimit, Collector};
 pub use database::{Database, on_each_version, versions};
 pub use difficult_server::{DifficultServer, NoFreeSlot};
 pub use fake_catalog::{schema_list, table};
+pub use fake_cloud::{CloudCall, CloudQuestion, FakeCloud, alloy_db, cloud_sql, found, project};
 pub use fake_connector::FakeConnector;
 pub use fake_language::FakeLanguage;
 pub use gate::Gate;
+pub use google::{FakeGoogle, GoogleCall, GoogleCase, GoogleInput};
 pub use headless::Headless;
 pub use script::{Script, column, connect_error, database_error, records, script};
 pub use servers::Login;

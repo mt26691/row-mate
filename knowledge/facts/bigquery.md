@@ -28,11 +28,18 @@ The environment of the child:
 | Variable | Why |
 | --- | --- |
 | `CLOUDSDK_CORE_ACCOUNT=…` | Chooses the account. `bq` has no argument for it. The user's configuration stays as it is. (tested) |
-| `CLOUDSDK_AUTH_ACCESS_TOKEN` removed | It would win over the account. (tested) |
+| **All that [`gcp-databases.md`](gcp-databases.md) sets for gcloud,** which the crate `google` does for both | See below |
 | `CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1` | **Otherwise each run of `bq` leaves an access token in plain text** in `logs/` of gcloud's folder: `bq` asks gcloud for it, and gcloud logs its own answer. The file here had mode 0644. (tested) |
 | `CLOUDSDK_CORE_DISABLE_PROMPTS=1` | No question can wait for an answer. |
 | `CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=1`, `CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1` | No usage report, no update notice. |
 | `COLUMNS=100000` | `bq` breaks error texts at 80 columns, also inside names. With this they stay one line. (tested) |
+
+**Who asks, and what it prints, is a matter of gcloud's configuration here too.** `bq` runs inside of gcloud's own code and asks `gcloud auth print-access-token` for the login. Tested on 2027-01-02, against the stand-in, each from the environment and from the configuration:
+
+- An access token, a file with one, a file with another login, and a service account to act as: each wins over `CLOUDSDK_CORE_ACCOUNT`, and BigQuery is asked as somebody else, without a word or with a warning only. **Set to nothing in the environment, the named account asks,** whatever the configuration says. `auth/disable_credentials` changes nothing for `bq`.
+- `log_http=true` in the configuration puts the request for the login on standard error, **with the refresh token.** `user_output_enabled=false` breaks every command: `bq` says that it has a bug. `show_structured_logs`, `verbosity` and `print_handled_tracebacks` change the error of a login as they do for gcloud. With our settings, nothing of this is left.
+- **Limit: no impersonation in this version,** as for the lists of databases. So BigQuery is asked as the account that the source names, also if gcloud is set to act as a service account.
+- **A password for gcloud's proxy is on the command line of `bq`'s child,** if it stands in the configuration (`proxy/password`): the wrapper passes it on as `--proxy_password=…`. It is the person's own setting, and every `bq` in their terminal does the same. To take it away would hide it, and then the proxy refuses us. (source)
 
 ## 1. The check before a run
 
@@ -241,4 +248,4 @@ With the raw answers the reason is a field and needs no guessing from text.
 | The login runs out in a `bq shell` | Leave one open for 2 hours, then `ls` |
 | Lists | `BQ ls --projects=true --max_results=10000`, `BQ ls --datasets=true --max_results=10000 P:`, `BQ ls --max_results=100000 P:D` |
 | Without permission to run queries | The check in a project where the account may only look |
-| Does a service account that is impersonated work? | `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=… BQ ls --max_results=1`, and look at `ps` meanwhile |
+| For a later version: does a service account that is impersonated work? | `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=… BQ ls --max_results=1`, and look at `ps` meanwhile |
