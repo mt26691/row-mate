@@ -84,6 +84,12 @@ impl Passwords {
         }
     }
 
+    /// See [`Runtime::store_refused_password`](crate::Runtime::store_refused_password).
+    pub fn store_refused(&mut self, source: SourceId, answer: oneshot::Sender<bool>) {
+        let (_, errands) = self.of(source);
+        let _ = errands.send(Errand::SaveRefused(answer));
+    }
+
     /// For where the source leads now, in the order of the effects.
     fn order(&self, login: &Login, save: u64, password: Secret) -> Errand {
         let given_for = match login.look(|login| login.place().cloned()) {

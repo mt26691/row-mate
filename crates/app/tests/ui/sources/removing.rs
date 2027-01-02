@@ -422,6 +422,41 @@ fn if_the_disk_refuses_the_same_question_says_so(cx: &mut TestAppContext) {
     assert!(!is_there(&opened, cx));
 }
 
+/// Somebody has typed it a moment ago, so Tandem does not ask for it before the next start.
+#[gpui_kit::test]
+fn if_the_disk_refuses_a_typed_password_works_until_the_end(cx: &mut TestAppContext) {
+    let given = Given::new().source("orders-dev").tab(1, "", "SELECT 1");
+    given.connector.demand_password(PASSWORD);
+    let opened = given.open(cx);
+    opened.press("secondary-enter", cx);
+    opened.settle(cx);
+    opened.look(cx, |window, cx| window.input(PASSWORD, cx));
+    opened.press("enter", cx);
+    opened.settle(cx);
+    assert!(opened.store.has_password(SOURCE, PASSWORD));
+    opened.store.fill_disk(true);
+    ask(&opened, cx);
+    press(DO_IT, &opened, cx);
+    let expected = "The source is still there, but its password is deleted from the keychain already. Tandem keeps it until you quit. After that it asks when you use the source.";
+    for _ in 0..2 {
+        let trouble = says(&opened, "remove-trouble", cx).unwrap();
+        assert!(trouble.ends_with(expected), "{trouble}");
+        press(AGAIN, &opened, cx);
+    }
+    press(KEEP, &opened, cx);
+    opened.store.fill_disk(false);
+    opened.desk.update(cx, |desk, _| desk.save_sources_again());
+    opened.press("secondary-enter", cx);
+    opened.settle(cx);
+    let (password, asks) = opened.desk.read_with(cx, |desk, _| {
+        let workspace = desk.workspace();
+        let asks = workspace.password_question(SOURCE).is_some();
+        (workspace.source(SOURCE).unwrap().password, asks)
+    });
+    assert_eq!((password, asks), (PasswordState::OnlyThisSession, false));
+    assert!(!opened.store.has_any_password(SOURCE), "it stays deleted");
+}
+
 #[gpui_kit::test]
 fn a_password_that_was_not_there_is_not_called_deleted(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);

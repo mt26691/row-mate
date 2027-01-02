@@ -2,7 +2,7 @@
 //! and somebody can quit sooner.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::Arc,
 };
 use tandem_core::{Effect, GroupName, Source, SourceId, UnreadableSource, Workspace};
@@ -11,8 +11,6 @@ pub(super) struct SourcesOnDisk {
     has: HashMap<SourceId, Kept>,
     /// What the disk has not answered yet, in the order in which it will.
     asked: VecDeque<(SourceId, Kept)>,
-    /// The keychain never got their password, because the disk had refused the source.
-    without_password: HashSet<SourceId>,
 }
 
 struct Kept {
@@ -60,7 +58,6 @@ impl SourcesOnDisk {
         Self {
             has: readable.chain(unreadable).collect(),
             asked: VecDeque::new(),
-            without_password: HashSet::new(),
         }
     }
 
@@ -108,17 +105,5 @@ impl SourcesOnDisk {
         let unreadable = unreadable.filter(|one| !has(one.id, &|kept| kept.group == one.group));
         let readable = readable.map(|one| one.id);
         readable.chain(unreadable.map(|one| one.id)).collect()
-    }
-
-    pub fn is_without_password(&mut self, source: SourceId, is_so: bool) {
-        match is_so {
-            true => self.without_password.insert(source),
-            false => self.without_password.remove(&source),
-        };
-    }
-
-    /// Whether the keychain can get it now. Says so once.
-    pub fn takes_password(&mut self, source: SourceId) -> bool {
-        self.without_password.remove(&source)
     }
 }

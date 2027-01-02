@@ -6,7 +6,7 @@ use tandem_connector_api::{
     StatementSpan,
 };
 use tandem_core::{
-    Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceStore,
+    Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceId, SourceStore,
     StorageState, StoreError, StoredWorkspace, TabText, WorkspaceStore,
 };
 use tokio::runtime::Handle;
@@ -133,6 +133,21 @@ impl Runtime {
         let _ = self.work.send(Work::SaveAgain(answer));
         Pending::start(&self.on, broken, async move {
             answered.await.unwrap_or_else(|_| broken())
+        })
+    }
+
+    /// For when the disk has taken a source at last. A password that came while the disk refused the source never got to
+    /// the keychain, and the human would have to type it again after the next start.
+    ///
+    /// It means that password only, and only if the human has said nothing else about it since. Unlike
+    /// [`Command::StorePassword`](tandem_core::Command::StorePassword), with which they say so now. Answers whether there
+    /// was one. Then [`PasswordState::Saving`](tandem_core::PasswordState::Saving) has been told before. Dropping the
+    /// answer stops nothing.
+    pub fn store_refused_password(&self, source: SourceId) -> Pending<bool> {
+        let (answer, answered) = oneshot::channel();
+        let _ = self.work.send(Work::StoreRefusedPassword(source, answer));
+        Pending::start(&self.on, || false, async move {
+            answered.await.unwrap_or(false)
         })
     }
 

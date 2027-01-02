@@ -653,17 +653,18 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 - **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
 - **How:** `testkit::Watch` measures the thread that starts it. On a Mac it is the clock, so a promise is checked more strictly there and never less.
 
-**T220 · What the last review of S2 found** · `done` · **UI**
-`app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
+**T220 · What the last review of S2 found** · `review` · **UI**
+`app`, modules `desk` and `shell`; `runtime`, module `passwords` · TAB-2, SRC-8 · after T215
 - **Done when:**
   - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
   - A password that was entered for a source that the disk refused is stored together with the source when there is room again.
   - Two rules are held by a test that fails without them: `has.group == source.group` in `desk/on_disk.rs`, and the clock of 300 ms in `shell/leaving.rs` that tells the window.
   - `in_any_order_nothing_goes_that_nobody_gave_up` passes with `FROM=5000 SEEDS=80`: its player looks whether the window is still open after each step.
   - Saving a source that hangs does not say "Trying…" for longer than a text does.
-- **How:** `desk/on_disk.rs` compares the sources that this version cannot read too. `Desk::save_sources_again` sends no command any more but gives the runtime the same effects once more, because no command saves a group that stays as it is. `Desk` remembers whose password the keychain never got because the disk had refused the source, and sends `StorePassword` when the disk has taken it. A password that the keychain itself refused is not in there, so nobody gets that question twice.
+- **How:** `desk/on_disk.rs` compares the sources that this version cannot read too. `Desk::save_sources_again` sends no command any more but gives the runtime the same effects once more, because no command saves a group that stays as it is. When the disk has taken a source, `Desk` asks `Runtime::store_refused_password`.
+- **The keychain gets a password only if the last thing that the human said about it was to keep it.** Only `State::refused` in `runtime/src/passwords/login.rs` knows a password that waits for the disk: this one password with its login, and not whatever the source has by then. Forgetting, another password, "until you quit", another server and the wish to remove the source each end the wait, also if the removal fails. So does a keychain that has refused: nobody gets that question twice. At first `Desk` guessed it from the state "only this session", which has other reasons too, and a deleted password came back. `tests/ui/password/kept.rs` says all of this in random orders; `FROM` and `SEEDS` play others.
+- **Where the password is, is written down later too.** If the disk refuses only that note, `save_sources_again` has it in its next round. It is still no reason to ask anybody when quitting.
 - **Not in `runtime`:** patience with a source that hangs is in `shell/storage.rs`. The runtime has one answer for each save. A second one, "late" and later "saved after all", could be taken for the answer to a newer save of the same source, because `SourceChange::Saved` does not say which one it means.
-- **Left:** if somebody saves a source again in the moment between the two messages "refused" and "no password", its password stays only for the session, as before T220.
 
 ## G1 The databases of a Google Cloud project
 

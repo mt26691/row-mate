@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tandem_core::{
-    CancelReason, Effect, RunId, Secret, Source, SourceConfig, StorageState, StoreError, TabId,
+    CancelReason, Effect, RunId, Secret, Source, SourceConfig, SourceId, StorageState, StoreError,
+    TabId,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
@@ -27,6 +28,7 @@ pub(crate) enum Work {
     /// With the place for the rows if it has some.
     Effect(Effect, Option<Arc<Rows>>),
     SaveAgain(oneshot::Sender<StorageState>),
+    StoreRefusedPassword(SourceId, oneshot::Sender<bool>),
     /// A part of the catalog of a source.
     Read(Wish),
     /// For a test of a source that is being changed. In the order of the effects, because it must not bring back one that
@@ -113,6 +115,9 @@ impl Effects {
                     // The helpers listen for as long as this exists.
                     Some(Work::SaveAgain(answer)) => {
                         let _ = self.workspaces.send(Ask::TryAgain(answer));
+                    }
+                    Some(Work::StoreRefusedPassword(source, answer)) => {
+                        self.passwords.store_refused(source, answer);
                     }
                     Some(Work::Read(wish)) => self.read(wish),
                     Some(Work::FindPassword { of, to, answer }) => {
