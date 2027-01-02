@@ -44,7 +44,8 @@ struct Meta {
 /// What a line of the client is.
 #[derive(Debug)]
 pub enum Said {
-    Message(Message),
+    /// In a box, because it is much larger than the others.
+    Message(Box<Message>),
     /// An empty line, or an answer. The app asks the client nothing, so nobody waits for one.
     Nothing,
     /// With what to say to it.
@@ -84,11 +85,11 @@ impl Message {
         match (id, method) {
             (id, Some(Value::String(method))) => {
                 let inside = serde_json::from_slice(line).map(|WithInside { params }| params);
-                Said::Message(Self {
+                Said::Message(Box::new(Self {
                     id,
                     method,
                     inside: inside.unwrap_or_default(),
-                })
+                }))
             }
             (None, None) => wrong(NO_REQUEST, "This line is no message."),
             (Some(_), None) => Said::Nothing,

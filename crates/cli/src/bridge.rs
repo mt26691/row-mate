@@ -70,7 +70,7 @@ pub async fn run(port: Port) {
             None => break,
         };
         let message = match Message::read(&line) {
-            Said::Message(message) => message,
+            Said::Message(message) => *message,
             Said::Nonsense(answer) => {
                 bridge.say(&answer).await;
                 continue;
