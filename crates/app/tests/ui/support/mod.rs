@@ -124,6 +124,7 @@ impl Given {
             revision: Revision::FIRST,
             run: Some(RunId::new(1_000 + number)),
             no_run: NoRun::Never,
+            opened_by: None,
         };
         tab.into()
     }

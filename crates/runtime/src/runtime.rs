@@ -6,8 +6,9 @@ use tandem_connector_api::{
     StatementSpan,
 };
 use tandem_core::{
-    Actor, AgentStore, AuditLog, ConnectCause, ConnectError, Effect, Secret, Snapshot, Source,
-    SourceConfig, SourceStore, StorageState, StoreError, TabText, WorkspaceStore,
+    Actor, AgentStore, AuditEntry, AuditLog, ClientId, ConnectCause, ConnectError, Effect, Secret,
+    Snapshot, Source, SourceConfig, SourceStore, StorageState, StoreError, TabText, Timestamp,
+    WorkspaceStore,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
@@ -49,6 +50,8 @@ pub struct Runtime {
     results: HumanResults,
     catalogs: Catalogs,
     shared: watch::Sender<Shared>,
+    /// For what somebody wants to read once. Everything that is written goes through the effects.
+    store: Arc<dyn DataStore>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -72,7 +75,7 @@ impl Runtime {
         });
         let (memory, garbage) = Memory::new(MEMORY_CAP);
         on.spawn(sweep(garbage));
-        let (all, store, end) = (connectors.clone(), parts.store, closer.clone());
+        let (all, store, end) = (connectors.clone(), parts.store.clone(), closer.clone());
         let results = HumanResults::new(memory.clone());
         let catalogs = Catalogs::new(on, work.clone());
         let for_effects = catalogs.clone();
@@ -88,6 +91,7 @@ impl Runtime {
             results,
             catalogs,
             shared: watch::Sender::new(None),
+            store: parts.store,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -124,14 +128,50 @@ impl Runtime {
     }
 
     /// For a human who has made room on the disk and does not want to wait for the next try, which comes by itself a few
-    /// seconds after each error. Says what came of it, which also arrives as
-    /// [`StorageChanged`](tandem_core::Command::StorageChanged) if it is news. Dropping the answer stops nothing.
+    /// seconds after each error. Tries the tabs and what the human has decided about agents, and says if one of them is
+    /// still not saved. That also arrives as [`StorageChanged`](tandem_core::Command::StorageChanged) and as
+    /// [`AgentStorageChanged`](tandem_core::Command::AgentStorageChanged) if it is news. Dropping the answer stops nothing.
     pub fn save_again(&self) -> Pending<StorageState> {
         let broken = || StorageState::NotSaved(StoreError::NotWritable);
-        let (answer, answered) = oneshot::channel();
-        let _ = self.work.send(Work::SaveAgain(answer));
+        let (tabs, tabs_answered) = oneshot::channel();
+        let (agents, agents_answered) = oneshot::channel();
+        let _ = self.work.send(Work::SaveAgain { tabs, agents });
         Pending::start(&self.on, broken, async move {
-            answered.await.unwrap_or_else(|_| broken())
+            let tabs = tabs_answered.await.unwrap_or_else(|_| broken());
+            let agents = agents_answered.await.unwrap_or_else(|_| broken());
+            match tabs {
+                StorageState::NotSaved(_) => tabs,
+                StorageState::Works => agents,
+            }
+        })
+    }
+
+    /// What this agent has called last, the newest first and no more than `most`.
+    pub fn last_calls(
+        &self,
+        client: ClientId,
+        most: usize,
+    ) -> Pending<Result<Vec<AuditEntry>, StoreError>> {
+        self.ask_store(move |store| store.last_calls(client, most))
+    }
+
+    pub fn calls_since(
+        &self,
+        client: ClientId,
+        since: Timestamp,
+    ) -> Pending<Result<u64, StoreError>> {
+        self.ask_store(move |store| store.calls_since(client, since))
+    }
+
+    fn ask_store<T: Send + 'static>(
+        &self,
+        question: impl FnOnce(&dyn DataStore) -> Result<T, StoreError> + Send + 'static,
+    ) -> Pending<Result<T, StoreError>> {
+        let store = self.store.clone();
+        let broken = || Err(StoreError::NotReadable);
+        Pending::start(&self.on, broken, async move {
+            let answer = blocking(move || question(&*store)).await;
+            answer.unwrap_or_else(|Broke| broken())
         })
     }
 

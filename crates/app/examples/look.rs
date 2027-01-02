@@ -243,6 +243,7 @@ fn earlier(asked: &impl Fn(&str) -> bool) -> StoredWorkspace {
             // Otherwise it says that nothing ever ran there.
             run: (!text.is_empty()).then(|| RunId::new(number)),
             no_run: NoRun::Never,
+            opened_by: None,
         })
     };
     let many = [("six", 6), ("twelve", 12), ("sixty", 60)];

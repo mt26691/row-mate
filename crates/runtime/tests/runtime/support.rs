@@ -282,7 +282,9 @@ pub struct FakeStore {
     /// Every time that somebody tried to save what holds for agents, and the states that were saved.
     pub agent_tries: Mutex<Vec<Instant>>,
     pub agents: Mutex<Vec<StoredAgents>>,
-    /// Whether what holds for agents can be read.
+    /// What agents did, the oldest first.
+    pub calls: Mutex<Vec<AuditEntry>>,
+    /// Whether what holds for agents, and what they did, can be read.
     pub agents_read: Mutex<Mood>,
     /// Which sources and which passwords there were after each change. If the app had ended there, the next start would
     /// have found this.
@@ -496,17 +498,23 @@ impl AgentStore for FakeStore {
     }
 }
 
-/// Nothing writes to it before T304.
 impl AuditLog for FakeStore {
-    fn record(&self, _: &AuditEntry) -> Result<(), StoreError> {
-        Err(StoreError::NotBuilt)
+    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        self.calls.lock().unwrap().push(entry.clone());
+        Ok(())
     }
 
-    fn last_calls(&self, _: ClientId, _: usize) -> Result<Vec<AuditEntry>, StoreError> {
-        Err(StoreError::NotBuilt)
+    fn last_calls(&self, client: ClientId, most: usize) -> Result<Vec<AuditEntry>, StoreError> {
+        Mood::act(&self.agents_read, StoreError::NotReadable)?;
+        let calls = self.calls.lock().unwrap();
+        let by_this = calls.iter().rev().filter(|call| call.client == client);
+        Ok(by_this.take(most).cloned().collect())
     }
 
-    fn calls_since(&self, _: ClientId, _: Timestamp) -> Result<u64, StoreError> {
-        Err(StoreError::NotBuilt)
+    fn calls_since(&self, client: ClientId, since: Timestamp) -> Result<u64, StoreError> {
+        let calls = self.last_calls(client, usize::MAX)?;
+        let count = calls.iter().filter(|call| call.at >= since).count();
+        Ok(count.try_into().unwrap())
     }
 }

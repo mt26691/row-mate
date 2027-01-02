@@ -5,10 +5,13 @@ use std::thread;
 use std::time::Duration;
 
 use tandem_core::{
-    AgentMode, AgentsState, ClientId, Code, Command, Reason, Reply, ResultCheck, RunError, RunId,
-    Secret, SourceChange, SourceId, StorageState, StoreError, TabId,
+    AgentMode, AgentsState, AuditEntry, AuditLog, ClientId, Code, ComesBack, Command, Decision,
+    Reason, Reply, Request, ResultCheck, RunError, RunId, Secret, SourceChange, SourceId,
+    StorageState, StoreError, TabId, Timestamp,
 };
-use tandem_runtime::{AgentError, AgentView, Answers, Call, Retry, new_token};
+use tandem_runtime::{
+    AgentError, AgentView, Answer, Answers, Call, Content, Retry, Words, new_token,
+};
 use tandem_testkit::{FakeConnector, script};
 use tokio::runtime::Handle;
 use tokio::time::sleep;
@@ -217,6 +220,105 @@ async fn agents_are_stopped_while_their_rules_cannot_be_saved_and_go_on_by_thems
     assert_eq!(told.collect::<Vec<_>>(), expected);
 }
 
+/// It was true for the workspace, and not for the disk.
+#[tokio::test(start_paused = true)]
+async fn what_was_revoked_is_named_until_the_disk_has_it() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    let (client, _) = app.connect_agent();
+    app.listen_for(Duration::from_secs(1)).await;
+    store.set_disk(Mood::IsFull);
+    app.press(Command::ClientRevoked { client });
+    app.until(|app| !app.workspace.comes_back().is_empty())
+        .await;
+    let named = ComesBack::Client("an agent".into());
+    assert_eq!(app.workspace.comes_back(), [named]);
+
+    // It goes on trying, and the human can ask for it.
+    let full = StorageState::NotSaved(StoreError::DiskFull);
+    assert_eq!(app.runtime().save_again().await, full);
+    store.set_disk(Mood::Works);
+    assert_eq!(app.runtime().save_again().await, StorageState::Works);
+    app.until(|app| app.workspace.agents_state() == AgentsState::Allowed)
+        .await;
+    assert!(app.workspace.comes_back().is_empty());
+    let commands = || app.heard.iter().map(|(_, command)| command);
+    let works = Command::AgentStorageChanged(StorageState::Works);
+    let works = commands().rposition(|command| *command == works);
+    let saved = commands().rposition(|command| matches!(command, Command::AgentsSaved(_)));
+    assert!(saved < works, "nobody hears that it works before it has");
+    assert!(!*store.misled.lock().unwrap());
+}
+
+/// While the disk takes its time, the human can change their mind again and again.
+#[test]
+fn each_state_that_reaches_the_disk_is_told_or_a_later_one_is() {
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let store = Arc::new(FakeStore::default());
+    let fake = Arc::new(FakeConnector::new());
+    let mut app = App::on(tokio.handle(), fake, store.clone());
+    tokio.block_on(async {
+        let (client, _) = app.connect_agent();
+        for _ in 0..200 {
+            app.press(Command::PauseAgents { pause: true });
+            app.press(Command::PauseAgents { pause: false });
+        }
+        app.press(Command::ClientRevoked { client });
+        let is_last = |command: &Command| matches!(command, Command::AgentsSaved(saved) if saved.clients.is_empty());
+        app.until(|app| app.heard.iter().any(|(_, command)| is_last(command)))
+            .await;
+    });
+    assert!(
+        store
+            .agents
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clients
+            .is_empty()
+    );
+}
+
+fn call(client: ClientId, at: i64) -> AuditEntry {
+    AuditEntry {
+        at: Timestamp::from_micros(at),
+        client,
+        name: "an agent".into(),
+        asked: Request::SourcesList,
+        source: None,
+        statement: None,
+        class: None,
+        decision: Decision::Refused(Reason::NotBuilt),
+        took: Duration::from_millis(1),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_an_agent_did_can_be_read() {
+    let store = Arc::new(FakeStore::default());
+    let app = app(&store);
+    let (one, other) = (ClientId::new(1), ClientId::new(2));
+    for (client, at) in [(one, 1), (other, 2), (one, 3), (one, 4)] {
+        store.record(&call(client, at)).unwrap();
+    }
+    let runtime = app.runtime();
+    let last = runtime.last_calls(one, 2).await.unwrap();
+    assert_eq!(last, [call(one, 4), call(one, 3)]);
+    let since = Timestamp::from_micros(3);
+    assert_eq!(runtime.calls_since(one, since).await, Ok(2));
+    assert_eq!(runtime.calls_since(other, since).await, Ok(0));
+    for mood in [Mood::Refuses, Mood::Panics] {
+        *store.agents_read.lock().unwrap() = mood;
+        let error = Err(StoreError::NotReadable);
+        assert_eq!(runtime.last_calls(one, 2).await, error);
+        assert_eq!(
+            runtime.calls_since(one, since).await,
+            Err(StoreError::NotReadable)
+        );
+    }
+}
+
 /// The app can end in the same moment.
 #[tokio::test(start_paused = true)]
 async fn the_last_decision_is_saved_when_the_app_ends() {
@@ -277,6 +379,40 @@ async fn what_nobody_can_check_yet_is_said_to_have_failed() {
         )
     });
     assert_eq!(asked.count(), 1);
+}
+
+/// Whatever a value has in it, it stays one text.
+#[test]
+fn an_answer_is_json_in_the_order_in_which_it_was_written() {
+    let odd: &'static str = "\"}],\n\u{0}\u{2028}\\ é";
+    let answer = Answer::new([
+        ("status", "ready".into()),
+        ("run", RunId::new(u64::MAX).into()),
+        ("rows", vec![vec![odd, ""], vec![]].into()),
+        ("count", u64::MAX.into()),
+        ("before", (-5_i64).into()),
+        ("note", None::<Words>.into()),
+        (
+            "more",
+            Content::object([("a", true.into()), (odd, 1_u32.into())]),
+        ),
+        ("none", Content::object([])),
+    ]);
+    let json: serde_json::Value = serde_json::from_str(answer.as_json()).unwrap();
+    let expected = serde_json::json!({
+        "status": "ready",
+        "run": format!("run_{}", u64::MAX),
+        "rows": [[odd, ""], []],
+        "count": u64::MAX,
+        "before": -5,
+        "note": null,
+        "more": { "a": true, odd: 1 },
+        "none": {},
+    });
+    assert_eq!(json, expected);
+    let place = |key: &str| answer.as_json().find(key).unwrap();
+    assert!(place("status") < place("rows") && place("rows") < place("before"));
+    assert!(!format!("{answer:?}").contains("ready"));
 }
 
 #[test]

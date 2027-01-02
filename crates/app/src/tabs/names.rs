@@ -111,6 +111,7 @@ mod tests {
             revision: Revision::FIRST,
             run: None,
             no_run: NoRun::Never,
+            opened_by: None,
         });
         let tabs: Vec<_> = tabs.map(Into::into).collect();
         let workspace = Workspace::new(Stored {

@@ -1,9 +1,9 @@
 //! The door that agents go through.
 
+mod answer;
 mod error;
 mod token;
 
-use std::fmt;
 use std::sync::Arc;
 
 use tandem_core::{
@@ -11,6 +11,7 @@ use tandem_core::{
 };
 use tokio::sync::watch;
 
+pub use answer::{Answer, Content, Words};
 pub use error::{AgentError, Retry};
 pub use token::new_token;
 
@@ -103,22 +104,4 @@ pub enum Call {
         /// By name. All of them if this is empty.
         columns: Vec<Hidden<String>>,
     },
-}
-
-/// What may leave for the agent: one JSON object, masked and short enough. Send it as it is. Nothing may be added, because
-/// its size was measured and its content was recorded.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Answer(String);
-
-impl Answer {
-    pub fn as_json(&self) -> &str {
-        &self.0
-    }
-}
-
-/// Masked values are rows all the same, and a log gets none.
-impl fmt::Debug for Answer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{} bytes]", self.0.len())
-    }
 }

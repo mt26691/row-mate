@@ -189,6 +189,7 @@ mod tests {
             revision: Revision::FIRST,
             run: None,
             no_run: NoRun::Never,
+            opened_by: None,
         };
         let workspace = StoredWorkspace {
             tabs: vec![tab.into()],

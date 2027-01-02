@@ -27,7 +27,10 @@ use crate::sessions::Seat;
 pub(crate) enum Work {
     /// With the place for the rows if it has some.
     Effect(Effect, Option<Arc<Rows>>),
-    SaveAgain(oneshot::Sender<StorageState>),
+    SaveAgain {
+        tabs: oneshot::Sender<StorageState>,
+        agents: oneshot::Sender<StorageState>,
+    },
     /// A part of the catalog of a source.
     Read(Wish),
     /// For a test of a source that is being changed. In the order of the effects, because it must not bring back one that
@@ -115,8 +118,9 @@ impl Effects {
                 work = asked.recv() => match work {
                     Some(Work::Effect(effect, rows)) => self.start(effect, rows),
                     // The helpers listen for as long as this exists.
-                    Some(Work::SaveAgain(answer)) => {
-                        let _ = self.workspaces.send(Ask::TryAgain(answer));
+                    Some(Work::SaveAgain { tabs, agents }) => {
+                        let _ = self.workspaces.send(Ask::TryAgain(tabs));
+                        let _ = self.agents.send(Ask::TryAgain(agents));
                     }
                     Some(Work::Read(wish)) => self.read(wish),
                     Some(Work::FindPassword { of, to, answer }) => {

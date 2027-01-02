@@ -39,6 +39,9 @@ pub(crate) trait Saved: Send + Sync + 'static {
     fn try_saving(to: &dyn DataStore) -> Result<(), StoreError>;
 
     fn tell(state: StorageState) -> Command;
+
+    /// Says that the disk has this one now, if the workspace wants to know.
+    fn is_saved(this: Arc<Self>) -> Option<Command>;
 }
 
 impl Saved for StoredWorkspace {
@@ -59,6 +62,10 @@ impl Saved for StoredWorkspace {
     fn tell(state: StorageState) -> Command {
         Command::StorageChanged(state)
     }
+
+    fn is_saved(_: Arc<Self>) -> Option<Command> {
+        None
+    }
 }
 
 /// An agent that was revoked comes back if the program ends before this is saved. So nothing waits here.
@@ -78,6 +85,11 @@ impl Saved for StoredAgents {
 
     fn tell(state: StorageState) -> Command {
         Command::AgentStorageChanged(state)
+    }
+
+    /// The very one that it sent, so that it finds it again without comparing all of it.
+    fn is_saved(this: Arc<Self>) -> Option<Command> {
+        Some(Command::AgentsSaved(this))
     }
 }
 
@@ -101,6 +113,8 @@ pub(crate) struct Saving<T> {
     state: StorageState,
     /// What the interface knows.
     told: StorageState,
+    /// The newest one that was saved and that the interface does not know of.
+    untold: Option<Command>,
 }
 
 struct Save<T> {
@@ -123,6 +137,7 @@ impl<T: Saved> Saving<T> {
             running: None,
             state: StorageState::default(),
             told: StorageState::default(),
+            untold: None,
         }
     }
 
@@ -149,11 +164,15 @@ impl<T: Saved> Saving<T> {
                 saved = end(&mut self.running) => self.ended(saved, open),
                 () = until(late) => self.is_late(),
                 // Not by waiting for it: an interface that does not listen must not keep a text from the disk.
-                room = reply.room(), if self.told != self.state => {
+                room = reply.room(), if self.has_news() => {
+                    // What was saved comes first: "it works again" is the end of what could still come back.
+                    let news = self.untold.take().unwrap_or_else(|| {
+                        self.told = self.state;
+                        T::tell(self.state)
+                    });
                     if let Some(room) = room {
-                        room.send(reply.envelope(T::tell(self.state)));
+                        room.send(reply.envelope(news));
                     }
-                    self.told = self.state;
                 }
             }
         }
@@ -170,8 +189,15 @@ impl<T: Saved> Saving<T> {
         }
     }
 
+    fn has_news(&self) -> bool {
+        self.untold.is_some() || self.told != self.state
+    }
+
     fn try_again(&mut self, answer: oneshot::Sender<StorageState>) {
-        if self
+        if !T::TRIED_AT_START && !self.is_unsaved() {
+            // Nobody has asked for more than that.
+            let _ = answer.send(self.state);
+        } else if self
             .running
             .as_ref()
             .is_some_and(|save| save.late.is_none())
@@ -208,7 +234,10 @@ impl<T: Saved> Saving<T> {
         match saved {
             Ok(()) => {
                 self.state = StorageState::Works;
-                self.stored = of.or(self.stored.take());
+                if let Some(saved) = of {
+                    self.stored = Some(saved.clone());
+                    self.untold = T::is_saved(saved);
+                }
                 if !self.is_unsaved() && self.waiting.is_empty() {
                     self.due = None;
                 }

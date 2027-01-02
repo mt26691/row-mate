@@ -17,6 +17,7 @@ use crate::database::refusal;
 pub const ALL: &[&str] = &[
     include_str!("migrations/1_sources.sql"),
     include_str!("migrations/2_workspaces.sql"),
+    include_str!("migrations/3_opened_by.sql"),
 ];
 
 /// The version after all of them.

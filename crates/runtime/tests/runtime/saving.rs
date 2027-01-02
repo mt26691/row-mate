@@ -31,6 +31,7 @@ pub fn typed(text: &str) -> Effect {
         revision: Revision::FIRST,
         run: None,
         no_run: NoRun::Never,
+        opened_by: None,
     };
     Effect::SaveWorkspace(Arc::new(StoredWorkspace {
         tabs: vec![tab.into()],
