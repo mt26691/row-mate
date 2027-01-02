@@ -304,6 +304,8 @@ pub enum Mood {
     #[default]
     Works,
     Refuses,
+    /// And then it works.
+    RefusesOnce,
     IsFull,
     Panics,
     /// It has written everything when it says that it has not. Only for tabs and layout, and for agents.
@@ -314,10 +316,14 @@ pub enum Mood {
 
 impl Mood {
     fn act(mood: &Mutex<Self>, error: StoreError) -> Result<(), StoreError> {
-        let mood = mood.lock().unwrap().clone();
-        match mood {
+        let now = mood.lock().unwrap().clone();
+        match now {
             Self::Works | Self::FailsAfterwards => Ok(()),
             Self::Refuses => Err(error),
+            Self::RefusesOnce => {
+                *mood.lock().unwrap() = Self::Works;
+                Err(error)
+            }
             Self::IsFull => Err(StoreError::DiskFull),
             Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
             Self::WaitsFor(lock) => {

@@ -168,8 +168,12 @@ impl Effects {
                 self.news.about(source.id, change);
             }
             Effect::CheckResult { run, .. } => self.cannot_check(&run),
-            Effect::SavePassword { source, password } => {
-                self.passwords.save(source, password);
+            Effect::SavePassword {
+                source,
+                password,
+                may_be_stored,
+            } => {
+                self.passwords.save(source, password, may_be_stored);
                 self.catalogs.hang_up(source);
             }
             Effect::StorePassword { source } => self.passwords.store_again(source),
@@ -177,8 +181,9 @@ impl Effects {
             Effect::ForgetPassword {
                 source,
                 may_be_stored,
+                when,
             } => {
-                self.passwords.forget(source, may_be_stored);
+                self.passwords.forget(source, may_be_stored, when);
                 self.catalogs.hang_up(source);
             }
             Effect::RemoveSource {

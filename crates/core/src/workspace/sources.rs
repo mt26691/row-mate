@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use super::{Workspace, done, note};
 use crate::{
-    AgentMode, Applied, CancelReason, Effect, Environment, Event, GivenFor, Hidden, PasswordAnswer,
-    PasswordChange, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Secret,
-    SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, StoredSources,
+    AgentMode, Applied, CancelReason, Effect, Environment, Event, Forget, GivenFor, Hidden,
+    PasswordAnswer, PasswordChange, PasswordQuestion, PasswordState, Rejection, Removal, Reply,
+    Secret, SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, StoredSources,
     Timestamp,
 };
 
@@ -38,6 +38,7 @@ impl Workspace {
         effects.extend(password.map(|password| Effect::SavePassword {
             source: id,
             password,
+            may_be_stored: false,
         }));
         Applied {
             reply: Reply::SourceAdded(id),
@@ -90,17 +91,29 @@ impl Workspace {
             self.sessions_are_outdated(id, &mut applied);
         }
         if forgets {
-            self.forget_password(id, before, &mut applied);
+            let when = match password {
+                PasswordChange::Forget => Forget::Now,
+                PasswordChange::Keep | PasswordChange::New(_) => Forget::OnceSaved,
+            };
+            self.forget_password(id, before, when, &mut applied);
         }
         if let PasswordChange::New(password) = password {
-            self.save_password(id, password, &mut applied);
+            // What is known of the one before, the runtime has just heard.
+            let may_be_stored = !forgets && self.may_be_stored(id, before);
+            self.save_password(id, password, may_be_stored, &mut applied);
         }
         self.adjust_to(id, (old.environment, &old.config), &mut applied);
         Ok(applied)
     }
 
     /// Also if there seems to be none: one can be on its way, and what is told about it must not count for the next one.
-    fn forget_password(&mut self, source: SourceId, state: PasswordState, applied: &mut Applied) {
+    fn forget_password(
+        &mut self,
+        source: SourceId,
+        state: PasswordState,
+        when: Forget,
+        applied: &mut Applied,
+    ) {
         let was_left = self.left_passwords.remove(&source);
         if was_left {
             note(applied, Event::SourceChanged(source));
@@ -110,7 +123,13 @@ impl Workspace {
             source,
             may_be_stored: was_left
                 || matches!(state, PasswordState::InKeychain | PasswordState::Saving),
+            when,
         });
+    }
+
+    /// Not with [`PasswordState::Saving`]: what became of that one, the runtime knows better.
+    fn may_be_stored(&self, source: SourceId, state: PasswordState) -> bool {
+        self.left_passwords.contains(&source) || state == PasswordState::InKeychain
     }
 
     fn sessions_are_outdated(&mut self, source: SourceId, applied: &mut Applied) {
@@ -131,17 +150,26 @@ impl Workspace {
         id: SourceId,
         password: Secret,
     ) -> Result<Applied, Rejection> {
-        self.usable(id)?;
+        let before = self.usable(id)?.password;
+        let may_be_stored = self.may_be_stored(id, before);
         let mut applied = done(self.set_password_state(id, PasswordState::Saving)?, None);
-        self.save_password(id, password, &mut applied);
+        self.save_password(id, password, may_be_stored, &mut applied);
         Ok(applied)
     }
 
     /// What waits for a password goes on with this one.
-    fn save_password(&mut self, source: SourceId, password: Secret, applied: &mut Applied) {
-        applied
-            .effects
-            .push(Effect::SavePassword { source, password });
+    fn save_password(
+        &mut self,
+        source: SourceId,
+        password: Secret,
+        may_be_stored: bool,
+        applied: &mut Applied,
+    ) {
+        applied.effects.push(Effect::SavePassword {
+            source,
+            password,
+            may_be_stored,
+        });
         if let Some(question) = self.questions.get_mut(&source) {
             if !question.answered {
                 question.answered = true;
@@ -324,8 +352,16 @@ impl Workspace {
         let event = self.set_password_state(id, state)?;
         let changed = event.and(self.usable(id).ok()).cloned();
         let mut applied = done(event, changed.map(Effect::SaveSource));
-        // There is one entry for each source, and now it is this one.
-        if state == PasswordState::InKeychain && self.left_passwords.remove(&id) {
+        let is_tried_again = match state {
+            // There is one entry for each source, and now it is this one.
+            PasswordState::InKeychain => true,
+            // The runtime takes it out now, and says so if it stays once more.
+            PasswordState::OnlyThisSessionByChoice => true,
+            PasswordState::NotGiven | PasswordState::Saving | PasswordState::OnlyThisSession => {
+                false
+            }
+        };
+        if is_tried_again && self.left_passwords.remove(&id) {
             note(&mut applied, Event::SourceChanged(id));
         }
         Ok(applied)

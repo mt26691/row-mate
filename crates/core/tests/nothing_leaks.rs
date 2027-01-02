@@ -614,6 +614,7 @@ fn effects() -> Vec<Effect> {
         Effect::SavePassword {
             source: SourceId::new(1),
             password: Secret::new(MARKER),
+            may_be_stored: true,
         },
         Effect::SaveSources(stored().sources),
         Effect::StorePassword {
@@ -626,6 +627,7 @@ fn effects() -> Vec<Effect> {
         Effect::ForgetPassword {
             source: SourceId::new(1),
             may_be_stored: true,
+            when: Forget::OnceSaved,
         },
         Effect::RemoveSource {
             source: SourceId::new(1),

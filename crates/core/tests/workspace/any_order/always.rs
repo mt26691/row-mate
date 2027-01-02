@@ -290,9 +290,13 @@ impl Done<'_> {
         let save = |id| Effect::SaveSource(after.source(id).unwrap().clone());
         let differs = |id| before.source(id) != after.source(id);
         let asked = |id| before.password_question(id).is_some();
-        let keep = |source, password: &Secret| {
+        let keep = |source, password: &Secret, may_be_stored| {
             let password = password.clone();
-            let mut work = vec![Effect::SavePassword { source, password }];
+            let mut work = vec![Effect::SavePassword {
+                source,
+                password,
+                may_be_stored,
+            }];
             if after.password_question(source).is_some() {
                 let answer = PasswordAnswer::AskKeychainAgain;
                 work.push(Effect::AnswerPassword { source, answer });
@@ -304,7 +308,11 @@ impl Done<'_> {
             Command::AddSource { password, .. } => {
                 let id = SourceId::from(self.envelope.id);
                 work.push(save(id));
-                work.extend(password.iter().flat_map(|password| keep(id, password)));
+                work.extend(
+                    password
+                        .iter()
+                        .flat_map(|password| keep(id, password, false)),
+                );
             }
             Command::ChangeSource {
                 source, password, ..
@@ -314,19 +322,30 @@ impl Done<'_> {
                 work.extend(self.ended_question(*source));
                 let old = before.source(*source).unwrap();
                 let new = after.source(*source).unwrap();
-                if *password == PasswordChange::Forget || login(old) != login(new) {
+                let is_left = before.has_left_password(*source);
+                let forgets = *password == PasswordChange::Forget || login(old) != login(new);
+                if forgets {
                     let stored = [PasswordState::InKeychain, PasswordState::Saving];
                     work.push(Effect::ForgetPassword {
                         source: *source,
-                        may_be_stored: stored.contains(&old.password)
-                            || before.has_left_password(*source),
+                        may_be_stored: stored.contains(&old.password) || is_left,
+                        when: match password {
+                            PasswordChange::Forget => Forget::Now,
+                            _ => Forget::OnceSaved,
+                        },
                     });
                 }
                 if let PasswordChange::New(password) = password {
-                    work.extend(keep(*source, password));
+                    let is_there = is_left || old.password == PasswordState::InKeychain;
+                    work.extend(keep(*source, password, is_there && !forgets));
                 }
             }
-            Command::SetPassword { source, password } => work.extend(keep(*source, password)),
+            Command::SetPassword { source, password } => {
+                let old = before.source(*source).unwrap();
+                let is_there =
+                    before.has_left_password(*source) || old.password == PasswordState::InKeychain;
+                work.extend(keep(*source, password, is_there));
+            }
             Command::StorePassword { source } if differs(*source) => {
                 work.push(Effect::StorePassword { source: *source });
             }

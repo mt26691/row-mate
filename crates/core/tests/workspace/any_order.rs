@@ -543,8 +543,11 @@ impl World {
         } = what
         {
             let source = self.busy(source, Keychain::has_work);
+            let sources = self.slow.disk.stored().sources.readable;
+            let on_disk = sources.iter().find(|one| one.id == source).map(login_of);
+            let here = self.workspace.source(source).map(|one| login_of(one));
             if let Some(keychain) = self.keychain.get_mut(&source) {
-                keychain.work(*agrees, *disk_works);
+                keychain.work(*agrees, *disk_works, on_disk == here);
             }
             self.check_passwords();
         }

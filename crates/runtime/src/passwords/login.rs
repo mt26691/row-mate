@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tandem_core::{
-    CancelReason, KeepPassword, PasswordAnswer, PasswordNeed, PasswordQuestion, PasswordState,
-    RunEnd, RunError, RunId, Secret, Source, SourceChange, SourceConfig, SourceId,
+    CancelReason, Forget, KeepPassword, PasswordAnswer, PasswordNeed, PasswordQuestion,
+    PasswordState, RunEnd, RunError, RunId, Secret, Source, SourceChange, SourceConfig, SourceId,
 };
 use tokio::sync::watch;
 
@@ -122,8 +122,12 @@ pub(super) struct State {
     keychain_is_out: bool,
     /// It may have one for this source, as far as is known.
     pub may_be_stored: bool,
-    /// How often it has still to be taken out of the keychain. Only the last time says whether it is still there.
+    /// How many orders to take it out of the keychain are still to come. Only the last one says whether it is still there.
     pub forgets: usize,
+    /// What the keychain has is for another login than the source has now. It goes when the disk has the source with the
+    /// new one: until then, the next start has the old login and looks for it. With the newest order to save that there
+    /// was at the time, because one can still be on its way.
+    moved: Option<u64>,
     /// Counts what makes an older order to save a password worthless.
     saves: u64,
     /// The newest order that was there when the human typed another password. It is worthless too, but nothing follows it
@@ -171,6 +175,7 @@ impl State {
     pub fn source_is(&mut self, config: &SourceConfig) {
         let before = self.place.replace(config.clone());
         if before.is_some_and(|before| !before.is_same_login(config)) {
+            self.moved = Some(self.saves);
             self.drop_password();
         }
     }
@@ -187,7 +192,8 @@ impl State {
 
     /// One that was typed into a form. It counts at once, without asking the server. If a question is open, its answer
     /// comes too. Returns the number of the order to save it.
-    pub fn given(&mut self, password: Secret) -> u64 {
+    pub fn given(&mut self, password: Secret, may_be_stored: bool) -> u64 {
+        self.may_be_stored |= may_be_stored;
         self.is_new();
         self.held = Some(password);
         self.typed = None;
@@ -236,15 +242,30 @@ impl State {
         }
     }
 
-    pub fn forget(&mut self, may_be_stored: bool) {
+    pub fn forget(&mut self, may_be_stored: bool, when: Forget) {
+        self.moved = match when {
+            Forget::Now => None,
+            Forget::OnceSaved => Some(self.saves),
+        };
         self.drop_password();
         self.may_be_stored |= may_be_stored;
         self.forgets += 1;
         self.news.push(SourceChange::Forgotten);
     }
 
+    pub fn has_moved(&self) -> bool {
+        self.moved.is_some()
+    }
+
+    /// The keychain has none of this source any more.
+    pub fn is_out(&mut self) {
+        self.may_be_stored = false;
+        self.moved = None;
+    }
+
     /// It does not exist any more.
     pub fn is_gone(&mut self) {
+        self.moved = None;
         self.drop_password();
         self.declined = self.next;
     }
@@ -313,7 +334,11 @@ impl State {
         let using = match (&self.typed, &self.held) {
             (Some((password, keep)), _) => Using::Typed(password.clone(), *keep),
             (None, Some(password)) => Using::Held(password.clone()),
-            (None, None) if self.is_in_keychain(&source) => Using::Keychain,
+            (None, None) if self.is_in_keychain(&source) => {
+                // Also if it is not handed over.
+                self.may_be_stored = true;
+                Using::Keychain
+            }
             (None, None) => Using::Nothing,
         };
         Some(Ok(Turn {
@@ -379,7 +404,11 @@ impl State {
             KeepPassword::ThisSession => {
                 self.password_is(PasswordState::OnlyThisSessionByChoice);
                 self.forgets += 1;
-                Some(AfterTyping::Forget)
+                // The answer is about this login. What is there for the old one waits for the disk.
+                Some(AfterTyping::Forget(match self.moved {
+                    Some(_) => Forget::OnceSaved,
+                    None => Forget::Now,
+                }))
             }
         }
     }
@@ -447,9 +476,18 @@ impl State {
         self.saves == save
     }
 
+    /// Before the keychain is asked. Otherwise an older one that it has stays there.
+    pub fn is_to_be_stored(&mut self, save: u64) -> bool {
+        let is_wanted = self.is_wanted(save);
+        if !is_wanted && self.is_newest(save) {
+            self.stays_behind();
+        }
+        is_wanted
+    }
+
     /// Whether this is still the password that the human wants to keep. Says what the source has now if it is not, and if
     /// no newer order will say it.
-    pub fn is_wanted(&mut self, save: u64) -> bool {
+    fn is_wanted(&mut self, save: u64) -> bool {
         let is_given_up = self.given_up == save;
         if is_given_up && self.is_newest(save) {
             // The server had refused it, or nobody would have been asked for another one.
@@ -466,12 +504,18 @@ impl State {
     pub fn saved(&mut self, save: u64, state: PasswordState) -> bool {
         let is_stored = state == PasswordState::InKeychain;
         self.may_be_stored |= is_stored;
-        if self.is_wanted(save) {
-            self.password_is(state);
-            return false;
+        let is_for_the_old_login = self.moved.is_some_and(|newest| save <= newest);
+        if is_stored && !is_for_the_old_login {
+            self.moved = None;
         }
-        self.forgets += usize::from(is_stored);
-        is_stored
+        let is_wanted = self.is_wanted(save);
+        if is_wanted {
+            self.password_is(state);
+        }
+        if !is_stored && self.is_newest(save) {
+            self.stays_behind();
+        }
+        is_stored && !is_wanted && !is_for_the_old_login
     }
 
     /// The disk does not have the source, so the keychain was not asked.
@@ -495,10 +539,18 @@ impl State {
     }
 
     pub fn was_taken_out(&mut self, is_out: bool) {
-        self.forgets = self.forgets.saturating_sub(1);
         if is_out {
-            self.may_be_stored = false;
-        } else if self.forgets == 0 && self.may_be_stored {
+            self.is_out();
+        } else if self.forgets == 0 {
+            // Nobody asks the human for the same thing twice.
+            self.moved = None;
+            self.stays_behind();
+        }
+    }
+
+    /// The keychain has an older one that nobody reads any more, and nothing that was ordered takes it out.
+    fn stays_behind(&mut self) {
+        if self.may_be_stored && self.moved.is_none() {
             self.news.push(SourceChange::PasswordLeftBehind);
         }
     }
@@ -563,5 +615,5 @@ impl State {
 /// What is to be done in the keychain after the server has taken what was typed.
 pub(super) enum AfterTyping {
     Save(u64, Secret),
-    Forget,
+    Forget(Forget),
 }

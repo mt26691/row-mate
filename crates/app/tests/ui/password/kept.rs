@@ -245,6 +245,13 @@ struct Round {
     words: HashMap<SourceId, Word>,
     /// The keychain has one from before the last word, which nobody has asked it to give back.
     older: HashSet<SourceId>,
+    /// Its last word was an answer.
+    answered: HashSet<SourceId>,
+    /// The same, and the run that should have taken it to the server was cancelled. Maybe no server has seen it, and then
+    /// nothing has come of it.
+    unheard: HashSet<SourceId>,
+    /// The human has said something else about the password that the disk says is there.
+    let_go: HashSet<SourceId>,
     /// The keychain answers nothing for now.
     is_held_up: bool,
     /// What was last typed for it, whatever for.
@@ -263,6 +270,9 @@ impl Round {
             all: Vec::new(),
             words: HashMap::new(),
             older: HashSet::new(),
+            answered: HashSet::new(),
+            unheard: HashSet::new(),
+            let_go: HashSet::new(),
             is_held_up: false,
             typed: HashMap::new(),
             numbers: 0,
@@ -288,7 +298,31 @@ impl Round {
 
     fn says_of(&mut self, source: SourceId, word: Word) {
         self.words.insert(source, word);
-        self.older.remove(&source);
+        self.let_go.insert(source);
+        for other in [&mut self.older, &mut self.answered, &mut self.unheard] {
+            other.remove(&source);
+        }
+    }
+
+    /// Answers the question for it, which has to come first.
+    fn answers(
+        &mut self,
+        source: SourceId,
+        password: &str,
+        answer: Command,
+        opened: &Opened,
+        cx: &mut TestAppContext,
+    ) -> bool {
+        // There is one tab, and it goes to this source now.
+        let cancelled = opened.desk.read_with(cx, |desk, _| {
+            let other = desk.workspace().tab(TAB).unwrap().source;
+            let question = desk.workspace().password_question(other);
+            let is_heard = question.is_none_or(|question| !question.answered);
+            (other != source && !is_heard).then_some(other)
+        });
+        let cancelled = cancelled.filter(|other| self.answered.contains(other));
+        self.unheard.extend(cancelled);
+        until_asked(opened, source, password, cx) && opened.send(cx, answer).is_ok()
     }
 
     /// One thing. `is_quiet` if everything has come to its end before it.
@@ -364,7 +398,12 @@ impl Round {
                     if is_new {
                         self.typed.insert(source, number);
                     }
+                    // It was for the other host. If the disk refuses this one, the next start needs it.
+                    let has_let_go = self.let_go.contains(&source);
                     self.says_of(source, word);
+                    if !has_let_go {
+                        self.let_go.remove(&source);
+                    }
                 }
             }
             "type" => {
@@ -388,11 +427,11 @@ impl Round {
                     "answer to keep" => (KeepPassword::InKeychain, Word::Keep(number)),
                     _ => (KeepPassword::ThisSession, Word::Not),
                 };
-                if until_asked(opened, source, &password, cx)
-                    && opened.send(cx, answer(source, &password, keep)).is_ok()
-                {
+                let answer = answer(source, &password, keep);
+                if self.answers(source, &password, answer, opened, cx) {
                     self.typed.insert(source, number);
                     self.says_of(source, word);
+                    self.answered.insert(source);
                 }
             }
             "answer wrongly" => {
@@ -402,11 +441,9 @@ impl Round {
                     Word::Keep(number) => opened.store.has_password(source, &named(number)),
                     Word::Not => false,
                 };
-                if until_asked(opened, source, &password, cx)
-                    && opened.send(cx, wrong).is_ok()
-                    && !is_kept
-                {
+                if self.answers(source, &password, wrong, opened, cx) && !is_kept {
                     self.says_of(source, Word::Not);
+                    self.answered.insert(source);
                     if is_there {
                         self.older.insert(source);
                     }
@@ -418,6 +455,8 @@ impl Round {
                     self.says_of(source, Word::Not);
                 }
             }
+            // Nobody knows which one is held.
+            "store again" if self.unheard.contains(&source) => {}
             "store again" => {
                 let again = Command::StorePassword { source };
                 if opened.send(cx, again).is_ok() {
@@ -460,10 +499,31 @@ impl Round {
         let words: Vec<_> = self.words.iter().map(|(one, word)| (*one, *word)).collect();
         for (source, word) in words {
             let state = state(opened, source, cx);
-            let may_stay = self.keychain_is_odd || self.older.contains(&source);
+            let on_disk = opened.store.saved_source(source);
+            let now = opened.desk.read_with(cx, |desk, _| {
+                let now = desk.workspace().source(source);
+                now.map(|now| now.config.clone())
+            });
+            // The password for the old host stays for as long as the disk has that one.
+            let is_moved = on_disk.as_ref().is_some_and(|one| {
+                now.as_ref()
+                    .is_some_and(|now| !now.is_same_login(&one.config))
+            });
+            let may_stay = self.keychain_is_odd || self.older.contains(&source) || is_moved;
             let has = |number| opened.store.has_password(source, &named(number));
+            let for_the_next_start = on_disk.as_ref().is_none_or(|one| {
+                one.password != PasswordState::InKeychain
+                    || opened.store.has_password_for(source, &one.config)
+            });
+            if for_the_next_start {
+                self.let_go.remove(&source);
+            }
             let wrong = match (state, word) {
                 (Some(PasswordState::Saving), _) => Some("is stored for ever"),
+                _ if !for_the_next_start && !self.let_go.contains(&source) => {
+                    Some("is missing for the next start")
+                }
+                _ if self.unheard.contains(&source) => None,
                 (Some(PasswordState::InKeychain), Word::Not) if !may_stay => {
                     Some("is kept against the last word")
                 }
@@ -547,6 +607,9 @@ impl Round {
             let Word::Keep(number) = word else {
                 continue;
             };
+            if self.unheard.contains(&source) {
+                continue;
+            }
             let on_disk = opened.store.saved_source(source);
             let is_known = on_disk.is_some_and(|one| one.password == PasswordState::InKeychain);
             if !is_known || !opened.store.has_password(source, &named(number)) {

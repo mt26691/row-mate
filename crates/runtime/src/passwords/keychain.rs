@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use tandem_core::{PasswordState, Secret, SourceChange, SourceConfig, SourceStore, StoreError};
+use tandem_core::{
+    Forget, PasswordState, Secret, SourceChange, SourceConfig, SourceStore, StoreError,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 
@@ -27,7 +29,7 @@ pub(super) enum Errand {
     /// The one that the disk refused together with its source, and no other. Whether there still is one shows only when
     /// everything that was wanted before is done. Says whether it is on its way.
     SaveRefused(oneshot::Sender<bool>),
-    Forget,
+    Forget(Forget),
     RemoveSource {
         leave_password: bool,
     },
@@ -52,7 +54,21 @@ pub(super) struct Keychain {
 impl Keychain {
     /// Ends when nobody can want anything any more and all was done.
     pub async fn work(self, mut errands: UnboundedReceiver<Errand>) {
-        while let Some(errand) = errands.recv().await {
+        // The disk has refused the source with its new login, and the keychain has the password for the old one.
+        let mut waits = false;
+        loop {
+            waits &= self.login.look(|login| login.has_moved());
+            let errand = tokio::select! {
+                biased;
+                errand = errands.recv() => errand,
+                () = self.disk.until_saved(self.login.id), if waits => {
+                    waits = !self.forget(Forget::OnceSaved).await;
+                    continue;
+                }
+            };
+            let Some(errand) = errand else {
+                break;
+            };
             match errand {
                 // Whoever wanted it may be gone, and the human should not be asked for nothing.
                 Errand::Read(_, answer) if answer.is_closed() => {}
@@ -76,13 +92,20 @@ impl Keychain {
                         self.save(save, GivenFor::Known(given_for), password).await;
                     }
                 }
-                Errand::Forget => self.forget().await,
+                Errand::Forget(when) => {
+                    self.login.change(|login| login.forgets -= 1);
+                    waits = !self.forget(when).await;
+                }
                 Errand::RemoveSource { leave_password } => {
                     let removed = self.remove_source(leave_password).await;
                     self.news
                         .about(self.login.id, SourceChange::Removed(removed));
                 }
             }
+        }
+        if waits {
+            // The disk can have taken the source right before the app ended.
+            self.forget(Forget::OnceSaved).await;
         }
     }
 
@@ -94,15 +117,13 @@ impl Keychain {
         };
         // A password whose source is not on the disk would be one that nobody knows of after the next start.
         let has_source = self.disk.is_as_saved(id).await;
-        if !self.login.change(|login| login.is_wanted(save)) {
-            return;
-        }
         let stored = match given_for {
             Some(login) if !has_source => {
                 return self
                     .login
                     .change(|state| state.waits_for_the_disk(save, login, password));
             }
+            _ if !self.login.change(|login| login.is_to_be_stored(save)) => return,
             Some(login) => {
                 let save =
                     move |store: &dyn SourceStore| store.save_password(id, &login, &password);
@@ -116,15 +137,22 @@ impl Keychain {
             PasswordState::OnlyThisSession
         };
         if self.login.change(|login| login.saved(save, state)) {
-            self.forget().await;
+            self.forget(Forget::Now).await;
         }
     }
 
-    async fn forget(&self) {
+    /// Returns `false` if that has to wait for the disk.
+    async fn forget(&self, when: Forget) -> bool {
         // First the source that no longer says that there is one.
-        self.disk.is_as_saved(self.login.id).await;
+        let has_source = self.disk.is_as_saved(self.login.id).await;
+        // No start needs one for the new login that came in after this order.
+        let is_needed = !has_source && self.login.look(|login| login.has_moved());
+        if when == Forget::OnceSaved && is_needed {
+            return false;
+        }
         let is_out = self.take_out().await;
         self.login.change(|login| login.was_taken_out(is_out));
+        true
     }
 
     /// The password first. Otherwise one can be left whose source nobody knows any more.
@@ -133,7 +161,7 @@ impl Keychain {
         // Who leaves it has just refused the keychain's question, and would get it once more.
         let is_out = !leave_password && self.take_out().await;
         if is_out {
-            self.login.change(|login| login.may_be_stored = false);
+            self.login.change(|login| login.is_out());
         } else if !leave_password {
             return Err(StoreError::KeychainRefused);
         }
