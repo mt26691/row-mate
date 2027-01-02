@@ -658,24 +658,25 @@ async fn a_deep_statement_ends_as_not_known() {
             })
         };
         let added = |depth| format!("select id{} from users", " + 1".repeat(depth));
-        // Each of them names a column of the one before.
-        let joined = |depth| {
-            let more = (0..depth).map(|at| format!(" full join users u{at} using (id)"));
-            format!("select id from users{}", more.collect::<String>())
+        // The column of each join is made of the one before. That makes the way to a value long and not the tree deep, so
+        // only the walk stops here. It gets further than the stack of an ordinary thread does.
+        let joined = |calls: usize| {
+            let joins = (0..170).map(|at| format!(" full join grown g{at} using (id)"));
+            let (before, after) = ("lower(".repeat(calls), ")".repeat(calls));
+            let joins = joins.collect::<String>();
+            format!("select id from grown{joins} where {before}id::text{after} = 'x'")
         };
         for (shallow, deep) in [
             (nested(20), nested(500)),
             (added(50), added(2000)),
-            (joined(20), joined(450)),
+            (joined(30), joined(60)),
         ] {
             assert!(desk.look(&shallow).await.unwrap().is_read(), "{shallow}");
             let facts = desk.look(&deep).await.unwrap();
             assert_eq!(facts.unknown, [UnknownPart::Tree].into());
         }
-        // As deep as the reader lets it through. Whatever comes out, the stack is large enough for it.
-        desk.look(&joined(190)).await.unwrap();
 
-        // No server writes a column that stands for itself, and the walk follows it to its own limit.
+        // No server writes a column that stands for itself.
         let text = "select id from users a full join users b using (id)";
         ask(&desk.session, "BEGIN READ ONLY").await;
         let tree = fetch(&desk.session, text, Whose::Agent).await.unwrap();

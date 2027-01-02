@@ -56,8 +56,8 @@ pub(crate) use objects::Objects;
 use objects::{Check, Defined, Definition, Missing, Print};
 use walk::{Parameter, Seen, walk};
 
-/// At its limit the walk needs more than 2 MB in a debug build, and a thread of the pool has no more. Whoever runs out of
-/// stack takes the whole app along.
+/// At its limit the walk needs more than the 2 MB of a thread of the pool in a debug build, and 170 joins are enough to
+/// get there. Whoever runs out of stack takes the whole app along.
 const STACK: usize = 16 << 20;
 
 /// How often something may turn up that has to be read first. Each time it is something that the last answer named, so
