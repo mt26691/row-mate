@@ -222,6 +222,38 @@ const MASKED: &[&str] = &[
     r#"password=«'hunter2\'' zq'» user=app"#,
     r#"password=«'hunter2 \u0027 b\'' zq'» user=app"#,
     r#"password=«'hunter2\\\'' zq'» user=app"#,
+    // What the fourth review brought.
+    "phone=«(555) 123-4567» x=1",
+    "phone: «(555) 123-4567», fax",
+    "phone=«0412 345 678» user=app",
+    "mobile=«+61 (0)412.345.678», x",
+    "?phone=«(555)%20123-4567»&page=2",
+    "iban=«DE89 3704 0044 0532 0130 00» x",
+    "Pwd=«{hunt}}er;2zq}»;Server=x",
+    "Pwd=«{hunt}}er;2zq and no end»",
+    r#"password=«Some("hunter2zq")» user=5"#,
+    r#"password=«Some(\"hunter2zq\")» user=5"#,
+    r#"Config { user: "anna", password: «Some("hunter2zq")», port: 5 }"#,
+    "password: «Some(\n    \"hunter2zq\",\n)», port: 5",
+    r#"password=«Some(Secret("hunter2zq"))» user=5"#,
+    r#"password=«String::from("hunter2zq")» user=5"#,
+    "token=«SecretStr('hunter2zq')» x",
+    "secrets=«ARRAY['hunter2zq','b']» x",
+    r#"secrets=«[]string{"hunter2zq", "b"}» x"#,
+    r#"secrets=«ARRAY["hunter2zq", 1 + length("b")] x»"#,
+    r#"config["password"] = «"hunter2zq"» x"#,
+    "config['password'] = «'hunter2zq'» x",
+    "«array(1) {\n  [\"password\"]=>\n  string(9) \"hunter2zq\"\n}»",
+    r#"["«anna\u002540example.com»"] = 1"#,
+    r#"credentials: «{"user":"anna","value":"hunter2zq"»"#,
+    r#"{"mobile@shop.example.com":«1»}"#,
+    r#"{"line":"msg=\"email=no\" token=\"«hunter2zq»\""}"#,
+    r#"{"q":"/* «anna%40example.com» */ SELECT 1"}"#,
+    "Accept: */* ref=/?q=«anna%40example.com» Accept: */*",
+    "filter[max][token]=«hunter2zq»",
+    "count.token=«hunter2zq»",
+    "login.total.token=«hunter2zq»",
+    "«d3JpdGUgdG8gYW5uYUBleGFtcGxlLmNv\nbSBub3cgYW5kIHRvIG5vYm9keSBlbHNl»\n",
 ];
 
 /// Masked once, and open now. With who decided it.
@@ -263,6 +295,14 @@ const OPENED: &[(&str, &str)] = &[
         "third review: these say something about a secret",
     ),
 ];
+
+/// The same for one with a key in it, which is put together here, or others would take it for one of ours.
+#[test]
+fn a_key_in_the_name_of_something_stays_masked() {
+    let key = ["ghp", "abcdefgh12345678"].join("_");
+    let left = open(&format!(r#"{{"token:{key}":{{"uses":3}}}}"#));
+    assert_eq!(left, r#"{"token:[masked:key]":"[masked:token]"}"#);
+}
 
 /// The text without its marks, and the places that were between them.
 fn unmarked(line: &str) -> (String, Vec<Range<usize>>) {
