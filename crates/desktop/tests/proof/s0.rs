@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{fs, path::Path};
 
 /// Read now and not when the app was built, so a token that does not reach the screen is noticed.
-fn tokens() -> Value {
+pub fn tokens() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/tokens.json");
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
@@ -60,15 +60,13 @@ fn the_window_has_the_colors_of_the_tokens_in_both_themes_and_sizes() {
 #[ignore = "run scripts/prove.sh S0"]
 fn the_key_for_quit_ends_it_and_the_log_tells_what_happened() {
     let mut app = App::start();
-    app.look();
+    // The display has a window before the app knows it, and on a busy machine the key would come in between.
+    app.wait_for_log("window open");
     app.press("ctrl+q");
     assert!(app.end().success(), "{}", app.stderr());
 
     let log = app.log();
-    assert!(
-        log.contains("tandem_desktop: start") && log.contains("window open"),
-        "{log}"
-    );
+    assert!(log.contains("tandem_desktop: start"), "{log}");
     // Once started, `log` and `tracing` of every crate arrive here. Nothing but ours and the kit's may be in the file.
     for line in log.lines() {
         let from = line.split_whitespace().nth(2).unwrap();

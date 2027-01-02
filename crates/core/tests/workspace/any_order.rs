@@ -574,6 +574,7 @@ impl World {
         let tabs = now.tabs().iter().map(|tab| Tab {
             run: None,
             no_run: match tab.run {
+                _ if tab.text.to_string().trim().is_empty() => NoRun::Never,
                 Some(_) => NoRun::Restarted,
                 None => tab.no_run,
             },

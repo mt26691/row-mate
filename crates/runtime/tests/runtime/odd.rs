@@ -7,9 +7,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tandem_connector_api::{
     AddressError, Capabilities, CatalogScope, CatalogSink, ColumnKind, ConnectError, Connector,
-    Extent, Flow, FoundSources, Language, LineState, QuickLook, RowSink, RunError, RunLimits,
-    RunSummary, Secret, Session, SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan,
-    StatementWish, Syntax, TextRange,
+    Extent, Flow, FoundSources, Language, LineState, QuickLook, RelationRef, RowSink, RunError,
+    RunLimits, RunSummary, Secret, Session, SourceConfig, SourceDraft, SourceReport, Statement,
+    StatementSpan, StatementWish, Syntax, TextRange,
 };
 use tandem_testkit::arrow::array::{ArrayRef, Float64Array, Int64Array};
 use tandem_testkit::{FakeConnector, FakeLanguage, column, records};
@@ -313,6 +313,10 @@ impl Language for OddLanguage {
 
     fn build(&self, wish: &StatementWish) -> String {
         FakeLanguage.build(wish)
+    }
+
+    fn name(&self, name: &RelationRef) -> String {
+        FakeLanguage.name(name)
     }
 
     fn color(

@@ -1,6 +1,6 @@
 use tandem_connector_api::{
-    Answer, Language, LineState, QuickLook, StatementClass, StatementSpan, StatementWish, Syntax,
-    TextRange, TransactionStep,
+    Answer, Language, LineState, QuickLook, RelationRef, StatementClass, StatementSpan,
+    StatementWish, Syntax, TextRange, TransactionStep,
 };
 
 /// Just enough SQL for tests of an editor: every semicolon ends a statement, also in strings and comments, and the
@@ -84,12 +84,13 @@ impl Language for FakeLanguage {
 
     fn build(&self, wish: &StatementWish) -> String {
         match wish {
-            StatementWish::OpenTable(table) => {
-                let schema = table.schema.as_deref().map(|name| quoted(name) + ".");
-                let name = quoted(&table.name);
-                format!("SELECT * FROM {}{name};", schema.unwrap_or_default())
-            }
+            StatementWish::OpenTable(table) => format!("SELECT * FROM {};", self.name(table)),
         }
+    }
+
+    fn name(&self, name: &RelationRef) -> String {
+        let schema = name.schema.as_deref().map(|name| quoted(name) + ".");
+        schema.unwrap_or_default() + &quoted(&name.name)
     }
 
     fn color(
