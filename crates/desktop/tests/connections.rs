@@ -112,8 +112,12 @@ impl AgentStore for Kept {
 }
 
 impl AuditLog for Kept {
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError> {
         self.store.record(entry)
+    }
+
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError> {
+        self.store.conclude(call, conclusion)
     }
 
     fn last_calls(&self, client: ClientId, most: usize) -> Result<Vec<AuditEntry>, StoreError> {

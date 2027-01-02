@@ -328,7 +328,8 @@ fn a_file_from_before_there_were_agents_goes_on_and_does_not_go_back() {
     let typed = workspace([tab(2, "typed")]);
     old.save_workspace(&typed, None).unwrap();
     // As the version before would have left it.
-    let back = "DROP TABLE agents; DROP TABLE client; DROP TABLE policy; DROP TABLE agent_call;
+    let back = "DROP TABLE agents; DROP TABLE client; DROP TABLE policy;
+        DROP TABLE agent_answer; DROP TABLE agent_call;
         PRAGMA user_version = 3;";
     let undone = old.database.write(|data| data.execute_batch(back));
     undone.unwrap();

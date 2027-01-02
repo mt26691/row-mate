@@ -43,6 +43,8 @@ ids! {
     RunId, "run";
     /// Names a connected agent.
     ClientId, "client";
+    /// Names one call of an agent in the [log](crate::AuditLog), which gives the number.
+    CallId, "call";
     /// Names a set of tabs with its layout. There is only [`Self::FIRST`] until TAB-5 lets the human have several. Tabs
     /// are stored under it from the start, so that they need not be assigned later.
     WorkspaceId, "workspace";

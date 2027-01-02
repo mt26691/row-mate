@@ -3,11 +3,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, AgentStore, AuditEntry, AuditLog, ClientId, Command, Envelope, Environment,
-    PasswordAnswer, PasswordQuestion, PasswordState, PostgresConfig, Progress, Reply, RunEnd,
-    RunId, RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
-    StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, TabId, TextRange, Timestamp,
-    TlsMode, Workspace, WorkspaceId, WorkspaceStore,
+    Actor, AgentStore, AuditEntry, AuditLog, CallId, ClientId, Command, Conclusion, Envelope,
+    Environment, PasswordAnswer, PasswordQuestion, PasswordState, PostgresConfig, Progress, Reply,
+    RunEnd, RunId, RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId,
+    SourceStore, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, TabId,
+    TextRange, Timestamp, TlsMode, Workspace, WorkspaceId, WorkspaceStore,
 };
 use tandem_policy::Gate;
 use tandem_runtime::{Answers, DataStore, Ids, Parts, Runtime};
@@ -290,6 +290,11 @@ pub struct FakeStore {
     pub agents: Mutex<Vec<StoredAgents>>,
     /// What agents did, the oldest first.
     pub calls: Mutex<Vec<AuditEntry>>,
+    /// Everything that was said about them, in its order.
+    pub conclusions: Mutex<Vec<(CallId, Conclusion)>>,
+    /// Whether calls, and what became of them, can be recorded.
+    pub calls_log: Mutex<Mood>,
+    pub answers_log: Mutex<Mood>,
     /// Whether what holds for agents, and what they did, can be read.
     pub agents_read: Mutex<Mood>,
     /// Which sources and which passwords there were after each change. If the app had ended there, the next start would
@@ -528,9 +533,23 @@ impl AgentStore for FakeStore {
 }
 
 impl AuditLog for FakeStore {
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError> {
         Mood::act(&self.disk, StoreError::NotWritable)?;
-        self.calls.lock().unwrap().push(entry.clone());
+        Mood::act(&self.calls_log, StoreError::NotWritable)?;
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(entry.clone());
+        Ok(CallId::new(calls.len() as u64 - 1))
+    }
+
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError> {
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        Mood::act(&self.answers_log, StoreError::NotWritable)?;
+        let said = (call, conclusion.clone());
+        self.conclusions.lock().unwrap().push(said);
+        let entry = &mut self.calls.lock().unwrap()[call.number() as usize];
+        entry.class = conclusion.class;
+        entry.decision = conclusion.decision.clone();
+        entry.took = conclusion.took;
         Ok(())
     }
 

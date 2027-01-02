@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, AgentStore, AuditEntry, AuditLog, ClientId, Command, Reply, Secret, Source,
-    SourceConfig, SourceId, SourceStore, StoreError, Stored, StoredAgents, StoredSources,
+    Actor, AgentStore, AuditEntry, AuditLog, CallId, ClientId, Command, Conclusion, Reply, Secret,
+    Source, SourceConfig, SourceId, SourceStore, StoreError, Stored, StoredAgents, StoredSources,
     StoredWorkspace, Timestamp, WorkspaceId, WorkspaceStore,
 };
 use tandem_mcp::Server;
@@ -75,7 +75,11 @@ impl AgentStore for NoStore {
 }
 
 impl AuditLog for NoStore {
-    fn record(&self, _: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, _: &AuditEntry) -> Result<CallId, StoreError> {
+        Ok(CallId::new(1))
+    }
+
+    fn conclude(&self, _: CallId, _: &Conclusion) -> Result<(), StoreError> {
         Ok(())
     }
 

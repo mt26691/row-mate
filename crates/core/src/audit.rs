@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ClientId, Hidden, Reason, RunId, SourceId, StatementClass, StoreError, TabId, Timestamp,
+    CallId, ClientId, Hidden, Reason, RunId, SourceId, StatementClass, StoreError, TabId, Timestamp,
 };
 
 /// One call of an agent.
@@ -18,10 +18,11 @@ pub struct AuditEntry {
     pub asked: Request,
     /// The one that it is about, also if the agent was told that there is none.
     pub source: Option<SourceId>,
-    /// Can have literals in it, so an export warns about it. `None` if no statement was run.
+    /// Without its values and comments. `None` if no statement was run.
     pub statement: Option<Hidden<String>>,
     pub class: Option<StatementClass>,
     pub decision: Decision,
+    /// Zero while there is no answer.
     pub took: Duration,
 }
 
@@ -64,7 +65,13 @@ impl Request {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
-    Allowed { by: DecidedBy, sent: Sent },
+    /// Nothing has left, and what it asked for may have been done. It is at work, or Tandem has ended before the answer, or
+    /// the answer could not be recorded and was kept back.
+    NotAnswered,
+    Allowed {
+        by: DecidedBy,
+        sent: Sent,
+    },
     Refused(Reason),
 }
 
@@ -74,6 +81,15 @@ pub enum DecidedBy {
     Rules,
     /// For this one call.
     Human,
+}
+
+/// How a call has ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conclusion {
+    /// Known only after the statement was looked at.
+    pub class: Option<StatementClass>,
+    pub decision: Decision,
+    pub took: Duration,
 }
 
 /// What left, in numbers and names.
@@ -89,9 +105,15 @@ pub struct Sent {
 }
 
 /// Keeps every call. `store` implements it and `runtime` calls it. Every call may block.
+///
+/// What an agent asks for is recorded before anything is done for it, and what it gets before that leaves. So nothing that
+/// was done is missing here, also if Tandem ends in between.
 pub trait AuditLog: Send + Sync {
-    /// Returns when the entry is on the disk. After an error the agent gets nothing, whatever it has asked for.
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError>;
+    /// Returns when the entry is on the disk. After an error nothing may be done for the agent.
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError>;
+    /// What became of a call. Returns when it is on the disk, and after an error the agent gets nothing. What is said last
+    /// about a call is what holds, and nothing that was said before is changed.
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError>;
     /// The newest first, and no more than `most`.
     fn last_calls(&self, client: ClientId, most: usize) -> Result<Vec<AuditEntry>, StoreError>;
     fn calls_since(&self, client: ClientId, since: Timestamp) -> Result<u64, StoreError>;

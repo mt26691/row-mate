@@ -8,9 +8,9 @@ use std::process::{self, Command};
 use std::time::{Duration, SystemTime};
 
 use tandem_core::{
-    AgentStore, AuditEntry, AuditLog, ClientId, Decision, GroupName, Reason, Request, Source,
-    SourceStore, StoreError, Stored, StoredAgents, StoredWorkspace, Tab, UnknownPart, WorkspaceId,
-    WorkspaceStore,
+    AgentStore, AuditEntry, AuditLog, ClientId, Conclusion, DecidedBy, Decision, GroupName, Reason,
+    Request, Sent, Source, SourceStore, StoreError, Stored, StoredAgents, StoredWorkspace, Tab,
+    UnknownPart, WorkspaceId, WorkspaceStore,
 };
 
 use super::audit::call;
@@ -456,7 +456,20 @@ fn has_trouble_with_agents(store: &Store) {
         ..call(ClientId::new(5), 1)
     };
     let [first, second] = asked.map(entry);
-    store.record(&first).unwrap();
+    let number = store.record(&first).unwrap();
+    let end = |decision| Conclusion {
+        class: None,
+        decision,
+        took: Duration::ZERO,
+    };
+    let masked = Decision::Allowed {
+        by: DecidedBy::Rules,
+        sent: Sent {
+            masked: vec![marked()],
+            ..Sent::default()
+        },
+    };
+    store.conclude(number, &end(masked.clone())).unwrap();
     let write = |sql: &str| {
         let written = store.database.write(|data| data.execute_batch(sql));
         written.unwrap();
@@ -466,10 +479,11 @@ fn has_trouble_with_agents(store: &Store) {
         let refuse = format!("BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, '{MARKER}'); END");
         write(&format!("CREATE TRIGGER no_{table} {refuse}"));
     };
-    for table in ["agent_call", "client", "policy"] {
+    for table in ["agent_call", "agent_answer", "client", "policy"] {
         refuse(table);
     }
     assert!(store.record(&second).is_err());
+    assert!(store.conclude(number, &end(masked)).is_err());
     let statement = AuditEntry {
         statement: Some(marked()),
         ..second
@@ -479,7 +493,7 @@ fn has_trouble_with_agents(store: &Store) {
     assert!(store.save_agents(&another, Some(&now)).is_err());
     let another = agents([client(5, MARKER)], [(1, policy(2))]);
     assert!(store.save_agents(&another, Some(&now)).is_err());
-    for table in ["agent_call", "client", "policy"] {
+    for table in ["agent_call", "agent_answer", "client", "policy"] {
         write(&format!("DROP TRIGGER no_{table}"));
     }
 
