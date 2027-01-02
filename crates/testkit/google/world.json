@@ -1,0 +1,149 @@
+{
+  "accounts": { "linh@example.com": "ACTIVE", "linh.work@example.net": "" },
+  "projects": {
+    "shop-prod": { "name": "Shop production", "labels": { "team": "shop" } },
+    "shop-staging": { "name": "Shop staging", "labels": { "env": "staging" } },
+    "shop-archive-7f3a": { "name": "Kho lưu trữ 2019" }
+  },
+  "alloydb": {
+    "shop-prod": {
+      "checkout": {
+        "region": "asia-southeast1", "databaseVersion": "POSTGRES_16", "clusterType": "PRIMARY", "state": "READY",
+        "labels": { "env": "prod" },
+        "instances": {
+          "checkout-main": {
+            "uid": "a1000000-0000-4000-8000-000000000001", "instanceType": "PRIMARY", "state": "READY", "activationPolicy": "ALWAYS",
+            "ipAddress": "10.20.0.5", "networkConfig": { "enablePublicIp": false },
+            "clientConnectionConfig": { "requireConnectors": false, "sslConfig": { "caSource": "CA_SOURCE_MANAGED", "sslMode": "ENCRYPTED_ONLY" } }
+          },
+          "checkout-read": {
+            "uid": "a1000000-0000-4000-8000-000000000002", "instanceType": "READ_POOL", "state": "READY", "activationPolicy": "ALWAYS",
+            "ipAddress": "10.20.0.6", "networkConfig": { "enablePublicIp": false }, "readPoolConfig": { "nodeCount": 2 },
+            "clientConnectionConfig": { "requireConnectors": false, "sslConfig": { "caSource": "CA_SOURCE_MANAGED", "sslMode": "ENCRYPTED_ONLY" } }
+          }
+        }
+      },
+      "catalog": {
+        "region": "asia-southeast2", "databaseVersion": "POSTGRES_15", "clusterType": "PRIMARY", "state": "READY",
+        "instances": {
+          "catalog-main": {
+            "uid": "a1000000-0000-4000-8000-000000000003", "instanceType": "PRIMARY", "state": "READY", "activationPolicy": "ALWAYS",
+            "ipAddress": "10.24.0.9", "publicIpAddress": "203.0.113.9", "networkConfig": { "enablePublicIp": true },
+            "clientConnectionConfig": { "requireConnectors": false, "sslConfig": { "caSource": "CA_SOURCE_MANAGED", "sslMode": "ENCRYPTED_ONLY" } }
+          }
+        }
+      }
+    },
+    "shop-staging": {
+      "checkout-copy": {
+        "region": "europe-west1", "databaseVersion": "POSTGRES_17", "clusterType": "SECONDARY", "state": "READY",
+        "instances": {
+          "copy-main": {
+            "uid": "a1000000-0000-4000-8000-000000000004", "instanceType": "SECONDARY", "state": "READY", "activationPolicy": "ALWAYS",
+            "ipAddress": "10.40.0.5", "networkConfig": { "enablePublicIp": false },
+            "clientConnectionConfig": { "requireConnectors": true, "sslConfig": { "caSource": "CA_SOURCE_MANAGED", "sslMode": "ENCRYPTED_ONLY" } }
+          },
+          "copy-asleep": {
+            "uid": "a1000000-0000-4000-8000-000000000005", "instanceType": "READ_POOL", "state": "STOPPED", "activationPolicy": "NEVER",
+            "networkConfig": { "enablePublicIp": false }, "readPoolConfig": { "nodeCount": 1 }
+          },
+          "copy-psc": {
+            "uid": "a1000000-0000-4000-8000-000000000006", "instanceType": "READ_POOL", "state": "MAINTENANCE", "activationPolicy": "ALWAYS",
+            "pscInstanceConfig": { "pscDnsName": "a1b2.c3d4.europe-west1.alloydb-psc.example.com." }, "readPoolConfig": { "nodeCount": 1 }
+          }
+        }
+      }
+    }
+  },
+  "sql": {
+    "shop-prod": {
+      "billing-db": {
+        "region": "asia-southeast1", "createTime": "2026-03-01T08:00:00.000Z",
+        "databaseVersion": "POSTGRES_16", "databaseInstalledVersion": "POSTGRES_16_10", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
+        "ipAddresses": [
+          { "type": "PRIMARY", "ipAddress": "203.0.113.20" },
+          { "type": "OUTGOING", "ipAddress": "203.0.113.21" },
+          { "type": "PRIVATE", "ipAddress": "10.30.0.3" }
+        ],
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 1\n-----END CERTIFICATE-----" },
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS", "connectorEnforcement": "NOT_REQUIRED", "userLabels": { "env": "prod" },
+          "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
+        }
+      },
+      "reports-copy": {
+        "region": "asia-southeast1", "createTime": "2026-03-02T08:00:00.000Z", "masterInstanceName": "shop-prod:reports",
+        "databaseVersion": "POSTGRES_15", "databaseInstalledVersion": "POSTGRES_15_14", "instanceType": "READ_REPLICA_INSTANCE", "state": "RUNNABLE",
+        "ipAddresses": [{ "type": "PRIVATE", "ipAddress": "10.30.0.8" }],
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 2\n-----END CERTIFICATE-----" },
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS", "connectorEnforcement": "NOT_REQUIRED",
+          "ipConfiguration": { "ipv4Enabled": false, "sslMode": "ALLOW_UNENCRYPTED_AND_ENCRYPTED", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
+        }
+      },
+      "loyalty-old": {
+        "region": "asia-southeast1", "createTime": "2024-01-01T08:00:00.000Z",
+        "databaseVersion": "POSTGRES_13", "databaseInstalledVersion": "POSTGRES_13_22", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
+        "ipAddresses": [{ "type": "PRIVATE", "ipAddress": "10.30.0.12" }],
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 3\n-----END CERTIFICATE-----" },
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "NEVER", "connectorEnforcement": "NOT_REQUIRED",
+          "ipConfiguration": { "ipv4Enabled": false, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
+        }
+      },
+      "blog": { "region": "asia-southeast1", "databaseVersion": "MYSQL_8_0", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE" },
+      "wiki": { "region": "asia-southeast1", "databaseVersion": "MYSQL_8_4", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE" },
+      "ledger": { "region": "asia-southeast1", "databaseVersion": "SQLSERVER_2022_STANDARD", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE" }
+    },
+    "shop-staging": {
+      "shared-name": {
+        "region": "us-west1", "createTime": "2026-05-01T08:00:00.000Z", "dnsName": "a1b2.c3d4.us-west1.sql.example.com.",
+        "databaseVersion": "POSTGRES_17", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
+        "ipAddresses": [{ "type": "PRIMARY", "ipAddress": "203.0.113.50" }],
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 4\n-----END CERTIFICATE-----" },
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS",
+          "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_CAS_CA" }
+        }
+      },
+      "shared-nameless": {
+        "region": "us-west1", "createTime": "2026-05-02T08:00:00.000Z",
+        "databaseVersion": "POSTGRES_9_6", "instanceType": "CLOUD_SQL_INSTANCE", "state": "MAINTENANCE",
+        "ipAddresses": [{ "type": "PRIMARY", "ipAddress": "203.0.113.51" }],
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 5\n-----END CERTIFICATE-----" },
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS",
+          "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "CUSTOMER_MANAGED_CAS_CA" }
+        }
+      },
+      "connectors-only": {
+        "region": "us-west1", "createTime": "2026-05-03T08:00:00.000Z",
+        "databaseVersion": "POSTGRES_16", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
+        "ipAddresses": [{ "type": "PRIMARY", "ipAddress": "203.0.113.52" }],
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS", "connectorEnforcement": "REQUIRED",
+          "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
+        }
+      },
+      "client-certificate": {
+        "region": "us-west1", "createTime": "2026-05-04T08:00:00.000Z",
+        "databaseVersion": "POSTGRES_16", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
+        "ipAddresses": [{ "type": "PRIMARY", "ipAddress": "203.0.113.53" }],
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS",
+          "ipConfiguration": { "ipv4Enabled": true, "sslMode": "TRUSTED_CLIENT_CERTIFICATE_REQUIRED", "requireSsl": true }
+        }
+      },
+      "no-address": {
+        "region": "us-west1", "createTime": "2026-05-05T08:00:00.000Z",
+        "databaseVersion": "POSTGRES_16", "instanceType": "READ_POOL_INSTANCE", "state": "RUNNABLE", "nodeCount": 3,
+        "settings": {
+          "kind": "sql#settings", "activationPolicy": "ALWAYS",
+          "ipConfiguration": { "ipv4Enabled": false, "sslMode": "ENCRYPTED_ONLY", "pscConfig": { "pscEnabled": true } }
+        }
+      }
+    }
+  },
+  "silent": { "alloydb": [], "sql": [] },
+  "cases": []
+}

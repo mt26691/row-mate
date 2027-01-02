@@ -34,6 +34,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "speed_of_saving",
         "cargo test --release -p tandem-store speed -- --ignored --nocapture",
     ),
+    (
+        "testkit/tests/google/real.rs",
+        "the_real_gcloud_says_the_same",
+        "cargo test-one tandem-testkit --test google -- --ignored --nocapture",
+    ),
 ];
 
 /// Only here may `#[ignore]` mean that `scripts/prove.sh` runs the test.

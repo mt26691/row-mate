@@ -8056,6 +8056,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "async-trait",
+ "serde",
  "serde_json",
  "tandem-connector-api",
  "tandem-core",
