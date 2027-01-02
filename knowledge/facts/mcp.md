@@ -49,6 +49,24 @@ Tried with its own configuration folder against the port of T306, and read on th
 - With an empty list of tools it says "Connected".
 - `claude mcp add` prints `[REDACTED]` for the header, and the token is then in the command line and in `.claude.json`.
 
+## Clients that start a program
+
+Claude Code 2.1.358, with a configuration folder of its own, against a server that writes down what it hears, and then against `tandem mcp` with the real port. (tested, Linux, 2027-01-02)
+
+- It asks `server/discover` with 2026-07-28. After any error it goes on with `initialize` and 2025-11-25, in the same process.
+- If both fail, `claude mcp get` says "Failed to connect", with number and message of the error. If only `tools/list` fails, it says "Connected · tools fetch failed" and the message. It never shows `data`, so a hint has to be in the message.
+- **`notifications/tools/list_changed` brings the tools back in a session that is running,** also if the first `tools/list` has failed. With 2026-07-28 it asks for that with `subscriptions/listen`, and only if the server has said `listChanged`.
+- It gives its whole environment to the program.
+
+`@modelcontextprotocol/sdk` 1.32.3, on which many other clients are built. (source)
+
+- **It gives the program only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`,** and what the configuration names in `env`. So the program does not see `XDG_DATA_HOME`.
+- It closes the input of the program, waits 2 s, sends `SIGTERM`, waits 2 s, and sends `SIGKILL`.
+- It compares `structuredContent` with the `outputSchema` of the tool also if `isError` is set, and throws if they do not fit.
+- -32001 is its own number for a request that took too long. Our port and the bridge use the same one for what they refuse.
+
+The port sends its plain words (403, 408, 413, 429) without a `Content-Type`.
+
 ## Claude Code sub-agents
 
 - Definitions in `.claude/agents/` load when a session starts. In a session that was already running when the folder was created, they were not found; a new process found them. Until then, start a general agent and tell it to read the role file. (tested)

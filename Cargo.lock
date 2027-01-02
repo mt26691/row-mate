@@ -7886,10 +7886,12 @@ dependencies = [
 name = "tandem-cli"
 version = "0.1.0"
 dependencies = [
- "rmcp",
- "thiserror 2.0.30",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
  "tokio",
- "tracing",
 ]
 
 [[package]]
