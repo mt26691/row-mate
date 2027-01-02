@@ -65,7 +65,7 @@
           { "type": "OUTGOING", "ipAddress": "203.0.113.21" },
           { "type": "PRIVATE", "ipAddress": "10.30.0.3" }
         ],
-        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 1\n-----END CERTIFICATE-----" },
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 1\n-----END CERTIFICATE-----", "sha1Fingerprint": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "settings": {
           "kind": "sql#settings", "activationPolicy": "ALWAYS", "connectorEnforcement": "NOT_REQUIRED", "userLabels": { "env": "prod" },
           "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
@@ -75,7 +75,7 @@
         "region": "asia-southeast1", "createTime": "2026-03-02T08:00:00.000Z", "masterInstanceName": "shop-prod:reports",
         "databaseVersion": "POSTGRES_15", "databaseInstalledVersion": "POSTGRES_15_14", "instanceType": "READ_REPLICA_INSTANCE", "state": "RUNNABLE",
         "ipAddresses": [{ "type": "PRIVATE", "ipAddress": "10.30.0.8" }],
-        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 2\n-----END CERTIFICATE-----" },
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 2\n-----END CERTIFICATE-----", "sha1Fingerprint": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2" },
         "settings": {
           "kind": "sql#settings", "activationPolicy": "ALWAYS", "connectorEnforcement": "NOT_REQUIRED",
           "ipConfiguration": { "ipv4Enabled": false, "sslMode": "ALLOW_UNENCRYPTED_AND_ENCRYPTED", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
@@ -85,7 +85,7 @@
         "region": "asia-southeast1", "createTime": "2024-01-01T08:00:00.000Z",
         "databaseVersion": "POSTGRES_13", "databaseInstalledVersion": "POSTGRES_13_22", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
         "ipAddresses": [{ "type": "PRIVATE", "ipAddress": "10.30.0.12" }],
-        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 3\n-----END CERTIFICATE-----" },
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 3\n-----END CERTIFICATE-----", "sha1Fingerprint": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3" },
         "settings": {
           "kind": "sql#settings", "activationPolicy": "NEVER", "connectorEnforcement": "NOT_REQUIRED",
           "ipConfiguration": { "ipv4Enabled": false, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_INTERNAL_CA" }
@@ -100,7 +100,7 @@
         "region": "us-west1", "createTime": "2026-05-01T08:00:00.000Z", "dnsName": "a1b2.c3d4.us-west1.sql.example.com.",
         "databaseVersion": "POSTGRES_17", "instanceType": "CLOUD_SQL_INSTANCE", "state": "RUNNABLE",
         "ipAddresses": [{ "type": "PRIMARY", "ipAddress": "203.0.113.50" }],
-        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 4\n-----END CERTIFICATE-----" },
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 4\n-----END CERTIFICATE-----", "sha1Fingerprint": "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4" },
         "settings": {
           "kind": "sql#settings", "activationPolicy": "ALWAYS",
           "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "GOOGLE_MANAGED_CAS_CA" }
@@ -110,7 +110,7 @@
         "region": "us-west1", "createTime": "2026-05-02T08:00:00.000Z",
         "databaseVersion": "POSTGRES_9_6", "instanceType": "CLOUD_SQL_INSTANCE", "state": "MAINTENANCE",
         "ipAddresses": [{ "type": "PRIMARY", "ipAddress": "203.0.113.51" }],
-        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 5\n-----END CERTIFICATE-----" },
+        "serverCaCert": { "kind": "sql#sslCert", "cert": "-----BEGIN CERTIFICATE-----\ninvented 5\n-----END CERTIFICATE-----", "sha1Fingerprint": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" },
         "settings": {
           "kind": "sql#settings", "activationPolicy": "ALWAYS",
           "ipConfiguration": { "ipv4Enabled": true, "sslMode": "ENCRYPTED_ONLY", "serverCaMode": "CUSTOMER_MANAGED_CAS_CA" }
@@ -144,6 +144,7 @@
       }
     }
   },
+  "settings": {},
   "silent": { "alloydb": [], "sql": [] },
   "cases": []
 }

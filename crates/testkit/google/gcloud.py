@@ -119,7 +119,7 @@ def become_real(record, world, words, project):
     outside = leaves_this_machine(environment)
     if outside:
         fault(record, 'the real gcloud was not started, because %s does not point to this machine' % outside)
-    log_in(config, world.all['accounts'], environment[TOKEN])
+    log_in(config, world.all['accounts'], world.all['settings'], environment[TOKEN])
     os.set_inheritable(record.lock.fileno(), True)
     os.execve(real['program'], [real['program'], *sys.argv[1:]], environment)
 
@@ -135,7 +135,7 @@ def leaves_this_machine(environment):
     return None
 
 
-def log_in(config, accounts, token):
+def log_in(config, accounts, settings, token):
     """An invented login, in an empty configuration that only this call has."""
     import sqlite3
     os.makedirs(config + '/configurations', mode=0o700)
@@ -151,6 +151,7 @@ def log_in(config, accounts, token):
     active = [account for account, status in accounts.items() if status == 'ACTIVE']
     with open(config + '/configurations/config_default', 'w', encoding='utf-8') as file:
         file.write('[core]\n' + ''.join('account = %s\n' % account for account in active))
+        file.write(''.join('%s = %s\n' % setting for setting in settings.items()))
     with open(config + '/active_config', 'w', encoding='utf-8') as file:
         file.write('default')
 
@@ -245,8 +246,13 @@ class Call:
             sys.stdout.write('[\n  {\n    "name": "projects/')
             self.record.end(0)
         answer = self.answer()
-        sys.stdout.write(json.dumps(answer, indent=2, sort_keys=True, ensure_ascii=False) + '\n')
+        if self.setting('user_output_enabled', 'true') != 'false':
+            sys.stdout.write(json.dumps(answer, indent=2, sort_keys=True, ensure_ascii=False) + '\n')
         self.record.end(0)
+
+    def setting(self, name, otherwise):
+        """What the caller says for this call, or else what the person has in their configuration."""
+        return os.environ.get('CLOUDSDK_CORE_' + name.upper()) or self.world.all['settings'].get(name, otherwise)
 
     def answer(self):
         accounts = self.world.all['accounts']
@@ -299,7 +305,7 @@ class Call:
                 self.refuse((code, answer))
             return with_advice(as_gcloud_shows(answer)) if self.command.startswith('sql') else answer
         silent = self.world.unreachable(self.project)
-        if silent:
+        if silent and self.setting('verbosity', 'warning') in ('debug', 'info', 'warning'):
             sys.stderr.write('WARNING: The following locations were unreachable: %s\n' % ', '.join(silent))
         return self.world.alloydb(self.project, self.command.split()[1])
 

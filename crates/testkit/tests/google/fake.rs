@@ -174,6 +174,14 @@ fn only_alloydb_says_that_a_region_is_silent() {
     let sql = ask(&google, SQL);
     assert_eq!((sql.code, &*sql.output, &*sql.error), (Some(0), "[]\n", ""));
 
+    // Somebody who has set gcloud to show errors only never hears of it.
+    google.change(|world| world["settings"]["verbosity"] = "error".into());
+    assert_eq!(ask(&google, INSTANCES).error, "");
+    let mut loud = gcloud(&google, INSTANCES);
+    loud.env("CLOUDSDK_CORE_VERBOSITY", "warning");
+    let loud = Said::from(loud.output().unwrap());
+    assert!(loud.error.starts_with("WARNING: "), "{loud:?}");
+
     // Whoever asks for a name can still tell "gone" from "cannot be checked".
     let silent = ask(
         &google,

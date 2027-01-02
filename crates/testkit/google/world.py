@@ -1,7 +1,8 @@
 """What exists in the invented Google, and what it answers. `gcloud.py` prints it, `api.py` serves it.
 
 Each test has a folder of its own, and every call reads it again:
-  world.json    accounts, projects, AlloyDB clusters and Cloud SQL instances by their short names, silent regions, cases
+  world.json    accounts, projects, AlloyDB clusters and Cloud SQL instances by their short names, silent regions, cases,
+                and under `settings` what the person has in the part `core` of their gcloud configuration
   switched_on   a line for each API that somebody has switched on
 """
 import json

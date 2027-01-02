@@ -186,6 +186,15 @@ fn the_real_gcloud_says_the_same() {
             asks(words),
         ));
     }
+    for (setting, value) in [("verbosity", "error"), ("user_output_enabled", "false")] {
+        for words in [commands[1], commands[4]] {
+            let quiet: Setup = Box::new(move |google| {
+                google.silence(CloudService::AlloyDb, "asia-southeast1");
+                google.change(|world| world["settings"][setting] = value.into());
+            });
+            questions.push((format!("{words}: {setting} = {value}"), quiet, asks(words)));
+        }
+    }
     let many: Setup = Box::new(|google| google.add_projects(2_000));
     questions.push(("projects list: 2,000".into(), many, asks("projects list")));
     for words in ["auth list", "sql instances list --project=shop-prod"] {
