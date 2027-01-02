@@ -14,10 +14,14 @@
 //! | `filter` | what was typed, and what was found |
 //! | `typing` | letters that are typed in the tree and not in the field |
 //! | `foot` | what stands below the tree |
+//! | `group` | groups of sources: their names, their menu, and how what was done is undone |
+//! | `drag` | a source on its way to another group |
 
+mod drag;
 mod draw;
 mod filter;
 mod foot;
+mod group;
 mod key;
 mod message;
 mod place;
@@ -30,25 +34,27 @@ mod typing;
 use crate::{
     commands::{
         schema::{self as commands, CopyName, Open},
-        sources::Remove,
-        tabs::New,
+        sources::{Group, Remove, UNDO, Undo},
+        tabs::{self as tab_commands, New},
     },
     desk::Desk,
     errors::foreign,
+    groups,
     parts::{
         self,
-        menu::{OpenMenu, entry, line},
+        menu::{OpenMenu, entry, with_end},
     },
     sidebar,
     strings::{ESC, schema as text},
     tabs::{Tabs, ago},
     theme::{self, tokens},
 };
+use drag::{Dragged, Held};
 use draw::{Look, Stuck};
 use filter::Filter;
 use foot::Going;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, ClipboardItem, Context,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, ClipboardItem, Context, DragMoveEvent,
     ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
@@ -65,12 +71,14 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, size,
 };
-use key::{Key, Thing, Turned};
+use group::{Choosing, Done, Rename};
+pub(crate) use key::Key;
+use key::{Thing, Turned};
 use message::{Act, Button};
 use place::{Place, ROW};
 use rows::{Branch, Mark, Row, What};
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
-use tandem_core::{Event, Source, SourceId};
+use tandem_core::{Event, GroupName, Source, SourceId};
 use tandem_runtime::{CatalogScope, Reading};
 
 /// With less than that, words go that the icon says too.
@@ -104,8 +112,15 @@ pub(crate) struct Tree {
     reveal: bool,
     narrow: bool,
     pub menu: Option<OpenMenu>,
-    /// The source in whose part of the tree the menu was opened last.
-    pub menu_of: Option<SourceId>,
+    /// The source in whose part of the tree the menu was opened last, or the group.
+    pub menu_of: Option<Key>,
+    /// The group that is getting another name.
+    rename: Option<Rename>,
+    /// The source that is getting another group.
+    choosing: Option<Choosing>,
+    held: Option<Held>,
+    /// What was done to the groups last, and can still be undone.
+    done: Option<Done>,
     /// What the person has asked for here and has not come yet.
     asked: Vec<(SourceId, Option<String>)>,
     /// What a screen reader says, whether at once, and its number: a region whose id is new is read.
@@ -129,25 +144,16 @@ impl Tree {
         let events = [
             cx.subscribe_in(&desk, window, |tree, _, event, window, cx| match event {
                 Event::CatalogChanged(source) => tree.look_at(*source, cx),
-                Event::SourceAdded(_) => tree.look_at_all(cx),
-                Event::SourceChanged(_) => {
+                Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
                     tree.follow_removals(cx);
+                    tree.follow_groups(window, cx);
                     tree.look_at_all(cx);
                 }
-                Event::SourceRemoved(source) => {
-                    tree.follow_removals(cx);
-                    // A menu about nothing would only take the focus along.
-                    if tree.menu.is_some() && tree.menu_of == Some(*source) {
-                        tree.menu = None;
-                        tree.focus.focus(window, cx);
-                    }
-                    tree.look_at_all(cx);
-                }
+                Event::LayoutChanged => tree.follow_folds(cx),
                 // Which source is chosen changes with some of them, and the tabs say so.
                 Event::TabOpened(_)
                 | Event::TabChanged(_)
                 | Event::TabClosed(_)
-                | Event::LayoutChanged
                 | Event::TabEdited { .. }
                 | Event::RunChanged { .. }
                 | Event::StorageChanged => {}
@@ -170,6 +176,8 @@ impl Tree {
                 if buttons.values().any(|button| button.is_focused(window)) {
                     tree.focus.focus(window, cx);
                 }
+                drop(buttons);
+                tree.lost_the_name(window, cx);
             }),
         ];
         let clock = cx.spawn(async move |tree, cx| {
@@ -199,6 +207,10 @@ impl Tree {
             narrow: false,
             menu: None,
             menu_of: None,
+            rename: None,
+            choosing: None,
+            held: None,
+            done: None,
             asked: Vec::new(),
             told: (0, SharedString::default(), false),
             going: Going::default(),
@@ -232,7 +244,8 @@ impl Tree {
             view: catalogs.view(source),
             up: sidebar::mark::Mark::of(source.id, workspace),
         };
-        self.branches = workspace.sources().map(branch).collect();
+        self.branches = groups::in_order(workspace).iter().map(branch).collect();
+        self.turned.fold(&workspace.layout().folded);
         self.unusable = workspace.unreadable_sources().len();
         let branches = &self.branches;
         self.turned
@@ -393,7 +406,8 @@ impl Tree {
         };
         let selected = self.selected.and_then(|at| self.rows.get(at));
         if selected.is_none_or(|row| row.source != Some(chosen)) {
-            self.select_key(Some(&Key::Source(chosen)), cx);
+            let at = self.row_for(chosen);
+            self.select(at, cx);
         }
     }
 
@@ -417,7 +431,7 @@ impl Tree {
     /// Whoever comes here with the keyboard has to be somewhere.
     fn select_something(&mut self, cx: &mut Context<Self>) {
         if self.selected.is_none() && !self.rows.is_empty() {
-            let chosen = self.chosen.and_then(|source| self.at(&Key::Source(source)));
+            let chosen = self.chosen.and_then(|source| self.row_for(source));
             self.select(chosen.or(Some(0)), cx);
         }
     }
@@ -442,7 +456,7 @@ impl Tree {
     // ------------------------------------------------------------ keys
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.modifiers.modified() {
+        if event.keystroke.modifiers.modified() || self.is_naming(window, cx) {
             return;
         }
         let key = event.keystroke.key.as_str();
@@ -506,13 +520,15 @@ impl Tree {
             .max(1)
     }
 
-    /// The first time it ends the filter, and then it goes back to the tab.
+    /// First it ends the filter and what the foot offers, and then it goes back to the tab.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had_words = self.forget_done(cx);
         match self.filter.is_some() {
             true => {
                 self.close_field(window, cx);
                 self.focus.focus(window, cx);
             }
+            false if had_words => self.focus.focus(window, cx),
             false => self.tabs.update(cx, |tabs, cx| tabs.take_focus(window, cx)),
         }
     }
@@ -544,7 +560,10 @@ impl Tree {
     ) {
         self.pressed(at, window, cx);
         let what = self.rows.get(at).map(|row| &row.what);
-        let at_once = matches!(what, Some(What::Source(..) | What::Unusable(_)));
+        let at_once = matches!(
+            what,
+            Some(What::Group(_) | What::Source(..) | What::Unusable(..))
+        );
         if at_once || event.click_count() == 2 {
             self.open(at, window, cx);
         }
@@ -569,7 +588,7 @@ impl Tree {
                 self.tabs
                     .update(cx, |tabs, cx| tabs.choose(source, window, cx));
             }
-            What::Unusable(_) => {
+            What::Unusable(..) => {
                 let back = Some(self.focus.clone());
                 self.tabs
                     .update(cx, |tabs, cx| tabs.show_unreadable(back, window, cx));
@@ -600,7 +619,18 @@ impl Tree {
             return;
         };
         let hold = (key.clone(), self.place.seen_at(&self.rows, at));
-        if self.is_filtering() {
+        if let (What::Group(group), false) = (&row.what, self.is_filtering()) {
+            let name = group.name.clone();
+            let change = |folded: &mut Vec<GroupName>| match was_open {
+                true => folded.push(name),
+                false => folded.retain(|one| !one.is_same(&name)),
+            };
+            self.desk.update(cx, |desk, cx| {
+                desk.change_layout(|layout| change(&mut layout.folded), cx);
+            });
+            let folded = &self.desk.read(cx).workspace().layout().folded;
+            self.turned.fold(folded);
+        } else if self.is_filtering() {
             if let Some(filter) = &mut self.filter {
                 filter.turned.turn(&key);
             }
@@ -679,6 +709,9 @@ impl Tree {
                 self.has_asked(&source, CatalogScope::Schemas, cx);
             }
             Act::ClearFilter => self.close_field(window, cx),
+            Act::Undo => {
+                self.undo(cx);
+            }
             Act::Copy(words) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(words.to_string()));
                 self.copied = Some(cx.spawn(async move |tree, cx| {
@@ -728,6 +761,10 @@ impl Tree {
         let (Some(row), this) = (self.rows.get(at), cx.weak_entity()) else {
             return;
         };
+        if let What::Group(group) = &row.what {
+            let group = group.clone();
+            return self.open_group_menu(&group, position, window, cx);
+        }
         let Some(branch) = self.branch_of(row) else {
             return;
         };
@@ -772,7 +809,7 @@ impl Tree {
             window,
             cx,
         ));
-        self.menu_of = Some(source);
+        self.menu_of = Some(Key::Source(source));
         cx.notify();
     }
 
@@ -786,7 +823,7 @@ impl Tree {
     ) -> Option<PopupMenuItem> {
         let (label, age, act, under_way) = read_entry(self.branch(source)?, schema);
         let tree = cx.weak_entity();
-        let item = with_age(label, age).disabled(under_way);
+        let item = with_end(label, age.map(text::ago)).disabled(under_way);
         Some(item.on_click(move |_, window, cx| {
             // Otherwise the window is going.
             let _ = tree.update(cx, |tree, cx| tree.act(act.clone(), window, cx));
@@ -797,11 +834,17 @@ impl Tree {
         let Some(at) = self.selected else {
             return;
         };
+        let below = self.below(at);
+        self.open_menu(at, below, window, cx);
+    }
+
+    /// Where something opens that is about this row. It is seen from now on.
+    fn below(&self, at: usize) -> Point<Pixels> {
         self.place.reveal(&self.rows, at);
         let rows = self.place.list.viewport_bounds();
-        let below = self.place.seen_at(&self.rows, at) + ROW;
-        let at_name = point(rows.left() + px(28.), rows.top() + below);
-        self.open_menu(at, at_name, window, cx);
+        let height = self.rows.get(at).map_or(ROW, |row| self.place.height(row));
+        let below = self.place.seen_at(&self.rows, at) + height;
+        point(rows.left() + px(28.), rows.top() + below)
     }
 
     // ------------------------------------------------------------ for what is drawn
@@ -821,11 +864,13 @@ impl Tree {
                 .or_insert_with(|| cx.focus_handle());
             let act = button.does.clone();
             let is_clear = matches!(act, Act::ClearFilter);
+            let keys = matches!(act, Act::Undo).then(|| parts::keys(&UNDO));
             parts::button(id, button.label.clone())
                 .track_focus(handle)
                 .when(is_clear, |button| {
                     button.child(div().text_size(tokens::size::META).opacity(0.75).child(ESC))
                 })
+                .children(keys.flatten())
                 .on_click(cx.listener(move |tree, _, window, cx| {
                     cx.stop_propagation();
                     tree.act(act.clone(), window, cx);
@@ -925,26 +970,6 @@ fn read_entry(branch: &Branch, schema: Option<&str>) -> ReadEntry {
     (label, age, act, reads)
 }
 
-/// An entry with the age of what it replaces at its end.
-fn with_age(label: String, age: Option<Duration>) -> PopupMenuItem {
-    let age = age.map(text::ago);
-    let says = match &age {
-        Some(age) => format!("{label}, {age}"),
-        None => label.clone(),
-    };
-    PopupMenuItem::element(move |_, cx| {
-        line()
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-            .children(age.clone().map(|age| {
-                div()
-                    .text_size(tokens::size::META)
-                    .text_color(theme::palette(cx).text_3)
-                    .child(age)
-            }))
-    })
-    .accessibility_label(says)
-}
-
 impl Focusable for Tree {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -1023,6 +1048,21 @@ impl Render for Tree {
                     _ => cx.propagate(),
                 }
             }))
+            .on_action(cx.listener(|tree, _: &Group, window, cx| {
+                let row = tree.selected.and_then(|at| tree.rows.get(at));
+                match row.map(|row| &row.what) {
+                    Some(What::Source(_, Mark::Removing)) => {}
+                    Some(What::Source(source, _)) => tree.choose_group(source.id, window, cx),
+                    _ => cx.propagate(),
+                }
+            }))
+            // On a group it means the group, and not the tab on top.
+            .on_action(cx.listener(|tree, _: &tab_commands::Rename, window, cx| {
+                match tree.selected_group() {
+                    Some(group) => tree.rename_group(&group, window, cx),
+                    None => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|tree, _: &ShowContextMenu, window, cx| {
                 tree.open_menu_by_key(window, cx);
             }))
@@ -1036,9 +1076,22 @@ impl Render for Tree {
                     tree.mouse = None;
                 }
             }))
-            .child(rows.size_full())
-            .child(above.absolute().top_0().left_0().size_full())
-            .vertical_scrollbar(&self.place.list);
+            .on_drag_move(cx.listener(|tree, event: &DragMoveEvent<Dragged>, _, cx| {
+                tree.drag_to(event.event.position, cx);
+            }))
+            .on_drop(cx.listener(|tree, dragged: &Dragged, _, cx| tree.drop_here(dragged.0, cx)))
+            .children(self.draw_none(cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(rows.size_full())
+                    .child(above.absolute().top_0().left_0().size_full())
+                    .vertical_scrollbar(&self.place.list),
+            );
         let field = self.filter.as_ref().map(|filter| {
             div()
                 .flex_none()
@@ -1076,15 +1129,24 @@ impl Render for Tree {
             .capture_action(cx.listener(|tree, _: &Escape, window, cx| {
                 // The kit ends the composition with it, and nothing else should happen.
                 let field = tree.filter.as_ref().map(|filter| &filter.field);
+                let field = field.filter(|field| field.focus_handle(cx).is_focused(window));
                 if field.is_some_and(|field| !field.read(cx).is_composing()) {
                     cx.stop_propagation();
                     tree.leave(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|tree, _: &Undo, window, cx| {
+                match tree.undo(cx) {
+                    // The button that offered it may have had the focus.
+                    true => tree.focus.focus(window, cx),
+                    false => cx.propagate(),
                 }
             }))
             .children(field)
             .child(tree)
             .children(self.foot().map(|foot| self.draw_foot(&foot, cx)))
             .children(self.menu.as_ref().map(OpenMenu::draw))
+            .children(self.draw_choosing())
             .when(number > 0, |tree| {
                 let region = LiveRegion::new(("schema-told", number), told.clone());
                 let region = match at_once {

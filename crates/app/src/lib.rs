@@ -20,6 +20,7 @@
 //! | --- | --- |
 //! | `desk` | the workspace and the runtime. Every command goes through it. |
 //! | `parts` | small pieces that several screens share |
+//! | `groups` | the order of sources in their groups, and the field that chooses a group |
 //! | `theme` | colours, sizes and type from `design/tokens.json` |
 
 // The tests in `tests/ui` and the few in here share what they stand on.
@@ -36,6 +37,7 @@ pub mod desk;
 pub mod editor;
 mod errors;
 pub mod grid;
+mod groups;
 pub mod parts;
 mod schema;
 pub mod shell;

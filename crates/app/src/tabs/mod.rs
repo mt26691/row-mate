@@ -24,7 +24,6 @@
 
 mod bar;
 mod cover;
-mod find;
 mod fit;
 mod forms;
 mod list;

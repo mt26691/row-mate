@@ -1,6 +1,7 @@
 //! What a row says: at its right end, to a screen reader, in its tooltip, and to the clipboard.
 
 use super::{
+    group::what,
     key::Part,
     rows::{
         Branch, Count, End, Mark, Row, What, count_tables, function, is_in_key, leads_to, user_type,
@@ -10,6 +11,7 @@ use crate::{
     errors::foreign,
     parts::hidden::written_out,
     strings::{
+        groups::says as group_says,
         numbers::count,
         removing,
         schema::{self as text, says},
@@ -23,6 +25,9 @@ use tandem_runtime::{Index, Key, KeyKind, KeyPart, Language, Relation, RelationK
 
 /// So much of a comment, which a person can have written as a whole page.
 const COMMENT: usize = 400;
+
+/// A longer name of a group may be cut, if what its sources need stands behind it.
+const FITS: usize = 16;
 
 /// What stands at the right end of a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +56,10 @@ impl AtEnd {
 pub(super) fn at_end(row: &Row, filtering: bool) -> AtEnd {
     match &row.what {
         What::Source(_, Mark::Removing) => AtEnd::Whole(REMOVING.into()),
-        What::Source(..) | What::Quiet(..) | What::Message(..) | What::Unusable(_) => {
+        // While something is filtered, it would be the number of those that were found.
+        What::Group(_) if filtering => AtEnd::Nothing,
+        What::Group(group) => AtEnd::whole(count(group.sources as u64)),
+        What::Source(..) | What::Quiet(..) | What::Message(..) | What::Unusable(..) => {
             AtEnd::Nothing
         }
         What::Schema(schema) => schema_end(schema.end).map_or(AtEnd::Nothing, AtEnd::whole),
@@ -155,7 +163,7 @@ fn index(index: &Index) -> String {
 // ------------------------------------------------------------ for a screen reader
 
 /// Without its level and its place, which the row has as such. Names are never cut here.
-pub(super) fn read_out(row: &Row, is_lost: bool) -> String {
+pub(super) fn read_out(row: &Row, is_lost: bool, filtering: bool) -> String {
     let name = row.name();
     match &row.what {
         What::Source(source, mark) => {
@@ -206,7 +214,13 @@ pub(super) fn read_out(row: &Row, is_lost: bool) -> String {
         What::Type(..) => says::user_type(&name),
         What::Quiet(_, words) => words.to_string(),
         What::Message(_, message) => message.says(),
-        What::Unusable(_) => removing::warning(&name),
+        What::Unusable(..) => removing::warning(&name),
+        What::Group(group) => {
+            let says = group_says::group(&name, (!filtering).then_some(group.sources));
+            let needs = group.needs.iter();
+            let needs = needs.map(|(source, need)| format!(", {source}, {}", what(*need)));
+            std::iter::once(says).chain(needs).collect()
+        }
     }
 }
 
@@ -230,7 +244,13 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
         | What::Part(..)
         | What::Quiet(..)
         | What::Message(..)
-        | What::Unusable(_) => Vec::new(),
+        | What::Unusable(..) => Vec::new(),
+        What::Group(group) => {
+            let needs = group.needs.iter();
+            let needs = needs.map(|(source, need)| format!("{source}: {}", what(*need)));
+            let is_cut = group.needs.is_empty() || name.chars().count() > FITS;
+            is_cut.then_some(name).into_iter().chain(needs).collect()
+        }
         What::Source(..) => {
             let known = branch.and_then(|branch| branch.view.schemas.known.as_ref());
             let age = known.map(|known| text::age(ago(known.at)));
@@ -240,7 +260,7 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
             let mut all = branch.into_iter().flat_map(Branch::schemas);
             let info = all.find(|one| one.name == schema.name);
             comment = info.and_then(|info| info.comment.as_ref());
-            vec![read_out(row, false)]
+            vec![read_out(row, false, false)]
         }
         What::Extension(schema, extension) => {
             let holds = match extension.found {
@@ -251,7 +271,7 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
         }
         What::Relation(relation, _) => {
             comment = relation.comment.as_ref();
-            vec![read_out(row, false)]
+            vec![read_out(row, false, false)]
         }
         What::Column(relation, at) => {
             comment = relation.columns[*at].comment.as_ref();
@@ -268,7 +288,7 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
         }
         What::Partition(partition) => {
             vec![
-                read_out(row, false),
+                read_out(row, false, false),
                 foreign::short(&partition.bound, COMMENT),
             ]
         }
@@ -284,7 +304,7 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
         }
         What::Type(schema, at) => {
             comment = user_type(schema, *at).comment.as_ref();
-            vec![read_out(row, false)]
+            vec![read_out(row, false, false)]
         }
     };
     lines.extend(comment.map(|comment| foreign::short(comment, COMMENT)));
@@ -335,11 +355,12 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
         }
         What::Function(schema, at) => of(Some(&schema.name), &function(schema, *at).name),
         What::Type(schema, at) => of(Some(&schema.name), &user_type(schema, *at).name),
-        What::Folder(..)
+        What::Group(_)
+        | What::Folder(..)
         | What::Part(..)
         | What::Quiet(..)
         | What::Message(..)
-        | What::Unusable(_) => return None,
+        | What::Unusable(..) => return None,
     })
 }
 

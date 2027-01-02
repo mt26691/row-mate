@@ -7,7 +7,8 @@ use super::{
 use crate::support::config;
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
 use tandem_core::{
-    ConnectCause, Environment, PasswordState, RelationRef, RunError, Source, SourceConfig, SourceId,
+    ConnectCause, Environment, GroupName, PasswordState, RelationRef, RunError, Source,
+    SourceConfig, SourceId,
 };
 use tandem_runtime::{
     Cached, CatalogView, Function, Known, NoAccess, Partition, Partitions, Reading, Relation,
@@ -285,7 +286,15 @@ fn everything_stands_in_the_order_of_the_design() {
 
 #[test]
 fn every_row_is_told_apart_and_found_again() {
-    let rows = rows::all(&[everything()], 0, &all_unfolded());
+    let mut grouped = everything();
+    let source = Arc::make_mut(&mut grouped.source);
+    source.group = Some(GroupName::new("a/b % c").unwrap());
+    for branch in [everything(), grouped] {
+        assert_told_apart(&rows::all(&[branch], 1, &all_unfolded()));
+    }
+}
+
+fn assert_told_apart(rows: &[Row]) {
     let keys: Vec<_> = rows.iter().map(Row::key).collect();
     assert_eq!(keys.iter().collect::<HashSet<_>>().len(), keys.len());
     for (at, row) in rows.iter().enumerate() {

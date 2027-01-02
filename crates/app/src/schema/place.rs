@@ -8,6 +8,8 @@ use gpui_kit::{ListAlignment, ListOffset, ListState, Pixels, px};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(super) const ROW: Pixels = px(24.);
+/// Of a group, with the line above it.
+pub(super) const HEADING: Pixels = px(26.);
 /// What is drawn beyond both ends, so that nothing flickers.
 const BEYOND: Pixels = px(120.);
 
@@ -15,7 +17,7 @@ pub(super) type Heights = Rc<RefCell<HashMap<Key, Pixels>>>;
 
 pub(super) struct Place {
     pub list: ListState,
-    /// Of the rows that are no line: messages. All others are as high as [`ROW`].
+    /// Of the rows that are no line: messages, and a group while it gets a name.
     pub heights: Heights,
 }
 
@@ -41,9 +43,13 @@ impl Place {
 
     pub fn height(&self, row: &Row) -> Pixels {
         match &row.what {
-            What::Message(..) => {
+            What::Message(..) | What::Group(_) | What::Unusable(_, true) => {
                 let heights = self.heights.borrow();
-                heights.get(&row.key()).copied().unwrap_or(ROW)
+                let least = match row.what {
+                    What::Message(..) => ROW,
+                    _ => HEADING,
+                };
+                heights.get(&row.key()).copied().unwrap_or(least)
             }
             _ => ROW,
         }
@@ -118,7 +124,7 @@ impl Place {
     }
 }
 
-/// Whether it stays at the top while what it contains passes.
+/// Whether it stays at the top while what it contains passes. Not a group, or three rows would be gone for good.
 fn sticks(row: &Row) -> bool {
     row.open == Some(true)
         && matches!(

@@ -249,6 +249,7 @@ fn a_menu_offers_only_what_can_be_done(cx: &mut TestAppContext) {
             "Read the schema again, just now",
             "Edit…",
             "Copy…",
+            "Group…",
             "Close idle sessions",
             "Remove…"
         ],
