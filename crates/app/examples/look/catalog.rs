@@ -31,7 +31,8 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
     let of = |name: &str| CatalogScope::Schema(name.into());
     if asked("no-tables") {
         let public = Schema::new("public");
-        return connector.set_catalog(schema_list(&[public.clone()]), vec![public]);
+        let list = schema_list(std::slice::from_ref(&public));
+        return connector.set_catalog(list, vec![public]);
     }
     let many = asked("many-tables");
     let mut billing = schema("billing", tables("billing", &BILLING));
