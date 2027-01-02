@@ -513,7 +513,8 @@ fn clients(workspace: &Workspace) -> Vec<Client> {
 fn agents(workspace: &Workspace) -> (Vec<Client>, AgentsState, bool, Vec<ComesBack>) {
     let paused = workspace.are_agents_paused();
     let state = workspace.agents_state();
-    (clients(workspace), state, paused, workspace.comes_back())
+    let comes_back = workspace.comes_back().to_vec();
+    (clients(workspace), state, paused, comes_back)
 }
 
 /// What the human has decided about agents and a source, and what they get of it.

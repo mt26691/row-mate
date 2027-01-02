@@ -89,13 +89,23 @@ impl Trouble {
     }
 }
 
-/// What the next start would open again, in words.
+/// What the next start would open again, because saving it has failed.
+///
+/// Until T215 is here, nobody is asked about what is still on its way to the disk. From then on, whoever quits in that
+/// moment waits for the disk as for the text of a tab, and is asked if it does not answer.
+pub fn not_saved(workspace: &Workspace) -> &[ComesBack] {
+    match workspace.agents_state() {
+        AgentsState::Stopped(_) => workspace.comes_back(),
+        AgentsState::Allowed | AgentsState::Paused => &[],
+    }
+}
+
+/// The same in words.
 fn comes_back(workspace: &Workspace) -> Vec<Words> {
-    let closed = workspace.comes_back();
-    let closed = closed.iter().map(|closed| {
+    let closed = not_saved(workspace).iter().map(|closed| {
         let name = match closed {
             ComesBack::Client(agent) | ComesBack::OldToken(agent) => foreign::name(agent),
-            ComesBack::AllOfThem => String::new(),
+            ComesBack::WhatWasThere | ComesBack::AllOfThem => String::new(),
             ComesBack::Source(source) => workspace
                 .source(*source)
                 .map(|source| foreign::name(&source.name))
@@ -270,7 +280,7 @@ pub struct Leaving {
 impl Leaving {
     /// `None` if nothing would come back, and so there is nothing to ask.
     pub fn ask(desk: &Entity<Desk>, window: &mut Window, cx: &mut App) -> Option<Self> {
-        if desk.read(cx).workspace().comes_back().is_empty() {
+        if not_saved(desk.read(cx).workspace()).is_empty() {
             return None;
         }
         let before = window.focused(cx);

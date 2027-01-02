@@ -626,7 +626,8 @@ fn agents_stop_while_nothing_can_be_recorded() {
     assert_eq!(desk.agents_state(), AgentsState::Paused);
 }
 
-/// The human has closed something, and the next start would open it again. Nobody may find that out by themselves.
+/// The human has closed something, and the next start would open it again. Nobody may find that out by themselves, also not
+/// those who quit before the disk has answered.
 #[test]
 fn what_was_closed_and_not_saved_is_named_until_it_is() {
     let not_saved = || Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
@@ -669,14 +670,18 @@ fn what_was_closed_and_not_saved_is_named_until_it_is() {
     for (command, named) in close(true) {
         let mut desk = Desk::with_agent();
         let closed = desk.human(command).unwrap();
-        assert_eq!(desk.comes_back(), [], "it is being saved");
+        let named = [named];
+        assert_eq!(desk.comes_back(), named, "it is being saved");
+        let is_stopped = matches!(desk.agents_state(), AgentsState::Stopped(_));
+        assert!(!is_stopped, "nothing has failed yet");
         let failed = desk.system(not_saved()).unwrap();
         assert_eq!(failed.events, [Event::AgentsChanged]);
-        assert_eq!(desk.comes_back(), [named]);
+        assert_eq!(desk.comes_back(), named);
 
         let agents = saved(&closed).clone();
         let works = Command::AgentStorageChanged(StorageState::Works);
-        desk.system(Command::AgentsSaved(agents)).unwrap();
+        let is_saved = desk.system(Command::AgentsSaved(agents)).unwrap();
+        assert_eq!(is_saved.events, [Event::AgentsChanged]);
         assert_eq!(desk.comes_back(), []);
         desk.system(works).unwrap();
         assert_eq!(
@@ -721,6 +726,45 @@ fn of_all_that_comes_back_a_revoked_agent_is_named_first() {
         ComesBack::Source(ONE),
     ];
     assert_eq!(desk.comes_back(), expected);
+}
+
+/// The rule for names would mask it on the next start, if nobody had unmasked it.
+#[test]
+fn a_column_that_was_shown_and_is_masked_again_comes_back() {
+    let mut desk = Desk::with_agent();
+    let wish = |wish| Command::SetMasks {
+        source: ONE,
+        columns: vec![(column(1, 1, "email"), wish)],
+        seen: vec![],
+    };
+    let shown = desk.human(wish(MaskWish::Show)).unwrap();
+    desk.system(Command::AgentsSaved(saved(&shown).clone()))
+        .unwrap();
+    assert_eq!(desk.comes_back(), []);
+    desk.human(wish(MaskWish::Mask)).unwrap();
+    assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
+}
+
+/// Once it has another name, only what was saved about it can mask it.
+#[test]
+fn a_mask_that_outlived_its_name_comes_back_open_and_one_that_has_it_does_not() {
+    let mut desk = Desk::with_agent();
+    let masked = |name: &str, why| {
+        let column = column(1, 1, name);
+        vec![MaskedColumn {
+            column,
+            why: vec![why],
+        }]
+    };
+    let by_name = masked("email", MaskReason::Name("email".into()));
+    desk.columns_are_known(ONE, by_name);
+    assert_eq!(desk.comes_back(), []);
+    let had_name = MaskReason::HadName {
+        name: "email".into(),
+        until: None,
+    };
+    desk.columns_are_known(ONE, masked("contact", had_name));
+    assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
 }
 
 /// What only opens something is lost with the app, and that does no harm.
@@ -776,6 +820,66 @@ fn what_cannot_be_read_can_be_started_over_by_the_human_with_everything_off() {
     desk.set_mode(1, AgentMode::Draft).unwrap();
     // Twice would take away what the human has decided since.
     assert_eq!(desk.human(over), Err(Rejection::TooLate));
+}
+
+/// Nobody knows what was there, so it can be anything, and the next start may be able to read it.
+#[test]
+fn until_starting_over_is_saved_everything_from_before_can_come_back() {
+    let mut desk = Desk::with(Stored {
+        agents: Err(StoreError::NotReadable),
+        ..vec![source(1)].into()
+    });
+    assert_eq!(desk.comes_back(), [], "nobody has closed anything");
+    let over = desk.human(Command::StartAgentsOver).unwrap();
+    assert_eq!(desk.comes_back(), [ComesBack::WhatWasThere]);
+
+    let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+    desk.system(failed).unwrap();
+    let Reply::ClientAdded(client) = desk.human(add_client(1)).unwrap().reply else {
+        panic!("it was not added")
+    };
+    let revoked = desk.human(Command::ClientRevoked { client }).unwrap();
+    let named = ComesBack::Client("Claude Code".into());
+    assert_eq!(desk.comes_back(), [ComesBack::WhatWasThere, named.clone()]);
+
+    desk.system(Command::AgentsSaved(saved(&over).clone()))
+        .unwrap();
+    assert_eq!(desk.comes_back(), [named]);
+    desk.system(Command::AgentsSaved(saved(&revoked).clone()))
+        .unwrap();
+    assert_eq!(desk.comes_back(), []);
+}
+
+/// Its tabs and its calls still name it.
+#[test]
+fn nobody_gets_the_id_of_an_agent_that_was_revoked() {
+    let mut desk = Desk::with_agent();
+    desk.human(Command::ClientRevoked { client: CLIENT })
+        .unwrap();
+    let again = |desk: &mut Desk| desk.send_as(CLIENT.number(), Actor::Human, add_client(1));
+    assert_eq!(again(&mut desk), Err(Rejection::IdTaken));
+
+    // After a start, whatever still names it is enough.
+    let (desk, tab) = Desk::with_tab("SELECT 1");
+    let mut opened = Tab::clone(desk.tab(tab).unwrap());
+    opened.opened_by = Some(CLIENT);
+    let call = Timestamp::from_micros(0);
+    let names_it = [
+        Stored {
+            last_calls: [(CLIENT, call)].into(),
+            ..vec![source(1)].into()
+        },
+        Stored {
+            workspace: StoredWorkspace {
+                tabs: vec![opened.into()],
+                ..StoredWorkspace::default()
+            },
+            ..vec![source(1)].into()
+        },
+    ];
+    for stored in names_it {
+        assert_eq!(again(&mut Desk::with(stored)), Err(Rejection::IdTaken));
+    }
 }
 
 #[test]

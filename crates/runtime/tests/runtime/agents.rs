@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use tandem_core::{
     AgentMode, AgentsState, AuditEntry, AuditLog, ClientId, Code, ComesBack, Command, Decision,
-    Reason, Reply, Request, ResultCheck, RunError, RunId, Secret, SourceChange, SourceId,
+    Reason, Reply, Request, ResultCheck, Revision, RunError, RunId, Secret, SourceChange, SourceId,
     StorageState, StoreError, TabId, Timestamp,
 };
 use tandem_runtime::{
-    AgentError, AgentView, Answer, Answers, Call, Content, Retry, Words, new_token,
+    AgentError, AgentView, Answer, Answers, Call, Content, Count, Flag, Retry, Words, new_token,
 };
 use tandem_testkit::{FakeConnector, script};
 use tokio::runtime::Handle;
@@ -234,10 +234,11 @@ async fn what_was_revoked_is_named_until_the_disk_has_it() {
     app.listen_for(Duration::from_secs(1)).await;
     store.set_disk(Mood::IsFull);
     app.press(Command::ClientRevoked { client });
-    app.until(|app| !app.workspace.comes_back().is_empty())
+    let named = [ComesBack::Client("an agent".into())];
+    assert_eq!(app.workspace.comes_back(), named, "nobody has tried it yet");
+    app.until(|app| app.workspace.agents_state() != AgentsState::Allowed)
         .await;
-    let named = ComesBack::Client("an agent".into());
-    assert_eq!(app.workspace.comes_back(), [named]);
+    assert_eq!(app.workspace.comes_back(), named);
 
     // It goes on trying, and the human can ask for it.
     let full = StorageState::NotSaved(StoreError::DiskFull);
@@ -253,6 +254,30 @@ async fn what_was_revoked_is_named_until_the_disk_has_it() {
     let saved = commands().rposition(|command| matches!(command, Command::AgentsSaved(_)));
     assert!(saved < works, "nobody hears that it works before it has");
     assert!(!*store.misled.lock().unwrap());
+}
+
+/// Whoever quits right after it waits for this answer, and asks if it is a bad one or does not come soon.
+#[tokio::test(start_paused = true)]
+async fn what_was_decided_before_somebody_asks_is_saved_if_the_answer_is_good() {
+    for (mood, answer) in [
+        (Mood::Works, StorageState::Works),
+        (Mood::IsFull, StorageState::NotSaved(StoreError::DiskFull)),
+    ] {
+        let store = Arc::new(FakeStore::default());
+        let mut app = app(&store);
+        let (client, _) = app.connect_agent();
+        app.listen_for(Duration::from_secs(1)).await;
+        assert!(app.workspace.comes_back().is_empty());
+        store.set_disk(mood);
+        app.press(Command::ClientRevoked { client });
+        assert_eq!(app.runtime().save_again().await, answer);
+        let stored = store.agents.lock().unwrap().last().cloned().unwrap();
+        let is_saved = answer == StorageState::Works;
+        assert_eq!(stored.clients.is_empty(), is_saved);
+        // The workspace hears it a moment later.
+        app.listen_for(Duration::from_secs(1)).await;
+        assert_eq!(app.workspace.comes_back().is_empty(), is_saved);
+    }
 }
 
 /// While the disk takes its time, the human can change their mind again and again.
@@ -411,12 +436,11 @@ fn an_answer_is_json_in_the_order_in_which_it_was_written() {
         ("status", "ready".into()),
         ("run", RunId::new(u64::MAX).into()),
         ("rows", vec![vec![odd, ""], vec![]].into()),
-        ("count", u64::MAX.into()),
-        ("before", (-5_i64).into()),
+        ("count", Count::from(Revision::new(u64::MAX)).into()),
         ("note", None::<Words>.into()),
         (
             "more",
-            Content::object([("a", true.into()), (odd, 1_u32.into())]),
+            Content::object([("a", Flag::Yes.into()), (odd, Count::of(&[()]).into())]),
         ),
         ("none", Content::object([])),
     ]);
@@ -426,14 +450,13 @@ fn an_answer_is_json_in_the_order_in_which_it_was_written() {
         "run": format!("run_{}", u64::MAX),
         "rows": [[odd, ""], []],
         "count": u64::MAX,
-        "before": -5,
         "note": null,
         "more": { "a": true, odd: 1 },
         "none": {},
     });
     assert_eq!(json, expected);
     let place = |key: &str| answer.as_json().find(key).unwrap();
-    assert!(place("status") < place("rows") && place("rows") < place("before"));
+    assert!(place("status") < place("rows") && place("rows") < place("note"));
     assert!(!format!("{answer:?}").contains("ready"));
 }
 

@@ -55,7 +55,9 @@ mod sessions;
 mod statement;
 mod workers;
 
-pub use agent::{AgentError, AgentView, Answer, Call, Content, Retry, Words, new_token};
+pub use agent::{
+    AgentError, AgentView, Answer, Call, Content, Count, Flag, Retry, Words, new_token,
+};
 pub use answers::Answers;
 pub use catalog::{Catalogs, Found, FoundIn, Hit, Missing, Thing, Unread, WhyNot};
 pub use ids::Ids;

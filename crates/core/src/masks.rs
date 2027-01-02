@@ -404,7 +404,13 @@ impl Masks {
 
     /// Whether a column is masked here and not there, as far as rules for single columns say so.
     pub(crate) fn hide_more_than(&self, other: &Self) -> bool {
-        let is_open = |rule: &Arc<ColumnRule>| other.reason(&rule.column).is_none();
+        // Such a column is masked there too, unless it is among those that are shown there. Most are like this, and with
+        // thousands of them the window would wait if each name was read again.
+        let same_names = self.names == other.names;
+        let has_name = |rule: &ColumnRule| matches!(&rule.rule, MaskRule::HadName { name, .. } if *name == rule.column.name);
+        let is_open = |rule: &Arc<ColumnRule>| {
+            !(same_names && has_name(rule)) && other.reason(&rule.column).is_none()
+        };
         let was_shown = |rule: &&Arc<ColumnRule>| !rule.rule.hides();
         let mut shown = other.rules.iter().filter(was_shown);
         self.by_name.iter().any(is_open) || shown.any(|rule| self.reason(&rule.column).is_some())
