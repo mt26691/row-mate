@@ -117,7 +117,7 @@ pub fn from_before(run: &Run, ago: &str) -> String {
         _ => ("These", "are"),
     };
     let rows = numbers::rows(run.tally.rows);
-    format!("{these} {rows} {are} from the run before, {ago}.")
+    format!("{these} {rows} {are} from an earlier run, {ago}.")
 }
 
 pub fn failed_after(rows: u64) -> String {

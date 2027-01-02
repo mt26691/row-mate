@@ -34,6 +34,7 @@
 //! | `pg_sleep` | nothing comes until Cancel |
 //! | `generate_series` | 50 rows, twice a second |
 //! | `lost` | the connection is lost after 400 rows |
+//! | `gone` | the connection is lost before the first row, and the rows of the run before stay |
 //! | `deaf` | 400 rows, then nothing, and no answer to Cancel either |
 //! | `amont` | there is no such column, and the server says where |
 //! | `vacuumed`, `payouts`, `slow`, `busy`, `aborted` | the five common causes, `vacuumed` after 300 rows |
@@ -124,6 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 (0..100).fold(script(), |script, _| script.rows(50).wait(pause))
             }
             () if has("lost") => script().rows(400).wait(pause).lose_connection(),
+            () if has("gone") => script().wait(pause).lose_connection(),
             () if has("deaf") => script().rows(400).deaf().hang(),
             () if has("broken") => script().panic(),
             () if has("orders") => orders(),

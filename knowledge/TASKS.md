@@ -411,7 +411,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211`
+`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211 → T216`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
@@ -598,11 +598,19 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Where:** `proof/s2.rs` has one test or more per check, and the table at its top names the ordinary tests that prove what a display shows no better. New here: a monitor that is gone (APP-1, on a display of its own without a window manager), 5,000 tables with 400 partitions on 15 to 19 (SCH-1, SCH-3), and the colours of SQL as pixels in both themes.
 - **Repaired:** a tooltip lay over the menu of a tab. Two cut tabs of one name lost the number that tells them apart. The tab on top slid out of view when its name grew. A tab without any text said "Run again" after a restart. `Language::name` writes the name of a table with its quotes, so nobody cuts it out of a statement any more.
 - **Measured:** on Linux, 4 cores that were busy with other builds (load 16 to 20). The release is 90 MB, 66 MB without its symbols and 25 MB packed. In 11 starts with priority its window was there after 191 to 275 ms and its first picture after 580 to 656 ms, as in S1. Without priority it took 2.2 to 3.9 s on the same busy machine. The proof of S2 takes 11 minutes there, without the builds.
-- **For the design:** the smallest window is 1240 × 680, so 1024 px cannot be reached. The number of a tab can go to another tab when one to its left takes the name. After "Read public too" the first table that was found is not chosen, as it is after typing. `+` does not suggest the group that is selected.
+- **For the design:** the smallest window is 1240 × 680, so 1024 px cannot be reached. The number of a tab can go to another tab when one to its left takes the name.
 - **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
-- **Left for EDIT-3 and EDIT-6:** with Unikey a closing quote or bracket stands there twice, see `facts/gpui-kit.md`.
-- **Left for S7:** after a crash a tab does not say whether its statement was still running. For a statement that reads this is harmless.
 - **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
+
+**T216 · What the walk through S2 found is repaired** · `review` · **UI**
+`core`, `runtime`, and in `app` the modules `grid`, `editor`, `schema` and `errors` · RUN-1, GRID-1, EDIT-3, SCH-1, SCH-3, SRC-8 · after T211
+- **Done when:** each point has a test that failed before. A run without an answer from the server leaves the rows that were there. `'Hằng'` is right with Unikey. What is found after "Read public too" is chosen. `+` begins in the group of the selected row. A second click opens only what the first one chose. A hint below an error names a table only where the error is about a table.
+- **How:** `Workspace::rows_before` is the run whose rows stay, see architecture 10. `Catalogs::missing` takes `Sought`, which says what the server looked for. A type is also looked for among the tables, because each one is a type.
+- **Changed for brackets too:** who types `(` behind a composed word gets `)`, as without an input method.
+- **For T209:** the keychain is still chosen in the question for a password after it has refused.
+- **Left for S7, with RUN-6:** after a crash a tab does not say that its statement was still running. For a statement that reads this is harmless.
+- **Left for S7, with SRC-3:** "Close 1 idle session" counts a connection that the server has ended while its tab was idle. Nobody hears of that before the next run. `Session` in `connector-api` needs a method that waits for the end, as `closed` in `connector-postgres/src/connect/way.rs` does for a helper program, and `Seat` in `runtime` has to wait for it between two runs and tell `SessionChanged`.
+- **Not tested:** the quotes on a Mac.
 
 ## G1 The databases of a Google Cloud project
 
@@ -1096,6 +1104,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T706 · What may have happened is written down first** · `todo`
 `store`, `runtime` · RUN-6 · after T701
 - **Done when:** the record of a write is on disk before the write is sent, and the transaction id before `COMMIT`. Killing the app in the four cases of RUN-6 gives messages that match the data. If our storage is broken, the human can still write, and the banner says what is missing.
+- **Also for reads:** after a crash a tab says that its statement was still running. Until then it says the same as after quitting.
 
 **T707 · Tests can cut a connection at an exact message** · `todo`
 `testkit` · RUN-7, SRC-3, later APR-6 · after T701

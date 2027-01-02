@@ -416,6 +416,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Stopped by the replica | The replica had to apply a change from the primary and stopped your query. | Run again |
 | Missing privilege | linh_ro may not read billing.payouts. | Go to the error |
 | Error of a run | The server’s own text, whole, and below it how long the run took and how many rows had arrived. An error after some rows stands below them | Go to the error / Copy the error |
+| No answer: not connected, connection lost before the first row, cancelled, not sent | The same words above the rows of the last run that had some. The bar between both says “These 34 rows are from an earlier run, 3 min ago.” While the new run works, its time stands in front of that, and nothing moves | As without rows |
 | Line with the error changed | The line with the error has changed since. | Go to the error, switched off |
 | Server time limit | The server stops this role after 30 s. | Run again / Explain |
 | Closing a tab | Close “release stuck orders”? | Roll back and close / Keep the tab open |

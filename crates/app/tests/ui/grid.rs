@@ -793,7 +793,7 @@ fn rows_of_the_run_before_say_so_at_once_and_go_when_the_next_one_answers(cx: &m
     let next = script().hold(&gate).text(["note"], &[[Some("new")]]);
     opened.connector.on("SELECT 1", next);
     opened.look(cx, |window, cx| window.press("secondary-enter", cx));
-    let before = Some("These 7 rows are from the run before, just now.");
+    let before = Some("These 7 rows are from an earlier run, just now.");
     opened.without_runtime(cx, |cx, opened| {
         assert_eq!(says(opened, "rows-before", cx).as_deref(), before);
         assert!(there(opened, cell(0, 1), cx));
@@ -1115,7 +1115,7 @@ fn the_status_bar_says_how_many_rows_and_how_long(cx: &mut TestAppContext) {
 
 // ------------------------------------------------------------ the rows of the run before
 
-const BEFORE: &str = "These 3 rows are from the run before, just now.";
+const BEFORE: &str = "These 3 rows are from an earlier run, just now.";
 
 /// Three rows that the human has gone into, and then another run of the same statement, which does what `script` says.
 fn rows_and_another_run(script_2: Script, cx: &mut TestAppContext) -> Opened {
