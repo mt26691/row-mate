@@ -239,14 +239,14 @@ pub const STATEMENT_CHANGED: &str = "The statement has changed since. Run sends 
 /// `Neither public nor billing has an order_notes now.` `schemas` are those that were read again.
 pub fn still_missing(name: &str, schemas: &[String]) -> Words {
     let name = with_article(name);
-    words(
-        READ_AGAIN,
-        match schemas {
-            [only] => format!("{only} does not have {name} now."),
-            [one, other] => format!("Neither {one} nor {other} has {name} now."),
-            all => format!("None of {} has {name} now.", listed(all)),
-        },
-    )
+    let not_there = match schemas {
+        [only] => format!("{only} does not have {name} now."),
+        [one, other] => format!("Neither {one} nor {other} has {name} now."),
+        all => format!("None of {} has {name} now.", listed(all)),
+    };
+    // Of the schemas that nobody has opened Tandem knows only the names.
+    let elsewhere = "The name may belong to another schema or source.";
+    words(READ_AGAIN, format!("{not_there} {elsewhere}"))
 }
 
 pub fn no_such_schema(schema: &str) -> Words {

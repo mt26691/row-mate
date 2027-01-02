@@ -72,7 +72,10 @@ fn a_table_that_is_nowhere_was_looked_for_again(cx: &mut TestAppContext) {
     let opened = fails("SELECT * FROM order_notes", Some("order_n"), "42P01", cx);
     assert_eq!(
         found(&opened, cx).as_deref(),
-        Some("Tandem has read the schema again. public does not have an order_notes now.")
+        Some(
+            "Tandem has read the schema again. public does not have an order_notes now. \
+             The name may belong to another schema or source."
+        )
     );
 }
 
@@ -164,7 +167,10 @@ fn it_comes_when_the_schema_has_been_read_and_a_screen_reader_hears_only_that(
     assert!(all.is_some_and(|all| all.starts_with("Tandem has read")));
     assert_eq!(
         label(&opened, "error-announced", cx).as_deref(),
-        Some("Tandem has read the schema again. public does not have an order_notes now.")
+        Some(
+            "Tandem has read the schema again. public does not have an order_notes now. \
+             The name may belong to another schema or source."
+        )
     );
 }
 
