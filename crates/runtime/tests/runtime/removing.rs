@@ -125,16 +125,23 @@ async fn if_the_keychain_keeps_the_password_the_source_stays_and_works() {
     }
 }
 
-/// The human allowed it after all, and would look for an entry that is not there.
+/// The system would put its question once more to somebody who has just said no to it.
 #[tokio::test(start_paused = true)]
-async fn only_a_password_that_stays_is_told_of() {
+async fn who_leaves_the_password_is_not_asked_for_it_again() {
     let (_, store, mut app) = world();
+    let question = Arc::new(Lock::default());
+    store.set_keychain(Mood::WaitsFor(question.clone()));
     app.remove(ID, true);
     app.until_removed(ID).await;
-    assert_eq!(store.stored_password(ID), None);
-    assert!(!app.was_told_of_a_password_left_behind());
+    assert_eq!(store.stored(ID), None);
+    assert!(app.was_told_of_a_password_left_behind());
+    store.set_keychain(Mood::Works);
+    assert!(store.stored_password(ID).is_some());
+}
 
-    // The source stays and still uses it.
+/// The source stays and still uses it.
+#[tokio::test(start_paused = true)]
+async fn a_password_is_not_left_behind_before_its_source_is_gone() {
     let (_, store, mut app) = world();
     store.set_keychain(Mood::Refuses);
     store.set_disk(Mood::Refuses);

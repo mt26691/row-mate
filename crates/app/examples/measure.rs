@@ -1,12 +1,14 @@
 //! How long the grid takes: a frame while somebody scrolls, a key while a million rows arrive, and the first rows. And
-//! how long a key takes in a text of 50,000 lines. And a frame while somebody resizes the window or what is in it.
+//! how long a key takes in a text of 50,000 lines. And a frame while somebody resizes the window or what is in it. And
+//! the tree in the sidebar with 5,000 tables.
 //!
 //! ```bash
 //! cargo run --release -p tandem-app --example measure
 //! cargo run --release -p tandem-app --example measure -- resizing
+//! cargo run --release -p tandem-app --example measure -- tree
 //! ```
 //!
-//! The second one does only the last part.
+//! The others do only the part that they name.
 //! It needs a display, and prints the median, the 95th percentile and the longest time. A frame is built as the window
 //! does it, without the time that the graphics card takes for it, and without the wait for the next refresh of the
 //! screen.
@@ -38,8 +40,10 @@ use tandem_core::{
     Command, Environment, PasswordState, PostgresConfig, RunLimits, RunState, RunTarget, Source,
     SourceConfig, SourceId, TabId, TextEdit, TextRange, TlsMode, Workspace,
 };
-use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Workers};
-use tandem_testkit::{FakeConnector, Script, column, records, script};
+use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Schema, Workers};
+use tandem_testkit::{
+    FakeConnector, Script, column, records, schema_list, script, table as relation,
+};
 
 const SELECT_ALL: &str = if cfg!(target_os = "macos") {
     "cmd-a"
@@ -57,6 +61,11 @@ const LAST_ROW: &str = if cfg!(target_os = "macos") {
     "ctrl-end"
 };
 
+const SIDEBAR: &str = if cfg!(target_os = "macos") {
+    "cmd-1"
+} else {
+    "ctrl-1"
+};
 const TO_OTHER_SIDE: &str = if cfg!(target_os = "macos") {
     "cmd-\\"
 } else {
@@ -81,6 +90,7 @@ static MADE: Mutex<Option<Instant>> = Mutex::new(None);
 
 fn main() -> Outcome<()> {
     let connector = FakeConnector::new();
+    large(&connector);
     connector.on_any(|statement| {
         Some(match statement.trim_end_matches('x') {
             "50" => table(50, 100_000),
@@ -160,11 +170,16 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
         desk: desk(&shell, cx).await?,
         cx: cx.clone(),
     };
+    let only = env::args().nth(1);
+    if only.as_deref() == Some("tree") {
+        return tree(&mut hand).await;
+    }
     // The only source in the sidebar, which opens a tab.
-    hand.click(70., 90.)?;
+    hand.key(SIDEBAR)?;
+    hand.draw()?;
+    hand.key("enter")?;
     hand.pause(Duration::from_millis(300)).await;
-
-    if env::args().nth(1).as_deref() == Some("resizing") {
+    if only.as_deref() == Some("resizing") {
         return resizing(&mut hand).await;
     }
     typing(&mut hand).await?;
@@ -186,7 +201,138 @@ async fn measure(wiring: Wiring, cx: &mut AsyncApp) -> Outcome<()> {
         arriving(&mut hand, statement, rows).await?;
         scrolling(&mut hand).await?;
     }
-    resizing(&mut hand).await
+    resizing(&mut hand).await?;
+    tree(&mut hand).await
+}
+
+/// Two schemas, and 5,000 tables of 20 columns in the first one.
+fn large(connector: &FakeConnector) {
+    let names: Vec<_> = (0..20).map(|at| format!("column_{at}")).collect();
+    let columns: Vec<_> = names
+        .iter()
+        .map(|name| (&**name, "numeric(14,2)"))
+        .collect();
+    let schema = |name: &str, tables: usize| {
+        let tables = (0..tables).map(|at| {
+            let mut table = relation(name, &format!("customer_orders_{at:04}"), &columns);
+            table.rows = Some(at as u64 * 1_000);
+            Arc::new(table)
+        });
+        Schema {
+            relations: tables.collect(),
+            ..Schema::new(name)
+        }
+    };
+    let all = vec![schema("public", 5_000), schema("sales", 20)];
+    connector.set_catalog(schema_list(&all), all);
+}
+
+async fn tree(hand: &mut Hand) -> Outcome<()> {
+    println!("\na tree with 5,000 tables of 20 columns, without the wait for a core");
+    hand.key(SIDEBAR)?;
+    hand.draw()?;
+    // The source, and then its first schema.
+    hand.key("home")?;
+    for key in ["right", "down", "right"] {
+        hand.key(key)?;
+        hand.draw()?;
+        hand.pause(Duration::from_secs(1)).await;
+    }
+    hand.draw()?;
+    let mut frames = Vec::new();
+    for _ in 0..100 {
+        frames.push(hand.whole_frame()?);
+    }
+    say("a whole frame", frames);
+
+    let mut frames = Vec::new();
+    for at in 0..360_u32 {
+        let by = if at / 60 % 2 == 0 { -900. } else { 900. };
+        let begun = Watch::start();
+        hand.scroll_at(100., 400., by)?;
+        hand.draw()?;
+        frames.push(begun.elapsed());
+        hand.pause(Duration::from_millis(1)).await;
+    }
+    say("it scrolls by 37 rows, and the frame", frames);
+
+    for (what, keys) in [
+        ("the next row, and the frame", ["down", "down"]),
+        ("the last row and the first one", ["end", "home"]),
+    ] {
+        let mut times = Vec::new();
+        for key in keys.into_iter().cycle().take(200) {
+            let begun = Watch::start();
+            hand.key(key)?;
+            hand.draw()?;
+            times.push(begun.elapsed());
+            hand.pause(Duration::from_millis(1)).await;
+        }
+        say(what, times);
+    }
+
+    for key in ["home", "down"] {
+        hand.key(key)?;
+    }
+    let mut times = Vec::new();
+    for key in ["left", "right"].into_iter().cycle().take(200) {
+        let begun = Watch::start();
+        hand.key(key)?;
+        hand.draw()?;
+        times.push(begun.elapsed());
+        hand.pause(Duration::from_millis(1)).await;
+    }
+    say("a schema folds or unfolds, and the frame", times);
+
+    // Everything is read again while somebody scrolls.
+    let catalogs = hand.desk.read_with(&hand.cx, |desk, _| {
+        let source = desk.workspace().sources().next().cloned();
+        source.map(|source| (desk.runtime().catalogs().clone(), source))
+    });
+    let (catalogs, source) = catalogs.ok_or("there is no source")?;
+    let (mut work, mut frames) = (Vec::new(), Vec::new());
+    let mut due = Instant::now();
+    for at in 0..300_u32 {
+        if at % 30 == 0 {
+            catalogs.read_all_again(&source);
+        }
+        due += Duration::from_millis(16);
+        let pause = Watch::start();
+        hand.pause(due.saturating_duration_since(Instant::now()))
+            .await;
+        work.push(pause.worked());
+        let begun = Watch::start();
+        hand.scroll_at(100., 400., if at / 60 % 2 == 0 { -90. } else { 90. })?;
+        hand.draw()?;
+        frames.push(begun.elapsed());
+        due = due.max(Instant::now());
+    }
+    say("the wheel while it is read again, and the frame", frames);
+    say("what the thread does between two of these", work);
+
+    let (mut keys, mut work, mut frames) = (Vec::new(), Vec::new(), Vec::new());
+    for letter in "orders 12".split_inclusive(|_| true).cycle().take(90) {
+        let begun = Watch::start();
+        hand.key(if letter == " " { "space" } else { letter })?;
+        hand.draw()?;
+        keys.push(begun.elapsed());
+        for _ in 0..6 {
+            let pause = Watch::start();
+            hand.pause(Duration::from_millis(10)).await;
+            work.push(pause.worked());
+            let begun = Watch::start();
+            hand.draw()?;
+            frames.push(begun.elapsed());
+        }
+        if letter == "2" {
+            hand.key(SELECT_ALL)?;
+            hand.key("backspace")?;
+        }
+    }
+    say("a letter in the filter, and the frame", keys);
+    say("a frame while it searches and finds", frames);
+    say("what the thread does between two of these", work);
+    Ok(())
 }
 
 /// On the first line, with the statements below it, and then with a comment that opens there and closes again.
@@ -374,28 +520,6 @@ impl Hand {
         Ok(())
     }
 
-    fn click(&mut self, x: f32, y: f32) -> Outcome<()> {
-        let (button, position) = (MouseButton::Left, point(px(x), px(y)));
-        let modifiers = Modifiers::default();
-        self.with(|window, cx| {
-            let down = MouseDownEvent {
-                button,
-                position,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            };
-            window.dispatch_event(PlatformInput::MouseDown(down), cx);
-            let up = MouseUpEvent {
-                button,
-                position,
-                modifiers,
-                click_count: 1,
-            };
-            window.dispatch_event(PlatformInput::MouseUp(up), cx);
-        })
-    }
-
     /// On the line that somebody pulls, half way down.
     fn button(&mut self, down: bool, x: f32) -> Outcome<()> {
         let (button, position) = (MouseButton::Left, point(px(x), px(500.)));
@@ -433,7 +557,7 @@ impl Hand {
 
     /// As after a change of the size, when nothing of the last frame can be used.
     fn whole_frame(&mut self) -> Outcome<Duration> {
-        let begun = Instant::now();
+        let begun = Watch::start();
         self.with(|window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -484,10 +608,18 @@ impl Hand {
     }
 
     fn scroll(&mut self, x: f32, y: f32) -> Outcome<()> {
+        self.wheel((800., 700.), (x, y))
+    }
+
+    fn scroll_at(&mut self, x: f32, y: f32, down: f32) -> Outcome<()> {
+        self.wheel((x, y), (0., down))
+    }
+
+    fn wheel(&mut self, at: (f32, f32), by: (f32, f32)) -> Outcome<()> {
         self.with(|window, cx| {
             let event = ScrollEvent {
-                position: point(px(800.), px(700.)),
-                delta: ScrollDelta::Pixels(point(px(x), px(y))),
+                position: point(px(at.0), px(at.1)),
+                delta: ScrollDelta::Pixels(point(px(by.0), px(by.1))),
                 ..Default::default()
             };
             window.dispatch_event(PlatformInput::Scroll(event), cx);
@@ -572,6 +704,50 @@ impl Hand {
     /// Lets the app work in the meantime, so never zero.
     async fn pause(&self, time: Duration) {
         self.cx.background_executor().timer(time).await;
+    }
+}
+
+/// The time of this thread. What it waits for a core that others have is left out, or a busy machine would be measured
+/// and not Tandem. Only Linux counts that.
+struct Watch {
+    begun: Instant,
+    worked: Duration,
+    waited: Duration,
+}
+
+impl Watch {
+    fn start() -> Self {
+        // The system brings the first number up to date when a thread gives its core away.
+        std::thread::yield_now();
+        let begun = Instant::now();
+        // After the clock here and before it in `elapsed`, so that no wait is left out that was not in the time.
+        let (worked, waited) = Self::counted();
+        Self {
+            begun,
+            worked,
+            waited,
+        }
+    }
+
+    /// How long this thread has had a core and how long it has waited for one.
+    fn counted() -> (Duration, Duration) {
+        let counted = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+        let mut numbers = counted.split(' ').map(|number| {
+            let number = number.parse().unwrap_or_default();
+            Duration::from_nanos(number)
+        });
+        let mut next = || numbers.next().unwrap_or_default();
+        (next(), next())
+    }
+
+    fn elapsed(&self) -> Duration {
+        let waited = Self::counted().1.saturating_sub(self.waited);
+        self.begun.elapsed().saturating_sub(waited)
+    }
+
+    fn worked(&self) -> Duration {
+        std::thread::yield_now();
+        Self::counted().0.saturating_sub(self.worked)
     }
 }
 

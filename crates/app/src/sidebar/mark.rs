@@ -8,8 +8,8 @@ use gpui_kit::{
 };
 use tandem_core::{Removal, SourceId, Workspace};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
     /// The human is asked for its password, and has not answered yet.
     Waits,
     Removing,
@@ -25,18 +25,10 @@ impl Mark {
             .is_some_and(|question| !question.answered)
             .then_some(Self::Waits)
     }
-
-    /// Behind the name of the source, for a screen reader.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Waits => text::WAITS,
-            Self::Removing => text::REMOVING,
-        }
-    }
 }
 
 /// As wide as the icon whose place it takes.
-pub(super) fn icon(
+pub(crate) fn icon(
     source: SourceId,
     name: &str,
     mark: Option<Mark>,

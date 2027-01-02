@@ -1,7 +1,7 @@
 //! Stored sources that this version does not understand. They are listed, and all one can do is to remove them.
 
 use crate::{
-    sidebar::FIRST,
+    sidebar::{FIRST, assert_on},
     support::{Given, Opened},
     tabs::{assert_focus, says, tab, there},
 };
@@ -49,11 +49,11 @@ fn they_are_the_last_row_and_the_keys_lead_there(cx: &mut TestAppContext) {
     );
     opened.press("secondary-1", cx);
     opened.press("down", cx);
-    assert_focus(&opened, ROW, cx);
+    assert_on(&opened, ROW, cx);
     opened.press("down", cx);
-    assert_focus(&opened, ROW, cx);
+    assert_on(&opened, ROW, cx);
     opened.press("up", cx);
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
     opened.press("end", cx);
     // There is nothing behind it that could be removed with one key.
     opened.press("delete", cx);
@@ -82,7 +82,7 @@ fn they_are_the_last_row_and_the_keys_lead_there(cx: &mut TestAppContext) {
     assert_focus(&opened, CLOSE, cx);
     opened.press("escape", cx);
     assert!(!there(&opened, LIST, cx));
-    assert_focus(&opened, ROW, cx);
+    assert_on(&opened, ROW, cx);
 }
 
 #[gpui_kit::test]
@@ -149,11 +149,11 @@ fn while_one_goes_its_button_says_so(cx: &mut TestAppContext) {
         // The focus is not lost in a button that is off.
         opened.press("escape", cx);
         assert!(!there(opened, LIST, cx));
-        assert_focus(opened, ROW, cx);
+        assert_on(opened, ROW, cx);
     });
     opened.settle(cx);
     assert_eq!(how_many(&opened, cx), 1);
-    assert_focus(&opened, ROW, cx);
+    assert_on(&opened, ROW, cx);
 }
 
 /// Nobody knows whether it had a password, so nobody says that it had one.
@@ -211,7 +211,7 @@ fn they_are_listed_also_if_there_is_no_other_source(cx: &mut TestAppContext) {
         .open(cx);
     assert!(there(&opened, "start-enter", cx) && there(&opened, "sources-none", cx));
     opened.press("secondary-1", cx);
-    assert_focus(&opened, ROW, cx);
+    assert_on(&opened, ROW, cx);
     opened.press("enter", cx);
     assert!(there(&opened, LIST, cx));
     opened.press("escape", cx);

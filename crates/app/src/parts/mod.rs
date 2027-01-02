@@ -9,8 +9,10 @@ pub(crate) mod line;
 pub(crate) mod menu;
 pub(crate) mod question;
 mod ring;
+mod words;
 
 pub use ring::ring;
+pub(crate) use words::{bold, tip};
 
 use crate::{
     commands::Command,

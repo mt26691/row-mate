@@ -8,7 +8,8 @@
 //! | Folder of a screen | Shows |
 //! | --- | --- |
 //! | `shell` | the window around everything, and the start screen |
-//! | `sidebar` | the sources |
+//! | `sidebar` | the sources, and the heading above them |
+//! | `schema` | what the sources contain, as the tree in the sidebar |
 //! | `tabs` | the tab bar, and what is below it in one tab |
 //! | `editor` | the upper half of a SQL tab |
 //! | `grid` | the lower half |
@@ -36,6 +37,7 @@ pub mod editor;
 mod errors;
 pub mod grid;
 pub mod parts;
+mod schema;
 pub mod shell;
 pub mod sidebar;
 pub mod sources;

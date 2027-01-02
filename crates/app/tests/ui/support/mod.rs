@@ -340,6 +340,13 @@ impl Opened {
         self.settle(cx);
     }
 
+    /// What a screen reader gets: `nodes` by a short id, and the id of the one it is on as `active_descendant_focus`.
+    pub fn for_screen_reader(&self, cx: &mut TestAppContext) -> serde_json::Value {
+        VisualTestContext::from_window(self.window, cx).simulate_accessibility_activation();
+        let tree = self.look(cx, |window, _| window.debug_a11y_tree_json());
+        serde_json::from_str(&tree.unwrap()).unwrap()
+    }
+
     /// As if the human had closed it.
     pub fn close_window(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, _| window.remove_window())
@@ -389,4 +396,9 @@ pub fn config(host: &str) -> PostgresConfig {
 /// Whether the next key goes to this element.
 pub fn has_focus(window: &Window, id: impl Into<ElementId>) -> bool {
     window.find(id).focused() == Some(true)
+}
+
+/// Whether the next key goes to this row of the schema tree. The tree has the focus, and a row in it is selected.
+pub fn is_on(window: &Window, id: impl Into<ElementId>) -> bool {
+    has_focus(window, "sources") && window.find(id).selected() == Some(true)
 }

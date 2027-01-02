@@ -526,5 +526,5 @@ fn a_split_comes_back_with_both_tabs_on_top_and_the_focus_on_its_side(cx: &mut T
     );
     assert_typing_goes_into(&opened, "slow payouts", cx);
     press(&opened, &["ctrl-1"], cx);
-    assert_focus(&opened, FIRST, cx);
+    crate::sidebar::assert_on(&opened, FIRST, cx);
 }

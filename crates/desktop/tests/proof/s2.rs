@@ -10,11 +10,14 @@
 //! | APP-5: a damaged file | `app_5_a_damaged_file_is_set_aside_and_the_window_says_where` in `life.rs` |
 //! | SRC-2: a removed source takes its entry out of the keychain, which this display does not have | `a_source_goes_with_its_password_its_runs_and_its_connections` in `runtime` |
 //! | SRC-2: a stored source that this version does not understand | `unreadable.rs` in the tests of `app` |
+//! | SCH-1: every state of the tree, every key and the mouse | `schema.rs` in the tests of `app`, and its pictures in the example `look` |
+//! | SCH-1: 5,000 tables in frames of 16 ms | the example `measure` of `app`, with `tree` |
 //! | TAB-2: a power cut in the middle of saving | `going_on.rs` in `store` |
 
 use crate::{
     app::{App, new_home, run},
     s1::{address, open_on_the_server},
+    typing::{Unikey, press_letters},
 };
 use serde_json::Value;
 use std::{
@@ -22,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tandem_testkit::{Database, DifficultServer, Login};
+use tandem_testkit::{Database, DifficultServer, Login, on_each_version};
 
 /// TAB-2 promises what was typed this long before the app dies.
 const TYPED_BEFORE: Duration = Duration::from_secs(1);
@@ -63,7 +66,7 @@ fn seen(app: &mut App) -> Seen {
         tabs.iter().map(|tab| (label(tab), on_top(tab))).collect()
     };
     let (left, right) = (bar("side-left"), bar("side-right"));
-    let sources = elements(app, "role:ListBoxOption within=sidebar");
+    let sources = elements(app, "role:treeitem within=sidebar");
     Seen {
         window: (window.width, window.height),
         sources: sources.iter().map(label).collect(),
@@ -173,6 +176,93 @@ async fn app_1_and_tab_2_all_is_where_it_was_after_a_crash_and_after_quitting() 
         assert_eq!((&*open, &*sessions), ("0", "0"), "nobody has used a source");
         app.press("ctrl+q");
         assert!(app.end().success(), "{}", app.stderr());
+    }
+}
+
+/// Names with all that a name can have, in a schema that is not in the path.
+const DIFFICULT: [(&str, &str); 3] = [
+    ("Đơn.hàng \"x\" ", "don hang"),
+    ("two\nlines", "two"),
+    (
+        "N23456789012345678901234567890123456789012345678901234567890123",
+        "n234",
+    ),
+];
+
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn sch_1_and_sch_3_a_table_is_found_by_typing_and_opened_whatever_its_name() {
+    on_each_version(async |db| {
+        let quoted = |name: &str| format!("\"Kho hàng\".\"{}\"", name.replace('"', "\"\""));
+        db.execute("CREATE SCHEMA \"Kho hàng\"; CREATE EXTENSION hstore")
+            .await;
+        for (at, (name, _)) in DIFFICULT.iter().enumerate() {
+            let name = quoted(name);
+            db.execute(&format!("CREATE TABLE {name} AS SELECT {at} AS a"))
+                .await;
+        }
+        let home = new_home();
+        let mut app = App::start_in(&home, |_| {});
+        app.add_source("orders-dev", &address(&db.login()));
+        app.drive("key escape secondary-1 right");
+        app.until("label:\"Kho hàng, schema, 3 tables\"");
+        // The first schema is that of the path.
+        app.drive("key down down right");
+        app.until("label:\"twoU+000Alines, table\"");
+
+        for (at, (name, typed)) in DIFFICULT.iter().enumerate() {
+            app.drive(&format!("type {typed}"));
+            app.until_says("id:schema-told", "1 found");
+            app.photograph(&format!("sch-1-found-{at}-pg{}", db.version()));
+            app.drive("key enter");
+            app.wait_for_cell(&at.to_string());
+            assert_eq!(text(&mut app), format!("SELECT * FROM {};", quoted(name)));
+            // Back to the tree, which still shows what was found.
+            app.drive("key secondary-1");
+            app.drive("key escape");
+        }
+    })
+    .await;
+}
+
+/// The first letter is typed where there is no field yet, and the next ones change it.
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn sch_1_and_edit_6_unikey_finds_a_name_from_its_first_letter_on() {
+    let db = Database::on(18).await;
+    for (at, name) in ["don", "đơn hàng", "Ấp"].iter().enumerate() {
+        db.execute(&format!("CREATE TABLE \"{name}\" AS SELECT {at} AS a"))
+            .await;
+    }
+    for (way, order, hamlet) in [("telex", "ddown", "aasp"), ("vni", "d9o7n", "a61p")] {
+        let unikey = Unikey::start(way);
+        let mut app = unikey.start_app();
+        app.add_source("orders-dev", &address(&db.login()));
+        app.drive("key escape");
+        app.drive("key secondary-1 right");
+        app.until("label:\"public, schema, 3 tables\"");
+        app.drive("key down right");
+        app.until("label:\"don, table\"");
+
+        app.take_keyboard();
+        press_letters(order);
+        app.until_says("id:schema-told", "1 found");
+        app.photograph(&format!("edit-6-{way}-in-the-tree"));
+        app.press("Return");
+        app.wait_for_cell("1");
+        assert_eq!(
+            text(&mut app),
+            "SELECT * FROM public.\"đơn hàng\";",
+            "{way}"
+        );
+
+        app.drive("key secondary-1");
+        app.drive("key escape");
+        app.take_keyboard();
+        // Enter comes right behind the last letter, as from somebody who knows the name.
+        press_letters(hamlet);
+        app.press("Return");
+        app.wait_for_cell("2");
     }
 }
 

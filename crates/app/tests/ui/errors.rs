@@ -3,6 +3,8 @@
 //! How the mark follows its line through every kind of change is tested in `src/editor/place.rs`, and what needs the
 //! kit's own editor in `src/editor/tests.rs`.
 
+mod missing;
+
 use crate::{
     editor::{a_tab_with, able, press, run, says, sent, text},
     support::{Given, Opened, has_focus},

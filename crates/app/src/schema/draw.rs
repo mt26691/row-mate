@@ -1,0 +1,393 @@
+//! One row, in the sizes of `solo`, Every kind of row.
+
+use super::{
+    Tree,
+    key::{Key, Part},
+    message::Message,
+    place::{Heights, ROW},
+    rows::{Mark, Row, What},
+    says::{self, AtEnd},
+};
+use crate::{
+    parts,
+    sidebar::mark,
+    strings::sources,
+    theme::{
+        self,
+        tokens::{self, Palette},
+    },
+};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Role, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt,
+    assets::IconName,
+    base::ElementExt,
+    component::{ActiveTheme, h_flex, v_flex},
+    div,
+    prelude::FluentBuilder,
+    px, relative, svg,
+};
+use tandem_core::Environment;
+
+/// How far in a row begins. Deeper than that nothing moves in any further, because a name needs the room.
+const STEPS: [f32; 6] = [12., 28., 44., 62., 82., 102.];
+/// What a row keeps free at both ends for the line around it when it has the keyboard.
+const LINE: f32 = 2.;
+/// The kit's rows have 1, which cuts off what is above and below a Vietnamese vowel.
+const TEXT_LINE: f32 = 1.5;
+/// The sign for a function. The kit has none that looks like one.
+const FUNCTION: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5c-2-.3-2.5.8-2.8 2.5L6.3 10c-.3 1.4-.9 2-2.3 1.7M4.8 5.8h4.6"/></svg>"#;
+
+/// How a row looks besides what it says.
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    pub selected: bool,
+    /// The next key is for it.
+    pub has_keys: bool,
+    /// Too narrow for words that the icon says too.
+    pub narrow: bool,
+    pub filtering: bool,
+    /// It stays at the top while its place has gone, so it is drawn beside the list.
+    pub stuck: Option<Stuck>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Stuck {
+    /// The same row is in the list too. A screen reader should find it once.
+    pub twice: bool,
+}
+
+pub(super) fn step(of: usize) -> Pixels {
+    px(STEPS[of.min(STEPS.len() - 1)])
+}
+
+impl Tree {
+    pub(super) fn draw_row(&self, at: usize, look: Look, cx: &Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(at) else {
+            return div().into_any_element();
+        };
+        match &row.what {
+            What::Message(_, message) => self.draw_message(at, row, message, look, cx),
+            _ => self.draw_line(at, row, look, cx),
+        }
+    }
+
+    fn draw_line(&self, at: usize, row: &Row, look: Look, cx: &Context<Self>) -> AnyElement {
+        let palette = theme::palette(cx);
+        let key = row.key();
+        let id = match look.stuck {
+            Some(_) => format!("stuck/{}", key.path()).into(),
+            None => key.id(),
+        };
+        let quiet = matches!(row.what, What::Quiet(..));
+        let dim = quiet || matches!(&row.what, What::Schema(schema) if schema.no_access.is_some());
+        let line = h_flex()
+            .id(id)
+            .map(|line| match look.stuck {
+                Some(Stuck { twice: true }) => line,
+                _ => self.accessible(line, row, look),
+            })
+            .test_support()
+            .w_full()
+            .h(ROW)
+            .pl(step(row.step) - px(LINE))
+            .pr(px(12. - LINE))
+            .gap(px(6.))
+            .border_2()
+            .border_color(match look.has_keys {
+                true => palette.human.into(),
+                false => gpui_kit::transparent_black(),
+            })
+            .text_size(tokens::size::BODY)
+            .line_height(relative(TEXT_LINE))
+            .text_color(if dim { palette.text_3 } else { palette.text })
+            .when(look.selected, |line| line.bg(palette.human_tint))
+            .when(!look.selected, |line| {
+                line.hover(|style| style.bg(palette.hover))
+            });
+        let line = match quiet {
+            true => line.child(div().min_w_0().truncate().child(row.name())),
+            false => line
+                .children(self.arrow(at, row, cx))
+                .children(icon(row, palette))
+                .child(name(row, cx))
+                .children(production(row, palette))
+                .children(end(says::at_end(row, look.filtering), look.narrow, palette)),
+        };
+        line.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |tree, event: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                tree.pressed(at, window, cx);
+                tree.open_menu(at, event.position, window, cx);
+            }),
+        )
+        .on_click(cx.listener(move |tree, event: &ClickEvent, window, cx| {
+            tree.clicked(at, event, window, cx);
+        }))
+        // It would lie over the menu, which opens where the mouse is.
+        .when(self.menu.is_none(), |line| {
+            let tree = cx.entity();
+            line.tooltip(move |window, cx| {
+                let lines = tree.read(cx).tip(&key);
+                parts::tip("schema-tip", lines, window, cx)
+            })
+        })
+        .into_any_element()
+    }
+
+    fn accessible(
+        &self,
+        line: gpui_kit::Stateful<Div>,
+        row: &Row,
+        look: Look,
+    ) -> gpui_kit::Stateful<Div> {
+        let is_lost = self.branch_of(row).is_some_and(|branch| branch.is_lost());
+        line.role(Role::TreeItem)
+            .aria_label(says::read_out(row, is_lost))
+            .aria_level(row.level)
+            .aria_position_in_set(row.place.0)
+            .aria_size_of_set(row.place.1)
+            .aria_selected(look.selected)
+            .when_some(row.open, |line, open| line.aria_expanded(open))
+            .when(look.selected, |line| line.aria_active_descendant())
+    }
+
+    /// The place before the name. Free if there is nothing to unfold, and not there for a column.
+    fn arrow(&self, at: usize, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
+        if matches!(row.what, What::Column(..)) {
+            return None;
+        }
+        let place = div().flex_none().size(px(14.));
+        let Some(open) = row.open else {
+            return Some(place.into_any_element());
+        };
+        let icon = match open {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
+        };
+        let arrow = place
+            .id("arrow")
+            // Easier to hit than what is seen.
+            .child(
+                div()
+                    .id(SharedString::from(format!("arrow/{}", row.key().path())))
+                    .test_support()
+                    .m(px(-5.))
+                    .p(px(5.))
+                    .child(parts::small(icon).text_color(theme::palette(cx).text_3))
+                    .on_click(cx.listener(move |tree, _, window, cx| {
+                        cx.stop_propagation();
+                        tree.pressed(at, window, cx);
+                        tree.fold(at, cx);
+                    })),
+            );
+        Some(arrow.into_any_element())
+    }
+
+    fn draw_message(
+        &self,
+        at: usize,
+        row: &Row,
+        message: &Message,
+        look: Look,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let palette = theme::palette(cx);
+        let key = row.key();
+        let left = match key {
+            Key::Nothing => 28.,
+            _ => 48.,
+        };
+        let heights: Heights = self.place.heights.clone();
+        let measured = key.clone();
+        let text = message.text.iter().cloned();
+        let element = v_flex()
+            .id(key.id())
+            .role(Role::TreeItem)
+            .aria_label(message.says())
+            .aria_level(row.level)
+            .aria_position_in_set(row.place.0)
+            .aria_size_of_set(row.place.1)
+            .aria_selected(look.selected)
+            .when(look.selected, |element| element.aria_active_descendant())
+            .test_support()
+            .w_full()
+            .items_start()
+            .gap(px(4.))
+            .pt(px(4. - LINE))
+            .pb(px(8. - LINE))
+            .pl(px(left - LINE))
+            .pr(px(12. - LINE))
+            .border_2()
+            .border_color(match look.has_keys {
+                true => palette.human.into(),
+                false => gpui_kit::transparent_black(),
+            })
+            .text_size(tokens::size::BODY)
+            .line_height(relative(tokens::line::UI))
+            .on_prepaint(move |bounds, _, _| {
+                heights
+                    .borrow_mut()
+                    .insert(measured.clone(), bounds.size.height);
+            })
+            .child(
+                div()
+                    .w_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(message.title.clone()),
+            )
+            .children(text.map(|words| div().w_full().text_color(palette.text_2).child(words)))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .mt(px(4.))
+                    .children(self.draw_buttons(&key.path(), &message.buttons, cx)),
+            )
+            .on_click(cx.listener(move |tree, _, window, cx| tree.pressed(at, window, cx)));
+        element.into_any_element()
+    }
+}
+
+fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
+    let small = |icon: IconName| {
+        let icon = parts::small(icon).text_color(palette.text_3);
+        Some(icon.into_any_element())
+    };
+    let marked = |mark: Mark, icon: IconName| match mark {
+        Mark::None | Mark::Waiting | Mark::Removing => small(icon),
+        Mark::Reading => {
+            let ring = div().id("reading").test_support().flex_none();
+            Some(ring.child(parts::ring("ring")).into_any_element())
+        }
+        Mark::Bad => Some(
+            parts::small(IconName::CircleAlert)
+                .text_color(palette.error)
+                .into_any_element(),
+        ),
+    };
+    let function = || {
+        let sign = svg().data(FUNCTION).flex_none().size(px(14.));
+        Some(sign.text_color(palette.text_3).into_any_element())
+    };
+    match &row.what {
+        What::Source(source, mark) => {
+            let up = match mark {
+                Mark::Reading | Mark::Bad => return marked(*mark, IconName::Database),
+                Mark::None => None,
+                Mark::Waiting => Some(mark::Mark::Waits),
+                Mark::Removing => Some(mark::Mark::Removing),
+            };
+            let icon = mark::icon(source.id, &row.name(), up, palette);
+            Some(icon.into_any_element())
+        }
+        What::Schema(schema) => marked(schema.mark, IconName::Folder),
+        What::Folder(_, _, super::rows::Count::NotRead) => marked(Mark::Bad, IconName::Folder),
+        What::Folder(_, which, _) => match which {
+            super::key::Folder::Views => small(IconName::PanelTop),
+            super::key::Folder::Functions => function(),
+            super::key::Folder::Types => small(IconName::Braces),
+        },
+        What::Extension(..) => small(IconName::Package),
+        What::Relation(relation, _) => small(match super::rows::is_view(relation) {
+            true => IconName::PanelTop,
+            false => IconName::Table2,
+        }),
+        What::Part(_, Part::Partitions) => small(IconName::Table2),
+        What::Part(_, Part::KeysAndIndexes) => small(IconName::Hash),
+        What::Function(..) => function(),
+        What::Type(..) => small(IconName::Braces),
+        What::Unusable(_) => Some(
+            parts::small(IconName::TriangleAlert)
+                .text_color(palette.warning)
+                .into_any_element(),
+        ),
+        What::Column(..)
+        | What::Key(..)
+        | What::Index(..)
+        | What::Partition(_)
+        | What::Quiet(..)
+        | What::Message(..) => None,
+    }
+}
+
+fn name(row: &Row, cx: &App) -> Div {
+    let name = row.name();
+    let marks: Vec<_> = marks_as_drawn(row);
+    let words = parts::bold(&name, &marks);
+    let place = div().min_w(px(24.)).whitespace_nowrap().overflow_hidden();
+    match &row.what {
+        What::Folder(..) | What::Part(..) | What::Extension(..) => place.text_ellipsis(),
+        // Its table stands above it, and the end tells it from the others.
+        What::Partition(_) => place.text_ellipsis_start(),
+        _ => place.text_ellipsis_middle(),
+    }
+    .when(matches!(row.what, What::Column(..)), |place| {
+        place
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_size(tokens::size::META)
+    })
+    .child(words)
+}
+
+/// Behind the name of a source.
+fn production(row: &Row, palette: &Palette) -> Option<AnyElement> {
+    let What::Source(source, _) = &row.what else {
+        return None;
+    };
+    (source.environment == Environment::Production).then(|| {
+        parts::environment(
+            ("source-environment", source.id.number()).into(),
+            source.environment,
+            sources::PROD,
+            palette,
+        )
+        .into_any_element()
+    })
+}
+
+/// The marks count in the name, and what is drawn has its hidden characters written out.
+fn marks_as_drawn(row: &Row) -> Vec<std::ops::Range<usize>> {
+    let whole = row.whole_name();
+    let drawn = |at: usize| {
+        let before = whole.get(..at).unwrap_or(whole);
+        parts::hidden::written_out(before).len()
+    };
+    let marks = row.marks.iter();
+    marks
+        .map(|mark| drawn(mark.start())..drawn(mark.end()))
+        .collect()
+}
+
+/// How much sooner than a name the type behind it gives way. With less, the name would lose the smallest part of a pixel
+/// at the same time, and a name that does not quite fit has dots in it.
+const SOFT: f32 = 1e8;
+
+fn end(end: AtEnd, narrow: bool, palette: &Palette) -> Option<AnyElement> {
+    let place = div()
+        .ml_auto()
+        .whitespace_nowrap()
+        .text_size(tokens::size::META)
+        .text_color(palette.text_3);
+    let soft = |place: Div, words: SharedString| {
+        place
+            .flex_shrink(SOFT)
+            .min_w(px(40.))
+            .overflow_hidden()
+            .text_ellipsis()
+            .text_right()
+            .child(words)
+    };
+    Some(
+        match end {
+            AtEnd::Nothing => return None,
+            AtEnd::Word(_) | AtEnd::SoftWord(_) if narrow => return None,
+            AtEnd::Whole(words) => place.flex_none().child(words),
+            AtEnd::Word(word) => place.flex_none().child(word),
+            AtEnd::Soft(words) | AtEnd::SoftWord(words) => soft(place, words),
+        }
+        .into_any_element(),
+    )
+}
