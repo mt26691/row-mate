@@ -268,7 +268,7 @@ async fn how_long_5_000_tables_take() {
                 );
                 let whole = timed.whole();
                 assert_eq!(whole.relations.len(), 5_000);
-                assert_eq!(whole.relations.iter().map(|one| one.columns.len()).sum::<usize>(), 99_965);
+                assert_eq!(whole.relations.iter().map(|one| one.known_columns().len()).sum::<usize>(), 99_965);
             }
         }
     })

@@ -67,7 +67,7 @@ pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
             let (role, owner) = (row.text(5)?, row.text(6)?);
             let info = SchemaInfo {
                 is_system: (name.starts_with("pg_") && !row.is(1)?) || name == "information_schema",
-                tables: row.number(2).unwrap_or(0),
+                tables: Some(row.number(2).unwrap_or(0)),
                 comment: row.text(3).map(Into::into),
                 no_access: (!has_access).then(|| NoAccess {
                     role: role.into(),
@@ -99,9 +99,8 @@ pub(super) async fn read(asker: &Asker<'_>) -> Result<SchemaList, RunError> {
     asker.expect_no_cancel()?;
 
     let without_theirs = schemas.into_iter().map(|(number, mut info)| {
-        info.tables = info
-            .tables
-            .saturating_sub(theirs.get(&number).copied().unwrap_or(0));
+        let theirs = theirs.get(&number).copied().unwrap_or(0);
+        info.tables = info.tables.map(|all| all.saturating_sub(theirs));
         info
     });
     let mut schemas: Vec<_> = without_theirs.collect();
@@ -339,6 +338,15 @@ fn does_not_exist(name: &str) -> RunError {
     )
 }
 
+pub(super) fn no_such_relation(schema: &str, name: &str) -> RunError {
+    ours(
+        SqlState::UNDEFINED_TABLE,
+        format!("relation \"{schema}.{name}\" does not exist"),
+        schema,
+        DatabaseCause::DoesNotExist,
+    )
+}
+
 fn no_access(name: &str) -> RunError {
     ours(
         SqlState::INSUFFICIENT_PRIVILEGE,
@@ -348,7 +356,7 @@ fn no_access(name: &str) -> RunError {
     )
 }
 
-/// What the server says when a statement names such a schema.
+/// What the server says when a statement names such a thing.
 fn ours(code: SqlState, message: String, schema: &str, cause: DatabaseCause) -> RunError {
     DatabaseError {
         code: code.code().to_owned(),

@@ -15,21 +15,27 @@ pub fn table(schema: &str, name: &str, columns: &[(&str, &str)]) -> Relation {
             nullable: true,
             default: None,
             comment: None,
+            fields: Vec::new(),
         });
+    let relation = RelationRef {
+        number: None,
+        schema: Some(schema.into()),
+        name: name.into(),
+    };
     Relation {
-        relation: RelationRef {
-            number: None,
-            schema: Some(schema.into()),
-            name: name.into(),
-        },
-        kind: RelationKind::Table,
-        rows: None,
-        comment: None,
-        columns: columns.collect(),
-        keys: Vec::new(),
-        indexes: Vec::new(),
-        partitions: None,
-        extension: None,
+        columns: Some(columns.collect()),
+        ..Relation::new(relation, RelationKind::Table)
+    }
+}
+
+/// The same relation as a server lists it that tells the rest only table by table.
+pub fn listed(relation: &Relation) -> Relation {
+    Relation {
+        partition_column: relation.partition_column.clone(),
+        clustering: relation.clustering.clone(),
+        days: relation.days.clone(),
+        extension: relation.extension.clone(),
+        ..Relation::new(relation.relation.clone(), relation.kind)
     }
 }
 
@@ -43,7 +49,7 @@ pub fn schema_list(schemas: &[Schema]) -> SchemaList {
         SchemaInfo {
             name: schema.name.clone(),
             is_system: false,
-            tables: tables.count() as u64,
+            tables: Some(tables.count() as u64),
             comment: None,
             no_access: None,
         }

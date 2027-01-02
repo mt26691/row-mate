@@ -112,7 +112,7 @@ fn in_part(relation: &Relation, part: Part) -> usize {
 
 /// Its type, whether it is in the primary key, and the table that it leads to.
 fn column(relation: &Relation, at: usize) -> (String, bool, Option<String>) {
-    let column = &relation.columns[at];
+    let column = &relation.known_columns()[at];
     let to = leads_to(relation, &column.name);
     (
         written_out(&column.type_name),
@@ -317,7 +317,7 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>, seen: &Seen, filtering: bo
             all_if(relation.rows.is_some() || relation.kind == RelationKind::ForeignTable)
         }
         What::Column(relation, at) => {
-            comment = relation.columns[*at].comment.as_ref();
+            comment = relation.known_columns()[*at].comment.as_ref();
             name_and_end(row, name, is_whole)
         }
         What::Key(..) | What::Index(..) => name_and_end(row, name, is_whole),
@@ -392,7 +392,7 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
         What::Extension(_, extension) => extension.name.clone(),
         What::Relation(relation, _) => language.name(&relation.relation),
         What::Partition(partition) => language.name(&partition.relation),
-        What::Column(relation, at) => of(None, &relation.columns[*at].name),
+        What::Column(relation, at) => of(None, &relation.known_columns()[*at].name),
         What::Key(relation, at) => of(None, &relation.keys[*at].name),
         What::Index(relation, at) => {
             let schema = relation.relation.schema.as_deref();

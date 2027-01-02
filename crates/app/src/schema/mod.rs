@@ -683,6 +683,8 @@ impl Tree {
         let schema = match scope {
             CatalogScope::Schemas => None,
             CatalogScope::Schema(schema) => Some(schema),
+            // Nothing in the tree asks for one alone before T2116, which also says what is to be heard then.
+            CatalogScope::Relation { .. } => return,
         };
         let view = self.desk.read(cx).runtime().catalogs().view(source);
         let of_schema = schema.as_ref().and_then(|schema| view.contents.get(schema));

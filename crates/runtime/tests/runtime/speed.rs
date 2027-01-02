@@ -75,8 +75,9 @@ fn speed_of_a_large_catalog() {
                 nullable: true,
                 default: Some(ColumnDefault::Expression("now()".into())),
                 comment: None,
+                fields: Vec::new(),
             };
-            table.columns = (1..=20).map(column).collect();
+            table.columns = Some((1..=20).map(column).collect());
             Arc::new(table)
         });
         public.relations = tables.collect();

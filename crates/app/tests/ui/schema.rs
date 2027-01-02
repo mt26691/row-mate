@@ -197,7 +197,7 @@ fn with_audit() -> SchemaList {
     list.schemas.push(SchemaInfo {
         name: "audit".into(),
         is_system: false,
-        tables: 7,
+        tables: Some(7),
         comment: None,
         no_access: Some(NoAccess {
             role: "linh_ro".to_owned().into(),

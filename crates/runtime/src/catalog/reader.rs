@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tandem_connector_api::{
-    CatalogPart, CatalogScope, CatalogSink, Connector, Schema, SchemaList, Timestamp,
+    CatalogPart, CatalogScope, CatalogSink, Connector, Relation, Schema, SchemaList, Timestamp,
 };
 use tandem_core::RunError;
 use tokio::runtime::Handle;
@@ -15,7 +15,7 @@ use super::{Catalogs, names};
 use crate::Pending;
 use crate::guard::{Broke, guard};
 use crate::passwords::{NotConnected, Ticket};
-use crate::run::CANCEL_PATIENCE;
+use crate::run::cancel_patience;
 use crate::runtime::no_answer;
 use crate::sessions::Link;
 
@@ -163,7 +163,8 @@ impl Reader {
                 () = sleep(PATIENCE) => {
                     tracing::warn!(source = %self.of.source, "a server did not answer a question about its catalog");
                     // So that it does not go on with something that nobody waits for.
-                    let _ = timeout(CANCEL_PATIENCE, guard(link.cancel())).await;
+                    let patience = cancel_patience(&*self.connector);
+                    let _ = timeout(patience, guard(link.cancel())).await;
                     return Err(no_answer("No answer within a minute.").into());
                 }
             }
@@ -229,6 +230,7 @@ impl CatalogSink for Parts {
 enum Read {
     Schemas(SchemaList),
     Schema(Schema),
+    Relation(Box<Relation>),
 }
 
 impl Read {
@@ -239,6 +241,7 @@ impl Read {
                 let functions = schema.functions.as_ref().map_or(0, Vec::len);
                 schema.relations.len() + functions + schema.types.as_ref().map_or(0, Vec::len)
             }
+            Self::Relation(relation) => relation.known_columns().len(),
         }
     }
 
@@ -258,6 +261,16 @@ impl Read {
                 Some(before) => share(before, schema),
                 None => Arc::new(schema),
             }),
+            Self::Relation(relation) => {
+                let schema = relation.relation.schema.as_deref().unwrap_or_default();
+                let before = started.before.relation(schema, &relation.relation.name);
+                let before = before.and_then(|cached| cached.known.as_ref());
+                let same = before.filter(|known| *known.content == *relation);
+                Content::Relation(match same {
+                    Some(same) => same.content.clone(),
+                    None => Arc::from(relation),
+                })
+            }
         }
     }
 }
@@ -288,6 +301,8 @@ enum Building {
         has_functions: bool,
         has_types: bool,
     },
+    /// The schema and the name of the one that is wanted.
+    Relation([String; 2], Option<Box<Relation>>),
     Nonsense,
 }
 
@@ -300,6 +315,9 @@ impl Building {
                 has_functions: false,
                 has_types: false,
             },
+            CatalogScope::Relation { schema, name } => {
+                Self::Relation([schema.clone(), name.clone()], None)
+            }
         }
     }
 
@@ -325,6 +343,19 @@ impl Building {
                 },
                 CatalogPart::Types(all),
             ) => (schema.types, *has) = (all, true),
+            (Self::Relation([schema, name], found @ None), CatalogPart::Relations(all)) => {
+                let mut all = all.into_iter();
+                match (all.next(), all.next()) {
+                    (Some(one), None)
+                        if one.relation.schema.as_ref() == Some(schema)
+                            && one.relation.name == *name
+                            && one.columns.is_some() =>
+                    {
+                        *found = Some(Box::new(one));
+                    }
+                    _ => *self = Self::Nonsense,
+                }
+            }
             _ => *self = Self::Nonsense,
         }
     }
@@ -332,7 +363,7 @@ impl Building {
     fn so_far(&self) -> Option<Arc<Schema>> {
         match self {
             Self::Schema { schema, .. } => Some(Arc::new(schema.clone())),
-            Self::Schemas(_) | Self::Nonsense => None,
+            Self::Schemas(_) | Self::Relation(..) | Self::Nonsense => None,
         }
     }
 
@@ -345,6 +376,7 @@ impl Building {
                 has_functions: true,
                 has_types: true,
             } => Some(Read::Schema(schema)),
+            Self::Relation(_, found) => found.map(Read::Relation),
             Self::Schema { .. } | Self::Nonsense => None,
         }
     }
