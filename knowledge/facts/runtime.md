@@ -5,6 +5,7 @@
 - A task that was woken last sits in the LIFO slot of its worker, and no other worker can take it from there. So code that wakes a task and then blocks its thread leaves the task stranded until it returns. Our `RowSink` avoids it, see `runtime/src/run.rs`. (source, `worker.rs`)
 - With the clock paused, `Instant::now()` stands still until every task waits. Tests that need a real server must not pause it. (tested)
 
+- A thread of `spawn_blocking` has a stack of 2 MB, and overflowing it ends the whole process, not the task. Following a column through 170 `FULL JOIN … USING` with 60 calls around it did that in a debug build, on 15 to 19. What calls itself for everything inside of something else gets a thread with a stack of its own, as in `facts.rs`. A release build was not tried. (tested)
 - The paused clock also stands still while a thread of `spawn_blocking` is busy. A test that holds one with a lock and sleeps waits for ever. (tested)
 - `select!` keeps what a branch returns until its handler is done. If that borrows a field, such as the `Permit` of `Sender::reserve`, no other handler can change `self`. (compiler)
 

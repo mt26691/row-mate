@@ -4,7 +4,7 @@ use crate::{
     desk::Desk,
     errors::foreign,
     grid,
-    strings::{form, status as text},
+    strings::{agents, form, status as text},
     tabs::Tabs,
     theme::{self, tokens},
 };
@@ -63,6 +63,12 @@ impl Render for Status {
                 None => grid::status(desk, tab),
             },
             None if tabs.shows_unsaved_source(cx) => vec![form::NOT_SAVED.into()],
+            None if tabs.connects_agent(cx) => {
+                let to = desk.for_agents();
+                to.map(|to| agents::listens(to.port).into())
+                    .into_iter()
+                    .collect()
+            }
             None if desk.workspace().sources().next().is_none() => vec![text::NO_SOURCE.into()],
             None if desk.workspace().tabs().is_empty() => vec![text::NO_TAB.into()],
             None => Vec::new(),

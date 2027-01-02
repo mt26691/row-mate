@@ -122,7 +122,7 @@ impl State {
 
     pub fn view(&self, source: &Source) -> Arc<CatalogView> {
         let entry = self.entries.get(&source.id);
-        let entry = entry.filter(|entry| entry.source.config == source.config);
+        let entry = entry.filter(|entry| entry.source.config.is_same_place(&source.config));
         entry.map(|entry| entry.view.clone()).unwrap_or_default()
     }
 
@@ -166,7 +166,7 @@ impl State {
 
     fn adopt(&mut self, source: &Arc<Source>) -> Option<Arc<CatalogView>> {
         let entry = self.entries.get_mut(&source.id)?;
-        if entry.source.config == source.config {
+        if entry.source.config.is_same_place(&source.config) {
             entry.source = source.clone();
             return None;
         }
@@ -190,7 +190,7 @@ impl State {
 
     pub fn after_run(&mut self, run: &AfterRun<'_>) {
         let has_changed = self.has_changed(run);
-        let fits = |entry: &Entry| entry.source.config == run.source.config;
+        let fits = |entry: &Entry| entry.source.config.is_same_place(&run.source.config);
         // Something that nobody has read cannot be old, and it is the human who decides when we connect.
         let Some(mut entry) = self.existing(run.source.id, fits) else {
             return;
@@ -255,7 +255,11 @@ impl State {
     /// A new one is empty. `None` if the source leads somewhere else by now.
     fn entry(&mut self, source: &Arc<Source>) -> Option<Open<'_>> {
         let now = self.leads_to.get(&source.id);
-        if now.is_some_and(|now| now.as_ref() != Some(&source.config)) {
+        let leads_there = |now: &Option<SourceConfig>| {
+            let now = now.as_ref();
+            now.is_some_and(|now| now.is_same_place(&source.config))
+        };
+        if now.is_some_and(|now| !leads_there(now)) {
             return None;
         }
         self.adopt(source);
@@ -525,6 +529,7 @@ mod tests {
                 schema: None,
                 tls: TlsMode::Off,
                 authority: None,
+                instance: None,
             }),
             password: PasswordState::NotGiven,
             group: None,

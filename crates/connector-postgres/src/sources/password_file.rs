@@ -201,6 +201,7 @@ fn config(line: Line) -> Option<PostgresConfig> {
         role: line.role.for_the_form()?,
         schema: None,
         authority: None,
+        instance: None,
     })
 }
 

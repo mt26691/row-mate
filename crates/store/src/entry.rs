@@ -20,7 +20,7 @@
 //!   not fit is refused and never cut, and then the password lasts for this session.
 
 use serde::{Deserialize, Serialize};
-use tandem_core::{PostgresConfig, Secret, SourceConfig, TlsMode};
+use tandem_core::{PasswordLogin, Secret, SourceConfig};
 
 use crate::keychain::Fault;
 
@@ -34,13 +34,13 @@ struct Entry {
     password: String,
 }
 
-/// What the keychain keeps for this password.
+/// What the keychain keeps for this password. Nothing for a source without a login: nobody could ever ask for it.
 pub fn of(login: &SourceConfig, password: &Secret) -> Result<Secret, Fault> {
-    let SourceConfig::Postgres(login) = login;
+    let PasswordLogin { host, port, role } = login.password_login().ok_or(Fault::Other)?;
     let entry = Entry {
-        host: login.host.clone(),
-        port: login.port,
-        role: login.role.clone(),
+        host: host.to_owned(),
+        port,
+        role: role.to_owned(),
         password: password.expose().to_owned(),
     };
     let text = serde_json::to_string(&entry).map_err(|_| Fault::Other)?;
@@ -54,18 +54,12 @@ pub fn password_for(login: &SourceConfig, entry: &Secret) -> Option<Secret> {
     let entry: Entry = text
         .starts_with('{')
         .then(|| serde_json::from_str(text).ok())??;
-    // All that is not in the entry is empty here and not taken from `login`: what a login learns to compare one day must
-    // not look as if the entry said it.
-    let given_for = SourceConfig::Postgres(PostgresConfig {
-        host: entry.host,
+    // Not `is_same_login`, which also knows the instances of Google. The entry names none, and the old address of one can
+    // belong to somebody else by now.
+    let given_for = PasswordLogin {
+        host: &entry.host,
         port: entry.port,
-        database: String::new(),
-        role: entry.role,
-        schema: None,
-        tls: TlsMode::VerifyFull,
-        authority: None,
-    });
-    given_for
-        .is_same_login(login)
-        .then(|| Secret::new(entry.password))
+        role: &entry.role,
+    };
+    (login.password_login() == Some(given_for)).then(|| Secret::new(entry.password))
 }

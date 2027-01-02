@@ -31,6 +31,7 @@ fn home_with_a_source_in_draft() -> PathBuf {
             schema: None,
             tls: TlsMode::Off,
             authority: None,
+            instance: None,
         }),
         password: PasswordState::NotGiven,
         group: None,

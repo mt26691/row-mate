@@ -25,6 +25,8 @@ pub(super) struct Before {
     /// Its name says "prod", and whoever chose the environment knew that.
     label: bool,
     host: bool,
+    /// The form does not show which instance of Google it is, and a copy still belongs to that.
+    pub config: PostgresConfig,
 }
 
 impl Before {
@@ -59,6 +61,14 @@ pub(super) struct Aftermath {
     pub old: Vec<TabId>,
 }
 
+/// This form is for PostgreSQL. Nothing else gets into it.
+pub(super) fn postgres(config: &SourceConfig) -> Option<&PostgresConfig> {
+    match config {
+        SourceConfig::Postgres(config) => Some(config),
+        SourceConfig::BigQuery(_) => None,
+    }
+}
+
 impl SourceForm {
     /// Fills the form with this source, to change it.
     pub fn edit(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,7 +89,9 @@ impl SourceForm {
     }
 
     fn fill_from(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
-        let SourceConfig::Postgres(config) = &source.config;
+        let Some(config) = postgres(&source.config) else {
+            return;
+        };
         for (field, value) in [
             (Field::Label, source.name.trim()),
             (Field::Host, &config.host),
@@ -108,6 +120,7 @@ impl SourceForm {
             environment,
             label: names_production(&self.value(Field::Label, cx)),
             host: names_production(&config.host),
+            config: config.clone(),
         });
         self.authority = config.authority.clone();
         let proposed = TlsMode::at_first(&config.host) == config.tls && self.authority.is_none();
@@ -136,7 +149,6 @@ impl SourceForm {
         let Some(old) = self.old(cx) else {
             return true;
         };
-        let SourceConfig::Postgres(config) = &old.config;
         // An address that nobody has read yet fills the fields when Save is pressed.
         let address =
             self.own.contains(&Field::Address) && !self.value(Field::Address, cx).is_empty();
@@ -146,7 +158,7 @@ impl SourceForm {
             || self.value(Field::Label, cx) != old.name.trim()
             || self.has_other_group(old.group.as_ref(), cx)
             || self.chosen_environment(cx).0 != Some(old.environment)
-            || self.config(cx).as_ref() != Some(config)
+            || self.config(cx).map(SourceConfig::Postgres).as_ref() != Some(&old.config)
     }
 
     /// Also if only the disk refused it the last time.
@@ -165,10 +177,10 @@ impl SourceForm {
     /// Who the password of the source is for, if that is not who stands in the form.
     pub(super) fn other_login(&self, cx: &App) -> Option<OtherLogin> {
         let old = self.old(cx)?;
-        if old.password == PasswordState::NotGiven {
+        if !old.password.is_there() {
             return None;
         }
-        let SourceConfig::Postgres(was) = &old.config;
+        let was = postgres(&old.config)?;
         let now = PostgresConfig {
             host: self.host(cx),
             // What is no port leads nowhere, and so to another server.
@@ -176,6 +188,7 @@ impl SourceForm {
             role: self.value(Field::Role, cx),
             ..was.clone()
         };
+        let now = was.typed_over(now);
         let is_same = old
             .config
             .is_same_login(&SourceConfig::Postgres(now.clone()));
@@ -199,13 +212,13 @@ impl SourceForm {
     /// The password that the source keeps if it is saved now, as far as the human has been told.
     pub(super) fn kept(&self, cx: &App) -> Option<PasswordState> {
         let state = self.old(cx)?.password;
-        let kept = state != PasswordState::NotGiven && !self.elsewhere && !self.forgets;
+        let kept = state.is_there() && !self.elsewhere && !self.forgets;
         kept.then_some(state)
     }
 
     /// Whether the human wants it gone. With another login it goes anyway.
     pub(super) fn will_forget(&self, cx: &App) -> bool {
-        let has = |old: &Arc<Source>| old.password != PasswordState::NotGiven;
+        let has = |old: &Arc<Source>| old.password.is_there();
         self.forgets && self.old(cx).is_some_and(has)
     }
 

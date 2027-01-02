@@ -132,7 +132,7 @@ async fn a_database_in_another_encoding_is_read_like_others() {
         let create = format!("CREATE DATABASE {name} ENCODING 'LATIN1' LOCALE 'C' TEMPLATE template0");
         db.execute(&create).await;
         let mut login = db.login();
-        let SourceConfig::Postgres(config) = &mut login.config;
+        let SourceConfig::Postgres(config) = &mut login.config else { panic!("not PostgreSQL") };
         config.database.clone_from(&name);
         let session = session(&login).await;
         let text = "BEGIN READ WRITE; CREATE SCHEMA \"Été\"; CREATE TABLE \"Été\".\"ß\" (\"é\" int); COMMIT";

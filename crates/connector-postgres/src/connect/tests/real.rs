@@ -26,7 +26,9 @@ fn connector() -> PostgresConnector {
 }
 
 fn with(mut login: Login, change: impl FnOnce(&mut PostgresConfig)) -> Login {
-    let SourceConfig::Postgres(config) = &mut login.config;
+    let SourceConfig::Postgres(config) = &mut login.config else {
+        panic!("not PostgreSQL")
+    };
     change(config);
     login
 }
@@ -49,7 +51,9 @@ async fn cause(login: &Login) -> ConnectCause {
 }
 
 async fn session(login: &Login) -> PostgresSession {
-    let SourceConfig::Postgres(config) = &login.config;
+    let SourceConfig::Postgres(config) = &login.config else {
+        panic!("not PostgreSQL")
+    };
     open(config, login.password.as_ref(), &nowhere(), LIMIT)
         .await
         .unwrap()

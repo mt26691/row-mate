@@ -6,6 +6,7 @@
 use super::{
     Place, Tabs, ago,
     fit::{self, Row, Wish},
+    forms::OpenForm,
     marks::Mark,
     names, newest_run,
     rename::{self, Rename, RenameEvent},
@@ -126,6 +127,7 @@ impl Tabs {
     fn items(&self, side: Side, cx: &App) -> Vec<Item> {
         let workspace = self.desk.read(cx).workspace();
         let (top, here) = (self.top_of(side, cx), side == self.side(cx));
+        let is_for_agent = |id| self.page(id).is_some_and(OpenForm::is_for_agent);
         let item = |place| {
             let on_top = place == top;
             let plain = |id: ElementId, name: SharedString, icon| Item {
@@ -147,7 +149,7 @@ impl Tabs {
                 Place::Form(id) => plain(
                     ("tab-form", id.number()).into(),
                     self.name_of_form(id, cx),
-                    Some(IconName::Database),
+                    (!is_for_agent(id)).then_some(IconName::Database),
                 ),
                 Place::Tab(tab) => {
                     let name = self.names.get(&tab);

@@ -33,7 +33,9 @@ const CANCELLED: Duration = Duration::from_secs(1);
 
 /// As somebody would paste it.
 pub fn address(login: &Login) -> String {
-    let SourceConfig::Postgres(config) = &login.config;
+    let SourceConfig::Postgres(config) = &login.config else {
+        panic!("not PostgreSQL")
+    };
     let password = login
         .password
         .as_ref()

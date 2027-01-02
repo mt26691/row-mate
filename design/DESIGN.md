@@ -971,7 +971,7 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 - An agent exists once its command was copied. Leaving the page before that leaves nothing behind.
 - The full token is copied once, by you. Afterwards the button is "Make a new token", also after 2 minutes without a call.
 - A revoked token, an old one and a wrong one are the same to Tandem. It says "a token that Tandem does not know" and never guesses whose it was.
-- Two terminals with one token cannot be told apart. The page says so and does not pretend to notice.
+- One folder has one agent, because the server is always called `tandem` there. The page says that the next one takes its place. Two terminals with one token cannot be told apart. The page says so and does not pretend to notice.
 
 **Stopping.** Pause is in the title bar from the first connected agent on and stays on after a restart. Off, Revoke and the switch of the server work as well. None of them touches your own work.
 

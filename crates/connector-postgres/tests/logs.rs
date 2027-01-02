@@ -77,7 +77,9 @@ async fn the_log_names_no_password_no_source_and_nothing_the_server_says() {
         causes.push(error.map(|error| error.cause.clone()));
         secrets.extend(password.iter().map(|password| password.expose().to_owned()));
         secrets.extend(error.map(|error| error.message.clone()));
-        let SourceConfig::Postgres(config) = config;
+        let SourceConfig::Postgres(config) = config else {
+            panic!("not PostgreSQL")
+        };
         // `shop`, `wrong` and `localhost` are words that could stand anywhere, so they count in quotes only.
         for name in [&config.role, &config.database, &config.host] {
             secrets.extend([format!("\"{name}\""), format!("={name}")]);

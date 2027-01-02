@@ -64,6 +64,8 @@ All tools return structured content plus the same JSON as text for older clients
 
 Build the answer in order of value and stop at 16 KB: status, columns, sample rows, then more rows. Cells are cut at 200 characters with the original length noted. When something is left out, the answer says what and which call returns it.
 
+A statement an agent wants to run may be 100 KB long. A longer one is refused before it is parsed, because parsing it would delay the human.
+
 ## Errors
 
 `{ "code", "message", "hint", "retry" }`, where `retry` is `no`, `now` or `after_change`.
