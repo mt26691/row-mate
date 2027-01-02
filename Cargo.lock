@@ -7892,6 +7892,7 @@ dependencies = [
  "arrow",
  "async-trait",
  "tandem-core",
+ "tandem-testkit",
  "thiserror 2.0.30",
 ]
 

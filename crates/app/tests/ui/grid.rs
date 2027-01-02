@@ -17,7 +17,7 @@ use tandem_core::{
     Command, ConnectCause, Refusal, RunError, RunLimits, RunTarget, TextEdit, TextRange,
 };
 use tandem_runtime::{ColumnKind, ColumnMeta};
-use tandem_testkit::{Gate, Script, column, connect_error, database_error, records, script};
+use tandem_testkit::{Gate, Script, Watch, column, connect_error, database_error, records, script};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -264,9 +264,10 @@ fn a_value_of_300_mb_is_cut_before_it_is_drawn(cx: &mut TestAppContext) {
         ]))])
     });
     let opened = run(made, cx);
-    let started = std::time::Instant::now();
+    let watch = Watch::start();
     let said = says(&opened, cell(0, 1), cx).unwrap();
-    assert!(started.elapsed() < SECOND, "{:?}", started.elapsed());
+    let worked = watch.worked();
+    assert!(worked < SECOND, "{worked:?}");
     assert!(said.len() < 4_000);
     assert!(said.ends_with("[cut, 300 MB in all]"), "{said}");
 }
