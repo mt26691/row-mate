@@ -20,7 +20,7 @@ case $option in
   --no-release) tests=("$name::" life::) ;;
   *) echo "Unknown option: $option"; exit 2 ;;
 esac
-for tool in Xvfb openbox xdotool xclip import convert ibus-daemon dbus-daemon; do
+for tool in Xvfb openbox xdotool xclip xprop import convert ibus-daemon dbus-daemon; do
   command -v "$tool" >/dev/null || { echo "STOPPED: $tool is missing. Run scripts/dev-env.sh ui"; exit 1; }
 done
 
