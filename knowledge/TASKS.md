@@ -625,7 +625,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Left for S7, with SRC-3:** "Close 1 idle session" counts a connection that the server has ended while its tab was idle. Nobody hears of that before the next run. `Session` in `connector-api` needs a method that waits for the end, as `closed` in `connector-postgres/src/connect/way.rs` does for a helper program, and `Seat` in `runtime` has to wait for it between two runs and tell `SessionChanged`.
 - **Not tested:** the quotes on a Mac.
 
-**T217 · The system schemas can be opened** · `review` · **UI**
+**T217 · The system schemas can be opened** · `done` · **UI**
 `app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
 - **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
 - **How:** `schema/system.rs` has the two names and decides what the filter takes from them, for the tree and later for the search in `⌘K` and `⌘P`. The row is `What::System`, its key `Key::System`.
@@ -652,7 +652,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
 - **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
 
-**T220 · What the last review of S2 found** · `review` · **UI**
+**T220 · What the last review of S2 found** · `done` · **UI**
 `app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
 - **Done when:**
   - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
