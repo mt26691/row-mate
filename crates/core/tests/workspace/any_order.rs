@@ -33,7 +33,7 @@ struct World {
     not_stored: BTreeSet<SourceId>,
     now: i64,
     next: u64,
-    /// Ids that created something which is still there.
+    /// Ids that created something which is still there, and those of agents that were revoked.
     used: BTreeSet<u64>,
     /// Every tab that there ever was, open or closed. A text that is not here any more is lost. There are never more
     /// than a hundred closed ones in these tests.
@@ -575,9 +575,6 @@ impl World {
         if let [Event::SourceRemoved(source)] = applied.events[..] {
             self.used.remove(&source.number());
         }
-        if let Command::ClientRevoked { client } = envelope.command {
-            self.used.remove(&client.number());
-        }
     }
 
     // ------------------------------------------------------------ what holds at any moment
@@ -723,7 +720,10 @@ impl World {
             for part in [Part::Sources, Part::Tabs, Part::Agents] {
                 self.slow.works(part, true);
             }
-            if let Some((source, saved)) = self.slow.answers.pop_front() {
+            // Nobody waits for an answer about one that was removed meanwhile.
+            if let Some((source, saved)) = self.slow.answers.pop_front()
+                && groups(&self.workspace).contains_key(&source)
+            {
                 let change = SourceChange::Saved(saved);
                 self.send(Command::SourceChanged { source, change });
             }
@@ -752,6 +752,10 @@ impl World {
         self.used.extend(texts.keys().map(|tab| tab.number()));
         self.used
             .extend(workspace.clients().map(|client| client.id.number()));
+        let tabs = workspace.tabs().iter();
+        let tabs = tabs.chain(workspace.closed_tabs().iter().map(|closed| &closed.tab));
+        let opened_by = tabs.filter_map(|tab| tab.opened_by);
+        self.used.extend(opened_by.map(ClientId::number));
         self.runs.clear();
         self.newest.clear();
         self.leads_to.clear();
@@ -768,18 +772,19 @@ impl World {
         self.check_disk();
     }
 
-    /// What the human has closed while nothing could be saved has to be named, if the next start would open it again.
+    /// What the human has closed has to be named for as long as the next start would open it again.
     fn check_what_comes_back(&mut self) {
         let now = &self.workspace;
         let comes_back = now.comes_back();
         let kinds = comes_back.iter().map(first_word);
         self.seen
             .extend(kinds.map(|kind| format!("{kind} comes back")));
-        if !matches!(now.agents_state(), AgentsState::Stopped(_)) {
-            assert!(comes_back.is_empty(), "{comes_back:?}");
+        if self.disk.agents().is_none() {
+            assert!(comes_back.is_empty(), "the human could close nothing");
             return;
         }
-        if now.agents_state() == AgentsState::Stopped(StoreError::NotReadable) {
+        if self.slow.disk.agents().is_none() {
+            assert!(comes_back.contains(&ComesBack::WhatWasThere));
             return;
         }
         let next = Workspace::new(self.slow.disk.stored());
@@ -909,7 +914,26 @@ proptest! {
     }
 }
 
-/// The test above proves nothing about places that its steps never reach.
+/// Found by the test above, about once in twelve runs.
+#[test]
+fn a_source_can_be_gone_before_its_last_answer_from_the_disk_is_heard() {
+    let mut world = World::new();
+    world.send(add_source(None));
+    let source = SourceId::new(world.next);
+    world.slow.works(Part::Sources, false);
+    world.send(Command::RemoveSource {
+        source,
+        leave_password: false,
+    });
+    world.send(Command::SourceChanged {
+        source,
+        change: SourceChange::Removed(Ok(())),
+    });
+    assert!(!world.slow.answers.is_empty(), "this is about nothing");
+    world.restart(true, true);
+}
+
+/// [`whatever_is_sent_in_whatever_order_the_rules_hold`] proves nothing about places that its steps never reach.
 #[test]
 fn the_steps_get_everywhere() {
     let mut runner = TestRunner::deterministic();
@@ -984,6 +1008,7 @@ fn the_steps_get_everywhere() {
         "no run: OtherSource",
         "Restart",
         "an agent sees its own tab",
+        "WhatWasThere comes back",
         "Client comes back",
         "OldToken comes back",
         "AllOfThem comes back",

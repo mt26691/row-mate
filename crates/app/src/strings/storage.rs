@@ -36,6 +36,11 @@ pub fn why(error: StoreError) -> &'static str {
 /// agent or of the source.
 pub fn comes_back(closed: &ComesBack, name: &str) -> Words {
     match closed {
+        ComesBack::WhatWasThere => (
+            "All agents are disconnected".into(),
+            "After the next start those from before could be there again, and see what they saw."
+                .into(),
+        ),
         ComesBack::Client(_) => (
             format!("{name} is revoked"),
             "After the next start this agent could connect again.".into(),

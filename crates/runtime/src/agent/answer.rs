@@ -1,11 +1,14 @@
-//! What an answer is made of. Nothing here takes a `String`, so no value gets into an answer before `policy` has looked at
-//! it, whoever writes the answer.
+//! What an answer is made of. Nothing here takes a `String`, a number or a `bool`, because a value of a row can be each of
+//! them. So none gets into an answer before `policy` has looked at it, whoever writes the answer.
+//!
+//! **If you need another number,** give [`Count`] a function that takes what it is counted from, and not the number.
 
 use std::fmt;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tandem_core::{RunId, SourceId, TabId};
+use tandem_core::{Revision, RunId, SourceId, TabId, Tally};
 use tandem_policy::AgentValue;
 
 /// What may leave for the agent: one JSON object, masked and short enough. Send it as it is. Nothing may be added, because
@@ -30,19 +33,22 @@ impl fmt::Debug for Answer {
     }
 }
 
-/// A part of an [`Answer`]: our own words, numbers, ids, what `policy` has let through, and lists and objects of these.
+/// A part of an [`Answer`]: our own words, ids, [counts](Count) and [flags](Flag), what `policy` has let through, and lists
+/// and objects of these.
 ///
 /// ```
 /// # use tandem_core::{ColumnMask, NameRule, TabId};
 /// # use tandem_policy::for_agent;
-/// # use tandem_runtime::{Answer, Content};
+/// # use tandem_runtime::{Answer, Content, Count, Flag};
 /// let cell = for_agent(Some("anna@example.com"), &ColumnMask::NotKnown, &NameRule::default());
+/// let rows = vec![Content::from(vec![cell])];
 /// let answer = Answer::new([
 ///     ("tab", TabId::new(7).into()),
-///     ("rows", vec![Content::from(vec![cell])].into()),
-///     ("more", true.into()),
+///     ("count", Count::of(&rows).into()),
+///     ("rows", rows.into()),
+///     ("more", Flag::Yes.into()),
 /// ]);
-/// assert_eq!(answer.as_json(), r#"{"tab":"tab_7","rows":[["[masked]"]],"more":true}"#);
+/// assert_eq!(answer.as_json(), r#"{"tab":"tab_7","count":1,"rows":[["[masked]"]],"more":true}"#);
 /// ```
 ///
 /// A text that was made while the program runs does not fit, whether it is a value, a name or a message of the server:
@@ -60,6 +66,23 @@ impl fmt::Debug for Answer {
 /// # use tandem_core::Hidden;
 /// # use tandem_runtime::Content;
 /// let content: Content = Hidden::from("anna@example.com").into();
+/// ```
+///
+/// Neither do a number and a `bool`. A salary and a diagnosis can be one:
+///
+/// ```compile_fail,E0277
+/// # use tandem_runtime::{Cell, Content};
+/// # fn answer(cell: Cell<'_>) -> Option<Content> {
+/// let Cell::Integer(salary) = cell else { return None };
+/// Some(salary.into())
+/// # }
+/// ```
+/// ```compile_fail,E0277
+/// # use tandem_runtime::{Cell, Content};
+/// # fn answer(cell: Cell<'_>) -> Option<Content> {
+/// let Cell::Boolean(is_ill) = cell else { return None };
+/// Some(is_ill.into())
+/// # }
 /// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct Content(
@@ -87,9 +110,62 @@ impl From<Words> for Content {
     }
 }
 
-impl From<bool> for Content {
-    fn from(yes: bool) -> Self {
-        Self(yes.to_string())
+/// Something that is so or not, such as whether there are more rows. In JSON it is `true` or `false`.
+///
+/// There is no way from a `bool` to it, so whoever makes one writes down both cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    Yes,
+    No,
+}
+
+impl From<Flag> for Content {
+    fn from(flag: Flag) -> Self {
+        Self(matches!(flag, Flag::Yes).to_string())
+    }
+}
+
+/// A number that comes from counting or measuring, and never from a row.
+///
+/// ```compile_fail,E0423
+/// # use tandem_runtime::Count;
+/// let count = Count(4_111_111_111_111_111);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Count(u64);
+
+impl Count {
+    /// How many there are in this list.
+    pub fn of<T>(list: &[T]) -> Self {
+        Self(list.len().try_into().unwrap_or(u64::MAX))
+    }
+
+    /// How many rows a run has loaded.
+    pub fn rows(tally: &Tally) -> Self {
+        Self(tally.rows)
+    }
+
+    pub fn milliseconds(took: Duration) -> Self {
+        Self(took.as_millis().try_into().unwrap_or(u64::MAX))
+    }
+}
+
+/// For the call that goes on from it.
+impl From<Revision> for Count {
+    fn from(revision: Revision) -> Self {
+        Self(revision.number())
+    }
+}
+
+impl From<Count> for Content {
+    fn from(count: Count) -> Self {
+        Self(count.0.to_string())
+    }
+}
+
+impl From<Count> for Words {
+    fn from(count: Count) -> Self {
+        Self(count.0.to_string())
     }
 }
 
@@ -165,25 +241,6 @@ impl From<AgentValue> for Content {
     }
 }
 
-/// As numbers where they stand alone.
-macro_rules! numbers {
-    ($($number:ty)*) => {$(
-        impl From<$number> for Content {
-            fn from(number: $number) -> Self {
-                Self(number.to_string())
-            }
-        }
-
-        impl From<$number> for Words {
-            fn from(number: $number) -> Self {
-                Self(number.to_string())
-            }
-        }
-    )*};
-}
-
-numbers! { u32 u64 usize i64 }
-
 /// As text such as `tab_7`, because they are larger than what many programs can read as a number.
 macro_rules! ids {
     ($($id:ty)*) => {$(
@@ -202,3 +259,63 @@ macro_rules! ids {
 }
 
 ids! { SourceId TabId RunId }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::results::Cell;
+    use tandem_core::{Hidden, Secret, Timestamp};
+
+    /// Does not compile as soon as one of them fits: then there are two ways to read `_`, and the compiler says that it
+    /// needs a type.
+    macro_rules! fits_nowhere {
+        ($($from:ty)*) => {
+            $(fits_nowhere! { @ $from => Content Words Count Flag AgentValue })*
+        };
+        (@ $from:ty => $($to:ty)*) => {$(
+            const _: fn() = || {
+                trait Fits<How> {
+                    fn fits() {}
+                }
+                struct ByItself;
+                impl<T: ?Sized> Fits<()> for T {}
+                impl<T: Into<$to>> Fits<ByItself> for T {}
+                <$from as Fits<_>>::fits();
+            };
+        )*};
+    }
+
+    fits_nowhere! {
+        bool char
+        i8 i16 i32 i64 i128 isize
+        u8 u16 u32 u64 u128 usize
+        f32 f64
+        String Box<str> std::sync::Arc<str> std::borrow::Cow<'static, str>
+        Vec<u8> &'static [u8]
+        Vec<String> Option<String> Option<i64> Vec<Option<i64>>
+        Value Cell<'static>
+        Hidden<String> Secret
+        Timestamp
+    }
+
+    #[test]
+    fn what_was_counted_is_a_number() {
+        let tally = Tally {
+            rows: 1_200,
+            took: Duration::from_micros(2_900),
+        };
+        let counts = vec![
+            Count::of(&["a", "b"]),
+            Count::rows(&tally),
+            Count::milliseconds(tally.took),
+            Count::milliseconds(Duration::MAX),
+            Count::from(Revision::new(7)),
+        ];
+        let text = format!("[2,1200,2,{},7]", u64::MAX);
+        assert_eq!(Content::from(counts).0, text);
+        let words = Words::from([Count::rows(&tally).into(), " rows".into()]);
+        assert_eq!(words.as_str(), "1200 rows");
+        let flags = vec![Flag::Yes, Flag::No];
+        assert_eq!(Content::from(flags).0, "[true,false]");
+    }
+}

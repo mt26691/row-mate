@@ -55,14 +55,10 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         tracing::warn!(kind = ?error.kind(), "this start cannot be counted");
         Ids::unsaved()
     });
-    let store = Arc::new(store);
-    let account = {
-        let store = store.clone();
-        move |source| store.account(source)
-    };
+    let account = store.accounts();
     let parts = Parts {
         postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
-        store,
+        store: Arc::new(store),
         ids: ids.clone(),
     };
     let (runtime, answers) = Runtime::start(on, parts);
@@ -248,5 +244,18 @@ mod tests {
         workers.finish(closer.get().unwrap());
         let (next, ..) = open(Some(&folder));
         assert!(next.is_ok(), "{:?}", next.err());
+    }
+
+    /// Whatever of the window is still there then must not hold the store.
+    #[test]
+    fn when_the_runtime_has_ended_the_next_one_can_open_the_folder() {
+        let folder = Folder::new("window-left");
+        let (first, closer, workers) = open(Some(&folder));
+        let first = first.expect("a new folder can be opened");
+        workers.finish(closer.get().unwrap());
+        let (next, ..) = open(Some(&folder));
+        assert!(next.is_ok(), "{:?}", next.err());
+        let account = (first.account)(SourceId::new(7));
+        assert!(account.ends_with("/source_7"), "{account}");
     }
 }

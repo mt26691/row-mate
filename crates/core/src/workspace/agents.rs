@@ -37,29 +37,38 @@ impl Workspace {
         self.strangers.as_ref()
     }
 
-    /// What the next start would open again, because it could not be saved. Agents are stopped for as long as there is
-    /// something, and whoever quits now has to be told. What opens most comes first. Empty while saving works: then it
-    /// takes a moment at most.
-    pub fn comes_back(&self) -> Vec<ComesBack> {
+    /// What the next start would open again if the app ended now, because nobody has said yet that it is saved. What opens
+    /// most comes first.
+    ///
+    /// If saving works, it is on its way and usually gone from here in a moment. If it does not, agents are
+    /// [stopped](AgentsState::Stopped). Whoever quits has to wait for it in the first case and has to be told in both.
+    pub fn comes_back(&self) -> &[ComesBack] {
+        &self.comes_back
+    }
+
+    /// To be called whenever `agents` or `on_disk` has changed.
+    pub(super) fn compare_with_disk(&mut self) {
+        let Ok(now) = &self.agents else {
+            // The human can close nothing then.
+            return;
+        };
         let mut all = Vec::new();
-        if let (Ok(now), StorageState::NotSaved(_)) = (&self.agents, self.agent_storage) {
-            for one in self
-                .on_disk
-                .iter()
-                .flat_map(|then| now.what_comes_back(then))
-            {
-                if !all.contains(&one) {
-                    all.push(one);
-                }
+        for one in self.on_disk.iter().flat_map(|then| match then {
+            Some(then) => now.what_comes_back(then),
+            None => vec![ComesBack::WhatWasThere],
+        }) {
+            if !all.contains(&one) {
+                all.push(one);
             }
         }
         all.sort_by_key(|one| match one {
-            ComesBack::Client(_) => 0,
-            ComesBack::OldToken(_) => 1,
-            ComesBack::AllOfThem => 2,
-            ComesBack::Source(_) => 3,
+            ComesBack::WhatWasThere => 0,
+            ComesBack::Client(_) => 1,
+            ComesBack::OldToken(_) => 2,
+            ComesBack::AllOfThem => 3,
+            ComesBack::Source(_) => 4,
         });
-        all
+        self.comes_back = all;
     }
 
     pub fn agents_state(&self) -> AgentsState {
@@ -182,6 +191,7 @@ impl Workspace {
     pub(super) fn revoke(&mut self, id: ClientId) -> Result<Applied, Rejection> {
         self.known_client(id)?;
         self.agents_mut()?.clients.remove(&id);
+        self.old_clients.insert(id);
         self.last_calls.remove(&id);
         self.connected.remove(&id);
         Ok(done([Event::AgentsChanged], None))
@@ -221,15 +231,15 @@ impl Workspace {
     }
 
     pub(super) fn agents_are_saved(&mut self, stored: Arc<StoredAgents>) -> Applied {
-        let at = self
-            .on_disk
-            .iter()
-            .position(|one| Arc::ptr_eq(one, &stored));
+        let is_it = |one: &Arc<StoredAgents>| Arc::ptr_eq(one, &stored);
+        let mut on_disk = self.on_disk.iter();
+        let at = on_disk.position(|one| one.as_ref().is_some_and(is_it));
         match at {
             Some(at) => drop(self.on_disk.drain(..at)),
             // Nobody was told to save that, so it says nothing about the others.
-            None => self.on_disk.insert(0, stored),
+            None => self.on_disk.insert(0, Some(stored)),
         }
+        self.compare_with_disk();
         done(None, None)
     }
 
