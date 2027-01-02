@@ -4,15 +4,16 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tandem_core::{
-    Actor, AgentMode, AuditEntry, Code, Command, Decision, Effect, FoundColumns, MaskList,
-    PasswordState, Reason, RunId, Selection, SourceChange, SourceId, TabId, TextRange, Timestamp,
+    Actor, AgentMode, AuditEntry, Code, Command, Decision, Effect, Environment, FoundColumns,
+    MaskList, PasswordChange, PasswordState, PostgresConfig, Reason, RunId, Selection,
+    SourceChange, SourceConfig, SourceId, TabId, TextRange, Timestamp,
 };
 use tandem_policy::Gate;
 use tandem_runtime::{AgentError, Call, CatalogScope, Visitor};
 use tandem_testkit::connector_api::Schema;
 use tandem_testkit::{FakeConnector, schema_list, script, table};
 
-use crate::support::{App, FakeStore, MARKER, stored};
+use crate::support::{App, FakeStore, MARKER, config, stored};
 
 const ONE: SourceId = SourceId::new(1);
 /// Agents may not know of it, and everything in it is called like the marker.
@@ -26,16 +27,18 @@ impl App {
     /// Agents see this source from now on, and it has no masked columns. Nothing reads them before T314, so this says what
     /// the runtime would.
     pub fn show(&mut self, source: SourceId) {
-        let mode = Command::SetAgentMode {
-            source,
-            mode: AgentMode::Draft,
-            for_production: false,
-        };
-        let envelope = self.ids.envelope(Actor::Human, mode);
+        let effects = self.decide(open(source));
+        self.runtime.as_mut().unwrap().carry_out(effects);
+    }
+
+    /// Agents know of it, and what the runtime should do about it is left to the test.
+    fn decide(&mut self, command: Command) -> Vec<Effect> {
+        let envelope = self.ids.envelope(Actor::Human, command);
         let applied = self.workspace.apply(envelope, &Gate).unwrap();
+        let mut others = Vec::new();
         for effect in applied.effects {
-            let Effect::FindMasked { order, .. } = effect else {
-                self.runtime.as_mut().unwrap().carry_out(vec![effect]);
+            let Effect::FindMasked { source, order } = effect else {
+                others.push(effect);
                 continue;
             };
             let list = MaskList {
@@ -47,11 +50,13 @@ impl App {
                 order: order.number,
                 found: Ok(FoundColumns::new(&order, list)),
             };
+            let source = source.id;
             let change = Command::SourceChanged { source, change };
             let envelope = self.ids.envelope(Actor::System, change);
             self.workspace.apply(envelope, &Gate).unwrap();
         }
         self.runtime().publish(self.workspace.snapshot());
+        others
     }
 
     pub async fn ask(&self, visitor: &Visitor, call: Call) -> Result<Value, AgentError> {
@@ -64,6 +69,14 @@ impl App {
     async fn log(&self, visitor: &Visitor) -> Vec<AuditEntry> {
         let log = self.runtime().last_calls(visitor.client(), 1_000).await;
         log.unwrap()
+    }
+}
+
+fn open(source: SourceId) -> Command {
+    Command::SetAgentMode {
+        source,
+        mode: AgentMode::Draft,
+        for_production: false,
     }
 }
 
@@ -307,6 +320,28 @@ async fn a_search_finds_tables_and_columns_and_says_where_it_did_not_look() {
     assert_eq!(found["found"][0]["kind"], "table");
 }
 
+/// The catalog hears of a new address a moment later than agents can.
+#[tokio::test(start_paused = true)]
+async fn nothing_of_the_old_database_is_found_at_a_new_address() {
+    let (mut app, fake) = house();
+    let me = app.visitor();
+    read_catalog(&mut app, &fake, vec![shop("")]).await;
+    let SourceConfig::Postgres(before) = config();
+    let _not_yet = app.decide(Command::ChangeSource {
+        source: ONE,
+        name: "stored".into(),
+        environment: Environment::Local,
+        config: SourceConfig::Postgres(PostgresConfig {
+            host: "db.example.com".into(),
+            ..before
+        }),
+        password: PasswordChange::Keep,
+    });
+    let _not_yet = app.decide(open(ONE));
+    let found = app.ask(&me, search(ONE, "orders")).await.unwrap();
+    assert_eq!(found["found"], json!([]));
+}
+
 /// Names and comments are the work of somebody, and can hold what a row holds. They are masked as a whole, and only then
 /// does somebody leave out the rest.
 #[tokio::test(start_paused = true)]
@@ -314,13 +349,20 @@ async fn a_comment_with_a_secret_is_masked_wherever_it_is_cut() {
     let (mut app, fake) = house();
     let me = app.visitor();
     for before in (150..=205).step_by(5) {
-        let text = format!("{} to anna@example.com, hunter2=zq", "x".repeat(before));
+        let text = format!(
+            "{} to anna@example.com, password=hunter2zq",
+            "x".repeat(before)
+        );
         read_catalog(&mut app, &fake, vec![shop(&text)]).await;
         let found = app.ask(&me, search(ONE, "orders")).await.unwrap();
         let comment = &found["found"][0]["comment"];
         let beginning = comment["beginning"].as_str().or(comment.as_str()).unwrap();
         assert!(beginning.starts_with("xxx"), "{comment}");
-        assert!(!found.to_string().contains("anna"), "{before}: {comment}");
+        let found = found.to_string();
+        assert!(
+            !found.contains("anna") && !found.contains("hunter2"),
+            "{before}: {found}"
+        );
     }
 }
 

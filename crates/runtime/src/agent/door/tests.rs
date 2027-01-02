@@ -115,7 +115,9 @@ impl AuditLog for Log {
 
 /// Lets others go on until this is so. The clock stands still while a thread is at work.
 async fn until(is_so: impl Fn() -> bool) {
+    let began = std::time::Instant::now();
     while !is_so() {
+        assert!(began.elapsed() < SECOND * 60, "it never comes to that");
         yield_now().await;
     }
 }
@@ -526,11 +528,13 @@ async fn work_that_hangs_takes_no_more_than_two_threads() {
     });
     let calls: Vec<_> = (0..2 * AT_WORK).map(|_| house.call(search(OPEN))).collect();
     until(|| house.begun() == AT_WORK).await;
+    let began = Instant::now();
     // Slowly, because what the calls write down in between has a limit too, and a thread that needs real time.
     while !calls.iter().all(JoinHandle::is_finished) {
         advance(SECOND / 100).await;
         thread::sleep(SECOND / 1_000);
     }
+    assert!(began.elapsed() < DEADLINE + SECOND);
     for call in calls {
         assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
     }
