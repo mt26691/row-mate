@@ -219,8 +219,23 @@ impl Done<'_> {
         let saves = |effect: &&Effect| matches!(effect, Effect::SaveAgents(_));
         let saved = self.applied.effects.iter().filter(saves);
         let saved: Vec<_> = saved.cloned().collect();
-        if decided(self.before, self.not_stored.0) != decided(self.after, self.not_stored.1) {
-            assert_eq!(saved.len(), 1, "what the human decided is not saved");
+        assert!(saved.len() < 2);
+        let now = decided(self.after, self.not_stored.1);
+        if saved.is_empty() && now != decided(self.before, self.not_stored.0) {
+            // A start can have closed something, and now it is again what the disk has.
+            let stored = self.on_disk.map(|stored| {
+                let clients = stored.clients.values();
+                let policies = stored.policies.iter();
+                let policies = policies.map(|(id, policy)| (*id, policy.clone()));
+                (
+                    clients.map(|client| Client::clone(client)).collect(),
+                    stored.paused,
+                    policies
+                        .filter(|(_, policy)| **policy != SourcePolicy::at_first())
+                        .collect(),
+                )
+            });
+            assert_eq!(stored, Some(now), "what the human decided is not saved");
         }
         if let [Effect::SaveAgents(now)] = &saved[..] {
             assert!(

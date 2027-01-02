@@ -35,8 +35,9 @@ struct Real {
     is_masked: bool,
     /// By the human, when it was called like this. With another number or another name that says nothing.
     shown_as: Option<(u32, &'static str)>,
-    /// As it was when the workspace heard of it last.
-    heard: (u32, &'static str),
+    /// As it was when the workspace heard of it last. No number if the human has unmasked another column since that had this
+    /// one: then it says that the column may be seen.
+    heard: (Option<u32>, &'static str),
 }
 
 impl Real {
@@ -47,7 +48,7 @@ impl Real {
             is_hidden: false,
             is_masked: false,
             shown_as: None,
-            heard: (number, name),
+            heard: (Some(number), name),
         }
     }
 
@@ -60,12 +61,12 @@ impl Real {
     }
 
     fn is_heard(&mut self) {
-        self.heard = (self.number, self.name);
+        self.heard = (Some(self.number), self.name);
     }
 
     /// If both are others, nobody can know it.
     fn can_be_known(&self) -> bool {
-        self.heard.0 == self.number || self.heard.1 == self.name
+        self.heard.0 == Some(self.number) || self.heard.1 == self.name
     }
 }
 
@@ -138,6 +139,13 @@ fn play(steps: &[Step]) {
                 real.shown_as = shows.then_some((real.number, real.name));
                 unmasked.extend(real.shown_as);
                 real.is_heard();
+                let number = Some(real.number);
+                for (_, other) in all.iter_mut().enumerate().filter(|(one, _)| *one != at) {
+                    if shows && other.heard.0 == number {
+                        other.heard.0 = None;
+                    }
+                }
+                let real = &all[at];
                 let masks = desk.policy(ONE).masks.clone();
                 assert_eq!(masks.is_shown(&real.column()), shows);
                 assert_eq!(masks.reason(&real.column()).is_none(), shows);
