@@ -66,7 +66,9 @@ enum Found {
     /// Nobody runs it without being asked.
     Asks,
     /// The server says the same about both, before anything is masked.
-    Same,
+    Same {
+        is_error: bool,
+    },
     /// Not even the same database says the same twice.
     Unsteady,
     Alike,
@@ -111,7 +113,8 @@ impl Twins {
             sight(&self.other.0, text, None)
         );
         if mine == theirs {
-            return Found::Same;
+            let is_error = matches!(mine, Sight::Error(_));
+            return Found::Same { is_error };
         }
         self.judge_first(text).await
     }
@@ -366,7 +369,7 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
         let grammar = grammar::Grammar::of(&twins.desk.session).await;
         let cases = graft::Cases::of(proof::statements());
         let start = Instant::now();
-        let (mut counts, mut found, mut pairs) = ([[0_u32; 6]; 2], 0, 0);
+        let (mut counts, mut found, mut pairs) = ([[0_u32; 6]; 2], 0, [0_u32; 2]);
         let first = first + (u64::from(version) << 56);
         let mut made = 0;
         while made < FEW || start.elapsed() < patience {
@@ -388,10 +391,13 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
                 what,
                 Found::Unsteady | Found::Alike | Found::Different { .. }
             );
-            pairs += u32::from(is_free && text.contains(grammar::PAIR));
+            if text.contains(grammar::PAIR) {
+                pairs[0] += u32::from(matches!(what, Found::Same { is_error: false }));
+                pairs[1] += u32::from(is_free);
+            }
             let what = match what {
                 Found::Refused => 0,
-                Found::Same => 1,
+                Found::Same { .. } => 1,
                 Found::Asks => 2,
                 Found::Unsteady => 3,
                 Found::Alike => 4,
@@ -411,7 +417,7 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
             counts[maker][what] += 1;
         }
         println!(
-            "{version}: {made} made; refused, same, asks, unsteady, alike, different: {counts:?}, by grammar and from cases; free with two stored texts compared: {pairs}"
+            "{version}: {made} made; refused, same, asks, unsteady, alike, different: {counts:?}, by grammar and from cases; with two stored texts compared, same without an error and free: {pairs:?}"
         );
         all_found += found;
     }

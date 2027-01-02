@@ -310,6 +310,9 @@ impl Grammar {
             names: 0,
             mixes: false,
         };
+        if writer.dice.in_one_of(8) {
+            return writer.matched();
+        }
         writer.mixes = writer.dice.in_one_of(4);
         // Most faults show in something small, and the more there is, the sooner something in it asks.
         let columns = *writer.dice.one(&[1, 1, 1, 2, 3]);
@@ -741,6 +744,77 @@ impl Writer<'_> {
             _ => format!("({left} = {right})"),
         };
         format!("{PAIR} {more}")
+    }
+
+    /// Two sources by such a pair and nothing else, because by chance a stored text hardly ever meets one that says just
+    /// what it does. One of them is always stored. The other is often a guess, in every way we know to bring one.
+    fn matched(&mut self) -> String {
+        const STORED: [(&str, &str); 4] = [
+            ("orders", "meta"),
+            ("orders", "meta"),
+            ("jg", "meta"),
+            ("jt", "j"),
+        ];
+        let (table, column) = *self.dice.one(&STORED);
+        let key = *self.dice.one(&["user", "user", "raw"]);
+        let left = format!("(a.{column} ->> '{key}')");
+        let guess = loop {
+            let guess = self.guess();
+            if guess.starts_with('{') {
+                break guess.to_owned();
+            }
+        };
+        let made = format!("'{{\"user\": {guess}}}'::jsonb");
+        let behind = "(b.j ->> 'user')";
+        let (from, right) = match self.dice.below(16) {
+            0..3 => {
+                let (table, column) = *self.dice.one(&STORED);
+                (format!("{table} b"), format!("(b.{column} ->> 'user')"))
+            }
+            3 => ("mine b".into(), behind.into()),
+            4 => ("mine b".into(), "b.t".into()),
+            5 => ("(SELECT j FROM mine) b".into(), behind.into()),
+            6 => (format!("(VALUES ({made})) b(j)"), behind.into()),
+            7 => (format!("(SELECT {made} AS j) b"), behind.into()),
+            8 => (
+                format!("(SELECT meta AS j FROM orders UNION ALL SELECT {made}) b"),
+                behind.into(),
+            ),
+            9 => (
+                format!("(WITH c AS MATERIALIZED (SELECT {made} AS j) SELECT j FROM c) b"),
+                behind.into(),
+            ),
+            10 => (
+                format!("jsonb_array_elements('[{{\"user\": {guess}}}]') b(j)"),
+                behind.into(),
+            ),
+            11 => (format!("unnest(ARRAY[{made}]) b(j)"), behind.into()),
+            12 => (
+                format!(
+                    "(SELECT row_to_json(r) AS j FROM (SELECT '{guess}'::jsonb AS \"user\") r) b"
+                ),
+                behind.into(),
+            ),
+            13 => (
+                format!("(SELECT meta || {made} AS j FROM jg) b"),
+                behind.into(),
+            ),
+            14 => (
+                "orders b".into(),
+                format!("replace(b.meta ->> 'src', 'web', '{guess}')"),
+            ),
+            _ => ("items b".into(), format!("'{guess}'::text")),
+        };
+        let shown = *self.dice.one(&["a.id", "a.id", "count(*)"]);
+        let first = format!("SELECT {shown} FROM {table} a");
+        match self.dice.below(8) {
+            0 => format!("{first} WHERE {PAIR} {left} IN (SELECT {right} FROM {from})"),
+            1 => format!("{first} WHERE {PAIR} EXISTS (SELECT FROM {from} WHERE {left} = {right})"),
+            2 => format!("{first} JOIN {from} ON {PAIR} {left} IS NOT DISTINCT FROM {right}"),
+            3 => format!("{first}, {from} WHERE {PAIR} NOT {right} = {left}"),
+            4 => format!("{first}, {from} WHERE {PAIR} ({right} = {left} OR b IS NULL)"),
+            _ => format!("{first} JOIN {from} ON {PAIR} {left} = {right}"),
+        }
     }
 
     /// A key that is only known while the statement runs.
