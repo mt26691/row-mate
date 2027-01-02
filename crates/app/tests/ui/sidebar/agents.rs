@@ -110,6 +110,17 @@ fn a_source_that_agents_see_says_so_in_the_tree_and_hides_what_is_open(cx: &mut 
     assert!(shares(&opened, cx));
 }
 
+/// It wrote into them, and would write over what it has not seen.
+#[gpui_kit::test]
+fn hiding_says_that_it_does_not_reach_the_tabs_of_an_agent(cx: &mut TestAppContext) {
+    let given = given().agents(&["Claude Code"]).tab(2, "", "SELECT 2");
+    let opened = given.opened_by_agent().open(cx);
+    for (source, is_said) in [(FIRST, None), (SECOND, Some(false))] {
+        let menu = menu_of(&opened, source, cx);
+        assert_eq!(has(&menu, text::THEIR_TABS), is_said, "{menu:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn draft_on_production_asks_first_and_no_is_the_answer_of_a_key_pressed_by_accident(
     cx: &mut TestAppContext,

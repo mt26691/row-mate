@@ -22,3 +22,4 @@ mod words;
 pub(crate) use known::Known;
 pub(crate) use page::{Page, PageEvent};
 pub(crate) use unmask::{Unmask, UnmaskEvent};
+pub(crate) use words::column;

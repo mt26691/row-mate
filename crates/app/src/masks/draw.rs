@@ -164,7 +164,7 @@ impl Page {
                     |page, _, window, cx| {
                         page.choose(Which::New, cx);
                         // The button goes.
-                        page.into_list(window, cx);
+                        page.go_to_list(window, cx);
                     },
                 ))
             });
@@ -606,7 +606,7 @@ impl Render for Page {
                 let field = page.field.read(cx);
                 if field.focus_handle(cx).is_focused(window) && !field.is_composing() {
                     cx.stop_propagation();
-                    page.into_list(window, cx);
+                    page.go_to_list(window, cx);
                 }
             }))
             .child(self.draw_bar(&source, &known, cx))

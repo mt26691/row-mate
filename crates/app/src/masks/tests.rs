@@ -2,6 +2,7 @@
 //! which ones there are.
 
 use crate::{
+    played,
     strings::masks as text,
     support::{Given, Opened, has_focus},
 };
@@ -9,10 +10,10 @@ use gpui_kit::{
     ElementId, MouseButton, Role, TestAppContext,
     test::{ClickOptions, TestQueryExt, TestWindowExt},
 };
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tandem_core::{
-    AgentMode, CheckOrder, ColumnRef, Command, CopiedBy, Environment, FoundColumns, MaskList,
-    MaskReason, MaskedColumn, RelationRef, RunError, SourceChange, SourceId, Timestamp,
+    AgentMode, ColumnRef, Command, CopiedBy, Environment, MaskReason, MaskedColumn, RelationRef,
+    RunError, SourceId,
 };
 use tandem_runtime::Schema;
 use tandem_testkit::{schema_list, table};
@@ -54,10 +55,6 @@ fn copy(of: ColumnRef, how: CopiedBy) -> MaskReason {
 
 fn masked(column: ColumnRef, why: Vec<MaskReason>) -> MaskedColumn {
     MaskedColumn { column, why }
-}
-
-fn ago(time: Duration) -> Timestamp {
-    (SystemTime::now() - time).into()
 }
 
 /// What the server says about the tables of [`schema`].
@@ -180,43 +177,12 @@ fn press(opened: &Opened, role: Role, name: &str, cx: &mut TestAppContext) {
     opened.settle(cx);
 }
 
-/// The runtime answers the order that waits with this, whatever its number is.
 fn answer(
     opened: &Opened,
     answer: Result<(Vec<MaskedColumn>, Vec<RelationRef>), RunError>,
     cx: &mut TestAppContext,
 ) {
-    let masks = opened
-        .desk
-        .read_with(cx, |desk, _| desk.workspace().policy(SOURCE).masks.clone());
-    for number in 1..100 {
-        let order = CheckOrder {
-            number,
-            masks: masks.clone(),
-        };
-        let found = answer.clone().map(|(masked, tables)| {
-            let list = MaskList {
-                // The clock of the wall does not move with that of a test.
-                at: ago(MINUTE),
-                masked,
-                tables,
-            };
-            FoundColumns::new(&order, list)
-        });
-        let change = SourceChange::MaskedColumns {
-            order: number,
-            found,
-        };
-        let command = Command::SourceChanged {
-            source: SOURCE,
-            change,
-        };
-        let heard = opened.desk.update(cx, |desk, cx| desk.hear(command, cx));
-        if heard.is_ok() {
-            return opened.settle(cx);
-        }
-    }
-    panic!("nobody looks for its columns");
+    played::masked_columns(opened, SOURCE, answer, cx);
 }
 
 /// The list of the schemas comes first, then what is in each. The runtime tells of both, but not twice in one moment.

@@ -47,6 +47,7 @@ use crate::{
     commands::tabs as commands,
     desk::Desk,
     errors::foreign,
+    grid::ShowMasked,
     parts::menu::OpenMenu,
     sources::{Edit, Found, Start, StartEvent},
     strings::tabs as text,
@@ -324,11 +325,16 @@ impl Tabs {
 
     /// What follows from a tab being on top, however it got there.
     fn look_at_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for place in self.tops(cx) {
-            if let Place::Tab(top) = place {
+        let tops = self.tops(cx);
+        for place in &tops {
+            if let Place::Tab(top) = *place {
                 self.unseen.see(top);
                 self.pane(top, window, cx);
             }
+        }
+        for (tab, pane) in &self.panes {
+            let is_seen = tops.contains(&Place::Tab(*tab));
+            pane.update(cx, |pane, cx| pane.be_seen(is_seen, cx));
         }
         let Place::Tab(top) = self.top(cx) else {
             return;
@@ -378,6 +384,11 @@ impl Tabs {
             return pane.clone();
         }
         let pane = cx.new(|cx| Pane::new(self.desk.clone(), tab, window, cx));
+        cx.subscribe_in(&pane, window, |tabs, _, ShowMasked(source), window, cx| {
+            tabs.show_masked(*source, window, cx)
+        })
+        // Ends with the pane.
+        .detach();
         self.panes.insert(tab, pane.clone());
         pane
     }

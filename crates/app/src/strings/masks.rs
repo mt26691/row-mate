@@ -1,10 +1,6 @@
 //! Which columns agents do not get, and why.
 
-use super::{
-    form::Words,
-    numbers::{count, rows},
-    tabs::ago_in_words,
-};
+use super::{form::Words, numbers::count, tabs::ago_in_words};
 use std::time::Duration;
 use tandem_core::CopiedBy;
 
@@ -248,7 +244,7 @@ pub const NOT_KNOWN: &str = "Tandem cannot tell what is in it, so agents get not
 // The question before agents get the values of a column.
 
 pub fn asks(column: &str) -> String {
-    format!("Show the real values of {column} to agents?")
+    format!("Unmask {column} for agents?")
 }
 
 /// Above the names of the copies.
@@ -310,20 +306,4 @@ pub fn keep(copies: usize) -> &'static str {
         0 => "Keep it masked",
         _ => "Keep them masked",
     }
-}
-
-// Above the rows of a result, and in its card.
-
-pub const FOR_AGENTS: &str = "masked for agents";
-pub const PARTLY_FOR_AGENTS: &str = "partly masked for agents";
-/// Where there is no room for it.
-pub const MASKED_SHORT: &str = "masked";
-pub const PARTLY_SHORT: &str = "partly masked";
-
-pub fn result(rows_: u64, masked: usize, of: usize) -> String {
-    let columns = match masked {
-        0 => "no column masked".to_owned(),
-        masked => format!("{} of {} masked", count(masked as u64), columns(of)),
-    };
-    format!("{}, {columns}", rows(rows_))
 }

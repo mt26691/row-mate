@@ -1,9 +1,15 @@
 //! What is below the bar in a SQL tab: the editor, and under it the results.
 
-use crate::{commands::grid::Switch, desk::Desk, editor::Editor, grid::Grid, theme};
+use crate::{
+    commands::grid::Switch,
+    desk::Desk,
+    editor::Editor,
+    grid::{Grid, ShowMasked},
+    theme,
+};
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, StyleRefinement, Styled, Subscription, Window,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, StyleRefinement, Styled, Subscription, Window,
     component::resizable::{resizable_panel, v_resizable},
     div, px,
 };
@@ -17,8 +23,10 @@ pub struct Pane {
     around: FocusHandle,
     /// Which half had the focus last. A tab comes back with it there, or the next key would be written into the text.
     in_rows: bool,
-    _focus: [Subscription; 2],
+    _events: [Subscription; 3],
 }
+
+impl EventEmitter<ShowMasked> for Pane {}
 
 impl Pane {
     pub fn new(
@@ -30,9 +38,12 @@ impl Pane {
         let editor = cx.new(|cx| Editor::new(desk.clone(), tab, window, cx));
         let grid = cx.new(|cx| Grid::new(desk.clone(), editor.clone(), tab, window, cx));
         let (text, rows) = (editor.focus_handle(cx), grid.read(cx).around().clone());
-        let focus = [
+        let events = [
             cx.on_focus_in(&text, window, |pane, _, _| pane.in_rows = false),
             cx.on_focus_in(&rows, window, |pane, _, _| pane.in_rows = true),
+            cx.subscribe(&grid, |_, _, ShowMasked(source), cx| {
+                cx.emit(ShowMasked(*source));
+            }),
         ];
         Self {
             editor,
@@ -41,7 +52,7 @@ impl Pane {
             tab,
             around: cx.focus_handle(),
             in_rows: false,
-            _focus: focus,
+            _events: events,
         }
     }
 }
@@ -49,6 +60,11 @@ impl Pane {
 impl Pane {
     pub fn editor(&self) -> &Entity<Editor> {
         &self.editor
+    }
+
+    /// Whether it is on top.
+    pub fn be_seen(&self, is_seen: bool, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.be_seen(is_seen, cx));
     }
 
     /// Anywhere in this tab.

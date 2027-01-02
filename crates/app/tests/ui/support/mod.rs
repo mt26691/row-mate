@@ -168,6 +168,13 @@ impl Given {
         self
     }
 
+    /// The first of the [`Self::agents`] has opened the tab that was given last.
+    pub fn opened_by_agent(mut self) -> Self {
+        let tab = self.stored.tabs.last_mut().unwrap();
+        Arc::make_mut(tab).opened_by = Some(ClientId::new(1));
+        self
+    }
+
     /// The tab that was given last was on the right side. The first one there is on top.
     pub fn on_the_right(mut self) -> Self {
         let tab = self.stored.tabs.last_mut().unwrap();

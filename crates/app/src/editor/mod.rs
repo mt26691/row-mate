@@ -30,6 +30,7 @@ use crate::{
     commands::{self, editor as actions},
     desk::Desk,
     errors::foreign,
+    looks::{Looks, Ways},
     parts::{self, menu::OpenMenu},
     shell::fit::Fit,
     strings::{editor as words, errors},
@@ -54,7 +55,7 @@ use statements::{Found, Statements};
 use std::{mem, sync::Arc, time::Duration};
 use tandem_core::{
     Command, Event, Rejection, Removal, Revision, Rope, Run, RunLimits, RunState, RunTarget,
-    SourceId, TabId, TabText, TextRange, Workspace,
+    Selection, SourceId, TabId, TabText, TextRange, Workspace,
 };
 use tandem_runtime::StatementSpan;
 use text::{Agreed, Change};
@@ -92,8 +93,21 @@ pub struct Editor {
     source: FocusHandle,
     /// Around the kit's editor, which has a focus of its own.
     around: FocusHandle,
+    looks: Looks<Selected>,
     _watching: [Subscription; 2],
 }
+
+/// What is selected in the text, and in which one.
+type Selected = Option<(Revision, TextRange)>;
+
+const SELECTED: Ways<Editor, Selected> = Ways {
+    slot: |editor| &mut editor.looks,
+    now: |editor, _| match editor.statements.target() {
+        RunTarget::Selection(range) => Some((editor.agreed.seen(), range)),
+        RunTarget::AtCursor(_) | RunTarget::All => None,
+    },
+    tell: Editor::tell_selected,
+};
 
 /// "Go to the error" or "Run again" can do something else than before.
 pub(crate) struct PlaceChanged;
@@ -169,6 +183,7 @@ impl Editor {
             menu: None,
             source: cx.focus_handle(),
             around: cx.focus_handle(),
+            looks: Looks::default(),
             _watching: watching,
         };
         editor.follow_run(cx);
@@ -250,6 +265,7 @@ impl Editor {
         let (shown, target) = (state.text().clone(), target(state));
         // Always, because this view is drawn only when it says so, and the kit's editor also tells of its caret.
         cx.notify();
+        Looks::moved(self, SELECTED, cx);
         let change = self.agreed.typed(&shown, cx);
         if change.is_none() && target == self.statements.target() {
             // An edit of somebody else may have waited for the end of a composition.
@@ -285,7 +301,22 @@ impl Editor {
         self.agreed.followed(&shown, cx);
         if let Some(edit) = &edit {
             self.ask_about(Some(Change::of(edit)), target, cx);
+            Looks::moved(self, SELECTED, cx);
         }
+    }
+
+    fn tell_selected(&mut self, selected: &Selected, cx: &mut Context<Self>) -> bool {
+        let selection = Selection::Text {
+            revision: self.agreed.seen(),
+            range: selected.map(|(_, range)| range),
+        };
+        let command = Command::SelectionChanged {
+            tab: self.tab,
+            selection,
+        };
+        // Refused if the text has changed in this moment, and then the next look tells it.
+        let sent = self.desk.update(cx, |desk, cx| desk.send(command, cx));
+        sent.is_ok()
     }
 
     /// Asks what Run would send after the text or the cursor has changed.

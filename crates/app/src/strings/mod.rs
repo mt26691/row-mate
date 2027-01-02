@@ -6,6 +6,7 @@ pub mod agents;
 pub mod editor;
 pub mod errors;
 pub mod form;
+pub mod gets;
 pub mod grid;
 pub mod groups;
 pub mod masks;

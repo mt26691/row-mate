@@ -140,7 +140,7 @@ impl Page {
                     // The input method takes this one, and the next one is for us.
                     InputEvent::PressEnter { .. } if field.read(cx).is_composing() => {}
                     // Not at once to what the first row does: the rows can still be those from before the last letter.
-                    InputEvent::PressEnter { .. } => page.into_list(window, cx),
+                    InputEvent::PressEnter { .. } => page.go_to_list(window, cx),
                     InputEvent::Change | InputEvent::Focus | InputEvent::Blur => {}
                 },
             ),
@@ -399,7 +399,7 @@ impl Page {
         self.field.update(cx, |field, cx| field.focus(window, cx));
     }
 
-    pub(super) fn into_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list.focus(window, cx);
         self.say_row(cx);
         cx.notify();
@@ -448,7 +448,7 @@ impl Page {
         if self.wish(Vec::new(), seen, cx) {
             self.choose(Which::Masked, cx);
             // Its button is gone.
-            self.into_list(window, cx);
+            self.go_to_list(window, cx);
         }
     }
 

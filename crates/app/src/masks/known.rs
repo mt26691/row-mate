@@ -128,6 +128,13 @@ impl Known {
         })
     }
 
+    /// Why this one is masked, in words. `None` if the last list does not have it.
+    pub fn why(&self, column: &ColumnRef) -> Option<String> {
+        let mut listed = self.list.iter().flat_map(|list| &list.masked);
+        let one = listed.find(|one| Id::of(&one.column) == Id::of(column))?;
+        Some(words::why(&one.column, self.with_originals(&one.why)))
+    }
+
     /// Those that the human has unmasked, and since when.
     fn shown(&self) -> impl Iterator<Item = (&ColumnRef, Timestamp)> {
         self.masks.columns().filter_map(|one| match one.rule {
