@@ -82,17 +82,44 @@ pub enum Way {
     ByHand,
 }
 
-/// How an instance proves itself, as Google's list has it. `authority` is a certificate in PEM.
+/// How an instance proves itself, as Google's list has it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GoogleCertificate {
     /// No other instance has this authority. Whoever shows a certificate of it is the instance, at any address.
-    Own { authority: Hidden<String> },
+    Own { authority: Authority },
     /// Others have it too, also those of other customers. Only together with this name in the certificate it is a proof.
     Shared {
-        authority: Hidden<String>,
+        authority: Authority,
         dns_name: Hidden<String>,
     },
 }
+
+impl GoogleCertificate {
+    pub fn authority(&self) -> &Authority {
+        match self {
+            Self::Own { authority } | Self::Shared { authority, .. } => authority,
+        }
+    }
+}
+
+/// Who signs the certificate of an instance. Google replaces it from time to time, and the address stays. Then a source
+/// that remembers the old one no longer trusts its server.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Authority {
+    /// In PEM.
+    pub certificate: Hidden<String>,
+    /// What Google shows people of it, a SHA-1 in hex. For the human to compare, and never to decide anything.
+    pub fingerprint: Option<Hidden<String>>,
+}
+
+/// Only by the certificate. Google may name the fingerprint today and leave it out tomorrow.
+impl PartialEq for Authority {
+    fn eq(&self, other: &Self) -> bool {
+        self.certificate == other.certificate
+    }
+}
+
+impl Eq for Authority {}
 
 /// One instance with PostgreSQL, as Google lists it. Nobody has contacted it yet.
 #[derive(Clone, Debug, PartialEq, Eq)]

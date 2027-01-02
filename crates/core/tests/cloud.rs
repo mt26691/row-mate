@@ -74,6 +74,26 @@ fn only_the_name_and_the_id_together_are_the_same_instance() {
     assert!(by_hand.is_same_instance(&main, id("uid-1").as_ref()));
 }
 
+fn authority(certificate: &str, fingerprint: Option<&str>) -> Authority {
+    Authority {
+        certificate: certificate.into(),
+        fingerprint: fingerprint.map(Into::into),
+    }
+}
+
+#[test]
+fn an_authority_is_another_one_only_if_its_certificate_is() {
+    let before = GoogleCertificate::Own {
+        authority: authority("PEM 1", Some("0a1b")),
+    };
+    let after = |certificate, fingerprint| GoogleCertificate::Own {
+        authority: authority(certificate, fingerprint),
+    };
+    assert_eq!(before, after("PEM 1", None));
+    assert_ne!(before, after("PEM 2", Some("0a1b")));
+    assert_eq!(&*before.authority().certificate, "PEM 1");
+}
+
 #[test]
 fn an_instance_says_why_it_needs_a_proxy() {
     use Admission::{Everyone, OnlyClientCertificates, OnlyConnectors};
@@ -112,7 +132,7 @@ fn a_link_is_the_same_after_it_was_stored() {
     };
     let link = InstanceLink {
         certificate: Some(GoogleCertificate::Shared {
-            authority: "PEM".into(),
+            authority: authority("PEM", Some("0a1b")),
             dns_name: "a1b2.example.com".into(),
         }),
         way: Way::Public,
@@ -127,7 +147,10 @@ fn a_link_is_the_same_after_it_was_stored() {
             } },
             "id": "2026-01-01T00:00:00Z",
             "way": "Public",
-            "certificate": { "Shared": { "authority": "PEM", "dns_name": "a1b2.example.com" } },
+            "certificate": { "Shared": {
+                "authority": { "certificate": "PEM", "fingerprint": "0a1b" },
+                "dns_name": "a1b2.example.com",
+            } },
         })
     );
     assert_eq!(
@@ -153,10 +176,10 @@ fn no_name_address_or_account_shows() {
     ];
     let certificates = [
         GoogleCertificate::Own {
-            authority: MARKER.into(),
+            authority: authority(MARKER, Some(MARKER)),
         },
         GoogleCertificate::Shared {
-            authority: MARKER.into(),
+            authority: authority(MARKER, Some(MARKER)),
             dns_name: MARKER.into(),
         },
     ];

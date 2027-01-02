@@ -28,9 +28,9 @@ mod workspace;
 
 pub use characters::is_hidden;
 pub use cloud::{
-    Admission, CloudRefusal, CloudService, FoundCertificate, FoundInstance, FoundInstances,
-    GoogleCertificate, InstanceKind, InstanceLink, InstanceName, InstanceState, NotPostgres,
-    Presence, Searched, SilentRegions, Way, WhyProxy,
+    Admission, Authority, CloudRefusal, CloudService, FoundCertificate, FoundInstance,
+    FoundInstances, GoogleCertificate, InstanceKind, InstanceLink, InstanceName, InstanceState,
+    NotPostgres, Presence, Searched, SilentRegions, Way, WhyProxy,
 };
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,

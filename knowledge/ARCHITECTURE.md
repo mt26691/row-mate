@@ -366,7 +366,7 @@ pub struct InstanceLink {                     // PostgresConfig::instance: Optio
     pub name: InstanceName,                   // AlloyDb { project, region, cluster, instance } or CloudSql { project, region, instance }
     pub id: Option<String>,                   // None is never the same instance as another
     pub way: Way,                             // Private, Public, ByHand
-    pub certificate: Option<GoogleCertificate>,   // Own { authority } or Shared { authority, dns_name }, so neither can be taken for the other
+    pub certificate: Option<GoogleCertificate>,   // Own { authority } or Shared { authority, dns_name }; an authority has Google's fingerprint for the human
 }
 pub struct FoundInstances {                   // what one service says about one project
     pub instances: Vec<FoundInstance>,        // what it is, its two addresses, its certificate, whom it lets in, `needs_proxy()`

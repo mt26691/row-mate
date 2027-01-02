@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    Admission, Cloud, CloudAccount, CloudPlace, CloudProgram, CloudProject, CloudRefusal,
-    CloudService, FoundCertificate, FoundInstance, FoundInstances, GoogleCertificate, Hidden,
-    InstanceKind, InstanceName, InstanceState, NotPostgres, Presence, ProgramFound, SilentRegions,
+    Admission, Authority, Cloud, CloudAccount, CloudPlace, CloudProgram, CloudProject,
+    CloudRefusal, CloudService, FoundCertificate, FoundInstance, FoundInstances, GoogleCertificate,
+    Hidden, InstanceKind, InstanceName, InstanceState, NotPostgres, Presence, ProgramFound,
+    SilentRegions,
 };
 use tokio::time::sleep;
 
@@ -390,7 +391,10 @@ pub fn cloud_sql(project: &str, instance: &str) -> FoundInstance {
         private_address: Some("10.30.0.3".into()),
         public_address: Some("203.0.113.20".into()),
         certificate: FoundCertificate::Given(GoogleCertificate::Own {
-            authority: "invented".into(),
+            authority: Authority {
+                certificate: "invented".into(),
+                fingerprint: Some("0a1b2c".into()),
+            },
         }),
         ..alloy_db(project, "", instance)
     }
