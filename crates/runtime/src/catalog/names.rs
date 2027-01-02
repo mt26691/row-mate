@@ -169,8 +169,7 @@ fn word(text: &str) -> Option<(String, &str)> {
 #[cfg(test)]
 mod tests {
     use tandem_connector_api::{Function, Partition, RelationRef, TypeKind, UserType};
-    use tandem_core::RunError;
-    use tandem_testkit::{schema_list, table};
+    use tandem_testkit::{database_error, schema_list, table};
 
     use super::*;
 
@@ -360,8 +359,9 @@ mod tests {
         assert_eq!(missing(R, "SELECT 1", 70, &path, &[&public]), None);
 
         // What could not be read is not said to be without it.
-        public.functions = Err(RunError::ConnectionLost);
-        public.types = Err(RunError::ConnectionLost);
+        let broken = || Box::new(database_error("XX000", "broken"));
+        public.functions = Err(broken());
+        public.types = Err(broken());
         for (sought, statement) in [(F, "f()"), (T, "f")] {
             let found = missing(sought, statement, 0, &path, &[&public]).unwrap();
             assert!(found.not_in.is_empty() && found.is_in.is_empty());

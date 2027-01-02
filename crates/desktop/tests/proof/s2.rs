@@ -457,6 +457,63 @@ async fn sch_1_and_edit_6_unikey_finds_a_name_from_its_first_letter_on() {
     }
 }
 
+/// Unikey sends a word together with the sign that ends it, and the editor has closed the quote already.
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn edit_3_and_edit_6_quotes_and_brackets_close_once_with_unikey() {
+    let db = Database::on(18).await;
+    for (way, keys) in [
+        ("telex", "SELECT 'Hawngf', length('ddaya')"),
+        ("vni", "SELECT 'Ha8ng2', length('d9a6y')"),
+    ] {
+        let unikey = Unikey::start(way);
+        let mut app = unikey.start_app();
+        app.open_source("orders-dev", &address(&db.login()));
+        app.take_keyboard();
+        press_letters(keys);
+        app.press("ctrl+Return");
+        app.wait_for_cell("Hằng");
+        assert_eq!(app.cell(0, 1).as_deref(), Some("3"));
+        assert_eq!(text(&mut app), "SELECT 'Hằng', length('đây')", "{way}");
+        app.photograph(&format!("edit-3-{way}-quotes"));
+    }
+}
+
+/// The server stays away after the first run, and what it had sent is still worth reading.
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn run_1_rows_stay_when_the_next_run_cannot_connect() {
+    on_each_version(async |db| {
+        let role = db.role("reader").await;
+        let mut app = App::start();
+        app.open_source("orders-dev", &address(&db.login_as(&role)));
+        app.run("SELECT id FROM generate_series(1, 2000) AS id");
+        app.until_says("id:run-state", "500 rows, more available");
+        db.execute(&format!("ALTER ROLE {role} NOLOGIN")).await;
+        let cut = format!(
+            "SELECT count(pg_terminate_backend(pid))::text FROM pg_stat_activity WHERE usename = '{role}'"
+        );
+        db.value(&cut).await;
+        // The first one finds out that its connection is gone, and the second one gets no other.
+        for (part, says) in [
+            ("id:error-plain", "was lost before the first row"),
+            ("id:error-said", "is not permitted to log in"),
+        ] {
+            app.drive("key secondary-enter");
+            app.until_says(part, says);
+            app.until_says("id:rows-before", "These 500 rows are from an earlier run, ");
+            app.wait_for_cell("1");
+        }
+        app.photograph(&format!("run-1-rows-stay-pg{}", db.version()));
+
+        db.execute(&format!("ALTER ROLE {role} LOGIN")).await;
+        app.drive("key secondary-enter");
+        app.until_says("id:run-state", "500 rows, more available");
+        assert!(!app.is_there("id:rows-before") && !app.is_there("id:error-again"));
+    })
+    .await;
+}
+
 #[test]
 #[ignore = "run scripts/prove.sh S2"]
 fn app_5_what_is_not_saved_is_said_until_it_is_saved_again() {
