@@ -15,6 +15,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "cargo test-one tandem-connector-postgres how_long_5 -- --ignored --nocapture",
     ),
     (
+        "core/tests/workspace/masks.rs",
+        "a_list_with_thousands_of_masked_columns_does_not_stop_the_window",
+        "cargo test --release -p tandem-core thousands -- --nocapture",
+    ),
+    (
         "core/tests/workspace/typing.rs",
         "typing_into_50_000_lines_takes_under_a_millisecond",
         "cargo test --release -p tandem-core typing",

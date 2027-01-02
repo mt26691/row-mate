@@ -324,6 +324,23 @@ async fn what_an_agent_did_can_be_read() {
     }
 }
 
+/// Otherwise the folder of the app stays locked for whoever opens it next.
+#[tokio::test(start_paused = true)]
+async fn at_the_end_nobody_holds_the_store_any_more() {
+    let store = Arc::new(FakeStore::default());
+    let app = app(&store);
+    let held = Arc::downgrade(&store);
+    drop(store);
+    let runtime = app.runtime();
+    assert_eq!(runtime.last_calls(ClientId::new(1), 2).await, Ok(vec![]));
+    runtime.closer().close().await;
+    // Lets what has just said that it is over get there.
+    sleep(Duration::from_millis(1)).await;
+    assert!(held.upgrade().is_none());
+    let error = StoreError::NotReadable;
+    assert_eq!(runtime.last_calls(ClientId::new(1), 2).await, Err(error));
+}
+
 /// The app can end in the same moment.
 #[tokio::test(start_paused = true)]
 async fn the_last_decision_is_saved_when_the_app_ends() {

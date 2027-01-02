@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tandem_connector_api::{
@@ -50,8 +50,9 @@ pub struct Runtime {
     results: HumanResults,
     catalogs: Catalogs,
     shared: watch::Sender<Shared>,
-    /// For what somebody wants to read once. Everything that is written goes through the effects.
-    store: Arc<dyn DataStore>,
+    /// For what somebody wants to read once. Everything that is written goes through the effects, and they hold the store
+    /// until the end. If this did too, it would stay locked after that.
+    store: Weak<dyn DataStore>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -75,7 +76,8 @@ impl Runtime {
         });
         let (memory, garbage) = Memory::new(MEMORY_CAP);
         on.spawn(sweep(garbage));
-        let (all, store, end) = (connectors.clone(), parts.store.clone(), closer.clone());
+        let (all, store, end) = (connectors.clone(), parts.store, closer.clone());
+        let to_read = Arc::downgrade(&store);
         let results = HumanResults::new(memory.clone());
         let catalogs = Catalogs::new(on, work.clone());
         let for_effects = catalogs.clone();
@@ -91,7 +93,7 @@ impl Runtime {
             results,
             catalogs,
             shared: watch::Sender::new(None),
-            store: parts.store,
+            store: to_read,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -146,7 +148,7 @@ impl Runtime {
         })
     }
 
-    /// What this agent has called last, the newest first and no more than `most`.
+    /// What this agent has called last, the newest first and no more than `most`. After the end, nothing can be read.
     pub fn last_calls(
         &self,
         client: ClientId,
@@ -167,9 +169,12 @@ impl Runtime {
         &self,
         question: impl FnOnce(&dyn DataStore) -> Result<T, StoreError> + Send + 'static,
     ) -> Pending<Result<T, StoreError>> {
-        let store = self.store.clone();
+        let store = self.store.upgrade();
         let broken = || Err(StoreError::NotReadable);
         Pending::start(&self.on, broken, async move {
+            let Some(store) = store else {
+                return broken();
+            };
             let answer = blocking(move || question(&*store)).await;
             answer.unwrap_or_else(|Broke| broken())
         })
