@@ -1085,12 +1085,13 @@ fn what_else_was_decided_and_not_saved_is_named_until_it_is() {
         assert_eq!(desk.is_forgotten(), []);
         let decided = desk.human(command).unwrap();
         assert!(decided.events.contains(&Event::AgentsChanged));
-        assert_eq!(desk.is_forgotten(), [named.clone()]);
+        let named = [named];
+        assert_eq!(desk.is_forgotten(), named);
         assert_eq!(desk.comes_back(), []);
 
         let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
         desk.system(failed).unwrap();
-        assert_eq!(desk.is_forgotten(), [named]);
+        assert_eq!(desk.is_forgotten(), named);
 
         let agents = saved(&decided).clone();
         let is_saved = desk.system(Command::AgentsSaved(agents)).unwrap();
