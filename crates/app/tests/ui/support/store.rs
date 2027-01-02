@@ -71,6 +71,11 @@ impl MemoryStore {
         self.kept().workspace.clone()
     }
 
+    /// What holds for agents as it is on the disk now.
+    pub fn agents_saved(&self) -> StoredAgents {
+        self.kept().agents.clone()
+    }
+
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept
             .lock()

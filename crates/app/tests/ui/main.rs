@@ -8,6 +8,7 @@ mod desk;
 mod editor;
 mod errors;
 mod grid;
+mod leaving;
 mod opening;
 mod panels;
 mod password;

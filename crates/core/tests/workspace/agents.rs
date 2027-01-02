@@ -695,6 +695,34 @@ fn what_was_closed_and_not_saved_is_named_until_it_is() {
     }
 }
 
+#[test]
+fn of_all_that_comes_back_a_revoked_agent_is_named_first() {
+    let mut desk = Desk::with_agent();
+    let other = TokenHash::new([8; 32]);
+    let Reply::ClientAdded(second) = desk.human(add_client(9)).unwrap().reply else {
+        panic!("it was not added")
+    };
+    let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+    desk.system(failed).unwrap();
+    desk.set_mode(1, AgentMode::Off).unwrap();
+    desk.human(Command::PauseAgents { pause: true }).unwrap();
+    desk.human(Command::ChangeClient {
+        client: second,
+        name: "Claude Code".into(),
+        token: Some(other),
+    })
+    .unwrap();
+    desk.human(Command::ClientRevoked { client: CLIENT })
+        .unwrap();
+    let expected = [
+        ComesBack::Client("an agent".into()),
+        ComesBack::OldToken("Claude Code".into()),
+        ComesBack::AllOfThem,
+        ComesBack::Source(ONE),
+    ];
+    assert_eq!(desk.comes_back(), expected);
+}
+
 /// What only opens something is lost with the app, and that does no harm.
 #[test]
 fn what_was_opened_and_not_saved_is_no_reason_to_ask() {

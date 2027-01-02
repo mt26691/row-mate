@@ -5,9 +5,10 @@ use gpui_kit::TestAppContext;
 use std::{cell::RefCell, rc::Rc};
 use tandem_app::desk::{AT_ONCE, PAUSE};
 use tandem_core::{
-    Command, Event, Extent, Rejection, Reply, Revision, RunEnd, RunLimits, RunState, RunTarget,
-    SourceId, TabId,
+    Command, Event, Extent, Reason, Rejection, Reply, Revision, RunEnd, RunLimits, RunState,
+    RunTarget, SourceId, TabId,
 };
+use tandem_runtime::{AgentError, new_token};
 use tandem_testkit::script;
 
 fn open_tab(opened: &Opened, text: &str, cx: &mut TestAppContext) -> TabId {
@@ -59,6 +60,28 @@ fn what_comes_of_a_command_is_applied_and_told(cx: &mut TestAppContext) {
         let all = RunState::Finished(RunEnd::Succeeded(Extent::All));
         assert_eq!((&run.state, run.tally.rows), (&all, 3));
     });
+}
+
+/// Everything that an agent may see goes out through there, and nothing in this window shows that it does.
+#[gpui_kit::test]
+fn agents_see_each_change_at_once(cx: &mut TestAppContext) {
+    let opened = Given::new().source("orders-dev").open(cx);
+    let view = opened
+        .desk
+        .read_with(cx, |desk, _| desk.runtime().agent_view());
+    let (token, hash) = new_token().unwrap();
+    let stranger = Err(AgentError::from(Reason::UnknownClient));
+    assert_eq!(view.identify(&token), stranger, "from the start on");
+    let add = Command::AddClient {
+        name: "an agent".into(),
+        token: hash,
+    };
+    let Ok(Reply::ClientAdded(client)) = opened.send(cx, add) else {
+        panic!("it was not added");
+    };
+    assert_eq!(view.identify(&token), Ok(client));
+    opened.send(cx, Command::ClientRevoked { client }).unwrap();
+    assert_eq!(view.identify(&token), stranger);
 }
 
 #[gpui_kit::test]
