@@ -464,6 +464,7 @@ impl Shell {
         };
         match leaving.next(cx) {
             Next::Wait => {}
+            Next::Save => leaving.save(window, cx),
             Next::Ask => leaving.ask(window, cx),
             Next::Go => window.remove_window(),
         }

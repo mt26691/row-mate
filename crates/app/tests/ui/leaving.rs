@@ -1,6 +1,8 @@
-//! Quitting while something would be lost: text that the disk does not have, and the forms of sources.
+//! Quitting while something would be lost: texts and sources that the disk does not have, and the forms of sources.
 
 mod forms;
+mod newest;
+mod sources;
 
 use crate::{
     support::{Given, Opened, has_focus},

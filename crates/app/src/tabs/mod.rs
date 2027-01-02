@@ -175,6 +175,14 @@ impl Tabs {
         self.top_of(self.side(cx), cx)
     }
 
+    /// The tab that the person has before them. `None` if that is something else, such as a form.
+    pub(crate) fn seen(&self, cx: &App) -> Option<TabId> {
+        match self.top(cx) {
+            Place::Tab(tab) => Some(tab),
+            Place::Form(_) | Place::Start | Place::Nothing => None,
+        }
+    }
+
     fn top_of(&self, side: Side, cx: &App) -> Place {
         if let Some(form) = self.form_on_top(side, cx) {
             return Place::Form(form);
@@ -882,6 +890,11 @@ fn how(mark: Mark, run: &Run) -> String {
 /// What a tab is called in the words of another one.
 pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
     Some(names::of(workspace.tab(tab)?, workspace))
+}
+
+/// The same for a source. Nothing tells two of one name apart, here as in the sidebar.
+pub(crate) fn source_in_words(source: SourceId, workspace: &Workspace) -> Option<String> {
+    Some(text::quoted(&names::source_name(workspace, source)?))
 }
 
 /// The same in a sentence, where nobody may take it for another one. The tab may be closed.

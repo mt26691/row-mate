@@ -24,28 +24,22 @@ pub struct Storage {
     desk: Entity<Desk>,
     tabs: Entity<Tabs>,
     button: FocusHandle,
-    /// Since when it does not work, and whether somebody has tried again without success.
-    trouble: Option<(StoreError, bool)>,
+    /// Why the tabs are not being saved.
+    trouble: Option<StoreError>,
     trying: Option<Trying>,
+    /// Somebody has tried again, and since then something was never saved.
+    still: bool,
     /// It works again, and a screen reader says so.
     is_over: bool,
     _changes: Subscription,
 }
 
-/// What came of saving, as far as anybody knows.
-pub enum Outcome {
-    /// It has only just begun.
-    Trying,
-    /// The disk takes its time.
-    Slow,
-    /// It works, or did the last time.
-    Saved,
-    /// And whether somebody has tried again.
-    Failed(StoreError, bool),
-}
-
 struct Trying {
     slow: bool,
+    /// The disk has answered about the tabs, and maybe not about every source.
+    tabs_are_done: bool,
+    /// For the human.
+    tried: bool,
     _for: [Task<()>; 2],
 }
 
@@ -67,6 +61,7 @@ impl Storage {
             button: cx.focus_handle(),
             trouble: None,
             trying: None,
+            still: false,
             is_over: false,
             _changes: changes,
         };
@@ -76,20 +71,26 @@ impl Storage {
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.desk.read(cx).workspace().storage();
-        self.is(state, false, window, cx);
+        self.is(state, window, cx);
+        self.has_answered(cx);
     }
 
-    fn is(
-        &mut self,
-        state: StorageState,
-        tried: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The try is over when the disk has answered about everything.
+    fn has_answered(&mut self, cx: &mut Context<Self>) {
+        let desk = self.desk.read(cx);
+        if desk.is_saving_sources() {
+            return;
+        }
+        let trying = self.trying.take_if(|trying| trying.tabs_are_done);
+        self.still |= trying.is_some_and(|trying| trying.tried);
+        self.still &= self.trouble.is_some() || !desk.unsaved_sources().is_empty();
+        cx.notify();
+    }
+
+    fn is(&mut self, state: StorageState, window: &mut Window, cx: &mut Context<Self>) {
         match state {
             StorageState::NotSaved(why) => {
-                let tried = tried || self.trouble.is_some_and(|(_, tried)| tried);
-                self.trouble = Some((why, tried));
+                self.trouble = Some(why);
                 self.is_over = false;
             }
             StorageState::Works => {
@@ -112,13 +113,14 @@ impl Storage {
         self.trying.as_ref().is_some_and(|trying| trying.slow)
     }
 
-    pub fn outcome(&self) -> Outcome {
-        match (&self.trying, self.trouble) {
-            (Some(trying), _) if !trying.slow => Outcome::Trying,
-            (_, Some((why, tried))) => Outcome::Failed(why, tried),
-            (Some(_), None) => Outcome::Slow,
-            (None, None) => Outcome::Saved,
-        }
+    /// Why the tabs are not being saved, if that is so.
+    pub fn trouble(&self) -> Option<StoreError> {
+        self.trouble
+    }
+
+    /// Somebody has tried again, and it did not help.
+    pub fn is_still_not_saved(&self) -> bool {
+        self.still
     }
 
     /// For the human, who then reads that it did not help.
@@ -127,17 +129,23 @@ impl Storage {
     }
 
     pub fn save_now(&mut self, tried: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.trying.is_some() {
+        if let Some(trying) = &mut self.trying {
+            trying.tried |= tried;
             return;
         }
+        // A disk that is full refuses both, and about the sources nobody else asks it again.
+        self.desk.update(cx, |desk, cx| desk.save_sources_again(cx));
         let answer = self.desk.read(cx).runtime().save_again();
         let answered = cx.spawn_in(window, async move |line, cx| {
             let state = answer.await;
             // The only error is that the window is gone.
             let _ = line.update_in(cx, |line, window, cx| {
-                line.trying = None;
+                if let Some(trying) = &mut line.trying {
+                    trying.tabs_are_done = true;
+                }
                 // The workspace says so too, but only if it is news, and later.
-                line.is(state, tried, window, cx);
+                line.is(state, window, cx);
+                line.has_answered(cx);
             });
         });
         let patience = cx.background_executor().timer(SAYS_SO_AFTER);
@@ -152,8 +160,11 @@ impl Storage {
         });
         self.trying = Some(Trying {
             slow: false,
+            tabs_are_done: false,
+            tried,
             _for: [answered, clock],
         });
+        cx.notify();
     }
 }
 
@@ -161,7 +172,7 @@ impl Render for Storage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let line = div().flex_none();
-        let Some((why, tried)) = self.trouble else {
+        let Some(why) = self.trouble else {
             // A region that appears with words in it is read.
             return line.children(self.is_over.then(|| {
                 let words: SharedString = text::SAVED_AGAIN.into();
@@ -175,7 +186,7 @@ impl Render for Storage {
                     .child(LiveRegion::new("storage-over", words).assertive())
             }));
         };
-        let what = match tried {
+        let what = match self.still {
             true => text::STILL_NOT_SAVED,
             false => text::NOT_SAVED,
         };

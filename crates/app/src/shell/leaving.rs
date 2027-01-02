@@ -1,11 +1,11 @@
 //! Somebody wants to quit, and something of theirs would be lost: first the forms of sources, which nothing saves by
-//! itself, then text that the disk does not have. Each is a question of its own. Nothing is given up before the last one
-//! is answered, and the safe answer to any of them ends the quitting.
+//! itself, then texts and sources that the disk does not have. Each is a question of its own. Nothing is given up before
+//! the last one is answered, and the safe answer to any of them ends the quitting.
+//!
+//! The window goes only if the disk has everything at that moment. That a save worked says nothing about what was typed
+//! after it began.
 
-use super::{
-    Shell,
-    storage::{Outcome, Storage},
-};
+use super::{Shell, storage::Storage};
 use crate::{
     desk::Desk,
     parts::{
@@ -19,12 +19,21 @@ use crate::{
     theme::tokens::Palette,
 };
 use gpui_kit::{
-    App, Entity, FocusHandle, Styled, WeakEntity, Window, base::actions::Cancel,
+    App, Entity, FocusHandle, Styled, Task, WeakEntity, Window, base::actions::Cancel,
     component::button::ButtonVariants,
 };
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tandem_core::Tab;
 
 /// What the kit calls every menu.
 const MENU: &str = "PopupMenu";
+/// The disk usually answers sooner, and longer than that nobody waits for a question.
+const PATIENCE: Duration = Duration::from_millis(300);
+/// While the question stands, this long after each try that did not help.
+const AGAIN: Duration = Duration::from_secs(5);
 
 pub struct Leaving {
     desk: Entity<Desk>,
@@ -35,6 +44,12 @@ pub struct Leaving {
     forms: Vec<Unsaved>,
     /// Somebody has said that they may go.
     forms_may_go: bool,
+    /// The disk was asked since somebody wanted to quit. An older try may not know the newest letters.
+    has_tried: bool,
+    /// When patience with the disk ends.
+    until: Instant,
+    _clock: Task<()>,
+    again: Option<Task<()>>,
     /// The question that stands there now. `None` while nobody was asked.
     asks: Option<About>,
     /// Who had the focus before. With a form it is the form that knows.
@@ -44,16 +59,34 @@ pub struct Leaving {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum About {
     Forms,
-    Text,
+    /// What the disk does not have.
+    Disk,
 }
 
 /// What is to be done about somebody who wants to quit.
 pub enum Next {
     /// The disk usually answers before anybody could read a question.
     Wait,
+    Save,
     Ask,
     /// Nothing is lost, or only what may be.
     Go,
+}
+
+fn is_all_saved(desk: &Desk) -> bool {
+    desk.unsaved_tabs().is_empty() && desk.unsaved_sources().is_empty()
+}
+
+/// When it ends, whoever watches the storage looks again.
+fn patience(storage: &Entity<Storage>, cx: &mut App) -> (Instant, Task<()>) {
+    let until = cx.background_executor().now() + PATIENCE;
+    let timer = cx.background_executor().timer(PATIENCE);
+    let storage = storage.downgrade();
+    let clock = cx.spawn(async move |cx| {
+        timer.await;
+        let _ = storage.update(cx, |_, cx| cx.notify());
+    });
+    (until, clock)
 }
 
 impl Leaving {
@@ -66,16 +99,21 @@ impl Leaving {
         cx: &mut App,
     ) -> Option<Self> {
         let forms = tabs.read(cx).unsaved_forms(cx);
-        if forms.is_empty() && desk.read(cx).unsaved_tabs().is_empty() {
+        if forms.is_empty() && is_all_saved(desk.read(cx)) {
             return None;
         }
-        let leaving = Self {
+        let (until, clock) = patience(storage, cx);
+        let mut leaving = Self {
             desk: desk.clone(),
             storage: storage.clone(),
             tabs: tabs.clone(),
             focus: Focus::new(cx),
             forms,
             forms_may_go: false,
+            has_tried: false,
+            until,
+            _clock: clock,
+            again: None,
             asks: None,
             before: None,
         };
@@ -83,8 +121,10 @@ impl Leaving {
         Some(leaving)
     }
 
-    fn save(&self, window: &mut Window, cx: &mut App) {
-        if !self.desk.read(cx).unsaved_tabs().is_empty() {
+    /// As soon as that is possible: a try that hangs has to end first.
+    pub fn save(&mut self, window: &mut Window, cx: &mut App) {
+        self.has_tried = !self.storage.read(cx).is_trying();
+        if self.has_tried && !is_all_saved(self.desk.read(cx)) {
             self.storage
                 .update(cx, |storage, cx| storage.save_now(false, window, cx));
         }
@@ -92,6 +132,7 @@ impl Leaving {
 
     pub fn let_forms_go(&mut self, window: &mut Window, cx: &mut App) {
         self.forms_may_go = true;
+        (self.until, self._clock) = patience(&self.storage, cx);
         // While the human was reading, an agent can have written something.
         self.save(window, cx);
     }
@@ -100,14 +141,26 @@ impl Leaving {
         if !self.forms.is_empty() && !self.forms_may_go {
             return Next::Ask;
         }
-        let storage = self.storage.read(cx);
-        if !storage.is_trying() && self.desk.read(cx).unsaved_tabs().is_empty() {
+        let desk = self.desk.read(cx);
+        if is_all_saved(desk) {
             return Next::Go;
         }
-        match storage.outcome() {
-            Outcome::Trying => Next::Wait,
-            Outcome::Saved => Next::Go,
-            Outcome::Slow | Outcome::Failed(..) => Next::Ask,
+        let storage = self.storage.read(cx);
+        if storage.is_trying() {
+            let is_late = cx.background_executor().now() >= self.until;
+            return match is_late || storage.is_slow() {
+                true => Next::Ask,
+                false => Next::Wait,
+            };
+        }
+        // It worked, and an agent has gone on writing.
+        let is_behind = || {
+            let works = storage.trouble().is_none();
+            works && (!desk.unsaved_tabs().is_empty() || desk.is_saving_sources())
+        };
+        match !self.has_tried || is_behind() {
+            true => Next::Save,
+            false => Next::Ask,
         }
     }
 
@@ -118,9 +171,12 @@ impl Leaving {
     /// Puts the question there that is next, and the focus into it.
     pub fn ask(&mut self, window: &mut Window, cx: &mut App) {
         let about = match self.forms.is_empty() || self.forms_may_go {
-            true => About::Text,
+            true => About::Disk,
             false => About::Forms,
         };
+        if about == About::Disk {
+            self.try_later(window, cx);
+        }
         let asked = self.asks.replace(about);
         if asked == Some(about) {
             return;
@@ -136,7 +192,7 @@ impl Leaving {
                 About::Forms => self
                     .tabs
                     .update(cx, |tabs, cx| tabs.show_unsaved_form(window, cx)),
-                About::Text => self.before = window.focused(cx),
+                About::Disk => self.before = window.focused(cx),
             }
             // Quitting works from the menu too, while the window is behind another one or minimised.
             if !window.is_window_active() {
@@ -145,6 +201,23 @@ impl Leaving {
             }
         }
         self.take_focus(window, cx);
+    }
+
+    /// Or it would not be true that the window goes as soon as everything is saved.
+    fn try_later(&mut self, window: &mut Window, cx: &mut App) {
+        if self.storage.read(cx).is_trying() {
+            self.again = None;
+            return;
+        }
+        let storage = self.storage.downgrade();
+        self.again.get_or_insert_with(|| {
+            window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(AGAIN).await;
+                let _ = storage.update_in(cx, |storage, window, cx| {
+                    storage.save_now(false, window, cx);
+                });
+            })
+        });
     }
 
     /// Nobody gets to what lies below.
@@ -166,7 +239,7 @@ impl Leaving {
     pub fn draw(&self, shell: &WeakEntity<Shell>, palette: &Palette, cx: &App) -> Option<Question> {
         match self.asks? {
             About::Forms => Some(self.about_forms(shell, palette)),
-            About::Text => self.about_text(shell, palette, cx),
+            About::Disk => self.about_disk(shell, palette, cx),
         }
     }
 
@@ -193,28 +266,35 @@ impl Leaving {
             .answer(self.stays(KEEP_EDITING, shell))
     }
 
-    fn about_text(
+    fn about_disk(
         &self,
         shell: &WeakEntity<Shell>,
         palette: &Palette,
         cx: &App,
     ) -> Option<Question> {
         let desk = self.desk.read(cx);
-        let unsaved = desk.unsaved_tabs();
-        // What somebody sees before them comes first, if it is among them.
+        let (tabs, sources) = (desk.unsaved_tabs(), desk.unsaved_sources());
+        let all = tabs.len() + sources.len();
+        // What somebody sees before them comes first, if it is among them. Then a source, because it is more work.
         let workspace = desk.workspace();
-        let layout = workspace.layout();
-        let on_top = layout.on_top(layout.focused);
-        let first = unsaved.iter().find(|tab| Some(tab.id) == on_top);
-        let first = first.or(unsaved.first())?;
-        let (name, more) = (tabs::in_words(first, workspace), unsaved.len() - 1);
+        let seen = self.tabs.read(cx).seen(cx);
+        let on_top = tabs.iter().find(|tab| Some(tab.id) == seen);
+        let source = || tabs::source_in_words(sources.first()?.id, workspace);
+        let tab = |tab: &Arc<Tab>| tabs::in_words(tab, workspace);
+        let name = on_top.map(tab).or_else(source);
+        let name = name.or_else(|| tabs.first().map(tab))?;
+        let more = all.saturating_sub(1);
 
         let storage = self.storage.read(cx);
-        let (title, why) = match storage.outcome() {
-            Outcome::Failed(why, tried) => {
-                (text::not_saved(&name, more, tried), text::why_only(why))
+        // What is known stays there during the next try.
+        let refused = sources.iter().any(|one| !workspace.is_saved(one.id));
+        let refused = refused.then_some(text::SOURCE_REFUSED);
+        let (title, why) = match storage.trouble().map(text::why_only).or(refused) {
+            Some(why) => {
+                let still = storage.is_still_not_saved();
+                (text::not_saved(&name, more, still), why)
             }
-            _ => (text::saving(&name, more), text::DISK_IS_SLOW),
+            None => (text::saving(&name, more), text::DISK_IS_SLOW),
         };
         let why = format!("{why} {}", text::WHAT_IS_LOST);
         let label = match storage.is_slow() {
