@@ -719,6 +719,8 @@ fn tree(app: &mut App) -> Vec<String> {
 async fn src_8_sources_stand_in_groups_and_none_is_lost() {
     /// This one is a rehearsal on production, and it is among the harmless ones.
     const REHEARSAL: &str = "role:treeitem label:\"refund-rehearsal, Production\"";
+    /// It is in no group, and then neither is what `+` adds.
+    const ALONE: &str = "click role:treeitem label:checkout_dev";
     const APART: [&str; 5] = [
         "checkout_dev",
         "> prod, group, 1 source",
@@ -741,6 +743,7 @@ async fn src_8_sources_stand_in_groups_and_none_is_lost() {
     app.drive("key enter");
     app.drive("click id:form-save");
     app.until("id:form-added");
+    app.drive(ALONE);
     app.add_source("staging-primary", &address);
     app.drive("key secondary-1 home down secondary-g");
     app.until("id:group-choose");
@@ -748,6 +751,7 @@ async fn src_8_sources_stand_in_groups_and_none_is_lost() {
     app.photograph("src-8-choose");
     app.drive("key enter");
     app.until("id:group/test");
+    app.drive(ALONE);
     app.fill_form("refund-rehearsal", &address);
     app.drive("click id:form-environment-3");
     app.drive("click id:form-save");
