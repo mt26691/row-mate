@@ -169,6 +169,11 @@ impl State {
         }
     }
 
+    /// `None` if nobody has used the source since the start.
+    pub fn place(&self) -> Option<&SourceConfig> {
+        self.place.as_ref()
+    }
+
     pub fn number(&mut self) -> u64 {
         self.next += 1;
         self.next

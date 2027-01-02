@@ -672,15 +672,17 @@ impl World {
         assert_eq!(now.id(), loaded.id());
     }
 
-    /// A password goes only where it was given for: now, and if the app ended in this moment.
+    /// Who reads that there is a password must not be asked for it: now, and if the app ended in this moment. This also
+    /// keeps a password from everybody else, before the keychain has to. An older copy of the file says more than is
+    /// true, and then only the keychain does it: see `restarts.rs` of `runtime`.
     fn check_passwords(&self) {
         let after_a_start = Workspace::new(self.disk.stored());
         for source in self.workspace.sources().chain(after_a_start.sources()) {
             let keychain = self.keychain.get(&source.id);
-            let entry = keychain.and_then(|keychain| keychain.entry.as_ref());
-            if let (PasswordState::InKeychain, Some(given_for)) = (source.password, entry) {
-                let (id, to) = (source.id, login_of(source));
-                assert_eq!(*given_for, to, "{id} would send it to somebody else");
+            let is_his = keychain.and_then(|one| one.hands_it_out_for(&login_of(source)));
+            if source.password == PasswordState::InKeychain {
+                let id = source.id;
+                assert_ne!(is_his, Some(false), "{id} has the one of somebody else");
             }
         }
     }

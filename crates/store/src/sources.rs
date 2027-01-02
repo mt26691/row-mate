@@ -1,10 +1,11 @@
 use rusqlite::{Connection, OptionalExtension, Row};
 use tandem_core::{
-    GroupName, Hidden, Secret, Source, SourceId, SourceStore, StoreError, StoredSources,
-    Unreadable, UnreadableSource,
+    GroupName, Hidden, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError,
+    StoredSources, Unreadable, UnreadableSource,
 };
 
 use crate::Store;
+use crate::entry;
 use crate::keychain::Fault;
 use crate::rows::{self, Columns, from_word, not_json, word};
 
@@ -55,16 +56,31 @@ impl SourceStore for Store {
         })
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
-        self.keychain
-            .save(self.account(source), password.clone())
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
+        entry::of(login, password)
+            .and_then(|entry| self.keychain.save(self.account(source), entry))
             .map_err(|fault| refused(source, fault))
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
-        self.keychain
-            .find(self.account(source))
-            .map_err(|fault| refused(source, fault))
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
+        let found = self.keychain.find(self.account(source));
+        let Some(entry) = found.map_err(|fault| refused(source, fault))? else {
+            return Ok(None);
+        };
+        let password = entry::password_for(login, &entry);
+        if password.is_none() {
+            tracing::info!(%source, "the password in the keychain is not for the login of this source");
+        }
+        Ok(password)
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {

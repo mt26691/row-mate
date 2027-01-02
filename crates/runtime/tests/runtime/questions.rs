@@ -47,8 +47,9 @@ fn world(in_keychain: Option<&str>) -> (Door, Arc<FakeStore>, App) {
         None => PasswordState::NotGiven,
     };
     let store = Arc::new(FakeStore::holding(stored(ID.number(), state)));
-    let password = in_keychain.map(|password| (ID, Secret::new(password)));
-    store.passwords.lock().unwrap().extend(password);
+    if let Some(password) = in_keychain {
+        store.put_password(ID, password);
+    }
     let app = App::with(Arc::new(door.clone()), store.clone());
     (door, store, app)
 }
@@ -403,8 +404,7 @@ async fn a_stored_password_that_is_wrong_is_tried_once() {
     assert_eq!(door.passwords(HERE), [some("old")]);
 
     // The human has repaired it with another program.
-    let repaired = Secret::new("right");
-    store.passwords.lock().unwrap().insert(ID, repaired);
+    store.put_password(ID, "right");
     app.answer(ID, PasswordAnswer::AskKeychainAgain);
     app.all_end(&runs, &ALL).await;
 }
@@ -431,11 +431,7 @@ async fn asking_the_keychain_again_forgets_what_worked_before() {
     let run = app.runs(1);
     app.all_end(&run, &ALL).await;
     door.demand(HERE, "new");
-    store
-        .passwords
-        .lock()
-        .unwrap()
-        .insert(ID, Secret::new("new"));
+    store.put_password(ID, "new");
     let run = app.runs(1);
     app.until_asked(ID).await;
     app.answer(ID, PasswordAnswer::AskKeychainAgain);

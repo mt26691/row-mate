@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tandem_core::{
-    Command, Source, SourceChange, SourceId, SourceStore, StoreError, StoredSources,
+    Command, Source, SourceChange, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
@@ -22,6 +22,7 @@ enum Ask {
     /// All or none of them, and only their group has changed.
     SaveAll(StoredSources),
     IsAsSaved(SourceId, oneshot::Sender<bool>),
+    LeadsTo(SourceId, oneshot::Sender<Option<SourceConfig>>),
     Remove(SourceId, oneshot::Sender<Result<(), StoreError>>),
 }
 
@@ -47,6 +48,14 @@ impl Disk {
         let (answer, answered) = oneshot::channel();
         self.ask(Ask::IsAsSaved(source, answer));
         answered.await.unwrap_or(false)
+    }
+
+    /// Where the stored source leads after everything that was asked for before, and not after what comes later. `None`
+    /// if it cannot be read.
+    pub fn leads_to(&self, source: SourceId) -> oneshot::Receiver<Option<SourceConfig>> {
+        let (answer, answered) = oneshot::channel();
+        self.ask(Ask::LeadsTo(source, answer));
+        answered
     }
 
     /// After everything that was asked for before.
@@ -77,6 +86,14 @@ async fn work(store: Arc<dyn SourceStore>, mut asked: UnboundedReceiver<Ask>, re
             }
             Ask::IsAsSaved(source, answer) => {
                 let _ = answer.send(!refused.contains(&source));
+                continue;
+            }
+            Ask::LeadsTo(source, answer) => {
+                let sources = blocking(move || store.sources()).await;
+                let sources = sources.ok().and_then(Result::ok).unwrap_or_default();
+                let mut readable = sources.readable.into_iter();
+                let found = readable.find(|one| one.id == source);
+                let _ = answer.send(found.map(|found| found.config));
                 continue;
             }
             Ask::Remove(source, answer) => {

@@ -212,8 +212,7 @@ async fn use_passwords(keychain: Mood, broken: bool) {
     fake.demand_password(&format!("{MARKER}-right"));
     fake.on(&statement(), rows());
     let store = Arc::new(FakeStore::holding(source()));
-    let old = Secret::new(MARKER);
-    store.passwords.lock().unwrap().insert(source().id, old);
+    store.put_password(source().id, MARKER);
     let mut app = App::with(Arc::new(fake.clone()), store.clone());
     let id = source().id;
     let tab = app.tab(&statement());

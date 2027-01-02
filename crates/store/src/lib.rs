@@ -15,6 +15,7 @@
 //! | `….new`, `….new-journal` | One that was not finished. The next start throws it away. |
 
 mod database;
+mod entry;
 mod folder;
 mod keychain;
 mod migrations;

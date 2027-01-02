@@ -1,5 +1,5 @@
 //! What the runtime and the keychain do with the passwords of one source. No password is here, only the login that each
-//! one was given for. That is enough to see whether one could go to somebody else.
+//! one was given for. The real entry says it too, and the keychain hands it out for that login only.
 
 use std::collections::VecDeque;
 
@@ -18,7 +18,7 @@ pub fn login_of(source: &Source) -> Login {
 #[derive(Default)]
 pub struct Keychain {
     /// What the one entry of the source was given for.
-    pub entry: Option<Login>,
+    entry: Option<Login>,
     /// Where the source leads, as far as the runtime knows.
     place: Option<Login>,
     errands: VecDeque<Errand>,
@@ -51,6 +51,12 @@ impl Keychain {
             entry: self.entry.take(),
             ..Self::default()
         };
+    }
+
+    /// `None` if there is no password at all.
+    pub fn hands_it_out_for(&self, login: &Login) -> Option<bool> {
+        let given_for = self.entry.as_ref()?;
+        Some(given_for == login)
     }
 
     pub fn has_work(&self) -> bool {

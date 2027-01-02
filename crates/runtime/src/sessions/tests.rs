@@ -28,10 +28,10 @@ impl SourceStore for NoStore {
     fn save_sources(&self, _: &StoredSources) -> Result<(), StoreError> {
         Err(StoreError::NotBuilt)
     }
-    fn save_password(&self, _: SourceId, _: &Secret) -> Result<(), StoreError> {
+    fn save_password(&self, _: SourceId, _: &SourceConfig, _: &Secret) -> Result<(), StoreError> {
         Err(StoreError::NotBuilt)
     }
-    fn password(&self, _: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(&self, _: SourceId, _: &SourceConfig) -> Result<Option<Secret>, StoreError> {
         Err(StoreError::NotBuilt)
     }
     fn remove_password(&self, _: SourceId) -> Result<(), StoreError> {

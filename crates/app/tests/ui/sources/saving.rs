@@ -106,8 +106,7 @@ fn a_password_is_kept_in_the_keychain_and_it_says_so(cx: &mut TestAppContext) {
         "Kept in the keychain"
     );
     let id = sources(&opened, cx)[0].id;
-    let kept = opened.store.password(id).unwrap().unwrap();
-    assert_eq!(kept.expose(), PASSWORD);
+    assert!(opened.store.has_password(id, PASSWORD));
 }
 
 #[gpui_kit::test]
