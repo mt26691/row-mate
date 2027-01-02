@@ -255,23 +255,41 @@ async fn a_chosen_file_is_taken_or_named_and_no_other_one_is() {
     assert_eq!(program.found, ProgramFound::Chosen);
     let calls = google.calls().len();
 
-    for (path, exists) in [
-        (folder.0.join("missing"), false),
-        (folder.0.clone(), true),
-        (folder.script("echo", "#!/bin/sh\necho hello\n"), true),
+    let quiet = "It ended without a word.";
+    for (path, exists, said) in [
+        (folder.0.join("missing"), false, "No such file"),
+        (folder.0.clone(), true, "Permission denied"),
         (
-            folder.script("fails", "#!/bin/sh\necho '{}'; exit 1\n"),
+            folder.script("echo", "#!/bin/sh\necho hello\n"),
             true,
+            quiet,
         ),
-        (folder.script("odd", "#!/nonexistent\n"), true),
-        (folder.script("json", "#!/bin/sh\necho '{}'\n"), true),
+        (
+            folder.script(
+                "fails",
+                "#!/bin/sh\necho '{}'; echo no Python >&2; exit 1\n",
+            ),
+            true,
+            "no Python",
+        ),
+        (
+            folder.script("odd", "#!/nonexistent\n"),
+            true,
+            "No such file",
+        ),
+        (folder.script("json", "#!/bin/sh\necho '{}'\n"), true, quiet),
     ] {
         let refusal = asked.program(Some(&path)).await.unwrap_err();
-        let expected = CloudRefusal::ChosenProgram {
-            path: path.into(),
-            exists,
+        let CloudRefusal::ChosenProgram {
+            path: named,
+            exists: is_there,
+            said: words,
+        } = refusal
+        else {
+            panic!("{refusal:?}");
         };
-        assert_eq!(refusal, expected);
+        assert_eq!((&*named, is_there), (&path, exists));
+        assert!(words.starts_with(said), "{path:?}: {}", *words);
     }
     assert_eq!(
         google.calls().len(),
@@ -300,14 +318,19 @@ async fn one_that_does_not_work_makes_way_or_says_why() {
         folders,
         ..machine(&google)
     });
-    let CloudRefusal::Other { said } = alone.program(None).await.unwrap_err() else {
-        panic!("it is there, so it is not missing");
-    };
-    let expected = format!(
-        "{}: To use the Google Cloud CLI, you must have Python installed",
-        broken.display()
-    );
-    assert_eq!(*said, expected);
+    let searched = vec![
+        Searched::SilentLoginShell,
+        Searched::Folder {
+            path: broken.parent().unwrap().to_owned().into(),
+            exists: true,
+        },
+        Searched::Broken {
+            path: broken.into(),
+            said: "To use the Google Cloud CLI, you must have Python installed".into(),
+        },
+    ];
+    let refusal = alone.program(None).await.unwrap_err();
+    assert_eq!(refusal, CloudRefusal::NoProgram { searched });
 }
 
 #[tokio::test]
@@ -363,16 +386,18 @@ async fn at_the_time_limit_the_whole_group_is_gone() {
     });
     let running = tokio::spawn(async move { asked.program(None).await });
     google.until_running(2, SOON).await.unwrap();
-    let CloudRefusal::NoAnswer { after, command } = running.await.unwrap().unwrap_err() else {
+    let CloudRefusal::NoProgram { searched } = running.await.unwrap().unwrap_err() else {
         panic!("it was silent");
     };
     google
         .until_running(0, Duration::from_secs(1))
         .await
         .unwrap();
-    assert_eq!(after, limit);
-    let program = google.program().display().to_string();
-    assert_eq!(*command, format!("{program} version --format=json --quiet"));
+    let silent = Searched::Broken {
+        path: google.program().into(),
+        said: "No answer in 3 s.".into(),
+    };
+    assert_eq!(searched.last(), Some(&silent));
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 //! Which gcloud, and with what around it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use tandem_connector_api::{CloudProgram, CloudRefusal, ProgramFound, Searched};
@@ -37,81 +37,75 @@ async fn search(
     let environment = machine.for_google(shells);
     if let Some(path) = chosen {
         let works = works(machine, &environment, path, ProgramFound::Chosen).await;
-        return works.map_err(|_| CloudRefusal::ChosenProgram {
+        return works.map_err(|said| CloudRefusal::ChosenProgram {
             path: path.to_owned().into(),
             exists: path.exists(),
+            said: said.into(),
         });
     }
 
-    let mut searched = Vec::new();
-    let mut places: Vec<(PathBuf, ProgramFound)> = Vec::new();
-    match shells.map(path_of) {
-        Some(folders) => {
-            searched.push(Searched::LoginShell {
-                folders: folders.len(),
-            });
-            places.extend(folders.into_iter().map(|at| (at, ProgramFound::LoginShell)));
-        }
-        None => searched.push(Searched::SilentLoginShell),
-    }
-    for folder in &machine.folders {
-        searched.push(Searched::Folder {
+    let of_shell = shells.map(path_of);
+    let shell = match &of_shell {
+        Some(folders) => Searched::LoginShell {
+            folders: folders.len(),
+        },
+        None => Searched::SilentLoginShell,
+    };
+    let of_shell = of_shell.unwrap_or_default();
+    let mut places = vec![(shell, of_shell, ProgramFound::LoginShell)];
+    places.extend(machine.folders.iter().map(|folder| {
+        let searched = Searched::Folder {
             exists: folder.is_dir(),
             path: folder.clone().into(),
-        });
-        places.push((folder.clone(), ProgramFound::Folder));
-    }
+        };
+        (searched, vec![folder.clone()], ProgramFound::Folder)
+    }));
 
-    // One that is there and does not work can be a stand-in of a version manager, and the real one comes after it. If
-    // none works, the first one says why: that is the one that the person gets in a terminal.
-    let mut trouble = None;
+    let mut all = Vec::new();
     let mut tried = Vec::new();
-    for (folder, how) in places {
-        let path = folder.join(NAME);
-        if !is_program(&path) || tried.contains(&path) {
-            continue;
+    for (searched, folders, how) in places {
+        all.push(searched);
+        for path in folders.iter().map(|folder| folder.join(NAME)) {
+            if !is_program(&path) || tried.contains(&path) {
+                continue;
+            }
+            // One that does not work can be a stand-in of a version manager, and the real one comes after it.
+            match works(machine, &environment, &path, how).await {
+                Ok(found) => return Ok(found),
+                Err(said) => all.push(Searched::Broken {
+                    path: path.clone().into(),
+                    said: said.into(),
+                }),
+            }
+            tried.push(path);
         }
-        match works(machine, &environment, &path, how).await {
-            Ok(found) => return Ok(found),
-            Err(refusal) => trouble = trouble.or(Some(refusal)),
-        }
-        tried.push(path);
     }
-    Err(trouble.unwrap_or(CloudRefusal::NoProgram { searched }))
+    Err(CloudRefusal::NoProgram { searched: all })
 }
 
-/// Asks it for its version, which needs no network and no account.
+/// Asks it for its version, which needs no network and no account. The error is what it said instead.
 async fn works(
     machine: &Machine,
     environment: &Environment,
     path: &Path,
     found: ProgramFound,
-) -> Result<CloudProgram, CloudRefusal> {
+) -> Result<CloudProgram, String> {
     let arguments = ["version", "--format=json", "--quiet"].map(str::to_owned);
     let after = machine.version_takes;
-    let said = match run(path, &arguments, environment, after).await {
+    match run(path, &arguments, environment, after).await {
         Ok(ended) => {
             let version = ended.output.filter(|_| ended.code == Some(0));
-            if let Some(version) = version.as_deref().and_then(version_in) {
-                return Ok(CloudProgram {
-                    path: path.to_owned().into(),
-                    version,
-                    found,
-                });
-            }
-            in_short(&ended.words)
-        }
-        Err(Failed::NotStarted(error)) => error.to_string(),
-        Err(Failed::Silent) => {
-            return Err(CloudRefusal::NoAnswer {
-                after,
-                command: in_a_terminal(path, found, &arguments).into(),
+            let version = version.as_deref().and_then(version_in);
+            let program = version.map(|version| CloudProgram {
+                path: path.to_owned().into(),
+                version,
+                found,
             });
+            program.ok_or_else(|| in_short(&ended.words))
         }
-    };
-    // With the place, because it is the program itself that needs help, and there may be several.
-    let said = format!("{}: {said}", path.display());
-    Err(CloudRefusal::Other { said: said.into() })
+        Err(Failed::NotStarted(error)) => Err(error.to_string()),
+        Err(Failed::Silent) => Err(format!("No answer in {} s.", after.as_secs())),
+    }
 }
 
 /// Not every program that is called gcloud is one.

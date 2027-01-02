@@ -211,14 +211,21 @@ fn no_name_address_or_account_shows() {
     }
     for refusal in [
         CloudRefusal::NoProgram {
-            searched: vec![Searched::Folder {
-                path: std::path::PathBuf::from(MARKER).into(),
-                exists: true,
-            }],
+            searched: vec![
+                Searched::Broken {
+                    path: std::path::PathBuf::from(MARKER).into(),
+                    said: MARKER.into(),
+                },
+                Searched::Folder {
+                    path: std::path::PathBuf::from(MARKER).into(),
+                    exists: true,
+                },
+            ],
         },
         CloudRefusal::ChosenProgram {
             path: std::path::PathBuf::from(MARKER).into(),
             exists: false,
+            said: MARKER.into(),
         },
         CloudRefusal::NoPermission {
             said: MARKER.into(),

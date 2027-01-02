@@ -250,12 +250,17 @@ pub enum Presence {
 /// Neither `Debug` nor `Display` shows what Google said.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum CloudRefusal {
-    /// In the order in which Tandem looked.
-    #[error("gcloud was not found")]
+    /// In the order in which Tandem looked. With a [`Searched::Broken`] among them there is one, and it does not work.
+    #[error("no gcloud that works was found")]
     NoProgram { searched: Vec<Searched> },
     /// The file that the human chose does not work as gcloud. No other one is taken in its place.
     #[error("the chosen file does not work as gcloud")]
-    ChosenProgram { path: Hidden<PathBuf>, exists: bool },
+    ChosenProgram {
+        path: Hidden<PathBuf>,
+        exists: bool,
+        /// Its own words, or those of this computer if it could not be started.
+        said: Hidden<String>,
+    },
     #[error("gcloud knows no account")]
     NoAccount,
     /// Also if Google no longer takes the login, or gcloud has none for this account. Signing in again helps.
@@ -295,10 +300,15 @@ pub enum CloudRefusal {
 /// A place without a gcloud that could be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Searched {
-    /// In none of the folders in the `PATH` of the login shell.
+    /// The folders in the `PATH` of the login shell.
     LoginShell { folders: usize },
     /// The login shell did not say its `PATH`, or not in time.
     SilentLoginShell,
     /// One of the usual folders.
     Folder { path: Hidden<PathBuf>, exists: bool },
+    /// It is in the place before this one, and it does not work. `said` is as in [`CloudRefusal::ChosenProgram`].
+    Broken {
+        path: Hidden<PathBuf>,
+        said: Hidden<String>,
+    },
 }

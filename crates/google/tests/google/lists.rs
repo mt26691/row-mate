@@ -616,6 +616,7 @@ async fn a_chosen_file_that_does_not_work_stands_in_the_way_of_every_call() {
     let expected = CloudRefusal::ChosenProgram {
         path: missing.to_owned().into(),
         exists: false,
+        said: "No such file or directory (os error 2)".into(),
     };
     assert_eq!(refusal, expected);
     assert!(google.calls().is_empty());
