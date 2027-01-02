@@ -604,6 +604,10 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Left for S7:** after a crash a tab does not say whether its statement was still running. For a statement that reads this is harmless.
 - **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
 
+**T217 · The system schemas can be opened** · `todo` · **UI**
+`app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
+- **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
+
 ## G1 The databases of a Google Cloud project
 
 `T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2007 | T2008 | T2009 → T2010 | T2012 → T2011 → T2013 → T2014 → T2015`

@@ -204,7 +204,7 @@ Host, port, user, key file or SSH agent, or an alias from `~/.ssh/config`. Moves
 
 Schemas, tables, views, functions, types, columns, keys and indexes, with row estimates and comments.
 
-- **Rules:** Read per schema when first opened, then cached, with its age and Refresh. Typing filters. System schemas are hidden at first. Partitions fold into one row under their parent. After DDL here, or an error "does not exist"†, the schema is read again.
+- **Rules:** Read per schema when first opened, then cached, with its age and Refresh. Typing filters. System schemas are folded at first, in one row behind the others. Partitions fold into one row under their parent. After DDL here, or an error "does not exist"†, the schema is read again.
 - **Fails:** A schema without privileges is dimmed with the reason.
 - **Agent:** `schema_search`, same cache.
 - **Check:** With 5,000 tables, one of them with 400 partitions: one row for the partitions, and filtering within 100 ms†.
