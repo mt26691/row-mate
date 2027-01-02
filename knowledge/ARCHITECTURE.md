@@ -490,7 +490,9 @@ Built in L1. What is measured is in `facts/gcloud.md`.
 - **The exit code decides success.** `[]` with a failed exit is an error, not an empty result. So is a whole array with one, and its entries stay.
 - **A range is fixed when a run starts.** `core` calculates it from the time of the command, the run keeps it, and `Statement` hands it to the connector. If the filter sets `timestamp`, no range is added.
 - **Older entries belong to the same run.** After 1,000 entries the connector answers `limit_reached` and waits, for a day if need be, without a process. "Load more" then starts the next call. So an open result has one range, and `core` needs no result made of several runs. `rows_later` stays false.
-- **Paging and following share one rule:** ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page brings nothing new, ask again with a higher limit at that timestamp.
+- **Paging and following share one rule:** ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. The next page asks for as many more as will come again, so each page brings something new, however many entries have one timestamp.
+  - What is not an entry has no id. The same bytes at the same border count as the one that we had, and for one that was too large the same size. So nothing comes twice, but the second of two equal ones may be missing.
+  - What Google receives late, and what is newer than the oldest entry we have, is missing until the next run.
 - **Request budget,** one for each project in `connector-gcloud`, over all its sources. Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. The run that met it is over and keeps its entries. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project. What is left is read from memory through `Connector::allowance`, and waiting is a `Stage` of the run.
 - **Columns that the human adds** are found in the entry by `runtime`. The connector sends the same columns for each run.
 

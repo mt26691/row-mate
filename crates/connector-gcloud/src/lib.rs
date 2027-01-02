@@ -8,12 +8,17 @@
     )
 )]
 mod budget;
-#[cfg_attr(not(test), expect(dead_code, reason = "T2205 and T2209 read with it"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "T2209 reads with it"))]
 mod entries;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "T2204 and T2208 ask what only the filter knows")
 )]
 mod language;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "T2209 goes back in time with it")
+)]
+mod pages;
 
 pub use language::LogLanguage;

@@ -996,10 +996,13 @@ Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every stat
 - **The way in:** `--flags-file=-` and two lines of YAML with the filter as a key, in ASCII, are measured and in the facts. Nobody documents it, so a test with the real `gcloud` stays. If a newer one refuses it, that is an error with its own text, and not a quiet change to the argument.
 - **Careful:** `a) OR (b` between our brackets would escape the range and read everything. A filter with a bracket or string left open is refused by us. Our bracket makes Google count one line more than the human sees, so the place of an error moves up by one.
 
-**T2205 · Older entries come without gap or double** · `todo`
+**T2205 · Older entries come without gap or double** · `review`
 `connector-gcloud`, module `pages` · LOG-5 · after T2202
 - **Done when:** random worlds of entries, read with random page sizes, give each entry once and in order. 2,500 entries with 1,200 on one timestamp are 2,500. It asks up to and with the oldest timestamp, drops what it had, and asks with a higher limit if a full page brought nothing new. Fewer entries than asked for, with exit code 0, mean that the range is complete.
 - **Careful:** `…59.12Z` and `…59.120Z` are the same moment. An entry is known by log name, timestamp and `insertId`, and never by its text: two equal lines are two entries. An entry that Google receives late, older than what is loaded, is missing until the next run. Say that in the documentation, not in the app.
+- **Decided here:** the next page asks for the wanted number plus what will come again. So a full page always brings something new, and no second call at a higher limit is needed. What is late and older than the oldest entry we have does come: only what is newer than that one is missing.
+- **Raw and too large items** are known by their bytes or their size, and by the border. The same again is dropped, because coming twice is worse than being named once. So of two equal ones at one border the second may be missing.
+- **For T2209:** from the second page on, 1,000 new entries are at least 1,001 asked for, which costs two requests. `all_came` counts only after exit code 0. Of what came after a failure nothing is taken back.
 
 **T2206 · Each project has its budget** · `review`
 `connector-gcloud`, module `budget` · LOG-9 · waits for nothing

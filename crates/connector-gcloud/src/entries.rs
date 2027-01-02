@@ -8,6 +8,7 @@ mod tests;
 mod time;
 
 pub(crate) use entry::Entry;
+pub(crate) use time::SentTime;
 
 use std::fmt;
 use std::mem;
