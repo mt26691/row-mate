@@ -55,6 +55,29 @@ async fn a_body_that_never_ends_is_not_waited_for() {
     assert!(line.is_closed().await);
 }
 
+/// Nobody waits for the rest, which would never come.
+#[tokio::test]
+async fn whoever_stops_in_the_middle_is_let_go_at_once() {
+    let (_tandem, server, token) = open();
+    let request = good(server.port(), &token);
+    let end_of_head = request.find("\r\n\r\n").unwrap() + 4;
+    for (said, answer) in [
+        (20, None),
+        (end_of_head, Some(400)),
+        (request.len() - 1, Some(400)),
+    ] {
+        let before = Instant::now();
+        let mut line = Line::to(server.port()).await;
+        line.say(&request[..said]).await;
+        line.stop_speaking().await;
+        // It can still listen.
+        let heard = line.hear().await;
+        assert_eq!(heard.as_ref().map(|heard| heard.status), answer);
+        assert!(heard.is_none_or(|heard| heard.body.contains("too early")));
+        assert!(before.elapsed() < PATIENCE);
+    }
+}
+
 /// It hears why, although it is still sending when the answer is ready.
 #[tokio::test]
 async fn a_body_that_is_too_large_is_refused_with_the_limit() {

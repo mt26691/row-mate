@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, AgentStore, AuditEntry, AuditLog, ClientId, Command, Reply, Secret, Source, SourceId,
-    SourceStore, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, Timestamp,
-    WorkspaceId, WorkspaceStore,
+    Actor, AgentStore, AuditEntry, AuditLog, ClientId, Command, Reply, Secret, Source,
+    SourceConfig, SourceId, SourceStore, StoreError, Stored, StoredAgents, StoredSources,
+    StoredWorkspace, Timestamp, WorkspaceId, WorkspaceStore,
 };
 use tandem_mcp::Server;
 use tandem_runtime::{AgentView, Ids, Parts, Runtime, new_token};
@@ -33,11 +33,11 @@ impl SourceStore for NoStore {
         Ok(())
     }
 
-    fn save_password(&self, _: SourceId, _: &Secret) -> Result<(), StoreError> {
+    fn save_password(&self, _: SourceId, _: &SourceConfig, _: &Secret) -> Result<(), StoreError> {
         Ok(())
     }
 
-    fn password(&self, _: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(&self, _: SourceId, _: &SourceConfig) -> Result<Option<Secret>, StoreError> {
         Ok(None)
     }
 
@@ -191,6 +191,11 @@ impl Line {
     /// Whether the other side still listens says [`hear`](Self::hear).
     pub async fn say(&mut self, text: &str) {
         let _ = self.0.write_all(text.as_bytes()).await;
+    }
+
+    /// Nothing more comes, and the other side hears that.
+    pub async fn stop_speaking(&mut self) {
+        let _ = self.0.shutdown().await;
     }
 
     /// The next answer, or `None` if the connection is closed without one.

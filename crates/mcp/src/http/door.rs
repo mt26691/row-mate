@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
     AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST, HeaderMap, HeaderValue, ORIGIN, WWW_AUTHENTICATE,
@@ -126,30 +126,38 @@ impl Door {
         wrong.one_more(Instant::now())
     }
 
-    async fn serve(&self, client: ClientId, mut head: Parts, body: Incoming) -> Reply {
+    async fn serve(&self, client: ClientId, head: Parts, body: Incoming) -> Reply {
         if head.uri.path() != PATH {
             return plain(StatusCode::NOT_FOUND, "Tandem answers at /mcp only.");
         }
         let body = Limited::new(body, MOST_BODY).collect();
         let body = match timeout(PATIENCE, body).await {
             Ok(Ok(body)) => body.to_bytes(),
-            // Or the client is gone, and then nobody reads this.
-            Ok(Err(_)) => {
+            Ok(Err(why)) if why.is::<LengthLimitError>() => {
                 let words = "The request is larger than 4 MiB.";
                 return last(plain(StatusCode::PAYLOAD_TOO_LARGE, words));
+            }
+            Ok(Err(_)) => {
+                let words = "The request ended too early.";
+                return last(plain(StatusCode::BAD_REQUEST, words));
             }
             Err(_) => {
                 let words = "The request took too long to arrive.";
                 return last(plain(StatusCode::REQUEST_TIMEOUT, words));
             }
         };
-        // `rmcp` hands the head to the tools, and at its most detailed level it logs it. Who called is all they need.
-        head.headers.remove(AUTHORIZATION);
-        head.extensions.insert(client);
+        let head = for_the_tools(head, client);
         self.mcp
             .handle(Request::from_parts(head, Full::new(body)))
             .await
     }
+}
+
+/// `rmcp` hands the whole head on, and a tool that logs or returns it would say the token. Who called is all they need.
+fn for_the_tools(mut head: Parts, client: ClientId) -> Parts {
+    head.headers.remove(AUTHORIZATION);
+    head.extensions.insert(client);
+    head
 }
 
 impl Refusal {
@@ -210,4 +218,23 @@ fn last(mut reply: Reply) -> Reply {
     let close = HeaderValue::from_static("close");
     reply.headers_mut().insert(CONNECTION, close);
     reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tools_learn_who_calls_and_not_with_which_token() {
+        let (head, ()) = Request::post(PATH)
+            .header(HOST, "127.0.0.1")
+            .header(AUTHORIZATION, "Bearer abc")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let head = for_the_tools(head, ClientId::new(3));
+        assert_eq!(head.extensions.get(), Some(&ClientId::new(3)));
+        assert!(head.headers.contains_key(HOST));
+        assert!(!format!("{head:?}").contains("abc"));
+    }
 }
