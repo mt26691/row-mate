@@ -5,8 +5,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
-use tandem_core::{AgentStore, SourceStore, StoredAgents, WorkspaceId, WorkspaceStore};
+use tandem_core::{
+    AgentStore, AuditLog, ClientId, Conclusion, Decision, Reason, SourceStore, StoredAgents,
+    WorkspaceId, WorkspaceStore,
+};
 
+use super::audit::call;
 use super::saved_agents::{agents, client, policy};
 use super::saved_workspaces::{tab, workspace};
 use super::{Place, READY, Running, folder, in_process, source};
@@ -352,4 +356,48 @@ fn a_file_from_before_there_were_agents_goes_on_and_does_not_go_back() {
     assert!(place.files() == files, "a file has changed");
     assert!(files.contains_key("tandem-version-3.db"));
     assert_eq!(place.open().unwrap().agents(), Ok(connected));
+}
+
+/// That version wrote one row for a call, with its end. Such a row still says what was done.
+#[test]
+fn a_file_from_before_answers_had_a_place_of_their_own_keeps_its_calls() {
+    let one = ClientId::new(5);
+    let connected = agents([client(5, "one")], []);
+    let place = Place::new();
+    let old = place.open().unwrap();
+    old.save_agents(&connected, None).unwrap();
+    let back = r#"DROP TABLE agent_answer; PRAGMA user_version = 4;
+        INSERT INTO agent_call (at, client, name, asked, source, decision, took) VALUES
+        (1, 5, 'one', '"WorkspaceContext"', NULL, '{"Refused":"Paused"}', 90),
+        (2, 5, 'one', '{"SchemaSearch":{"text":"orders"}}', 1,
+            '{"Allowed":{"by":"Rules","sent":{"rows_loaded":0,"rows":0,"things":3,"masked":["email"]}}}', 77);"#;
+    let undone = old.database.write(|data| data.execute_batch(back));
+    undone.unwrap();
+    drop(old);
+    drop(Database::open(&place.data(), &ALL[..4]).unwrap());
+
+    let store = place.open().unwrap();
+    assert_eq!(store.agents(), Ok(connected));
+    let calls = store.last_calls(one, 9).unwrap();
+    let [search, context] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(context.decision, Decision::Refused(Reason::Paused));
+    let Decision::Allowed { sent, .. } = &search.decision else {
+        panic!("{calls:?}");
+    };
+    assert_eq!((sent.things, sent.masked.len()), (3, 1));
+    assert_eq!(search.took, Duration::from_micros(77));
+
+    let number = store.record(&call(one, 3)).unwrap();
+    let end = Conclusion {
+        class: None,
+        decision: Decision::Refused(Reason::UnknownClient),
+        took: Duration::from_micros(5),
+    };
+    store.conclude(number, &end).unwrap();
+    let now = store.last_calls(one, 9).unwrap();
+    assert_eq!(now[0].decision, end.decision);
+    assert_eq!(now[1..], calls);
+    assert!(place.files().contains_key("tandem-version-4.db"));
 }

@@ -8,11 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use tandem_core::{Caller, ClientId, Command, Timestamp, TokenHash};
 use tokio::sync::{Notify, watch};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep_until};
 
 use crate::answers::Reply;
 
-/// Somebody who connects an agent waits for its first call, so that one is told at once.
 const BETWEEN_REPORTS: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Default)]
@@ -22,6 +21,8 @@ pub(crate) struct Seen(Arc<Shared>);
 struct Shared {
     new: Mutex<New>,
     news: Notify,
+    /// Somebody who connects an agent looks at the window and waits for its first call, so that one does not wait.
+    first: Notify,
 }
 
 #[derive(Default)]
@@ -29,13 +30,20 @@ struct New {
     /// The last call of each, and with which token.
     clients: BTreeMap<ClientId, (TokenHash, Timestamp)>,
     strangers: Option<(u32, Timestamp)>,
+    /// With which token each has called before.
+    before: BTreeMap<ClientId, TokenHash>,
 }
 
 impl Seen {
     pub fn client(&self, id: ClientId, token: TokenHash) {
+        let mut is_first = false;
         self.add(|new, now| {
             new.clients.insert(id, (token, now));
+            is_first = new.before.insert(id, token) != Some(token);
         });
+        if is_first {
+            self.0.first.notify_one();
+        }
     }
 
     pub fn stranger(&self) {
@@ -51,20 +59,33 @@ impl Seen {
         self.0.news.notify_one();
     }
 
+    fn take(&self) -> Vec<Caller> {
+        let mut new = self.0.new.lock().unwrap_or_else(PoisonError::into_inner);
+        let clients = take(&mut new.clients).into_iter();
+        let clients = clients.map(|(id, (token, at))| Caller::Client { id, token, at });
+        let strangers = new.strangers.take();
+        let strangers = strangers.map(|(times, at)| Caller::Strangers { times, at });
+        clients.chain(strangers).collect()
+    }
+
     /// Ends with the runtime, whoever still holds this.
     pub async fn report(self, reply: Reply, mut closing: watch::Receiver<bool>) {
         let report = async {
+            let mut not_before = Instant::now();
             loop {
-                self.0.news.notified().await;
-                let new = take(&mut *self.0.new.lock().unwrap_or_else(PoisonError::into_inner));
-                let clients = new.clients.into_iter();
-                let clients = clients.map(|(id, (token, at))| Caller::Client { id, token, at });
-                let strangers = new.strangers;
-                let strangers = strangers.map(|(times, at)| Caller::Strangers { times, at });
-                for caller in clients.chain(strangers) {
+                let news = async {
+                    sleep_until(not_before).await;
+                    self.0.news.notified().await;
+                };
+                tokio::select! {
+                    () = news => {}
+                    () = self.0.first.notified() => {}
+                }
+                // An interface that takes nothing holds up this loop, and no agent: they only leave word.
+                for caller in self.take() {
                     reply.send(Command::ClientSeen(caller)).await;
                 }
-                sleep(BETWEEN_REPORTS).await;
+                not_before = Instant::now() + BETWEEN_REPORTS;
             }
         };
         tokio::select! {

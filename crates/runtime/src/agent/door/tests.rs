@@ -523,11 +523,14 @@ async fn work_that_hangs_takes_no_more_than_two_threads() {
         }
         yes()
     });
-    let calls: Vec<_> = (0..4).map(|_| house.call(search(OPEN))).collect();
+    let mut calls: Vec<_> = (0..2 * AT_WORK).map(|_| house.call(search(OPEN))).collect();
     until(|| house.begun() == AT_WORK).await;
-    advance(DEADLINE).await;
-    for call in calls {
-        assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
+    // The time of the others begins later, because one after the other is written down.
+    while !calls.is_empty() {
+        advance(DEADLINE).await;
+        for call in calls.drain(..AT_WORK) {
+            assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
+        }
     }
     assert_eq!(house.begun(), AT_WORK);
     drop(finish);
@@ -549,8 +552,14 @@ async fn whoever_hangs_up_still_has_its_calls() {
         }
     }
     house.log.reached().await;
-    assert_eq!(house.gets(search(OPEN)).await, Err(Code::RateLimited));
+    let one_more = house.call(search(OPEN));
+    for _ in 0..10 {
+        yield_now().await;
+    }
+    // It has been refused by now, and waits for its turn to be written down.
     drop(open);
+    let error = one_more.await.unwrap().unwrap_err();
+    assert_eq!(error.code, Code::RateLimited);
     until(|| house.log.ends.lock().unwrap().len() == AT_ONCE).await;
     assert_eq!(house.gets(search(OPEN)).await, Ok(YES.into()));
 }
@@ -615,7 +624,7 @@ async fn a_log_that_takes_nothing_is_asked_seldom_and_agents_go_on_by_themselves
     assert_eq!(house.log.tries.load(Ordering::SeqCst), 1);
     let full = StorageState::NotSaved(StoreError::DiskFull);
     assert_eq!(*state.borrow_and_update(), full);
-    sleep_until(Instant::now() + AGAIN * 3).await;
+    sleep_until(Instant::now() + AGAIN * 3 + SECOND).await;
     assert_eq!(house.log.tries.load(Ordering::SeqCst), 4);
     assert_eq!(*state.borrow_and_update(), full);
     assert_eq!(house.begun(), 0);

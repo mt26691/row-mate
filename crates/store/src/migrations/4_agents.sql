@@ -30,7 +30,7 @@ CREATE TABLE policy (
     tables TEXT
 ) STRICT;
 
--- One row for each call of an agent, written before anything is done for it. Names and numbers, and no value of a row.
+-- One row for each call of an agent. Names and numbers, and no value of a row.
 CREATE TABLE agent_call (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,
@@ -43,30 +43,15 @@ CREATE TABLE agent_call (
     source INTEGER,
     -- JSON. There is no place for the statement itself, because it can have values in it. See `audit.rs`.
     class TEXT,
-    -- JSON: that there is no answer yet, or who allowed it and what was sent, in numbers and names of columns, or why it was
-    -- refused. This one and the next one hold as long as the call has no row in `agent_answer`.
+    -- JSON: who allowed it and what was sent, in numbers and names of columns, or why it was refused.
     decision TEXT NOT NULL,
     -- In microseconds.
     took INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX agent_call_of_client ON agent_call (client, at);
 
--- What became of a call, written before the answer leaves. If it has several, the last one holds.
-CREATE TABLE agent_answer (
-    id INTEGER PRIMARY KEY,
-    call INTEGER NOT NULL REFERENCES agent_call,
-    class TEXT,
-    decision TEXT NOT NULL,
-    took INTEGER NOT NULL
-) STRICT;
-CREATE INDEX agent_answer_of_call ON agent_answer (call);
-
 -- So that no fault of ours changes what an agent did.
 CREATE TRIGGER agent_call_is_not_changed BEFORE UPDATE ON agent_call
 BEGIN SELECT RAISE(ABORT, 'what agents did is never changed'); END;
 CREATE TRIGGER agent_call_is_not_deleted BEFORE DELETE ON agent_call
-BEGIN SELECT RAISE(ABORT, 'what agents did is never deleted'); END;
-CREATE TRIGGER agent_answer_is_not_changed BEFORE UPDATE ON agent_answer
-BEGIN SELECT RAISE(ABORT, 'what agents did is never changed'); END;
-CREATE TRIGGER agent_answer_is_not_deleted BEFORE DELETE ON agent_answer
 BEGIN SELECT RAISE(ABORT, 'what agents did is never deleted'); END;

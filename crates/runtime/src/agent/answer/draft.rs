@@ -139,9 +139,10 @@ fn in_json(sign: char) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Flag;
     use super::*;
     use serde_json::Value;
-    use tandem_core::NameRule;
+    use tandem_core::{NameRule, Revision, RunId};
     use tandem_policy::text_for_agent;
 
     fn value(text: &str) -> AgentValue {
@@ -224,6 +225,62 @@ mod tests {
             let length = draft.finish().ok().unwrap().answer.as_json().len();
             assert!((MOST - NOTES..=MOST).contains(&length), "{length}");
         }
+    }
+
+    /// Whatever a value has in it, it stays one text.
+    #[test]
+    fn an_answer_is_json_in_the_order_in_which_it_was_written() {
+        let odd: &'static str = "\"}],\n\u{0}\u{2028}\\ é";
+        let mut draft = Draft::new();
+        draft.put("status", "ready");
+        draft.put("run", RunId::new(u64::MAX));
+        draft.put("rows", vec![vec![odd, ""], vec![]]);
+        draft.put("count", Count::from(Revision::new(u64::MAX)));
+        draft.put("note", None::<Content>);
+        let more = [("a", Flag::Yes.into()), (odd, Count::of(&[()]).into())];
+        draft.put("more", Content::object(more));
+        draft.put("none", Content::object([]));
+        let answer = draft.finish().ok().unwrap().answer;
+        let json: Value = serde_json::from_str(answer.as_json()).unwrap();
+        let expected = serde_json::json!({
+            "status": "ready",
+            "run": format!("run_{}", u64::MAX),
+            "rows": [[odd, ""], []],
+            "count": u64::MAX,
+            "note": null,
+            "more": { "a": true, odd: 1 },
+            "none": {},
+        });
+        assert_eq!(json, expected);
+        let place = |key: &str| answer.as_json().find(key).unwrap();
+        assert!(place("status") < place("rows") && place("rows") < place("note"));
+        assert!(!format!("{answer:?}").contains("ready"));
+    }
+
+    /// An agent can ask for a text from any character on. If that were cut before it was masked, a secret would leave in
+    /// two halves, and each would look harmless.
+    #[test]
+    fn a_secret_does_not_leave_in_pieces_wherever_they_begin() {
+        let secret = "hunter2zq-and-its-long-end";
+        let text = format!(
+            "to=anna@example.com password={secret} and {}",
+            "x".repeat(40)
+        );
+        let length = value(&text).as_str().chars().count();
+        for part in [1, 7, 20] {
+            for first in 0..length {
+                let (mut read, mut from) = (String::new(), first);
+                while from < length {
+                    let rest = value(&text).from_character(from);
+                    read += rest.cut_to(part).0.as_str();
+                    from += part;
+                }
+                assert!(value(&text).as_str().ends_with(&read), "{read}");
+            }
+        }
+        assert!(
+            !value(&text).as_str().contains("hunter2zq") && !value(&text).as_str().contains("anna")
+        );
     }
 
     #[test]

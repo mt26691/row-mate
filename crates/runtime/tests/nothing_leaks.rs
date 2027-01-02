@@ -209,7 +209,7 @@ async fn use_agents(app: &mut App, tab: TabId) {
     });
     let run = app.run(tab);
     let view = app.runtime().agent_view();
-    let client = view.identify(&token).unwrap();
+    let visitor = view.identify(&token).unwrap();
     for call in [
         Call::SchemaSearch {
             source: source().id,
@@ -223,7 +223,7 @@ async fn use_agents(app: &mut App, tab: TabId) {
         },
     ] {
         tracing::trace!(?token, ?hash, ?call, "what a careless log would hold");
-        let answer = view.call(client, call).await;
+        let answer = view.call(&visitor, call).await;
         tracing::trace!(?answer, "and what came of it");
     }
     let bytes = format!("{:?}", hash.bytes());
