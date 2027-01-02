@@ -558,7 +558,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T211:** the test of `proof/s2.rs` covers the form, the question, a removal and a restart. There is no keychain on that display, so every removal is refused first. To try a real one see `facts/store.md`.
 - **To look at on a Mac:** the dialogs of the keychain at the first use, at a change and at a removal; the name of the app for passwords in the line about an entry that stayed; `⌫` on a row.
 
-**T213 · Sources stand in groups** · `review` · **UI**
+**T213 · Sources stand in groups** · `done` · **UI**
 `app`, modules `groups`, `schema` and `sources` · SRC-8 · after T207, T209
 - **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
 - **Where it is:** `groups/` has the order for every list of sources and the field that chooses a group, in the form and over the tree. `schema/group.rs` is the row of a group, its name, its menu and Undo, `schema/drag.rs` moves a source with the mouse, `sources/form/group.rs` is the field of the form. A new list of sources takes `groups::in_order`.
