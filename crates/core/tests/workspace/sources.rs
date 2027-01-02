@@ -22,7 +22,9 @@ fn elsewhere(password: PasswordChange) -> Command {
 }
 
 fn change_where(edit: impl Fn(&mut PostgresConfig), password: PasswordChange) -> Command {
-    let SourceConfig::Postgres(mut config) = config();
+    let SourceConfig::Postgres(mut config) = config() else {
+        panic!("not PostgreSQL")
+    };
     edit(&mut config);
     Command::ChangeSource {
         source: ID,

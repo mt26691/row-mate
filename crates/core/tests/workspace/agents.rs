@@ -54,7 +54,9 @@ fn change(environment: Environment, config: SourceConfig) -> Command {
 }
 
 fn postgres(edit: impl FnOnce(&mut PostgresConfig)) -> SourceConfig {
-    let SourceConfig::Postgres(mut config) = config();
+    let SourceConfig::Postgres(mut config) = config() else {
+        panic!("not PostgreSQL")
+    };
     edit(&mut config);
     SourceConfig::Postgres(config)
 }

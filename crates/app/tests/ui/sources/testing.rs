@@ -5,7 +5,7 @@ use crate::support::{Given, Opened, has_focus};
 use gpui_kit::{Role, TestAppContext, test::TestWindowExt};
 use std::time::Duration;
 use tandem_app::sources::TEST_ENDS_AFTER;
-use tandem_core::{ConnectCause, ConnectError, Environment, TlsMode};
+use tandem_core::{CloudRefusal, ConnectCause, ConnectError, Environment, TlsMode};
 use tandem_runtime::{SourceDraft, SourceReport, TlsReport};
 use tandem_testkit::{Gate, connect_error, script};
 
@@ -112,15 +112,22 @@ fn without_a_password_the_server_did_not_refuse_one(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn every_other_failure_is_told_in_the_words_of_the_server(cx: &mut TestAppContext) {
-    let opened = filled(fails_with(ConnectCause::Other), cx);
-    test(&opened, cx);
-    assert!(marked(&opened, cx).is_empty(), "nobody knows which field");
-    opened.look(cx, |window, _| {
-        let failed = window.find("form-failed");
-        assert_eq!(failed.role(), Some(Role::Alert));
-        assert!(failed.label().unwrap().contains("could not connect"));
-        assert!(window.find("form-server").label().unwrap().contains(SAID));
-    });
+    for cause in [
+        ConnectCause::Other,
+        ConnectCause::NoAnswer,
+        ConnectCause::Cloud(CloudRefusal::LoginExpired),
+    ] {
+        let opened = filled(fails_with(cause), cx);
+        test(&opened, cx);
+        assert!(marked(&opened, cx).is_empty(), "nobody knows which field");
+        opened.look(cx, |window, _| {
+            let failed = window.find("form-failed");
+            assert_eq!(failed.role(), Some(Role::Alert));
+            assert!(failed.label().unwrap().contains("could not connect"));
+            assert!(window.find("form-server").label().unwrap().contains(SAID));
+        });
+        cx.quit();
+    }
 }
 
 #[gpui_kit::test]
@@ -343,7 +350,9 @@ fn an_unknown_authority_can_be_trusted_by_its_file(cx: &mut TestAppContext) {
         window.click("form-save", cx);
     });
     let stored = super::sources(&opened, cx).remove(0);
-    let tandem_core::SourceConfig::Postgres(stored) = &stored.config;
+    let tandem_core::SourceConfig::Postgres(stored) = &stored.config else {
+        panic!("not PostgreSQL")
+    };
     assert_eq!(stored.authority, Some(file));
     assert_eq!(stored.tls, TlsMode::VerifyFull);
 }

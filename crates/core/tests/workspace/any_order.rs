@@ -15,16 +15,17 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use tandem_core::*;
 
-use self::agents::Agents;
+use self::agents::{Agents, is_from_google};
 use self::always::{Done, groups, is_over, stage};
 use self::disk::{Disk, Meant, Part, Slow};
 use self::keychain::{Keychain, login_of};
-use self::steps::{Pick, Step, What, steps};
+use self::steps::{Kind, Pick, Step, What, steps};
 use crate::desk::{
-    CLIENT, FIRST_ID, add_source, agents as stored_agents, config, edit, edit_tab, run_tab,
-    set_mode, source, tally,
+    CLIENT, FIRST_ID, add_source, agents as stored_agents, edit, edit_tab, run_tab, set_mode,
+    source, tally,
 };
 use crate::senders::{self, Who, sender};
+use crate::{big_query, instances};
 
 struct World {
     workspace: Workspace,
@@ -166,10 +167,26 @@ impl World {
         let title = |title: &Option<&str>| title.map(|title| title.to_owned().into());
         Some(match what {
             What::Restart { .. } | What::Keychain { .. } => return None,
-            What::AddSource { password, group } => {
+            What::AddSource {
+                kind,
+                password,
+                group,
+            } => {
                 let mut command = add_source(password.then_some("pass"));
-                if let Command::AddSource { group: into, .. } = &mut command {
+                if let Command::AddSource {
+                    group: into,
+                    config,
+                    ..
+                } = &mut command
+                {
                     *into = group.map(name);
+                    match (kind, config) {
+                        (Kind::Typed, _) => {}
+                        (Kind::Found, SourceConfig::Postgres(config)) => {
+                            config.instance = Some(instances::link().into());
+                        }
+                        (_, config) => *config = big_query::big_query(|_| {}),
+                    }
                 }
                 command
             }
@@ -179,15 +196,43 @@ impl World {
                 environment,
                 password,
             } => {
-                let SourceConfig::Postgres(mut config) = config();
-                config.host = (*host).into();
+                let source = self.source(source);
+                let is = self.workspace.source(source).map(|source| &source.config);
+                let config = match is {
+                    Some(SourceConfig::BigQuery(_)) => {
+                        big_query::big_query(|to| to.project = (*host).into())
+                    }
+                    // Whoever types says nothing of Google, and could not either.
+                    Some(SourceConfig::Postgres(_)) | None => {
+                        SourceConfig::Postgres(instances::postgres(host, None))
+                    }
+                };
                 Command::ChangeSource {
-                    source: self.source(source),
+                    source,
                     name: "test".into(),
                     environment: *environment,
-                    config: SourceConfig::Postgres(config),
+                    config,
                     password: password.clone(),
                 }
+            }
+            What::Follow { sources, host, way } => {
+                let has_one = |source: &&Arc<Source>| match &source.config {
+                    SourceConfig::Postgres(config) => config.instance.is_some(),
+                    SourceConfig::BigQuery(_) => false,
+                };
+                let found = self.workspace.sources().filter(has_one);
+                let found: Vec<_> = found.map(|source| source.id).collect();
+                let known: Vec<_> = groups(&self.workspace).into_keys().collect();
+                let to = |pick| InstanceAddress {
+                    source: one_of(pick, &found, &known).unwrap_or(SourceId::new(9_999)),
+                    host: (*host).into(),
+                    port: 5432,
+                    instance: InstanceLink {
+                        way: *way,
+                        ..instances::link()
+                    },
+                };
+                Command::FollowInstances(sources.iter().map(to).collect())
             }
             What::SetPassword { source } => Command::SetPassword {
                 source: self.source(source),
@@ -489,6 +534,7 @@ impl World {
                     self.seen.insert("an agent works".into());
                 }
                 self.remember(&envelope, applied);
+                self.remember_places(&envelope.command, &before);
                 self.agents
                     .remember(&envelope, applied, &before, &self.workspace);
                 let runs: Vec<_> = self.runs.iter().copied().collect();
@@ -554,9 +600,30 @@ impl World {
         }
     }
 
+    fn remember_places(&mut self, command: &Command, before: &Workspace) {
+        let by_google = matches!(command, Command::FollowInstances(_));
+        for now in self.workspace.sources() {
+            let Some(then) = before.source(now.id) else {
+                continue;
+            };
+            if let Some(from) = login_of(then)
+                && login_of(now).as_ref() != Some(&from)
+            {
+                let keychain = self.keychain.entry(now.id).or_default();
+                keychain.leads_elsewhere(from, by_google && is_from_google(&then.config));
+            }
+        }
+    }
+
     /// The runtime carries out what it was told, and has said before what it has said.
     fn passwords_go_on(&mut self, command: &Command, applied: &Applied) {
         for effect in &applied.effects {
+            if let Effect::SaveSources(sources) = effect {
+                for source in &sources.readable {
+                    let keychain = self.keychain.entry(source.id).or_default();
+                    keychain.source_is(source);
+                }
+            }
             let source = match effect {
                 Effect::SaveSource(source) => source.id,
                 Effect::SavePassword { source, .. }
@@ -568,7 +635,7 @@ impl World {
             let keychain = self.keychain.entry(source).or_default();
             keychain.take(effect);
             if let Effect::SavePassword { .. } | Effect::StorePassword { .. } = effect {
-                keychain.save(login_of(self.workspace.source(source).unwrap()));
+                keychain.save(login_of(self.workspace.source(source).unwrap()).unwrap());
             }
         }
         let Command::SourceChanged { source, change } = command else {
@@ -578,7 +645,7 @@ impl World {
         match change {
             // The server has taken what was typed.
             SourceChange::Password(PasswordState::Saving) => {
-                keychain.save(login_of(self.workspace.source(*source).unwrap()));
+                keychain.save(login_of(self.workspace.source(*source).unwrap()).unwrap());
             }
             SourceChange::Password(PasswordState::OnlyThisSessionByChoice) => keychain.take_out(),
             // Nobody works for it any more. An entry that was left stays.
@@ -790,6 +857,7 @@ impl World {
             let gone = self.disk.is_going(source.id);
             let state = now.source(source.id).map(|source| source.password);
             let password = match source.password {
+                PasswordState::NotNeeded => PasswordState::NotNeeded,
                 // Nobody saves that any more, or the keychain has not answered yet.
                 _ if gone || state == Some(PasswordState::Saving) => PasswordState::NotGiven,
                 PasswordState::InKeychain => PasswordState::InKeychain,
@@ -841,11 +909,12 @@ impl World {
             if self.older.contains(&source.id) {
                 continue;
             }
-            let keychain = self.keychain.get(&source.id);
-            let is_his = keychain.and_then(|one| one.hands_it_out_for(&login_of(source)));
-            if source.password == PasswordState::InKeychain {
-                let id = source.id;
-                assert_ne!(is_his, Some(false), "{id} has the one of somebody else");
+            if source.password == PasswordState::InKeychain
+                && let Some(keychain) = self.keychain.get(&source.id)
+            {
+                let (id, login) = (source.id, login_of(source).unwrap());
+                let other = keychain.has_one_for_another(&login);
+                assert!(!other, "{id} has the one of somebody else");
             }
         }
     }
@@ -1186,6 +1255,8 @@ fn the_steps_get_everywhere() {
         "UnknownClient",
         "AgentsNotKnown",
         "NotOffered",
+        "NeedsNoPassword",
+        "OtherInstance",
         "AsksFirst",
         "Refused",
         "Queued to Running",

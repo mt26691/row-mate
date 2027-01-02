@@ -740,6 +740,7 @@ fn source() -> Source {
             schema: None,
             tls: TlsMode::at_first("localhost"),
             authority: None,
+            instance: None,
         }),
         password: PasswordState::NotGiven,
         group: None,

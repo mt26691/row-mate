@@ -832,7 +832,9 @@ async fn the_interface_is_never_the_last_who_holds_a_catalog() {
 }
 
 fn change(app: &mut App, name: &str, host: &str) {
-    let SourceConfig::Postgres(other) = config();
+    let SourceConfig::Postgres(other) = config() else {
+        panic!("not PostgreSQL")
+    };
     app.press(Command::ChangeSource {
         source: app.source().id,
         name: name.to_owned().into(),
@@ -857,7 +859,9 @@ async fn another_host_has_another_catalog() {
 
     contains(&fake, vec![schema("other", &["things"])]);
     // Also for somebody who asks before we have heard of the change.
-    let SourceConfig::Postgres(other) = config();
+    let SourceConfig::Postgres(other) = config() else {
+        panic!("not PostgreSQL")
+    };
     let host = "db.example.com".into();
     let moved = Source {
         config: SourceConfig::Postgres(PostgresConfig { host, ..other }),

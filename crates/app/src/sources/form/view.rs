@@ -327,7 +327,7 @@ impl SourceForm {
         let kept = self.kept(cx);
         let place = match kept {
             _ if typed => Some(text::PASSWORD_GOES_TO_KEYCHAIN),
-            None | Some(PasswordState::NotGiven) => None,
+            None | Some(PasswordState::NotGiven | PasswordState::NotNeeded) => None,
             Some(PasswordState::Saving) => Some(text::PASSWORD_SAVING),
             Some(PasswordState::InKeychain) => Some(text::PASSWORD_IN_KEYCHAIN),
             Some(PasswordState::OnlyThisSession | PasswordState::OnlyThisSessionByChoice) => {

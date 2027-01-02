@@ -38,6 +38,7 @@ fn config(port: u16, tls: TlsMode) -> PostgresConfig {
         schema: None,
         tls,
         authority: None,
+        instance: None,
     }
 }
 
@@ -836,7 +837,9 @@ async fn a_source_that_is_not_filled_in_is_not_sent_anywhere() {
 async fn somebody_in_the_middle_is_found_out_even_if_the_certificate_is_not_checked() {
     let real = DifficultServer::take().await;
     let login = real.login();
-    let SourceConfig::Postgres(mut to) = login.config.clone();
+    let SourceConfig::Postgres(mut to) = login.config.clone() else {
+        panic!("not PostgreSQL")
+    };
     to.tls = TlsMode::Encrypt;
     let open =
         async |to: &PostgresConfig| open(to, login.password.as_ref(), &nowhere(), LIMIT).await;

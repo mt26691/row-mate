@@ -14,6 +14,8 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::CancelRun { .. } => matches!(actor, Human),
         Command::LoadMore { .. } => matches!(actor, Human),
         Command::ChangeSource { .. } => matches!(actor, Human),
+        // Google's answer alone moves nothing.
+        Command::FollowInstances(_) => matches!(actor, Human),
         Command::SetGroup { .. } => matches!(actor, Human),
         Command::RenameGroup { .. } => matches!(actor, Human),
         Command::StorePassword { .. } => matches!(actor, Human),

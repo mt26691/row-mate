@@ -9,6 +9,7 @@ use crate::desk::{
     CLIENT, Desk, add_source, agent, agents, column, config, edit, edit_tab, last_search, open_tab,
     run_tab, seen, set_mode, source, tally,
 };
+use crate::instances;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Who {
@@ -48,6 +49,7 @@ senders! {
     Command::StorePassword { .. } => "StorePassword", Human;
     Command::AnswerPassword { .. } => "AnswerPassword", Human;
     Command::ChangeSource { .. } => "ChangeSource", Human;
+    Command::FollowInstances(_) => "FollowInstances", Human;
     Command::SetGroup { .. } => "SetGroup", Human;
     Command::RenameGroup { .. } => "RenameGroup", Human;
     Command::RemoveSource { .. } => "RemoveSource", Human;
@@ -100,7 +102,10 @@ fn all_of_them() -> (Desk, Vec<Command>) {
             group: Some(group("test")),
             ..source(1)
         },
-        source(2),
+        Source {
+            config: SourceConfig::Postgres(instances::postgres("localhost", instances::link())),
+            ..source(2)
+        },
         source(3),
     ];
     let mut desk = Desk::with(Stored {
@@ -168,6 +173,12 @@ fn all_of_them() -> (Desk, Vec<Command>) {
             config: config(),
             password: PasswordChange::Keep,
         },
+        Command::FollowInstances(vec![InstanceAddress {
+            source: asked,
+            host: "db.example.com".into(),
+            port: 5432,
+            instance: instances::link(),
+        }]),
         Command::SetGroup {
             sources: vec![first],
             group: None,

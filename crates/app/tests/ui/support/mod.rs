@@ -29,10 +29,10 @@ use tandem_app::{
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    ClosedTab, Command, Environment, GroupName, Layout, NoRun, PasswordState, PostgresConfig,
-    Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, StoreError,
-    Stored, StoredAgents, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
-    UnreadableSource, WindowPlace,
+    ClosedTab, Command, Environment, GroupName, InstanceLink, Layout, NoRun, PasswordState,
+    PostgresConfig, Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig,
+    SourceId, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, Tab, TabId,
+    TlsMode, Unreadable, UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::{FakeConnector, policy::Gate};
@@ -82,6 +82,15 @@ impl Given {
             password: PasswordState::NotGiven,
             group: None,
         });
+        self
+    }
+
+    /// The source that was given last is this instance of Google.
+    pub fn instance(mut self, link: InstanceLink) -> Self {
+        match &mut self.sources.last_mut().unwrap().config {
+            SourceConfig::Postgres(config) => config.instance = Some(link.into()),
+            SourceConfig::BigQuery(_) => panic!("not PostgreSQL"),
+        }
         self
     }
 
@@ -468,6 +477,7 @@ pub fn config(host: &str) -> PostgresConfig {
         schema: None,
         tls: TlsMode::at_first(host),
         authority: None,
+        instance: None,
     }
 }
 

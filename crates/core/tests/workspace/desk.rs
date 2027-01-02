@@ -336,6 +336,7 @@ pub fn config() -> SourceConfig {
         schema: None,
         tls: TlsMode::Off,
         authority: None,
+        instance: None,
     })
 }
 

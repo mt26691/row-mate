@@ -138,7 +138,9 @@ async fn the_editor_learns_where_the_statements_are() {
 async fn a_broken_language_gives_the_editor_nothing_that_could_hurt_it() {
     for way in [Way::PanicsInSplit, Way::SplitsOutsideOfTheText] {
         let (_, app) = odd(way);
-        let SourceConfig::Postgres(_) = config();
+        let SourceConfig::Postgres(_) = config() else {
+            panic!("not PostgreSQL")
+        };
         let found = app.runtime().statements(&config(), &"SELECT 1".into());
         assert_eq!(found.await, []);
     }

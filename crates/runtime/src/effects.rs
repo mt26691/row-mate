@@ -155,7 +155,12 @@ impl Effects {
                 self.passwords.source_is(&source);
                 self.disk.save(source);
             }
-            Effect::SaveSources(sources) => self.disk.save_all(sources),
+            Effect::SaveSources(sources) => {
+                for source in &sources.readable {
+                    self.passwords.source_is(source);
+                }
+                self.disk.save_all(sources);
+            }
             Effect::SaveWorkspace(now) => drop(self.workspaces.send(Ask::Save(now))),
             Effect::SaveAgents(now) => drop(self.agents.send(Ask::Save(now))),
             // T314 finds them.

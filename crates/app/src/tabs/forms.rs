@@ -15,7 +15,7 @@ use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
     WeakFocusHandle, Window,
 };
-use tandem_core::{GroupName, Side, Source, SourceId};
+use tandem_core::{GroupName, Side, Source, SourceConfig, SourceId};
 use tandem_runtime::FoundSource;
 
 /// Counts from 1, and no number comes again.
@@ -171,6 +171,11 @@ impl Tabs {
         let Some(source) = self.desk.read(cx).workspace().source(source).cloned() else {
             return;
         };
+        match source.config {
+            SourceConfig::Postgres(_) => {}
+            // It gets a form of its own (T2113), and this one would make a server of it.
+            SourceConfig::BigQuery(_) => return,
+        }
         let id = self.open_form(opened_for, window, cx);
         if let Some(form) = self.form(id).cloned() {
             form.update(cx, |form, cx| fill(form, &source, window, cx));

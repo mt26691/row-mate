@@ -134,8 +134,10 @@ impl SourcePolicy {
             self.given_for = Some(source.clone());
         }
         self.for_production &= source.environment == Environment::Production;
-        if source.environment == Environment::Production && !self.for_production {
+        let is_allowed = source.environment != Environment::Production || self.for_production;
+        if !is_allowed || !source.config.admits_agents() {
             self.mode = AgentMode::Off;
+            self.for_production = false;
         }
     }
 

@@ -6,7 +6,7 @@ use super::{Workspace, done, note};
 use crate::{
     Actor, AgentMode, AgentsState, Applied, Caller, Client, ClientId, ColumnRef, ComesBack,
     CommandId, Effect, Environment, Event, Forgotten, FoundColumns, GivenFor, Hidden, KnownTables,
-    MaskWish, MaskedColumns, Reason, Rejection, Reply, RunError, SourceConfig, SourceId,
+    MaskWish, MaskedColumns, Reason, Rejection, Reply, RunError, Source, SourceConfig, SourceId,
     SourcePolicy, StorageState, StoredAgents, Strangers, Timestamp, TokenHash,
 };
 
@@ -128,10 +128,10 @@ impl Workspace {
     }
 
     /// What holds for a source now. Whatever is not certain is [`AgentMode::Off`]: a source that is not there or is being
-    /// removed, rules that could not be read, a mode that this version does not have, and production without the human's
-    /// word.
+    /// removed, one [that agents never see](SourceConfig::admits_agents), rules that could not be read, a mode that this
+    /// version does not have, and production without the human's word.
     pub fn agent_mode(&self, source: SourceId) -> AgentMode {
-        let Ok(known) = self.usable(source) else {
+        let Ok(known) = self.open_to_agents(source) else {
             return AgentMode::Off;
         };
         let policy = self.agents.as_ref().ok();
@@ -347,13 +347,22 @@ impl Workspace {
 
     // ------------------------------------------------------------ sources
 
+    /// One for which the human can decide something about agents.
+    fn open_to_agents(&self, id: SourceId) -> Result<&Arc<Source>, Rejection> {
+        let source = self.usable(id)?;
+        match source.config.admits_agents() {
+            true => Ok(source),
+            false => Err(Rejection::NotOffered),
+        }
+    }
+
     pub(super) fn set_agent_mode(
         &mut self,
         id: SourceId,
         mode: AgentMode,
         for_production: bool,
     ) -> Result<Applied, Rejection> {
-        let is_production = self.usable(id)?.environment == Environment::Production;
+        let is_production = self.open_to_agents(id)?.environment == Environment::Production;
         if !AgentMode::OFFERED.contains(&mode) {
             return Err(Rejection::NotOffered);
         }
@@ -380,7 +389,7 @@ impl Workspace {
         id: SourceId,
         shares_work: bool,
     ) -> Result<Applied, Rejection> {
-        self.usable(id)?;
+        self.open_to_agents(id)?;
         let has_changed = self.change_policy(id, |policy| policy.shares_work = shares_work)?;
         Ok(done(has_changed.then_some(Event::SourceChanged(id)), None))
     }
@@ -392,7 +401,7 @@ impl Workspace {
         seen: &[u32],
         now: Timestamp,
     ) -> Result<Applied, Rejection> {
-        self.usable(id)?;
+        self.open_to_agents(id)?;
         let before = self.policy(id).masks.clone();
         let masks = before.wished(columns, now);
         let are_others = masks != *before;
@@ -417,9 +426,15 @@ impl Workspace {
         id: SourceId,
         actor: &Actor,
     ) -> Result<Applied, Rejection> {
-        self.usable(id)?;
+        let is_wanted = if *actor == Actor::Human {
+            self.open_to_agents(id)?;
+            true
+        } else {
+            self.usable(id)?;
+            self.agent_mode(id) > AgentMode::Off
+        };
         let mut applied = done(None, None);
-        if *actor == Actor::Human || self.agent_mode(id) > AgentMode::Off {
+        if is_wanted {
             self.find_masked(id, true, &mut applied);
         }
         Ok(applied)
