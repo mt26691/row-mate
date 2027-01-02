@@ -21,7 +21,8 @@
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Stored, Workspace,
+    Actor, Applied, Command, Envelope, Event, Layout, PolicyGate, Rejection, Reply, Stored,
+    Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -38,6 +39,8 @@ pub struct Wiring {
     pub answers: Answers,
     /// The same that the runtime uses.
     pub ids: Ids,
+    /// What `policy` says about agents, which this crate does not know.
+    pub gate: Box<dyn PolicyGate>,
 }
 
 /// Why there is nothing to work with, although the program runs. The window says so, and `strings::trouble` has the words.
@@ -74,6 +77,7 @@ pub struct Desk {
     workspace: Workspace,
     runtime: Runtime,
     ids: Ids,
+    gate: Box<dyn PolicyGate>,
     _listening: Task<()>,
 }
 
@@ -87,11 +91,15 @@ impl Desk {
             runtime,
             answers,
             ids,
+            gate,
         } = wiring;
+        let workspace = Workspace::new(stored);
+        runtime.publish(workspace.snapshot());
         cx.new(|cx| Self {
-            workspace: Workspace::new(stored),
+            workspace,
             runtime,
             ids,
+            gate,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -126,8 +134,9 @@ impl Desk {
             reply,
             events,
             effects,
-        } = self.workspace.apply(envelope)?;
+        } = self.workspace.apply(envelope, &*self.gate)?;
         self.runtime.carry_out(effects);
+        self.runtime.publish(self.workspace.snapshot());
         for event in events {
             cx.emit(event);
         }

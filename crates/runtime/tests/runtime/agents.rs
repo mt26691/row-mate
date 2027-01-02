@@ -1,0 +1,286 @@
+//! The door for agents: who gets through, and what the human has decided is on the disk.
+
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use tandem_core::{
+    AgentMode, AgentsState, ClientId, Code, Command, Reason, Reply, ResultCheck, RunError, RunId,
+    Secret, SourceChange, SourceId, StorageState, StoreError, TabId,
+};
+use tandem_runtime::{AgentError, AgentView, Answers, Call, Retry, new_token};
+use tandem_testkit::{FakeConnector, script};
+use tokio::runtime::Handle;
+use tokio::time::{Instant, sleep};
+
+use crate::support::{App, FakeStore, Mood};
+
+fn app(store: &Arc<FakeStore>) -> App {
+    let fake = FakeConnector::new();
+    fake.on("SELECT 1", script().rows(1));
+    App::with(Arc::new(fake), store.clone())
+}
+
+fn every_call() -> Vec<Call> {
+    let source = SourceId::new(1);
+    vec![
+        Call::WorkspaceContext,
+        Call::SourcesList,
+        Call::SchemaSearch {
+            source,
+            text: "orders".into(),
+        },
+        Call::SchemaDescribe {
+            source,
+            names: vec!["orders".into()],
+        },
+        Call::TabRead { tab: TabId::new(2) },
+        Call::ResultRead {
+            run: RunId::new(3),
+            offset: 0,
+            rows: None,
+            columns: vec![],
+        },
+    ]
+}
+
+async fn refused(view: &AgentView, client: ClientId, code: Code) {
+    for call in every_call() {
+        let error = view.call(client, call).await.unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(!error.message.is_empty() && !error.hint.is_empty());
+    }
+}
+
+impl App {
+    fn connect_agent(&mut self) -> (ClientId, Secret) {
+        let (token, hash) = new_token().unwrap();
+        let add = Command::AddClient {
+            name: "an agent".into(),
+            token: hash,
+        };
+        match self.press(add) {
+            Reply::ClientAdded(client) => (client, token),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn let_agents_see(&mut self, source: SourceId) {
+        self.press(Command::SetAgentMode {
+            source,
+            mode: AgentMode::Draft,
+            for_production: false,
+        });
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_is_known_from_the_moment_on_in_which_it_is_made_until_it_is_revoked() {
+    let mut app = app(&Arc::default());
+    let view = app.runtime().agent_view();
+    let (client, token) = app.connect_agent();
+    assert_eq!(view.identify(&token), Ok(client));
+
+    let (stranger, _) = new_token().unwrap();
+    let unknown: AgentError = Reason::UnknownClient.into();
+    assert_eq!(view.identify(&stranger), Err(unknown.clone()));
+    assert_eq!(view.identify(&Secret::new("")), Err(unknown.clone()));
+
+    let (new, hash) = new_token().unwrap();
+    app.press(Command::ChangeClient {
+        client,
+        name: "an agent".into(),
+        token: Some(hash),
+    });
+    assert_eq!(view.identify(&token), Err(unknown.clone()));
+    assert_eq!(view.identify(&new), Ok(client));
+
+    app.press(Command::ClientRevoked { client });
+    assert_eq!(view.identify(&new), Err(unknown));
+    refused(&view, client, Code::NotAllowed).await;
+}
+
+/// It must not look as if it worked.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_answered_before_it_is_built() {
+    let mut app = app(&Arc::default());
+    let (client, _) = app.connect_agent();
+    app.let_agents_see(SourceId::new(1));
+    let view = app.runtime().agent_view();
+    refused(&view, client, Code::NotAllowed).await;
+    let error = view.call(client, Call::SourcesList).await.unwrap_err();
+    assert_eq!(error, Reason::NotBuilt.into());
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_agents_are_paused_they_hear_that_and_nothing_else() {
+    let mut app = app(&Arc::default());
+    let (client, token) = app.connect_agent();
+    let view = app.runtime().agent_view();
+    app.press(Command::PauseAgents { pause: true });
+    assert_eq!(view.identify(&token), Ok(client));
+    refused(&view, client, Code::PausedByHuman).await;
+    app.press(Command::PauseAgents { pause: false });
+    refused(&view, client, Code::NotAllowed).await;
+}
+
+/// Somebody with a good token must not hear that it is a wrong one.
+#[tokio::test(start_paused = true)]
+async fn without_an_interface_nobody_is_called_a_stranger() {
+    let mut app = app(&Arc::default());
+    let (client, token) = app.connect_agent();
+    let view = app.runtime().agent_view();
+    drop(app.runtime.take());
+    let error = view.identify(&token).unwrap_err();
+    assert_eq!(error.code, Code::SourceUnavailable);
+    refused(&view, client, Code::SourceUnavailable).await;
+
+    let parts = tandem_runtime::Parts {
+        postgres: Arc::new(FakeConnector::new()),
+        store: Arc::new(FakeStore::default()),
+        ids: app.ids.clone(),
+    };
+    let (new, _answers): (_, Answers) = tandem_runtime::Runtime::start(&Handle::current(), parts);
+    let error = new.agent_view().identify(&token).unwrap_err();
+    assert_eq!(error.code, Code::SourceUnavailable, "before the first one");
+}
+
+/// The thread of the interface does nothing here but wait for the other one.
+#[test]
+fn an_agent_is_answered_while_the_interface_is_busy() {
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let fake = Arc::new(FakeConnector::new());
+    let mut app = App::on(tokio.handle(), fake, Arc::default());
+    let (client, token) = app.connect_agent();
+    let view = app.runtime().agent_view();
+    let handle = tokio.handle().clone();
+    let other = thread::spawn(move || {
+        assert_eq!(view.identify(&token), Ok(client));
+        handle.block_on(view.call(client, Call::WorkspaceContext))
+    });
+    assert_eq!(other.join().unwrap(), Err(Reason::NotBuilt.into()));
+}
+
+/// Half a second of pause, as for a text, would be half a second in which a crash brings a revoked agent back.
+#[tokio::test(start_paused = true)]
+async fn what_is_decided_about_agents_is_saved_at_once() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    let start = Instant::now();
+    let (client, _) = app.connect_agent();
+    let saved = || store.agents.lock().unwrap().clone();
+    while saved().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert!(saved()[0].clients.contains_key(&client));
+    app.press(Command::ClientRevoked { client });
+    while saved().len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    assert!(saved()[1].clients.is_empty());
+    assert!(start.elapsed() < Duration::from_millis(500));
+    assert!(!*store.misled.lock().unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn agents_are_stopped_while_their_rules_cannot_be_saved_and_go_on_by_themselves() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    let (client, token) = app.connect_agent();
+    app.listen_for(Duration::from_secs(1)).await;
+    store.set_disk(Mood::IsFull);
+    app.press(Command::PauseAgents { pause: true });
+    app.press(Command::PauseAgents { pause: false });
+    app.until(|app| app.workspace.agents_state() != AgentsState::Allowed)
+        .await;
+    let full = StoreError::DiskFull;
+    assert_eq!(app.workspace.agents_state(), AgentsState::Stopped(full));
+    let view = app.runtime().agent_view();
+    assert_eq!(view.identify(&token), Ok(client));
+    refused(&view, client, Code::SourceUnavailable).await;
+
+    store.set_disk(Mood::Works);
+    app.until(|app| app.workspace.agents_state() == AgentsState::Allowed)
+        .await;
+    assert!(store.agents.lock().unwrap().last().unwrap().clients.len() == 1);
+    let told = app.heard.iter().filter_map(|(_, command)| match command {
+        Command::AgentStorageChanged(state) => Some(*state),
+        _ => None,
+    });
+    let expected = [StorageState::NotSaved(full), StorageState::Works];
+    assert_eq!(told.collect::<Vec<_>>(), expected);
+}
+
+/// The app can end in the same moment.
+#[tokio::test(start_paused = true)]
+async fn the_last_decision_is_saved_when_the_app_ends() {
+    let store = Arc::new(FakeStore::default());
+    let mut first = app(&store);
+    let (client, token) = first.connect_agent();
+    first.runtime().closer().close().await;
+
+    let next = app(&store);
+    assert_eq!(next.runtime().agent_view().identify(&token), Ok(client));
+    assert_eq!(next.workspace.clients().count(), 1);
+}
+
+/// Nobody asked it to, so nobody has to hear of it.
+#[tokio::test(start_paused = true)]
+async fn without_agents_nothing_is_saved_about_them() {
+    let store = Arc::new(FakeStore::default());
+    store.set_disk(Mood::Refuses);
+    let mut app = app(&store);
+    app.listen_for(Duration::from_secs(60)).await;
+    sleep(Duration::from_secs(60)).await;
+    assert!(store.agent_tries.lock().unwrap().is_empty());
+    assert_eq!(app.workspace.agents_state(), AgentsState::Allowed);
+}
+
+/// Until T314 and T315. A question that stays open would say "a moment, please" for ever.
+#[tokio::test(start_paused = true)]
+async fn what_nobody_can_check_yet_is_said_to_have_failed() {
+    let mut app = app(&Arc::default());
+    let source = SourceId::new(1);
+    app.let_agents_see(source);
+    app.until(|app| {
+        !app.workspace
+            .masked_columns(source)
+            .unwrap()
+            .is_being_read()
+    })
+    .await;
+    let masked = app.workspace.masked_columns(source).unwrap();
+    assert!(masked.known().is_none());
+    assert!(matches!(masked.error(), Some(RunError::Connect(_))));
+
+    let tab = app.tab("SELECT 1");
+    let run = app.run(tab);
+    let failed = |app: &App| app.workspace.run(run).unwrap().check == ResultCheck::Failed;
+    app.until(failed).await;
+    app.until_over(run).await;
+    app.press(Command::CheckResult { run });
+    assert!(!failed(&app));
+    app.until(failed).await;
+    let asked = app.heard.iter().filter(|(_, command)| {
+        matches!(
+            command,
+            Command::SourceChanged {
+                change: SourceChange::MaskedColumns { .. },
+                ..
+            }
+        )
+    });
+    assert_eq!(asked.count(), 1);
+}
+
+#[test]
+fn an_error_has_the_form_of_the_protocol() {
+    let error = AgentError::from(Reason::BeingChecked);
+    assert_eq!(error.retry, Retry::Now);
+    let json = serde_json::to_value(&error).unwrap();
+    assert_eq!(json["code"], "not_checked_yet");
+    assert_eq!(json["retry"], "now");
+    assert!(json["message"].is_string() && json["hint"].is_string());
+    let json = serde_json::to_value(AgentError::from(Reason::Stopped)).unwrap();
+    assert_eq!(json["retry"], "after_change");
+}

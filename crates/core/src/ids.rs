@@ -64,4 +64,4 @@ macro_rules! created_by_commands {
     )*};
 }
 
-created_by_commands! { SourceId TabId RunId }
+created_by_commands! { SourceId TabId RunId ClientId }

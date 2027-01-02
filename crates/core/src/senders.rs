@@ -27,6 +27,18 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::SetTabSource { .. } => matches!(actor, Human),
         Command::EndSession { .. } => matches!(actor, Human),
         Command::SetLayout(_) => matches!(actor, Human),
+        // What agents may do is never up to one of them.
+        Command::AddClient { .. } => matches!(actor, Human),
+        Command::ChangeClient { .. } => matches!(actor, Human),
+        Command::ClientRevoked { .. } => matches!(actor, Human),
+        Command::PauseAgents { .. } => matches!(actor, Human),
+        Command::SetAgentMode { .. } => matches!(actor, Human),
+        Command::SetSharing { .. } => matches!(actor, Human),
+        Command::SetMasks { .. } => matches!(actor, Human),
+        Command::FindMasked { .. } => matches!(actor, Human | System),
+        Command::CheckResult { .. } => matches!(actor, Human),
+        Command::SelectionChanged { .. } => matches!(actor, Human),
+        Command::ViewportChanged { .. } => matches!(actor, Human),
 
         Command::SourceChanged { .. } => matches!(actor, System),
         Command::RunProgress { .. } => matches!(actor, System),
@@ -34,6 +46,9 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::ResultEvicted { .. } => matches!(actor, System),
         Command::SessionChanged { .. } => matches!(actor, System),
         Command::CatalogChanged { .. } => matches!(actor, System),
+        Command::ResultChecked { .. } => matches!(actor, System),
+        Command::ClientSeen(_) => matches!(actor, System),
         Command::StorageChanged(_) => matches!(actor, System),
+        Command::AgentStorageChanged(_) => matches!(actor, System),
     }
 }

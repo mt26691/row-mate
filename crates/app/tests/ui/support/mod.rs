@@ -33,7 +33,7 @@ use tandem_core::{
     StoredWorkspace, Tab, TabId, TlsMode, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
-use tandem_testkit::FakeConnector;
+use tandem_testkit::{FakeConnector, policy::Gate};
 
 /// What is there before the window opens.
 pub struct Given {
@@ -148,10 +148,12 @@ impl Given {
                 sources: self.sources.clone().into(),
                 workspace: self.stored.clone(),
                 set_aside: self.set_aside.clone(),
+                ..Stored::default()
             },
             runtime,
             answers,
             ids,
+            gate: Box::new(Gate),
         };
         (wiring, tokio)
     }

@@ -115,7 +115,8 @@ mod tests {
     use super::*;
     use Mark::{Done, NoAnswer, Running};
     use tandem_core::{
-        Actor, CancelReason, Extent, Revision, RunLimits, RunTarget, SourceId, Tally, Timestamp,
+        Actor, CancelReason, Extent, ResultCheck, Revision, RunLimits, RunTarget, SourceId, Tally,
+        Timestamp,
     };
 
     const TAB: TabId = TabId::new(1);
@@ -140,6 +141,7 @@ mod tests {
             state,
             tally: Tally::default(),
             evicted: false,
+            check: ResultCheck::NotWanted,
             created_at: Timestamp::from_micros(0),
             started_at: None,
             finished_at: None,

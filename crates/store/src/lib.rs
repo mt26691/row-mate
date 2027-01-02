@@ -14,6 +14,7 @@
 //! | `tandem-damaged-1.db`, `…-wal` | One that could not be read. Counts up, and is never deleted or changed. |
 //! | `….new`, `….new-journal` | One that was not finished. The next start throws it away. |
 
+mod agents;
 mod database;
 mod folder;
 mod keychain;
@@ -25,10 +26,13 @@ mod workspaces;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use tandem_core::{SourceStore, StoreError, Stored, StoredSources, WorkspaceId, WorkspaceStore};
+use tandem_core::{
+    AgentStore, SourceStore, StoreError, Stored, StoredSources, WorkspaceId, WorkspaceStore,
+};
 use thiserror::Error;
 
 use crate::database::Database;
@@ -88,6 +92,9 @@ impl Store {
         Ok(Stored {
             sources,
             workspace: workspace.unwrap_or_default(),
+            // The human can work without agents, so an error there is no reason not to start.
+            agents: self.agents(),
+            last_calls: BTreeMap::new(),
             set_aside: empty.then(|| self.database.set_aside()).flatten(),
         })
     }

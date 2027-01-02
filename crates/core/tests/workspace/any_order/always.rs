@@ -25,6 +25,7 @@ impl Done<'_> {
         self.the_runtime_gets_its_work();
         self.a_group_changes_only_by_its_commands();
         self.nothing_survives_another_host();
+        self.a_check_starts_over_or_ends();
     }
 
     fn nobody_acts_on_what_they_did_not_see(&self) {
@@ -58,6 +59,7 @@ impl Done<'_> {
             state: RunState::Queued,
             tally: Tally::default(),
             evicted: false,
+            check: ResultCheck::NotWanted,
             started_at: None,
             finished_at: None,
             ..run.clone()
@@ -83,6 +85,7 @@ impl Done<'_> {
             let evicted = new.evicted;
             let same = Run {
                 evicted,
+                check: new.check.clone(),
                 ..old.clone()
             };
             assert!(*new == same, "{id} left its end");
@@ -158,6 +161,10 @@ impl Done<'_> {
         if before.storage() != after.storage() {
             changes.push(Event::StorageChanged);
         }
+        let called = matches!(self.envelope.command, Command::ClientSeen(_));
+        if called || agents(before) != agents(after) {
+            changes.push(Event::AgentsChanged);
+        }
         if let Command::CatalogChanged { source } = self.envelope.command {
             changes.push(Event::CatalogChanged(source));
         }
@@ -170,6 +177,7 @@ impl Done<'_> {
     /// Exactly what follows from the change, in an order in which it can be done.
     fn the_runtime_gets_its_work(&self) {
         let mut work = self.work_before_runs();
+        work.extend(self.search());
         let mut starts = Vec::new();
         for &id in self.runs {
             let new = self.after.run(id).unwrap();
@@ -193,11 +201,56 @@ impl Done<'_> {
             closed: workspace.closed_tabs().to_vec(),
             layout: workspace.layout().clone(),
         };
+        let policies = |workspace: &Workspace| {
+            let known = workspace.sources().map(|source| source.id);
+            let policies = known.map(|id| (id, workspace.policy(id)));
+            policies
+                .filter(|(_, policy)| **policy != SourcePolicy::at_first())
+                .collect::<Vec<_>>()
+        };
+        let decided = |workspace: &Workspace| (clients(workspace), policies(workspace));
+        let saves = |effect: &&Effect| matches!(effect, Effect::SaveAgents(_));
+        let saved = self.applied.effects.iter().filter(saves);
+        let saved: Vec<_> = saved.cloned().collect();
+        if decided(self.before) != decided(self.after) {
+            assert_eq!(saved.len(), 1, "what the human decided is not saved");
+        }
+        // What is in it is compared with the next start.
+        work.extend(saved);
         let now = stored(self.after);
         if now != stored(self.before) {
             work.push(Effect::SaveWorkspace(now.into()));
         }
         assert_eq!(self.applied.effects, work);
+    }
+
+    /// A new order for the masked columns comes with the masks of now, and before the results are checked with them.
+    fn search(&self) -> Option<Effect> {
+        let id = match self.envelope.command {
+            Command::SetAgentMode { source, .. }
+            | Command::SetMasks { source, .. }
+            | Command::FindMasked { source }
+            | Command::ChangeSource { source, .. } => source,
+            _ => return None,
+        };
+        let is_search = |effect: &&Effect| matches!(effect, Effect::FindMasked { .. });
+        let sent = self.applied.effects.iter().find(is_search).cloned();
+        if let Some(Effect::FindMasked { source, order }) = &sent {
+            assert_eq!(Some(source), self.after.source(id));
+            assert_eq!(order.masks, self.after.policy(id).masks);
+            assert!(self.after.masked_columns(id).unwrap().is_being_read());
+        }
+        let was_on = |workspace: &Workspace| workspace.agent_mode(id) > AgentMode::Off;
+        let other_masks = self.before.policy(id).masks != self.after.policy(id).masks;
+        let is_due = match self.envelope.command {
+            Command::FindMasked { .. } => {
+                self.envelope.actor == Actor::Human || was_on(self.before)
+            }
+            Command::SetMasks { .. } => other_masks,
+            _ => !was_on(self.before) && was_on(self.after),
+        };
+        assert_eq!(sent.is_some(), is_due);
+        sent
     }
 
     fn work_before_runs(&self) -> Vec<Effect> {
@@ -309,6 +362,13 @@ impl Done<'_> {
             }
             (old, new) => assert_eq!(old, new, "the runtime was not told"),
         }
+        if let (now, ResultCheck::UnderWay(_)) = (&old.check, &new.check)
+            && *now != new.check
+        {
+            let source = self.after.source(new.source).unwrap().clone();
+            let run = self.after.run(run).unwrap().clone();
+            work.push(Effect::CheckResult { run, source });
+        }
         let known = matches!(self.envelope.command, Command::ResultEvicted { .. });
         if new.evicted && !old.evicted && !known {
             work.push(Effect::DropResult { run });
@@ -353,6 +413,41 @@ impl Done<'_> {
         }
     }
 
+    /// Nobody gets rows that were checked with other masks than those of now, or while the source was off.
+    fn a_check_starts_over_or_ends(&self) {
+        let (before, after) = (self.before, self.after);
+        for &id in self.runs {
+            let now = after.run(id).unwrap();
+            let is_on = after.agent_mode(now.source) > AgentMode::Off;
+            let removal = after.removal(now.source);
+            let is_going = removal == Some(Removal::UnderWay) || after.source(now.source).is_none();
+            let is_closed = now.check == ResultCheck::NotWanted;
+            assert!(is_on || is_going || is_closed, "{id} is still checked");
+            let Some(then) = before.run(id) else { continue };
+            if then.check == ResultCheck::NotWanted {
+                assert!(is_closed, "{id} was loaded before");
+            }
+            let by_hand = matches!(self.envelope.command, Command::SetMasks { source, .. }
+                if source == now.source
+                    && before.policy(source).masks != after.policy(source).masks);
+            if by_hand && !now.evicted {
+                let is_right = matches!(now.check, ResultCheck::UnderWay(_)) || is_closed;
+                assert!(is_right, "{id} has the old masks");
+            }
+            if let ResultCheck::Done(_) = now.check
+                && then.check != now.check
+            {
+                let ResultCheck::UnderWay(wanted) = &then.check else {
+                    panic!("nobody has asked")
+                };
+                let Command::ResultChecked { order, .. } = self.envelope.command else {
+                    panic!("nobody has answered")
+                };
+                assert_eq!(order, wanted.number);
+            }
+        }
+    }
+
     /// The answer to a question would go to the old one, and the password that is there to the new one.
     fn nothing_survives_another_host(&self) {
         for now in self.after.sources() {
@@ -376,6 +471,24 @@ fn login(source: &Source) -> (&str, u16, &str) {
     (&config.host, config.port, &config.role)
 }
 
+fn clients(workspace: &Workspace) -> Vec<Client> {
+    let clients = workspace.clients();
+    clients.map(|client| Client::clone(client)).collect()
+}
+
+/// Everything about agents that is not about a source.
+fn agents(workspace: &Workspace) -> (Vec<Client>, AgentsState, bool) {
+    let paused = workspace.are_agents_paused();
+    (clients(workspace), workspace.agents_state(), paused)
+}
+
+/// What the human has decided about agents and a source, and what they get of it.
+type ForAgents = (
+    AgentMode,
+    std::sync::Arc<SourcePolicy>,
+    Option<MaskedColumns>,
+);
+
 /// Everything about a source that the interface shows.
 type Shown = (
     Option<Source>,
@@ -384,6 +497,7 @@ type Shown = (
     Option<PasswordQuestion>,
     Option<Removal>,
     bool,
+    ForAgents,
 );
 
 fn sources(workspace: &Workspace) -> BTreeMap<SourceId, Shown> {
@@ -391,7 +505,10 @@ fn sources(workspace: &Workspace) -> BTreeMap<SourceId, Shown> {
         let question = workspace.password_question(id).cloned();
         let (saved, removal) = (workspace.is_saved(id), workspace.removal(id));
         let left = workspace.has_left_password(id);
-        (id, (readable, unreadable, saved, question, removal, left))
+        let masked = workspace.masked_columns(id).cloned();
+        let agents = (workspace.agent_mode(id), workspace.policy(id), masked);
+        let shown = (readable, unreadable, saved, question, removal, left, agents);
+        (id, shown)
     };
     let readable = workspace.sources();
     let readable = readable.map(|one| about(one.id, Some(Source::clone(one)), None));

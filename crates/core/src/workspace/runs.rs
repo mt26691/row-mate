@@ -9,7 +9,7 @@ use crate::{
 impl Workspace {
     /// A tab has one active run and shows the rows of its newest one. So this waits for nothing: it is refused while
     /// another run works, and it ends one that is only paused.
-    pub(super) fn run_tab(&mut self, run: Run) -> Result<Applied, Rejection> {
+    pub(super) fn run_tab(&mut self, mut run: Run) -> Result<Applied, Rejection> {
         let target = match run.target {
             RunTarget::AtCursor(at) => TextRange::new(at, at),
             RunTarget::Selection(range) => range,
@@ -43,6 +43,7 @@ impl Workspace {
         if self.session(run.tab) == Some(SessionState::Outdated) {
             applied.effects.push(Effect::EndSession { tab: run.tab });
         }
+        run.check = self.first_check(run.source);
         let run = Arc::new(run);
         Arc::make_mut(tab_mut(&mut self.tabs, run.tab)?).run = Some(run.id);
         self.runs.insert(run.id, run.clone());
@@ -190,7 +191,7 @@ fn drop_rows(run: &mut Arc<Run>, applied: &mut Applied) {
     }
 }
 
-fn changed(run: &Run) -> Event {
+pub(super) fn changed(run: &Run) -> Event {
     Event::RunChanged {
         run: run.id,
         tab: run.tab,

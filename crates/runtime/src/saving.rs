@@ -1,4 +1,4 @@
-//! Saves tabs and layout while the human goes on typing.
+//! Saves tabs and layout while the human goes on typing, and what they decide about agents.
 //!
 //! Each state holds everything, so only the newest one matters. The pause is counted from the first change that is not
 //! saved. Counted from the last one, somebody who never stops typing would never be saved.
@@ -9,18 +9,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tandem_core::{
-    Command, StorageState, StoreError, StoredWorkspace, WorkspaceId, WorkspaceStore,
-};
+use tandem_core::{Command, StorageState, StoreError, StoredAgents, StoredWorkspace, WorkspaceId};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep_until};
 
 use crate::answers::Reply;
 use crate::guard::blocking;
-
-/// How long a change waits for more.
-const PAUSE: Duration = Duration::from_millis(500);
+use crate::runtime::DataStore;
 
 /// After an error. Seldom enough for a disk that is in trouble, and soon enough for a human who has just made room.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -28,45 +24,101 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// A disk that says nothing for this long counts as one that does not work, until it answers.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-pub(crate) enum Ask {
-    Save(Arc<StoredWorkspace>),
+/// A state that is saved as a whole.
+pub(crate) trait Saved: Send + Sync + 'static {
+    /// For the log.
+    const WHAT: &str;
+    /// How long a change waits for more.
+    const PAUSE: Duration;
+    /// Whether to find out at the start if saving works, before there is anything to save.
+    const TRIED_AT_START: bool;
+
+    fn save(&self, before: Option<&Self>, to: &dyn DataStore) -> Result<(), StoreError>;
+
+    /// Changes nothing and says whether saving works.
+    fn try_saving(to: &dyn DataStore) -> Result<(), StoreError>;
+
+    fn tell(state: StorageState) -> Command;
+}
+
+impl Saved for StoredWorkspace {
+    const WHAT: &str = "the tabs";
+    const PAUSE: Duration = Duration::from_millis(500);
+    /// To know it before the human has typed the first word.
+    const TRIED_AT_START: bool = true;
+
+    fn save(&self, before: Option<&Self>, to: &dyn DataStore) -> Result<(), StoreError> {
+        to.save_workspace(self, before)
+    }
+
+    fn try_saving(to: &dyn DataStore) -> Result<(), StoreError> {
+        let nothing = Self::empty(WorkspaceId::FIRST);
+        to.save_workspace(&nothing, Some(&nothing))
+    }
+
+    fn tell(state: StorageState) -> Command {
+        Command::StorageChanged(state)
+    }
+}
+
+/// An agent that was revoked comes back if the program ends before this is saved. So nothing waits here.
+impl Saved for StoredAgents {
+    const WHAT: &str = "the rules for agents";
+    const PAUSE: Duration = Duration::ZERO;
+    const TRIED_AT_START: bool = false;
+
+    fn save(&self, before: Option<&Self>, to: &dyn DataStore) -> Result<(), StoreError> {
+        to.save_agents(self, before)
+    }
+
+    fn try_saving(to: &dyn DataStore) -> Result<(), StoreError> {
+        let nothing = Self::default();
+        to.save_agents(&nothing, Some(&nothing))
+    }
+
+    fn tell(state: StorageState) -> Command {
+        Command::AgentStorageChanged(state)
+    }
+}
+
+pub(crate) enum Ask<T> {
+    Save(Arc<T>),
     /// At once, and then answer what came of it.
     TryAgain(oneshot::Sender<StorageState>),
 }
 
 /// There is one workspace until TAB-5. Two would need one of these each, because only the newest state is kept here.
-pub(crate) struct Saving {
-    store: Arc<dyn WorkspaceStore>,
-    newest: Option<Arc<StoredWorkspace>>,
+pub(crate) struct Saving<T> {
+    store: Arc<dyn DataStore>,
+    newest: Option<Arc<T>>,
     /// What the file holds. `None` if that is not known, as at the start and after an error.
-    stored: Option<Arc<StoredWorkspace>>,
+    stored: Option<Arc<T>>,
     /// When to save next.
     due: Option<Instant>,
     /// Those who get their answer from the next try.
     waiting: Vec<oneshot::Sender<StorageState>>,
-    running: Option<Save>,
+    running: Option<Save<T>>,
     state: StorageState,
     /// What the interface knows.
     told: StorageState,
 }
 
-struct Save {
+struct Save<T> {
     work: Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send>>,
     /// `None` if it only asks whether saving works.
-    of: Option<Arc<StoredWorkspace>>,
+    of: Option<Arc<T>>,
     waiting: Vec<oneshot::Sender<StorageState>>,
     /// When patience ends, or `None` if it has.
     late: Option<Instant>,
 }
 
-impl Saving {
-    pub fn new(store: Arc<dyn WorkspaceStore>) -> Self {
+impl<T: Saved> Saving<T> {
+    pub fn new(store: Arc<dyn DataStore>) -> Self {
         Self {
             store,
             newest: None,
             stored: None,
-            // To know it before the human has typed the first word.
-            due: Some(Instant::now()),
+            due: T::TRIED_AT_START.then(Instant::now),
             waiting: Vec::new(),
             running: None,
             state: StorageState::default(),
@@ -76,7 +128,7 @@ impl Saving {
 
     /// Ends when nobody can ask any more and the newest state was saved, or was tried once more. What comes of that last
     /// one is for the log: nobody can do anything about it then.
-    pub async fn work(mut self, mut asked: UnboundedReceiver<Ask>, reply: Reply) {
+    pub async fn work(mut self, mut asked: UnboundedReceiver<Ask<T>>, reply: Reply) {
         let mut open = true;
         while open || self.running.is_some() || self.due.is_some() {
             let due = self.due.filter(|_| self.running.is_none());
@@ -85,7 +137,7 @@ impl Saving {
                 ask = asked.recv(), if open => match ask {
                     Some(Ask::Save(now)) => {
                         self.newest = Some(now);
-                        self.due.get_or_insert_with(|| Instant::now() + PAUSE);
+                        self.due.get_or_insert_with(|| Instant::now() + T::PAUSE);
                     }
                     Some(Ask::TryAgain(answer)) => self.try_again(answer),
                     None => {
@@ -99,14 +151,14 @@ impl Saving {
                 // Not by waiting for it: an interface that does not listen must not keep a text from the disk.
                 room = reply.room(), if self.told != self.state => {
                     if let Some(room) = room {
-                        room.send(reply.envelope(Command::StorageChanged(self.state)));
+                        room.send(reply.envelope(T::tell(self.state)));
                     }
                     self.told = self.state;
                 }
             }
         }
         if self.is_unsaved() {
-            tracing::error!("the last changes of the tabs were not saved");
+            tracing::error!("the last changes of {} were not saved", T::WHAT);
         }
     }
 
@@ -137,11 +189,8 @@ impl Saving {
         let (now, before) = (self.newest.clone(), self.stored.clone());
         let (of, store) = (now.clone(), self.store.clone());
         let work = blocking(move || match &now {
-            Some(now) => store.save_workspace(now, before.as_deref()),
-            None => {
-                let nothing = StoredWorkspace::empty(WorkspaceId::FIRST);
-                store.save_workspace(&nothing, Some(&nothing))
-            }
+            Some(now) => now.save(before.as_deref(), &*store),
+            None => T::try_saving(&*store),
         });
         self.running = Some(Save {
             // Only the log knows where it panicked.
@@ -166,7 +215,7 @@ impl Saving {
             }
             Err(error) => {
                 if self.state != StorageState::NotSaved(error) {
-                    tracing::warn!(%error, "the tabs were not saved");
+                    tracing::warn!(%error, "{} were not saved", T::WHAT);
                 }
                 self.state = StorageState::NotSaved(error);
                 // Nothing should have changed. But if that is why it failed, the next try has to look.
@@ -204,7 +253,7 @@ async fn until(moment: Option<Instant>) {
     }
 }
 
-async fn end(running: &mut Option<Save>) -> Result<(), StoreError> {
+async fn end<T>(running: &mut Option<Save<T>>) -> Result<(), StoreError> {
     match running {
         Some(save) => save.work.as_mut().await,
         None => pending().await,

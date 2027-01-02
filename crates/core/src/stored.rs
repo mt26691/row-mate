@@ -1,18 +1,38 @@
 //! What outlives the program, and the trait that keeps it. Sources and passwords have theirs in `source.rs`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{ClosedTab, Layout, Source, StoreError, StoredSources, Tab, Timestamp, WorkspaceId};
+use crate::{
+    ClientId, ClosedTab, Layout, Source, StoreError, StoredAgents, StoredSources, Tab, Timestamp,
+    WorkspaceId,
+};
 
-/// Everything that a [`Workspace`](crate::Workspace) starts with.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Everything that a [`Workspace`](crate::Workspace) starts with. `Default` is a new data folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stored {
     pub sources: StoredSources,
     pub workspace: StoredWorkspace,
+    /// What agents may do. After an error they may do nothing, and nothing is saved over what could not be read.
+    pub agents: Result<StoredAgents, StoreError>,
+    /// From the [`AuditLog`](crate::AuditLog). Nobody saves this, because each call is there already.
+    pub last_calls: BTreeMap<ClientId, Timestamp>,
     /// Says that all of this is empty because the file was damaged, and not because nobody worked here before.
     pub set_aside: Option<SetAside>,
+}
+
+impl Default for Stored {
+    fn default() -> Self {
+        Self {
+            sources: StoredSources::default(),
+            workspace: StoredWorkspace::default(),
+            agents: Ok(StoredAgents::default()),
+            last_calls: BTreeMap::new(),
+            set_aside: None,
+        }
+    }
 }
 
 impl Stored {
@@ -32,6 +52,8 @@ impl Stored {
                     closed,
                     layout: _,
                 },
+            agents,
+            last_calls,
             set_aside: _,
         } = self;
         let sources = readable.iter().map(|source| source.id);
@@ -42,7 +64,14 @@ impl Stored {
             let run = tab.run.map_or(0, |run| run.number());
             [tab.id.number(), tab.source.number(), run]
         });
-        sources.map(|id| id.number()).chain(named).max()
+        // A policy can be the last thing that is left of a source, and a call the last one of an agent.
+        let agents = agents.iter().flat_map(|agents| {
+            let clients = agents.clients.keys().map(|id| id.number());
+            clients.chain(agents.policies.keys().map(|id| id.number()))
+        });
+        let calls = last_calls.keys().map(|id| id.number());
+        let numbers = sources.map(|id| id.number()).chain(named);
+        numbers.chain(agents).chain(calls).max()
     }
 }
 

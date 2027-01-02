@@ -51,7 +51,8 @@ impl Sidebar {
                 | Event::TabEdited { .. }
                 | Event::RunChanged { .. }
                 | Event::CatalogChanged(_)
-                | Event::StorageChanged => {}
+                | Event::StorageChanged
+                | Event::AgentsChanged => {}
             }),
         ];
         Self {

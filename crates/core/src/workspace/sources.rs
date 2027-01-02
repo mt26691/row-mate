@@ -88,6 +88,7 @@ impl Workspace {
         if let PasswordChange::New(password) = password {
             self.save_password(id, password, &mut applied);
         }
+        self.adjust_to(id, (old.environment, &old.config), &mut applied);
         Ok(applied)
     }
 
@@ -258,6 +259,7 @@ impl Workspace {
         self.forgetting.remove(&id);
         self.left_passwords.remove(&id);
         self.sources.remove(&id);
+        self.forget_policy(id);
         self.unreadable.retain(|source| source.id != id);
         Ok(done([Event::SourceRemoved(id)], None))
     }
@@ -289,6 +291,7 @@ impl Workspace {
             SourceChange::Saved(saved) => Ok(self.source_is_saved(id, saved)),
             SourceChange::Question(question) => self.password_is_asked(id, question),
             SourceChange::Removed(removed) => self.source_is_removed(id, removed),
+            SourceChange::MaskedColumns { order, found } => self.masked_are_found(id, order, found),
         }
     }
 

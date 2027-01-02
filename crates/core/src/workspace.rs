@@ -1,4 +1,7 @@
+mod agents;
+mod checks;
 mod groups;
+mod looks;
 mod runs;
 mod sources;
 mod tabs;
@@ -9,10 +12,11 @@ use std::sync::Arc;
 use crate::naming::named_by;
 use crate::senders::may_send;
 use crate::{
-    Actor, Applied, ClosedTab, Command, CommandId, Effect, Envelope, Event, GroupName, Layout,
-    NoRun, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Revision, Run, RunId,
-    RunState, SessionState, SetAside, Source, SourceId, StorageState, Stored, StoredSources,
-    StoredWorkspace, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
+    Actor, Applied, ClientId, ClosedTab, Command, CommandId, Effect, Envelope, Event, GroupName,
+    Layout, Look, MaskedColumns, NoRun, PasswordQuestion, PasswordState, PolicyGate, Rejection,
+    Removal, Reply, ResultCheck, Revision, Run, RunId, RunState, SessionState, SetAside, Source,
+    SourceId, StorageState, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace,
+    Strangers, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
 };
 
 /// All state that matters, in one plain value on the UI thread.
@@ -48,6 +52,16 @@ pub struct Workspace {
     runs: BTreeMap<RunId, Arc<Run>>,
     /// What the runtime was told to save last, or what it has read.
     saved: Arc<StoredWorkspace>,
+    /// An error if it could not be read. Then it stays one until the next start, or what is stored would be overwritten.
+    agents: Result<Arc<StoredAgents>, StoreError>,
+    agent_storage: StorageState,
+    last_calls: BTreeMap<ClientId, Timestamp>,
+    strangers: Option<Strangers>,
+    masked: BTreeMap<SourceId, MaskedColumns>,
+    /// Of open tabs, and only about their text and their run of now.
+    looks: BTreeMap<TabId, Arc<Look>>,
+    /// The number of the last [`CheckOrder`](crate::CheckOrder).
+    orders: u64,
 }
 
 impl Workspace {
@@ -65,6 +79,8 @@ impl Workspace {
                     mut closed,
                     layout,
                 },
+            agents,
+            last_calls,
             set_aside,
         } = stored.into();
         groups::with_one_spelling(&mut sources);
@@ -105,7 +121,15 @@ impl Workspace {
             set_aside,
             runs: BTreeMap::new(),
             saved: Arc::default(),
+            agents: agents.map(Arc::new),
+            agent_storage: StorageState::default(),
+            last_calls,
+            strangers: None,
+            masked: BTreeMap::new(),
+            looks: BTreeMap::new(),
+            orders: 0,
         };
+        workspace.forget_policies_of_nobody();
         let layout = workspace.layout.clone();
         workspace.settle(&layout, &mut done(None, None));
         workspace.saved = workspace.to_save().into();
@@ -114,8 +138,13 @@ impl Workspace {
 
     /// The only way to change anything. A rejection changes nothing.
     ///
-    /// T301 adds the `PolicyGate` of the architecture, together with its types.
-    pub fn apply(&mut self, envelope: Envelope) -> Result<Applied, Rejection> {
+    /// `gate` judges statements. It is asked and not told: whatever it says, nothing that an agent may not do gets past
+    /// the sender, the pause and the mode.
+    pub fn apply(
+        &mut self,
+        envelope: Envelope,
+        gate: &dyn PolicyGate,
+    ) -> Result<Applied, Rejection> {
         let Envelope {
             id,
             actor,
@@ -125,7 +154,15 @@ impl Workspace {
         if !may_send(&actor, &command) {
             return Err(Rejection::NotAllowed);
         }
-        let mut applied = self.carry_out(id, actor, at, command)?;
+        self.admit(&actor)?;
+        let agents = self.agents.clone();
+        let mut applied = self.carry_out(id, actor, at, command, gate)?;
+        self.let_go_of_old_looks();
+        if let (Ok(before), Ok(now)) = (&agents, &self.agents)
+            && !Arc::ptr_eq(before, now)
+        {
+            applied.effects.push(Effect::SaveAgents(now.clone()));
+        }
         if !self.is_as_saved() {
             self.saved = self.to_save().into();
             let save = Effect::SaveWorkspace(self.saved.clone());
@@ -141,6 +178,7 @@ impl Workspace {
         actor: Actor,
         at: Timestamp,
         command: Command,
+        gate: &dyn PolicyGate,
     ) -> Result<Applied, Rejection> {
         match command {
             Command::AddSource {
@@ -190,6 +228,7 @@ impl Workspace {
                 title,
                 text,
             } => {
+                self.can_see(&actor, source)?;
                 self.usable(source)?;
                 let tab = Tab {
                     id: self.unused(id)?.into(),
@@ -242,6 +281,7 @@ impl Workspace {
                     state: RunState::Queued,
                     tally: Tally::default(),
                     evicted: false,
+                    check: ResultCheck::NotWanted,
                     created_at: at,
                     started_at: None,
                     finished_at: None,
@@ -252,6 +292,39 @@ impl Workspace {
             Command::RunProgress { run, progress } => self.run_progress(run, progress, at),
             Command::RunFinished { run, end, tally } => self.run_finished(run, end, tally, at),
             Command::ResultEvicted { run } => self.result_evicted(run),
+
+            Command::AddClient { name, token } => self.add_client(id, name, token, at),
+            Command::ChangeClient {
+                client,
+                name,
+                token,
+            } => self.change_client(client, name, token, at),
+            Command::ClientRevoked { client } => self.revoke(client),
+            Command::ClientSeen(caller) => self.client_seen(caller, at),
+            Command::PauseAgents { pause } => self.pause_agents(pause),
+            Command::AgentStorageChanged(state) => Ok(self.agent_storage_is(state)),
+            Command::SetAgentMode {
+                source,
+                mode,
+                for_production,
+            } => self.set_agent_mode(source, mode, for_production),
+            Command::SetSharing {
+                source,
+                shares_work,
+            } => self.set_sharing(source, shares_work),
+            Command::SetMasks {
+                source,
+                columns,
+                seen,
+            } => self.set_masks(source, columns, &seen, at),
+            Command::FindMasked { source } => self.look_for_masked(source, &actor),
+            Command::CheckResult { run } => self.check_result(run),
+            Command::ResultChecked { run, order, facts } => {
+                self.result_checked(run, order, facts, gate)
+            }
+            Command::SelectionChanged { tab, selection } => self.selection_changed(tab, selection),
+            Command::ViewportChanged { tab, visible } => self.viewport_changed(tab, visible),
+
             Command::StorageChanged(state) => {
                 let event = (self.storage != state).then_some(Event::StorageChanged);
                 self.storage = state;
@@ -371,7 +444,8 @@ impl Workspace {
         let used = self.is_known(id.into())
             || self.tab(id.into()).is_some()
             || self.closed.iter().any(|closed| closed.tab.id == id.into())
-            || self.runs.contains_key(&id.into());
+            || self.runs.contains_key(&id.into())
+            || self.client(id.into()).is_some();
         if used {
             Err(Rejection::IdTaken)
         } else {

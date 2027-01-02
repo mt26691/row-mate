@@ -50,12 +50,12 @@ Every command carries an actor. The brief has two; a third is needed, because fi
 | --- | --- |
 | Human | everything except the System commands |
 | Agent | `OpenTab`, `EditTab`, `SetParameters`, `RunTab`, `CancelRun` for its own runs, `SetResultView`, `Annotate`, `Reveal` |
-| System | `RunClassified`, `RunProgress`, `RunFinished`, `ResultChecked`, `ResultEvicted`, `TxChanged`, `TimerFired`, `SourceChanged`, `SessionChanged`, `CatalogChanged`, `DelayMeasured`, `StorageChanged`, `ClientSeen`, `ClientRevoked` |
+| System | `RunClassified`, `RunProgress`, `RunFinished`, `ResultChecked`, `ResultEvicted`, `TxChanged`, `TimerFired`, `SourceChanged`, `SessionChanged`, `CatalogChanged`, `DelayMeasured`, `StorageChanged`, `AgentStorageChanged`, `ClientSeen` |
 
-Human only, on top of the brief's list: `SetAgentMode`, `SetFollow`, `SetComposing`, `SelectionChanged`, `ViewportChanged`, `HandOver`, `SetTabSource`, `SetTimeRange`, `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `EndSession`, `SetLayout`, `LoadMore`, `RunMany`, `UndoAgentEdit`, `RestoreVersion`, and everything about sources: `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `SetPassword`, `StorePassword`, `AnswerPassword`. Copying a source is `AddSource`.
+Human only, on top of the brief's list: everything about agents, which is `AddClient`, `ChangeClient`, `ClientRevoked`, `PauseAgents`, `SetAgentMode`, `SetSharing`, `SetMasks` and `CheckResult`; `SetFollow`, `SetComposing`, `SelectionChanged`, `ViewportChanged`, `HandOver`, `SetTabSource`, `SetTimeRange`, `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `EndSession`, `SetLayout`, `LoadMore`, `RunMany`, `UndoAgentEdit`, `RestoreVersion`, and everything about sources: `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `SetPassword`, `StorePassword`, `AnswerPassword`. Copying a source is `AddSource`. `FindMasked` comes from the human and from the System, which looks again after the catalog was read.
 
 ```rust
-pub enum Actor { Human, Agent { client: ClientId, label: String }, System }
+pub enum Actor { Human, Agent { client: ClientId, label: Hidden<String> }, System }
 
 pub struct Envelope {
     pub id: CommandId,
@@ -78,19 +78,22 @@ impl Workspace {
     pub fn apply(&mut self, env: Envelope, gate: &dyn PolicyGate) -> Result<Applied, Rejection>;
 }
 
-pub trait PolicyGate {
+pub trait PolicyGate: Send + Sync {
     fn check(&self, actor: &Actor, source: &SourcePolicy, facts: &StatementFacts) -> Verdict;
 }
 pub enum Verdict {
     Allow(MaskPlan),
     Ask { concerns: Vec<Concern>, masks: MaskPlan },
-    Deny(Code, Reason),
+    Deny(Reason),                              // Reason::code() is what the protocol calls it
 }
 ```
 
 Rules:
 
 - `core` checks who may send what. Nobody else repeats the check, and nobody can skip it.
+- **A command of an agent passes three questions before anything else:** may an agent send this at all, is it a client, and are agents neither paused nor stopped. A source that is off is then an unknown source.
+- **What is missing counts as no.** `Workspace::agent_mode` is the only answer to what an agent may do with a source. It is Off for a source that nobody has touched, that is being removed, that is marked as production without the human's word for exactly that, and for every source while the rules for agents could not be read. `SourcePolicy` has no `Default`.
+- Whatever changes what is stored about agents ends with one `SaveAgents`, in the same place as `SaveWorkspace`. Rules that could not be read are never saved over.
 - `RunTab` with an old revision is refused, for both actors. An agent gets `conflict`, a human "The text just changed. Press again."
 - **A revision must not come again for another text.** A crash can lose half a second of typing that an agent has already read, so the first change of a tab after a start jumps ahead by 1,000. One gap is left: a second crash before that change is saved.
 - **The revision counts text and parameter values together.** `SetParameters` raises it and follows the same rules as an edit (section 5), so an agent cannot replace a value the human is typing.
@@ -113,7 +116,7 @@ Rules:
 | Blocking pool | decoding to Arrow, sort and filter, parsing | tasks with cancellation |
 | One SQLite thread | all writes and history search | queue |
 
-After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged tabs are shared, not copied. Agent reads use the snapshot, through `AgentView` (section 10), and never wait for the UI thread. Rows go from the connector straight to the result store; the UI only receives progress, at most 30 times a second.
+After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged tabs are shared, not copied: with 60 tabs, one of them with 1 MB of text, it costs 12 µs in a debug build, and nothing while no agent is connected. What agents may not know is not in it, such as a source that is off and its tabs. Neither are hosts, roles and passwords. Agent reads use the snapshot, through `AgentView` (section 10), and never wait for the UI thread. Rows go from the connector straight to the result store; the UI only receives progress, at most 30 times a second.
 
 A full envelope channel slows the agent, never the human. Human commands do not use it.
 
@@ -377,9 +380,11 @@ What differs is who decides. An agent write always waits for approval and then f
 - The interface reads results through `HumanResults`, which returns full values.
 - **Rows never stand beside the words of another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. From Run to the first row there is no table, and the rows of the run before are let go at once.
 - "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
-- **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
+- **`AgentView` is the only thing the `mcp` crate receives.** `identify` says whose token this is, and every call of a tool is one `Call` through one function, so there is no way around a step: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 
-The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database.
+The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database. Only `policy` can make an `AgentValue`, so a value in full does not fit where one is wanted. Which columns are masked is in `core` (`Masks`), because `store` and `runtime` need it too, and so is the rule for names (`NameRule`), which the connectors get from `connector-api`. A mask by hand goes by the numbers of table and column. It also holds for a column that gets the same name later, and "shown" holds only for the exact column that the human has looked at.
+
+**Whether a result may be shown to agents** is in its run: `NotWanted`, `UnderWay`, `Done` with a `MaskPlan`, or `Failed`. Each check has a number, and an answer to an older one is refused. When the masks change, every result of the source is checked again, and until then agents get nothing of it.
 
 ## 11. What is stored on disk
 

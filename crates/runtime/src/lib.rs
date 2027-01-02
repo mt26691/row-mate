@@ -7,18 +7,22 @@
 //! # use tandem_core::*;
 //! # use tandem_runtime::*;
 //! # fn show(_: Event) {}
-//! # fn press(workspace: &mut Workspace, runtime: &mut Runtime, ids: &Ids, command: Command) -> Result<(), Rejection> {
+//! # type App = (Workspace, Runtime, Ids, Box<dyn PolicyGate>);
+//! # fn press((workspace, runtime, ids, gate): &mut App, command: Command) -> Result<(), Rejection> {
 //! // A command changes the workspace, and the runtime carries out what it asks for.
-//! let applied = workspace.apply(ids.envelope(Actor::Human, command))?;
+//! let applied = workspace.apply(ids.envelope(Actor::Human, command), &**gate)?;
 //! runtime.carry_out(applied.effects);
+//! // Agents see the workspace as it is now.
+//! runtime.publish(workspace.snapshot());
 //! applied.events.into_iter().for_each(show);
 //! # Ok(())
 //! # }
-//! # async fn listen(mut answers: Answers, workspace: &mut Workspace, runtime: &mut Runtime) {
+//! # async fn listen(mut answers: Answers, (workspace, runtime, _, gate): &mut App) {
 //! // What comes of it is a command too.
 //! while let Some(envelope) = answers.next().await {
-//!     if let Ok(applied) = workspace.apply(envelope) {
+//!     if let Ok(applied) = workspace.apply(envelope, &**gate) {
 //!         runtime.carry_out(applied.effects);
+//!         runtime.publish(workspace.snapshot());
 //!         applied.events.into_iter().for_each(show);
 //!     }
 //! }
@@ -27,9 +31,12 @@
 //!
 //! What the sources contain is in [`Catalogs`], which agents use as well.
 //!
+//! **For `mcp`:** [`AgentView`], and nothing else.
+//!
 //! Everything that changes no state, such as testing a connection, is a [`Pending`] of its own: await it, or drop it to
 //! give it up. Both work in any executor.
 
+mod agent;
 mod answers;
 mod catalog;
 mod connectors;
@@ -48,6 +55,7 @@ mod sessions;
 mod statement;
 mod workers;
 
+pub use agent::{AgentError, AgentView, Answer, Call, Retry, new_token};
 pub use answers::Answers;
 pub use catalog::{Catalogs, Found, FoundIn, Hit, Missing, Thing, Unread, WhyNot};
 pub use ids::Ids;

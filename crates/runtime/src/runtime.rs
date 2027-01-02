@@ -6,13 +6,14 @@ use tandem_connector_api::{
     StatementSpan,
 };
 use tandem_core::{
-    Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceStore,
-    StorageState, StoreError, TabText, WorkspaceStore,
+    Actor, AgentStore, AuditLog, ConnectCause, ConnectError, Effect, Secret, Snapshot, Source,
+    SourceConfig, SourceStore, StorageState, StoreError, TabText, WorkspaceStore,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
+use crate::agent::{AgentView, Shared};
 use crate::catalog::Catalogs;
 use crate::connectors::{Connectors, Kind};
 use crate::effects::{Effects, Work};
@@ -24,10 +25,10 @@ use crate::{Answers, HumanResults, Ids, Pending, answers};
 /// are shorter and say more.
 const FORM_PATIENCE: Duration = Duration::from_secs(60);
 
-/// Keeps all that outlives the program. Whoever keeps both parts of it is one.
-pub trait DataStore: SourceStore + WorkspaceStore {}
+/// Keeps all that outlives the program. Whoever keeps every part of it is one.
+pub trait DataStore: SourceStore + WorkspaceStore + AgentStore + AuditLog {}
 
-impl<T: SourceStore + WorkspaceStore> DataStore for T {}
+impl<T: SourceStore + WorkspaceStore + AgentStore + AuditLog> DataStore for T {}
 
 /// What the runtime works with. `desktop` puts it together, and a test does with stand-ins.
 pub struct Parts {
@@ -47,6 +48,7 @@ pub struct Runtime {
     work: mpsc::UnboundedSender<Work>,
     results: HumanResults,
     catalogs: Catalogs,
+    shared: watch::Sender<Shared>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -85,6 +87,7 @@ impl Runtime {
             work,
             results,
             catalogs,
+            shared: watch::Sender::new(None),
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -130,6 +133,18 @@ impl Runtime {
         Pending::start(&self.on, broken, async move {
             answered.await.unwrap_or_else(|_| broken())
         })
+    }
+
+    /// Lets agents see the workspace as it is now. Call it after every command that was applied, with
+    /// [`Workspace::snapshot`](tandem_core::Workspace::snapshot), and once at the start. Before that, every agent is
+    /// refused.
+    pub fn publish(&self, snapshot: Snapshot) {
+        self.shared.send_replace(Some(Arc::new(snapshot)));
+    }
+
+    /// For whoever answers agents. It gets nothing else.
+    pub fn agent_view(&self) -> AgentView {
+        AgentView::new(&self.shared)
     }
 
     /// What the sources contain.
@@ -255,6 +270,8 @@ impl Runtime {
 
 impl Drop for Runtime {
     fn drop(&mut self) {
+        // Nobody would keep this up to date any more.
+        self.shared.send_replace(None);
         self.closer.closing.send_replace(true);
     }
 }

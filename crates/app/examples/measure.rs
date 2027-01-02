@@ -39,7 +39,7 @@ use tandem_core::{
     SourceConfig, SourceId, TabId, TextEdit, TextRange, TlsMode, Workspace,
 };
 use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Workers};
-use tandem_testkit::{FakeConnector, Script, column, records, script};
+use tandem_testkit::{FakeConnector, Script, column, policy::Gate, records, script};
 
 const SELECT_ALL: &str = if cfg!(target_os = "macos") {
     "cmd-a"
@@ -102,6 +102,7 @@ fn main() -> Outcome<()> {
         runtime,
         answers,
         ids,
+        gate: Box::new(Gate),
     };
     let failure: Rc<RefCell<Option<Box<dyn Error>>>> = Rc::default();
     gpui_kit::application().run({

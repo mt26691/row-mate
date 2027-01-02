@@ -5,13 +5,15 @@ use std::collections::BTreeSet;
 use tandem_core::*;
 
 use crate::desk::{
-    Desk, add_source, agent, config, edit, edit_tab, open_tab, run_tab, source, tally,
+    CLIENT, Desk, add_source, agent, agents, column, config, edit, edit_tab, last_search, open_tab,
+    run_tab, set_mode, source, tally,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Who {
     Human,
     HumanOrAgent,
+    HumanOrSystem,
     System,
 }
 
@@ -20,7 +22,7 @@ impl Who {
         match actor {
             Actor::Human => self != Self::System,
             Actor::Agent { .. } => self == Self::HumanOrAgent,
-            Actor::System => self == Self::System,
+            Actor::System => matches!(self, Self::System | Self::HumanOrSystem),
         }
     }
 }
@@ -61,27 +63,55 @@ senders! {
     Command::CancelRun { .. } => "CancelRun", Human;
     Command::LoadMore { .. } => "LoadMore", Human;
     Command::SetLayout(_) => "SetLayout", Human;
+    Command::AddClient { .. } => "AddClient", Human;
+    Command::ChangeClient { .. } => "ChangeClient", Human;
+    Command::ClientRevoked { .. } => "ClientRevoked", Human;
+    Command::PauseAgents { .. } => "PauseAgents", Human;
+    Command::SetAgentMode { .. } => "SetAgentMode", Human;
+    Command::SetSharing { .. } => "SetSharing", Human;
+    Command::SetMasks { .. } => "SetMasks", Human;
+    Command::FindMasked { .. } => "FindMasked", HumanOrSystem;
+    Command::CheckResult { .. } => "CheckResult", Human;
+    Command::SelectionChanged { .. } => "SelectionChanged", Human;
+    Command::ViewportChanged { .. } => "ViewportChanged", Human;
     Command::SourceChanged { .. } => "SourceChanged", System;
     Command::RunProgress { .. } => "RunProgress", System;
     Command::RunFinished { .. } => "RunFinished", System;
     Command::ResultEvicted { .. } => "ResultEvicted", System;
     Command::SessionChanged { .. } => "SessionChanged", System;
     Command::CatalogChanged { .. } => "CatalogChanged", System;
+    Command::ResultChecked { .. } => "ResultChecked", System;
+    Command::ClientSeen(_) => "ClientSeen", System;
     Command::StorageChanged(_) => "StorageChanged", System;
+    Command::AgentStorageChanged(_) => "AgentStorageChanged", System;
 }
 
 /// A desk, and for each command one that works there if its sender is the right one.
 fn all_of_them() -> (Desk, Vec<Command>) {
     let group = |name: &str| GroupName::new(name).unwrap();
     let (first, asked, going) = (SourceId::new(1), SourceId::new(2), SourceId::new(3));
-    let mut desk = Desk::with(vec![
+    let sources = vec![
         Source {
             group: Some(group("test")),
             ..source(1)
         },
         source(2),
         source(3),
-    ]);
+    ];
+    let mut desk = Desk::with(Stored {
+        agents: Ok(agents(AgentMode::Draft)),
+        ..sources.into()
+    });
+    let unchecked = desk.open("SELECT 0");
+    let unchecked = desk.started(unchecked);
+    let order = desk.order(unchecked).unwrap();
+    desk.system(Command::ResultChecked {
+        run: unchecked,
+        order,
+        facts: None,
+    })
+    .unwrap();
+    let search = desk.human(Command::FindMasked { source: first }).unwrap();
     let tab = desk.open("SELECT 1");
     let run = desk.paused(tab);
     let other = desk.open("SELECT 2");
@@ -193,6 +223,57 @@ fn all_of_them() -> (Desk, Vec<Command>) {
         Command::SessionChanged { tab, open: true },
         Command::CatalogChanged { source: first },
         Command::StorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
+        Command::AddClient {
+            name: "another".into(),
+            token: TokenHash::new([1; 32]),
+        },
+        Command::ChangeClient {
+            client: CLIENT,
+            name: "another".into(),
+            token: None,
+        },
+        Command::ClientRevoked { client: CLIENT },
+        Command::PauseAgents { pause: true },
+        set_mode(1, AgentMode::Off, false),
+        Command::SetSharing {
+            source: first,
+            shares_work: false,
+        },
+        Command::SetMasks {
+            source: first,
+            columns: vec![(column(1, 1, "note"), MaskWish::Mask)],
+            seen: vec![],
+        },
+        Command::FindMasked { source: first },
+        Command::CheckResult { run: unchecked },
+        Command::SelectionChanged {
+            tab,
+            selection: Selection::Text {
+                revision,
+                range: Some(TextRange::new(0, 1)),
+            },
+        },
+        Command::ViewportChanged {
+            tab,
+            visible: Some(VisibleRows {
+                run,
+                cells: Cells::new(0..3, 0..1, 3),
+            }),
+        },
+        Command::SourceChanged {
+            source: first,
+            change: SourceChange::MaskedColumns {
+                order: last_search(&search),
+                found: Err(RunError::ConnectionLost),
+            },
+        },
+        Command::ResultChecked {
+            run,
+            order: desk.order(run).unwrap(),
+            facts: None,
+        },
+        Command::ClientSeen(Caller::Client(CLIENT)),
+        Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
     ];
     (desk, commands)
 }
@@ -210,11 +291,14 @@ fn everyone_sends_only_what_is_theirs() {
             // Each one starts from the same place, where the command is fine if its sender is.
             let mut workspace = Workspace::clone(&desk);
             let id = CommandId::new(900);
-            let result =
-                workspace.apply(Envelope::new(id, actor.clone(), desk.now, command.clone()));
+            let result = workspace.apply(
+                Envelope::new(id, actor.clone(), desk.now, command.clone()),
+                &desk.gate,
+            );
             if may {
                 let applied = result.expect(name);
-                let nothing = applied.events.is_empty() && applied.effects.is_empty();
+                let nothing =
+                    applied.events.is_empty() && applied.effects.is_empty() && workspace == *desk;
                 assert!(!nothing, "{name} from {actor:?} did nothing");
             } else {
                 assert_eq!(result, Err(Rejection::NotAllowed), "{name} from {actor:?}");

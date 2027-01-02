@@ -48,6 +48,7 @@ fn a_damaged_file_is_set_aside_and_the_app_starts_empty() {
                 sources,
                 workspace,
                 set_aside,
+                ..
             } = store.stored().unwrap();
             assert_eq!(sources, Vec::new().into(), "{name}");
             assert_eq!(workspace, StoredWorkspace::empty(ID), "{name}");

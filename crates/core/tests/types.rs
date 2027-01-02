@@ -142,6 +142,33 @@ fn every_number_that_was_ever_given_counts_for_the_next_one() {
         ..Stored::default()
     };
     assert_eq!(Stored::default().highest_number(), None);
+    let client = Client {
+        id: ClientId::new(30),
+        name: "an agent".into(),
+        token: TokenHash::new([0; 32]),
+        token_since: Timestamp::from_micros(0),
+    };
+    let agents = StoredAgents {
+        clients: [(client.id, client.into())].into(),
+        policies: [(SourceId::new(20), SourcePolicy::at_first().into())].into(),
+        ..StoredAgents::default()
+    };
+    let only_policies = StoredAgents {
+        clients: [].into(),
+        ..agents.clone()
+    };
+    for (agents, highest) in [(agents, 30), (only_policies, 20)] {
+        let stored = Stored {
+            agents: Ok(agents),
+            ..with(tab(9))
+        };
+        assert_eq!(stored.highest_number(), Some(highest));
+    }
+    let revoked = Stored {
+        last_calls: [(ClientId::new(40), Timestamp::from_micros(0))].into(),
+        ..with(tab(9))
+    };
+    assert_eq!(revoked.highest_number(), Some(40));
     assert_eq!(with(tab(9)).highest_number(), Some(9));
     let ran = Tab {
         run: Some(RunId::new(20)),

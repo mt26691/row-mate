@@ -239,7 +239,8 @@ impl Tabs {
             }
             Event::TabEdited { tab, .. } => self.follow_text(*tab, cx),
             Event::RunChanged { tab, .. } => self.follow_run(*tab, window, cx),
-            Event::CatalogChanged(_) | Event::StorageChanged => {}
+            Event::CatalogChanged(_) | Event::StorageChanged
+                | Event::AgentsChanged => {}
         }
     }
 

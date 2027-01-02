@@ -7,6 +7,7 @@ use std::{
 };
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_connector_postgres::{PostgresConnector, sources::Places};
+use tandem_policy::Gate;
 use tandem_runtime::{Closer, Ids, Parts, Runtime};
 use tandem_store::{OpenError, Store};
 use tokio::runtime::Handle;
@@ -75,6 +76,7 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         runtime,
         answers,
         ids,
+        gate: Box::new(Gate),
     })
 }
 
@@ -99,6 +101,11 @@ mod tests {
     use crate::scratch::Folder;
     use std::fs;
     use tandem_runtime::Workers;
+    use tandem_testkit::core::{
+        AgentMode, AgentsState, Environment, NoRun, PasswordState, PostgresConfig, Revision, Side,
+        Source, SourceConfig, SourceId, SourceStore, StoreError, StoredWorkspace, Tab, TabId,
+        TlsMode, Workspace, WorkspaceStore,
+    };
 
     const DAMAGED: [u8; 8192] = [b'x'; 8192];
 
@@ -150,6 +157,64 @@ mod tests {
         assert_eq!(fs::read(set_aside.path).unwrap(), DAMAGED);
         drop(wiring);
         workers.finish(closer.get().unwrap());
+    }
+
+    /// What is missing in there must not count as allowed.
+    #[test]
+    fn data_from_before_there_were_agents_opens_and_lets_no_agent_in() {
+        let folder = Folder::new("before-agents");
+        let source = Source {
+            id: SourceId::new(1),
+            name: "orders-replica".into(),
+            environment: Environment::Local,
+            config: SourceConfig::Postgres(PostgresConfig {
+                host: "localhost".into(),
+                port: 5432,
+                database: "shop".into(),
+                role: "tester".into(),
+                schema: None,
+                tls: TlsMode::Off,
+                authority: None,
+            }),
+            password: PasswordState::NotGiven,
+            group: None,
+        };
+        let tab = Tab {
+            id: TabId::new(2),
+            source: source.id,
+            title: None,
+            from_text: None,
+            side: Side::Left,
+            text: "SELECT 1".into(),
+            revision: Revision::FIRST,
+            run: None,
+            no_run: NoRun::Never,
+        };
+        let workspace = StoredWorkspace {
+            tabs: vec![tab.into()],
+            ..StoredWorkspace::default()
+        };
+        let store = Store::open(&folder).unwrap();
+        store.save_source(&source).unwrap();
+        store.save_workspace(&workspace, None).unwrap();
+        drop(store);
+
+        let (wiring, closer, workers) = open(Some(&folder));
+        let wiring = wiring.expect("agents are no reason not to start");
+        let stored = wiring.stored.clone();
+        drop(wiring);
+        workers.finish(closer.get().unwrap());
+
+        let workspace = Workspace::new(stored);
+        assert_eq!(
+            workspace.source(source.id).map(|known| &**known),
+            Some(&source)
+        );
+        assert_eq!(workspace.tabs()[0].text.to_string(), "SELECT 1");
+        assert_eq!(workspace.agent_mode(source.id), AgentMode::Off);
+        let stopped = AgentsState::Stopped(StoreError::NotBuilt);
+        assert_eq!(workspace.agents_state(), stopped);
+        assert!(workspace.snapshot().sources().is_empty());
     }
 
     /// The store is fine here, and the count of the starts is not.

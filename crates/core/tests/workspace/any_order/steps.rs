@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use tandem_core::*;
 
-use crate::desk::{agent, tally};
+use crate::desk::{agent, column, tally};
 
 #[derive(Clone, Debug)]
 pub struct Step {
@@ -31,6 +31,7 @@ pub enum What {
     ChangeSource {
         source: Pick,
         host: &'static str,
+        environment: Environment,
         password: PasswordChange,
     },
     SetPassword {
@@ -152,6 +153,66 @@ pub enum What {
     Evict {
         run: Pick,
     },
+    AddClient {
+        token: u8,
+    },
+    ChangeClient {
+        client: Pick,
+        token: Option<u8>,
+    },
+    Revoke {
+        client: Pick,
+    },
+    Seen {
+        /// A stranger if there is none.
+        client: Option<Pick>,
+    },
+    Pause(bool),
+    AgentStorage(StorageState),
+    Mode {
+        source: Pick,
+        mode: AgentMode,
+        asked: bool,
+    },
+    Share {
+        source: Pick,
+        shares_work: bool,
+    },
+    Mask {
+        source: Pick,
+        columns: Vec<(ColumnRef, MaskWish)>,
+        seen: Vec<u32>,
+    },
+    FindMasked {
+        source: Pick,
+        by_itself: bool,
+    },
+    Found {
+        source: Pick,
+        /// To the order before the last one.
+        late: bool,
+        /// Table, number and name of the columns that are there now. `None` if nobody found out.
+        there: Option<Vec<ColumnRef>>,
+    },
+    CheckAgain {
+        run: Pick,
+    },
+    Checked {
+        run: Pick,
+        late: bool,
+        found: bool,
+    },
+    Select {
+        tab: Pick,
+        old: bool,
+        range: (usize, usize),
+    },
+    Look {
+        tab: Pick,
+        /// The one that the tab shows, or any other.
+        run: Option<Pick>,
+        rows: bool,
+    },
 }
 
 /// Most happens to what is in front of the human, such as the newest run of a tab. So that is picked most often.
@@ -261,11 +322,22 @@ fn about_a_source() -> impl Strategy<Value = What> {
         PasswordChange::New(Secret::new("pass")),
     ]);
     let result = one_of(&[Ok(()), Err(StoreError::KeychainRefused)]);
+    let environment = one_of(&[
+        Environment::Local,
+        Environment::Local,
+        Environment::Production,
+    ]);
     prop_oneof![
         2 => (any::<bool>(), prop::option::of(group()))
             .prop_map(|(password, group)| What::AddSource { password, group }),
-        3 => (pick(), one_of(&["localhost", "db.example.com"]), password)
-            .prop_map(|(source, host, password)| What::ChangeSource { source, host, password }),
+        3 => (pick(), one_of(&["localhost", "db.example.com"]), environment, password).prop_map(
+            |(source, host, environment, password)| What::ChangeSource {
+                source,
+                host,
+                environment,
+                password
+            }
+        ),
         2 => pick().prop_map(|source| What::SetPassword { source }),
         2 => pick().prop_map(|source| What::StorePassword { source }),
         3 => (pick(), prop::option::of(pick())).prop_map(|(source, run)| What::Ask { source, run }),
@@ -282,6 +354,56 @@ fn about_a_source() -> impl Strategy<Value = What> {
             .prop_map(|(source, leave_password)| What::Remove { source, leave_password }),
         2 => (pick(), result).prop_map(|(source, result)| What::Removed { source, result }),
         1 => pick().prop_map(|source| What::CatalogChanged { source }),
+    ]
+}
+
+/// Two columns in each of two tables. Any of them can have any of the names.
+fn a_column() -> impl Strategy<Value = ColumnRef> {
+    let name = one_of(&["email", "phone", "note", "contact"]);
+    (1..3_u32, 1..3_u32, name).prop_map(|(table, number, name)| column(table, number, name))
+}
+
+fn about_agents() -> impl Strategy<Value = What> {
+    let storage = one_of(&[
+        StorageState::Works,
+        StorageState::Works,
+        StorageState::NotSaved(StoreError::DiskFull),
+    ]);
+    let mode = one_of(&[
+        AgentMode::Off,
+        AgentMode::Draft,
+        AgentMode::Draft,
+        AgentMode::Draft,
+        AgentMode::Read,
+    ]);
+    let wish = || one_of(&[MaskWish::Mask, MaskWish::Show]);
+    let wishes = prop::collection::vec((a_column(), wish()), 0..3);
+    let there = prop::option::weighted(0.8, prop::collection::vec(a_column(), 0..4));
+    prop_oneof![
+        3 => (0..4_u8).prop_map(|token| What::AddClient { token }),
+        2 => (pick(), prop::option::of(0..4_u8))
+            .prop_map(|(client, token)| What::ChangeClient { client, token }),
+        1 => pick().prop_map(|client| What::Revoke { client }),
+        2 => prop::option::of(pick()).prop_map(|client| What::Seen { client }),
+        2 => prop::bool::weighted(0.3).prop_map(What::Pause),
+        1 => storage.prop_map(What::AgentStorage),
+        8 => (pick(), mode, any::<bool>())
+            .prop_map(|(source, mode, asked)| What::Mode { source, mode, asked }),
+        2 => (pick(), prop::bool::weighted(0.7))
+            .prop_map(|(source, shares_work)| What::Share { source, shares_work }),
+        4 => (pick(), wishes, prop::collection::vec(1..4_u32, 0..2))
+            .prop_map(|(source, columns, seen)| What::Mask { source, columns, seen }),
+        3 => (pick(), any::<bool>())
+            .prop_map(|(source, by_itself)| What::FindMasked { source, by_itself }),
+        8 => (pick(), old(), there)
+            .prop_map(|(source, late, there)| What::Found { source, late, there }),
+        1 => pick().prop_map(|run| What::CheckAgain { run }),
+        8 => (pick(), old(), prop::bool::weighted(0.6))
+            .prop_map(|(run, late, found)| What::Checked { run, late, found }),
+        2 => (pick(), old(), (0..8_usize, 0..8_usize))
+            .prop_map(|(tab, old, range)| What::Select { tab, old, range }),
+        3 => (pick(), prop::option::weighted(0.2, pick()), any::<bool>())
+            .prop_map(|(tab, run, rows)| What::Look { tab, run, rows }),
     ]
 }
 
@@ -329,6 +451,7 @@ fn step() -> impl Strategy<Value = Step> {
         25 => about_a_source(),
         30 => about_a_tab(),
         40 => about_a_run(),
+        35 => about_agents(),
         1 => storage.prop_map(What::Storage),
         1 => Just(What::Restart),
     ];
@@ -347,5 +470,5 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 pub fn steps() -> impl Strategy<Value = Vec<Step>> {
-    prop::collection::vec(step(), 1..100)
+    prop::collection::vec(step(), 1..120)
 }

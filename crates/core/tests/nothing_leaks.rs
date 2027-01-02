@@ -83,6 +83,7 @@ fn run() -> Run {
         )))),
         tally: Tally::default(),
         evicted: false,
+        check: ResultCheck::NotWanted,
         created_at: Timestamp::from_micros(0),
         started_at: None,
         finished_at: None,
@@ -140,10 +141,70 @@ fn stored() -> Stored {
             }],
         },
         workspace: stored_workspace(),
+        agents: Ok(agents()),
+        last_calls: [(ClientId::new(7), Timestamp::from_micros(0))].into(),
         set_aside: Some(SetAside {
             path: MARKER.into(),
             last_written: None,
         }),
+    }
+}
+
+/// Prints as sixteen times `zq` if anybody prints it, and as a list of numbers if it is derived.
+fn token() -> TokenHash {
+    TokenHash::new([122; 32])
+}
+
+fn agents() -> StoredAgents {
+    let client = Client {
+        id: ClientId::new(7),
+        name: MARKER.into(),
+        token: token(),
+        token_since: Timestamp::from_micros(0),
+    };
+    let policy = SourcePolicy {
+        mode: AgentMode::Draft,
+        for_production: true,
+        ..SourcePolicy::at_first()
+    };
+    StoredAgents {
+        paused: false,
+        clients: [(client.id, Arc::new(client))].into(),
+        policies: [(SourceId::new(1), Arc::new(policy))].into(),
+    }
+}
+
+fn order() -> CheckOrder {
+    CheckOrder {
+        number: 1,
+        masks: SourcePolicy::at_first().masks,
+    }
+}
+
+fn agent() -> Actor {
+    Actor::Agent {
+        client: ClientId::new(7),
+        label: MARKER.into(),
+    }
+}
+
+fn call(asked: Request) -> AuditEntry {
+    AuditEntry {
+        at: Timestamp::from_micros(0),
+        client: ClientId::new(7),
+        name: MARKER.into(),
+        asked,
+        source: Some(SourceId::new(1)),
+        statement: Some(MARKER.into()),
+        class: Some(StatementClass::Read),
+        decision: Decision::Allowed {
+            by: DecidedBy::Rules,
+            sent: Sent {
+                masked: vec![MARKER.into()],
+                ..Sent::default()
+            },
+        },
+        took: Duration::ZERO,
     }
 }
 
@@ -263,6 +324,54 @@ fn commands() -> Vec<Command> {
         Command::SessionChanged { tab, open: true },
         Command::CatalogChanged { source },
         Command::StorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
+        Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
+        Command::AddClient {
+            name: MARKER.into(),
+            token: token(),
+        },
+        Command::ChangeClient {
+            client: ClientId::new(7),
+            name: MARKER.into(),
+            token: Some(token()),
+        },
+        Command::ClientRevoked {
+            client: ClientId::new(7),
+        },
+        Command::ClientSeen(Caller::Client(ClientId::new(7))),
+        Command::PauseAgents { pause: true },
+        Command::SetAgentMode {
+            source,
+            mode: AgentMode::Draft,
+            for_production: true,
+        },
+        Command::SetSharing {
+            source,
+            shares_work: true,
+        },
+        Command::SetMasks {
+            source,
+            columns: vec![],
+            seen: vec![],
+        },
+        Command::FindMasked { source },
+        Command::CheckResult { run },
+        Command::ResultChecked {
+            run,
+            order: 1,
+            facts: None,
+        },
+        Command::SelectionChanged {
+            tab,
+            selection: Selection::Cells { run, cells: None },
+        },
+        Command::ViewportChanged { tab, visible: None },
+        Command::SourceChanged {
+            source,
+            change: SourceChange::MaskedColumns {
+                order: 1,
+                found: Err(RunError::Connect(connect_error())),
+            },
+        },
     ];
     all.extend(
         questions()
@@ -304,6 +413,20 @@ fn commands() -> Vec<Command> {
             | Command::SetLayout(_)
             | Command::SessionChanged { .. }
             | Command::CatalogChanged { .. }
+            | Command::AddClient { .. }
+            | Command::ChangeClient { .. }
+            | Command::ClientRevoked { .. }
+            | Command::ClientSeen(_)
+            | Command::PauseAgents { .. }
+            | Command::SetAgentMode { .. }
+            | Command::SetSharing { .. }
+            | Command::SetMasks { .. }
+            | Command::FindMasked { .. }
+            | Command::CheckResult { .. }
+            | Command::ResultChecked { .. }
+            | Command::SelectionChanged { .. }
+            | Command::ViewportChanged { .. }
+            | Command::AgentStorageChanged(_)
             | Command::StorageChanged(_) => {}
         }
     }
@@ -347,6 +470,15 @@ fn effects() -> Vec<Effect> {
         Effect::DropResult { run: id },
         Effect::EndSession { tab: TabId::new(2) },
         Effect::SaveWorkspace(Arc::new(stored_workspace())),
+        Effect::SaveAgents(Arc::new(agents())),
+        Effect::FindMasked {
+            source: Arc::new(source()),
+            order: order(),
+        },
+        Effect::CheckResult {
+            run: Arc::new(run()),
+            source: Arc::new(source()),
+        },
     ];
     for effect in &all {
         match effect {
@@ -363,6 +495,9 @@ fn effects() -> Vec<Effect> {
             | Effect::ForgetPassword { .. }
             | Effect::RemoveSource { .. }
             | Effect::EndSession { .. }
+            | Effect::SaveAgents(_)
+            | Effect::FindMasked { .. }
+            | Effect::CheckResult { .. }
             | Effect::SaveWorkspace(_) => {}
         }
     }
@@ -384,6 +519,11 @@ fn rejections() -> Vec<Rejection> {
         Rejection::OutsideText,
         Rejection::AlreadyRunning(RunId::new(3)),
         Rejection::TooLate,
+        Rejection::UnknownClient,
+        Rejection::AgentsNotKnown,
+        Rejection::NotOffered,
+        Rejection::AsksFirst,
+        Rejection::Refused(Reason::Paused),
     ];
     for rejection in &all {
         match rejection {
@@ -396,7 +536,12 @@ fn rejections() -> Vec<Rejection> {
             | Rejection::OldRevision { .. }
             | Rejection::OutsideText
             | Rejection::AlreadyRunning(_)
-            | Rejection::TooLate => {}
+            | Rejection::TooLate
+            | Rejection::UnknownClient
+            | Rejection::AgentsNotKnown
+            | Rejection::NotOffered
+            | Rejection::AsksFirst
+            | Rejection::Refused(_) => {}
         }
     }
     all
@@ -404,6 +549,9 @@ fn rejections() -> Vec<Rejection> {
 
 fn assert_clean(what: &str, shown: String) {
     assert!(!shown.contains(MARKER), "{what} shows the marker: {shown}");
+    let bytes = [", 122", "7a7a", "7A7A", "zz"];
+    let has_token = bytes.iter().any(|bytes| shown.contains(bytes));
+    assert!(!has_token, "{what} shows the hash of a token: {shown}");
 }
 
 #[test]
@@ -411,7 +559,7 @@ fn commands_hide_passwords_hosts_statements_and_what_the_server_said() {
     for command in commands() {
         let envelope = Envelope::new(
             CommandId::new(9),
-            Actor::Human,
+            agent(),
             Timestamp::from_micros(0),
             command,
         );
@@ -439,6 +587,7 @@ fn events_and_effects_hide_them_too() {
         Event::LayoutChanged,
         Event::CatalogChanged(SourceId::new(1)),
         Event::StorageChanged,
+        Event::AgentsChanged,
     ];
     let applied = Applied {
         reply: Reply::Done,
@@ -468,7 +617,45 @@ fn what_the_workspace_holds_hides_them() {
     assert_clean("a source", format!("{:?}", source()));
     let stored = stored();
     assert_clean("what was stored", format!("{stored:?} {stored:#?}"));
-    assert_clean("the workspace", format!("{:?}", Workspace::new(stored)));
+    let workspace = Workspace::new(stored);
+    assert_clean("the workspace", format!("{workspace:?}"));
+    let snapshot = workspace.snapshot();
+    assert_eq!((snapshot.sources().len(), snapshot.tabs().len()), (1, 1));
+    assert_clean("what agents see", format!("{snapshot:?}"));
+}
+
+/// What was asked is for the human, who reads it in the app and not in a log.
+#[test]
+fn the_record_of_a_call_hides_what_was_asked_and_what_was_masked() {
+    let all = vec![
+        Request::WorkspaceContext,
+        Request::SourcesList,
+        Request::SchemaSearch {
+            text: MARKER.into(),
+        },
+        Request::SchemaDescribe {
+            names: vec![MARKER.into()],
+        },
+        Request::TabRead {
+            tab: TabId::new(2),
+            name: Some(MARKER.into()),
+        },
+        Request::ResultRead {
+            run: RunId::new(3),
+            name: Some(MARKER.into()),
+        },
+    ];
+    for asked in all {
+        match &asked {
+            Request::WorkspaceContext
+            | Request::SourcesList
+            | Request::SchemaSearch { .. }
+            | Request::SchemaDescribe { .. }
+            | Request::TabRead { .. }
+            | Request::ResultRead { .. } => {}
+        }
+        assert_clean("the record of a call", format!("{:?}", call(asked)));
+    }
 }
 
 #[test]

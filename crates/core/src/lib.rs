@@ -7,7 +7,9 @@
 //! - **Time and ids arrive in the [`Envelope`].** Nothing here reads a clock or rolls dice.
 //! - **`Debug` is safe to log.** Statements, values, hosts and what a server said print as `[hidden]`.
 
+mod audit;
 mod characters;
+mod client;
 mod command;
 mod edits;
 mod error;
@@ -16,16 +18,22 @@ mod group;
 mod hidden;
 mod ids;
 mod layout;
+mod look;
+mod masks;
 mod naming;
+mod policy;
 mod run;
 mod senders;
+mod snapshot;
 mod source;
 mod stored;
 mod tab;
 mod time;
 mod workspace;
 
+pub use audit::{AuditEntry, AuditLog, DecidedBy, Decision, Request, Sent};
 pub use characters::is_hidden;
+pub use client::{AgentStore, AgentsState, Caller, Client, StoredAgents, Strangers, TokenHash};
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,
 };
@@ -38,8 +46,21 @@ pub use group::{BadGroupName, GroupName};
 pub use hidden::{Hidden, Secret};
 pub use ids::{ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
 pub use layout::{Fills, Layout, Panel, Side, WindowPlace, Within};
+pub use look::{Cells, Look, Selection, VisibleRows};
+pub use masks::{
+    ColumnRule, CopiedBy, MaskList, MaskReason, MaskRule, MaskWish, MaskedColumn, MaskedColumns,
+    Masks, NameRule,
+};
+pub use policy::{
+    AgentMode, Code, ColumnMask, Concern, KnownTables, MaskPlan, PolicyGate, Reason, SourcePolicy,
+    Verdict,
+};
 pub use ropey::Rope;
-pub use run::{CancelReason, Extent, Run, RunEnd, RunLimits, RunState, RunTarget, Tally};
+pub use run::{
+    CancelReason, CheckOrder, Checked, Extent, ResultCheck, Run, RunEnd, RunLimits, RunState,
+    RunTarget, Tally,
+};
+pub use snapshot::{SharedSource, SharedTab, SharedWork, Snapshot};
 pub use source::{
     Environment, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed, PasswordQuestion,
     PasswordState, PostgresConfig, Removal, SessionState, Source, SourceConfig, SourceStore,

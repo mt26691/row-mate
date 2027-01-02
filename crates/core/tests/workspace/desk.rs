@@ -1,6 +1,7 @@
 //! A workspace with short words for what the tests send again and again.
 
 use std::ops::Deref;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tandem_core::*;
@@ -10,8 +11,37 @@ pub const FIRST_ID: u64 = 100;
 
 pub struct Desk {
     workspace: Workspace,
+    pub gate: Judge,
     pub now: Timestamp,
     next: u64,
+}
+
+/// Says what the test wants, and remembers what it was asked.
+pub struct Judge {
+    pub verdict: Verdict,
+    pub asked: Mutex<Vec<(Actor, SourcePolicy, StatementFacts)>>,
+}
+
+impl PolicyGate for Judge {
+    fn check(&self, actor: &Actor, source: &SourcePolicy, facts: &StatementFacts) -> Verdict {
+        let asked = (actor.clone(), source.clone(), facts.clone());
+        self.asked.lock().unwrap().push(asked);
+        self.verdict.clone()
+    }
+}
+
+impl Judge {
+    pub fn new(verdict: Verdict) -> Self {
+        Self {
+            verdict,
+            asked: Mutex::default(),
+        }
+    }
+}
+
+/// For a test in which no statement is judged.
+pub fn nobody_asks() -> Judge {
+    Judge::new(Verdict::Deny(Reason::NotBuilt))
 }
 
 impl Deref for Desk {
@@ -31,8 +61,62 @@ impl Desk {
     pub fn with(stored: impl Into<Stored>) -> Self {
         Self {
             workspace: Workspace::new(stored),
+            gate: Judge::new(Verdict::Allow(MaskPlan::Everything)),
             now: Timestamp::from_micros(1_000_000),
             next: FIRST_ID,
+        }
+    }
+
+    /// The source `1` is a draft source with known columns, and the agent of [`agent`] is connected.
+    pub fn with_agent() -> Self {
+        let mut desk = Self::with(Stored {
+            agents: Ok(agents(AgentMode::Draft)),
+            ..vec![source(1)].into()
+        });
+        desk.columns_are_known(SourceId::new(1), Vec::new());
+        desk
+    }
+
+    /// Looks for the masked columns and finds these.
+    pub fn columns_are_known(&mut self, source: SourceId, masked: Vec<MaskedColumn>) -> Applied {
+        let applied = self.human(Command::FindMasked { source }).unwrap();
+        self.found(source, last_search(&applied), masked, &[])
+            .unwrap()
+    }
+
+    pub fn found(
+        &mut self,
+        source: SourceId,
+        order: u64,
+        masked: Vec<MaskedColumn>,
+        tables: &[u32],
+    ) -> Result<Applied, Rejection> {
+        let list = MaskList {
+            at: self.now,
+            masked,
+            tables: tables.iter().map(|table| relation(*table)).collect(),
+        };
+        let found = Ok(Arc::new(list));
+        let change = SourceChange::MaskedColumns { order, found };
+        self.system(Command::SourceChanged { source, change })
+    }
+
+    pub fn set_mode(&mut self, source: u64, mode: AgentMode) -> Result<Applied, Rejection> {
+        self.human(set_mode(source, mode, false))
+    }
+
+    /// With the number of its order now.
+    pub fn checked(&mut self, run: RunId) -> Result<Applied, Rejection> {
+        let order = self.order(run).expect("nobody checks it");
+        let facts = Some(Box::new(StatementFacts::not_known(UnknownPart::Tree)));
+        self.system(Command::ResultChecked { run, order, facts })
+    }
+
+    /// Of the check that is under way.
+    pub fn order(&self, run: RunId) -> Option<u64> {
+        match &self.run(run)?.check {
+            ResultCheck::UnderWay(order) => Some(order.number),
+            _ => None,
         }
     }
 
@@ -51,7 +135,7 @@ impl Desk {
     ) -> Result<Applied, Rejection> {
         let before = self.workspace.clone();
         let envelope = Envelope::new(CommandId::new(id), actor, self.now, command);
-        let result = self.workspace.apply(envelope);
+        let result = self.workspace.apply(envelope, &self.gate);
         if result.is_err() {
             assert!(
                 self.workspace == before,
@@ -132,9 +216,13 @@ impl Desk {
         let workspace = Workspace::new(Stored {
             sources,
             workspace: StoredWorkspace::clone(workspace),
-            set_aside: None,
+            ..Stored::default()
         });
-        Self { workspace, ..*self }
+        Self {
+            workspace,
+            gate: Judge::new(self.gate.verdict.clone()),
+            ..*self
+        }
     }
 
     pub fn state(&self, run: RunId) -> RunState {
@@ -153,9 +241,66 @@ pub fn work(applied: &Applied) -> Vec<Effect> {
     work.cloned().collect()
 }
 
+pub const CLIENT: ClientId = ClientId::new(7);
+
+pub fn client() -> Client {
+    Client {
+        id: CLIENT,
+        name: "an agent".into(),
+        token: TokenHash::new([7; 32]),
+        token_since: Timestamp::from_micros(0),
+    }
+}
+
+/// The client above, and one source that somebody has set to this mode.
+pub fn agents(mode: AgentMode) -> StoredAgents {
+    let policy = SourcePolicy {
+        mode,
+        ..SourcePolicy::at_first()
+    };
+    StoredAgents {
+        paused: false,
+        clients: [(CLIENT, client().into())].into(),
+        policies: [(SourceId::new(1), policy.into())].into(),
+    }
+}
+
+pub fn set_mode(source: u64, mode: AgentMode, for_production: bool) -> Command {
+    Command::SetAgentMode {
+        source: SourceId::new(source),
+        mode,
+        for_production,
+    }
+}
+
+pub fn relation(number: u32) -> RelationRef {
+    RelationRef {
+        number: Some(number),
+        schema: Some("public".into()),
+        name: format!("t{number}"),
+    }
+}
+
+pub fn column(table: u32, number: u32, name: &str) -> ColumnRef {
+    ColumnRef {
+        relation: relation(table),
+        number: Some(number),
+        name: name.into(),
+    }
+}
+
+/// The number of the order that this command has caused.
+pub fn last_search(applied: &Applied) -> u64 {
+    let mut searches = applied.effects.iter().filter_map(|effect| match effect {
+        Effect::FindMasked { order, .. } => Some(order.number),
+        _ => None,
+    });
+    searches.next_back().expect("nobody looks for masked columns")
+}
+
 pub fn agent() -> Actor {
     Actor::Agent {
-        client: ClientId::new(7),
+        client: CLIENT,
         label: "an agent".into(),
     }
 }

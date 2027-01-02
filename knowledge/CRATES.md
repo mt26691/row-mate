@@ -13,7 +13,7 @@ Read: architecture 2, 3, 5, 6, 7 and `SECURITY.md`.
 - Who may send what is decided here for every command, not in `mcp`.
 - No human keystroke is ever lost to an agent edit. Prove it with property tests over random interleavings.
 - `policy` is table-driven and only sees facts. The hostile statements themselves are tested in `connector-postgres`.
-- `StatementFacts` and the audit trait live in `core`, since `policy` and `store` need them.
+- `StatementFacts`, the audit trait, and which columns are masked and why live in `core`, since `policy`, `store` and the connectors need them. What becomes of a value lives in `policy`.
 - Tests inside `core` that need `testkit` go to `tests/`, or its types exist twice.
 - These types are frozen before other crates are built in parallel. Changing one afterwards is a task of its own.
 

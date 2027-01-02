@@ -103,6 +103,8 @@ A column is masked by its name, by hand, or because it holds a copy of a masked 
 | Filled by an approved write, and what is generated from it | The server's tree of that write, including `SET (a, b) = (SELECT …)` and `excluded` **[v]**. The card says so: "Copies customers.email into notes.body" **[v]** |
 | Keys in JSON | See below |
 
+**The rule for names.** A column is masked if one of these words† is in its name: `apikey`, `birthdate`, `birthday`, `credential(s)`, `cvc`, `cvv`, `dob`, `email(s)`, `iban`, `jwt`, `mobile`, `otp`, `passport`, `passwd`, `password(s)`, `phone(s)`, `secret(s)`, `ssn`, `token`. A word ends at an underscore, at any other sign, beside a digit and at a capital letter, and two that stand next to each other also count as one: `work_email`, `workEmail`, `phone2`, `api_key` and `e_mail` are masked, and `phonetic` is not. The rule exists once, as `NameRule` in `core`, and keys in JSON follow it too.
+
 The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it.
 
 **JSON.** Its keys follow the name rules, at every depth.
@@ -172,7 +174,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 
 ## Secrets and logs
 
-- Passwords and tokens live in the OS keychain. Types that hold them print as `[secret]`.
+- Passwords live in the OS keychain. The token of an agent is shown once and kept nowhere: the file has its SHA-256, and nobody can guess 256 random bits. Types that hold one of them print as `[secret]`.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
 - gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, so the chosen account is really used.
 

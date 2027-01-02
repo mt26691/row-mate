@@ -74,7 +74,9 @@ use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
     SourceDraft, SourceReport, TlsReport, Workers,
 };
-use tandem_testkit::{FakeConnector, Script, column, database_error, records, script};
+use tandem_testkit::{
+    FakeConnector, Script, column, database_error, policy::Gate, records, script,
+};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let asked: Vec<_> = env::args().skip(1).collect();
@@ -171,10 +173,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 path: "/home/user/.local/share/tandem/tandem-damaged-1.db".into(),
                 last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
             }),
+            ..Stored::default()
         },
         runtime,
         answers,
         ids,
+        gate: Box::new(Gate),
     };
     let (slow, trouble) = (asked("slow"), trouble(&asked));
     let opening = async move {

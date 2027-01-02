@@ -3,11 +3,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, Command, Envelope, Environment, PasswordAnswer, PasswordQuestion, PasswordState,
-    PostgresConfig, Progress, Reply, RunEnd, RunId, RunLimits, RunState, RunTarget, Secret, Source,
-    SourceConfig, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, TabId,
-    TextRange, TlsMode, Workspace, WorkspaceId, WorkspaceStore,
+    Actor, AgentStore, AuditEntry, AuditLog, ClientId, Command, Envelope, Environment,
+    PasswordAnswer, PasswordQuestion, PasswordState, PostgresConfig, Progress, Reply, RunEnd,
+    RunId, RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
+    StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, TabId, TextRange, Timestamp,
+    TlsMode, Workspace, WorkspaceId, WorkspaceStore,
 };
+use tandem_policy::Gate;
 use tandem_runtime::{Answers, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
 use tandem_testkit::connector_api::Connector;
@@ -77,9 +79,16 @@ impl App {
             store,
             ids: ids.clone(),
         };
+        let agents = parts.store.agents();
         let (runtime, answers) = Runtime::start(handle, parts);
+        let workspace = Workspace::new(Stored {
+            sources: sources.into(),
+            agents,
+            ..Stored::default()
+        });
+        runtime.publish(workspace.snapshot());
         Self {
-            workspace: Workspace::new(sources),
+            workspace,
             runtime: Some(runtime),
             answers,
             ids,
@@ -93,8 +102,10 @@ impl App {
 
     pub fn press(&mut self, command: Command) -> Reply {
         let envelope = self.ids.envelope(Actor::Human, command);
-        let applied = self.workspace.apply(envelope).unwrap();
-        self.runtime.as_mut().unwrap().carry_out(applied.effects);
+        let applied = self.workspace.apply(envelope, &Gate).unwrap();
+        let runtime = self.runtime.as_mut().unwrap();
+        runtime.carry_out(applied.effects);
+        runtime.publish(self.workspace.snapshot());
         applied.reply
     }
 
@@ -150,10 +161,11 @@ impl App {
         let command = envelope.command.clone();
         assert_eq!(envelope.actor, Actor::System);
         // One that passed a command of ours is refused, and that is no fault.
-        if let Ok(applied) = self.workspace.apply(envelope)
+        if let Ok(applied) = self.workspace.apply(envelope, &Gate)
             && let Some(runtime) = &mut self.runtime
         {
             runtime.carry_out(applied.effects);
+            runtime.publish(self.workspace.snapshot());
         }
         self.heard.push((Instant::now(), command.clone()));
         command
@@ -267,6 +279,9 @@ pub struct FakeStore {
     pub saves: Mutex<Vec<(Instant, StoredWorkspace)>>,
     /// Every time that somebody tried to save tabs.
     pub tries: Mutex<Vec<Instant>>,
+    /// Every time that somebody tried to save what holds for agents, and the states that were saved.
+    pub agent_tries: Mutex<Vec<Instant>>,
+    pub agents: Mutex<Vec<StoredAgents>>,
     /// Which sources and which passwords there were after each change. If the app had ended there, the next start would
     /// have found this.
     pub history: Mutex<Vec<(BTreeSet<SourceId>, BTreeSet<SourceId>)>>,
@@ -453,5 +468,47 @@ impl WorkspaceStore for FakeStore {
                 .push((Instant::now(), now.clone()));
         }
         Ok(())
+    }
+}
+
+impl AgentStore for FakeStore {
+    fn agents(&self) -> Result<StoredAgents, StoreError> {
+        Ok(self
+            .agents
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn save_agents(
+        &self,
+        now: &StoredAgents,
+        before: Option<&StoredAgents>,
+    ) -> Result<(), StoreError> {
+        self.agent_tries.lock().unwrap().push(Instant::now());
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        if before.is_some_and(|before| self.agents().as_ref() != Ok(before)) {
+            *self.misled.lock().unwrap() = true;
+            return Err(StoreError::NotWritable);
+        }
+        self.agents.lock().unwrap().push(now.clone());
+        Ok(())
+    }
+}
+
+/// Nothing writes to it before T304.
+impl AuditLog for FakeStore {
+    fn record(&self, _: &AuditEntry) -> Result<(), StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
+    fn last_calls(&self, _: ClientId, _: usize) -> Result<Vec<AuditEntry>, StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
+    fn calls_since(&self, _: ClientId, _: Timestamp) -> Result<u64, StoreError> {
+        Err(StoreError::NotBuilt)
     }
 }

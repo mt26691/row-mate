@@ -1,0 +1,408 @@
+//! Which columns are masked. A mask survives whatever happens to a name or a number, and an unmasked column never opens
+//! another one.
+
+use std::time::Duration;
+
+use tandem_core::*;
+
+use crate::desk::{Desk, column, last_search, relation, source};
+
+const ONE: SourceId = SourceId::new(1);
+
+fn masks(rules: impl IntoIterator<Item = (ColumnRef, MaskRule)>) -> Masks {
+    let rule = |(column, rule)| ColumnRule { column, rule };
+    Masks::new(
+        NameRule::new(["email", "phone"]),
+        rules.into_iter().map(rule),
+    )
+}
+
+fn now() -> Timestamp {
+    Timestamp::from_micros(5)
+}
+
+fn by_hand() -> MaskRule {
+    MaskRule::Masked { since: now() }
+}
+
+fn shown() -> MaskRule {
+    MaskRule::Shown { since: now() }
+}
+
+fn set(desk: &mut Desk, column: &ColumnRef, wish: MaskWish) -> Applied {
+    desk.human(Command::SetMasks {
+        source: ONE,
+        columns: vec![(column.clone(), wish)],
+        seen: vec![],
+    })
+    .unwrap()
+}
+
+fn named(column: &ColumnRef, word: &str) -> MaskedColumn {
+    MaskedColumn {
+        column: column.clone(),
+        why: vec![MaskReason::Name(word.into())],
+    }
+}
+
+fn copy(column: &ColumnRef, of: &[&ColumnRef]) -> MaskedColumn {
+    let why = of.iter().map(|of| MaskReason::Copy {
+        of: ColumnRef::clone(of),
+        how: CopiedBy::View,
+    });
+    MaskedColumn {
+        column: column.clone(),
+        why: why.collect(),
+    }
+}
+
+// ------------------------------------------------------------ names
+
+#[test]
+fn a_word_counts_wherever_it_stands_in_a_name_and_however_it_is_written() {
+    let rule = NameRule::new(["Email", "phone"]);
+    for name in [
+        "email",
+        "EMAIL",
+        "eMail",
+        "work_email",
+        "email_2",
+        "email2",
+        "workEmail",
+        "EmailWork",
+        "HTTPEmail",
+        "Email (work)",
+        "work-email",
+        "user.email",
+        "số_email",
+        "e_mail",
+        "E-Mail",
+    ] {
+        assert_eq!(rule.word_in(name), Some("email"), "{name}");
+    }
+    assert_eq!(rule.word_in("phone_2"), Some("phone"));
+    for name in ["", "_", "emailing", "telephone", "mailbox", "số"] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
+}
+
+#[test]
+fn the_list_that_everyone_starts_with_has_the_words_that_we_promise() {
+    let rule = NameRule::default();
+    for name in ["email", "phone", "password", "api_key", "client_secret"] {
+        assert!(rule.word_in(name).is_some(), "{name}");
+    }
+    for name in ["id", "created_at", "total", "status", "note"] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
+}
+
+// ------------------------------------------------------------ one column
+
+#[test]
+fn a_mask_by_hand_goes_by_the_numbers_and_by_the_names() {
+    let masks = masks([(column(1, 3, "note"), by_hand())]);
+    let why = Some(MaskReason::ByHand { since: now() });
+    assert_eq!(masks.reason(&column(1, 3, "note")), why);
+    assert_eq!(masks.reason(&column(1, 3, "remark")), why, "renamed");
+    let restored = ColumnRef {
+        relation: RelationRef {
+            number: Some(77),
+            ..relation(1)
+        },
+        ..column(1, 9, "note")
+    };
+    assert_eq!(masks.reason(&restored), why, "restored from a dump");
+    assert_eq!(masks.reason(&column(1, 4, "status")), None);
+    assert_eq!(masks.reason(&column(2, 3, "status")), None);
+}
+
+/// The human has seen one column and said yes to that one.
+#[test]
+fn an_unmasked_column_opens_no_other_one() {
+    let masks = masks([(column(1, 3, "email"), shown())]);
+    assert_eq!(masks.reason(&column(1, 3, "email")), None);
+    assert!(masks.is_shown(&column(1, 3, "email")));
+    for other in [
+        // Dropped and added again under the same name, or a table that took the name.
+        column(1, 4, "email"),
+        // Renamed, and then it may hold something else.
+        column(1, 3, "phone"),
+        column(2, 3, "email"),
+    ] {
+        assert!(masks.reason(&other).is_some(), "{other:?}");
+        assert!(!masks.is_shown(&other));
+    }
+    let harmless = column(1, 3, "status");
+    assert!(!masks.is_shown(&harmless), "a copy would be open");
+}
+
+/// Somebody has renamed the masked column and given its old name to a new one. The list with the new names has not come
+/// yet, and the human unmasks the new one.
+#[test]
+fn a_mask_does_not_get_lost_when_another_column_takes_the_name() {
+    let (old, new) = (column(1, 3, "note"), column(1, 4, "note"));
+    let mut desk = Desk::with(vec![source(1)]);
+    set(&mut desk, &old, MaskWish::Mask);
+    let masks = desk.policy(ONE).masks.clone();
+    assert!(masks.reason(&new).is_some(), "it could be the same one");
+
+    set(&mut desk, &new, MaskWish::Show);
+    let masks = desk.policy(ONE).masks.clone();
+    assert!(masks.is_shown(&new));
+    assert!(masks.reason(&old).is_some());
+    assert!(masks.reason(&column(1, 3, "remark")).is_some());
+}
+
+/// After a restore from a dump, the old numbers belong to nobody, or to somebody else.
+#[test]
+fn a_mask_moves_to_the_new_number_of_its_column() {
+    let mut desk = Desk::with(vec![source(1)]);
+    let (old, new) = (column(1, 3, "note"), column(1, 9, "note"));
+    set(&mut desk, &old, MaskWish::Mask);
+    let why = vec![desk.policy(ONE).masks.reason(&new).unwrap()];
+    let found = MaskedColumn {
+        column: new.clone(),
+        why,
+    };
+    desk.columns_are_known(ONE, vec![found]);
+    let masks = desk.policy(ONE).masks.clone();
+    assert!(masks.reason(&new).is_some());
+    assert_eq!(masks.reason(&column(1, 3, "total")), None);
+}
+
+/// It would come back with the next name otherwise.
+#[test]
+fn a_mask_by_hand_on_a_column_that_is_masked_by_its_name_stays_with_it() {
+    let mut desk = Desk::with(vec![source(1)]);
+    set(&mut desk, &column(1, 3, "phone"), MaskWish::Mask);
+    let masks = desk.policy(ONE).masks.clone();
+    assert!(masks.reason(&column(1, 3, "contact")).is_some());
+}
+
+#[test]
+fn what_has_no_numbers_goes_by_its_name_alone() {
+    let field = ColumnRef {
+        relation: RelationRef {
+            number: None,
+            schema: None,
+            name: "jsonPayload".into(),
+        },
+        number: None,
+        name: "email".into(),
+    };
+    assert!(masks([]).reason(&field).is_some());
+    assert!(masks([(field.clone(), shown())]).is_shown(&field));
+}
+
+// ------------------------------------------------------------ over time
+
+#[test]
+fn a_mask_stays_when_the_column_gets_another_name_and_says_why() {
+    let mut desk = Desk::with_agent();
+    let before = column(1, 3, "phone");
+    desk.columns_are_known(ONE, vec![named(&before, "phone")]);
+
+    // Renamed by somebody else. The connector asks the masks, and finds it by its number.
+    desk.wait(Duration::from_secs(60));
+    let now = column(1, 3, "contact");
+    let why = desk.policy(ONE).masks.reason(&now).expect("it is open");
+    let renamed = MaskReason::HadName {
+        name: "phone".into(),
+        until: None,
+    };
+    assert_eq!(why, renamed);
+    let found = MaskedColumn {
+        column: now.clone(),
+        why: vec![why],
+    };
+    desk.columns_are_known(ONE, vec![found.clone()]);
+    let since = MaskReason::HadName {
+        name: "phone".into(),
+        until: Some(desk.now),
+    };
+    assert_eq!(desk.policy(ONE).masks.reason(&now), Some(since.clone()));
+
+    // The day on which it happened stays, however often somebody looks. A dump and a restore change nothing either.
+    desk.wait(Duration::from_secs(60));
+    let found = MaskedColumn {
+        why: vec![since.clone()],
+        ..found
+    };
+    let again = desk.columns_are_known(ONE, vec![found]);
+    assert_eq!(again.effects, [], "nothing new to save");
+    let restored = ColumnRef {
+        number: Some(9),
+        ..now
+    };
+    assert_eq!(desk.policy(ONE).masks.reason(&restored), Some(since));
+}
+
+/// A copy is masked as long as its original, and not for ever because it was one once.
+#[test]
+fn nobody_remembers_a_copy() {
+    let mut desk = Desk::with_agent();
+    let (email, copied) = (column(1, 3, "email"), column(2, 1, "contact"));
+    let found = vec![named(&email, "email"), copy(&copied, &[&email])];
+    desk.columns_are_known(ONE, found);
+    assert_eq!(desk.policy(ONE).masks.reason(&copied), None);
+}
+
+#[test]
+fn what_the_human_has_unmasked_can_be_masked_again_with_its_old_reason() {
+    let mut desk = Desk::with_agent();
+    let (email, note) = (column(1, 3, "email"), column(1, 4, "note"));
+    desk.columns_are_known(ONE, vec![named(&email, "email")]);
+    for (column, by_name) in [(&email, true), (&note, false)] {
+        set(&mut desk, column, MaskWish::Mask);
+        let masked = desk.policy(ONE).masks.reason(column).unwrap();
+        assert_eq!(matches!(masked, MaskReason::Name(_)), by_name);
+        set(&mut desk, column, MaskWish::Show);
+        assert!(desk.policy(ONE).masks.is_shown(column));
+        // A list from before still has it. That changes nothing.
+        desk.columns_are_known(ONE, vec![named(column, "email")]);
+        assert!(desk.policy(ONE).masks.is_shown(column));
+
+        set(&mut desk, column, MaskWish::Mask);
+        assert!(!desk.policy(ONE).masks.is_shown(column));
+        let masked = desk.policy(ONE).masks.reason(column).unwrap();
+        assert_eq!(matches!(masked, MaskReason::Name(_)), by_name);
+    }
+}
+
+#[test]
+fn other_masks_mean_another_search_and_until_then_agents_get_nothing() {
+    let mut desk = Desk::with_agent();
+    let known = |desk: &Desk| desk.masked_columns(ONE).unwrap().known().is_some();
+    assert!(known(&desk));
+    let note = column(1, 4, "note");
+    let applied = set(&mut desk, &note, MaskWish::Mask);
+    assert!(!known(&desk));
+    assert!(desk.masked_columns(ONE).unwrap().last().is_some());
+    let Some(Effect::FindMasked { order, .. }) = applied.effects.first() else {
+        panic!("{applied:?}")
+    };
+    assert!(order.masks.reason(&note).is_some());
+
+    // Two at once: only the answer to the last one counts.
+    let later = set(&mut desk, &column(1, 5, "other"), MaskWish::Mask);
+    let early = desk.found(ONE, order.number, vec![], &[]);
+    assert_eq!(early, Err(Rejection::TooLate));
+    assert!(!known(&desk));
+    desk.found(ONE, last_search(&later), vec![], &[]).unwrap();
+    assert!(known(&desk));
+
+    // The same wish again changes nothing.
+    assert_eq!(set(&mut desk, &note, MaskWish::Mask).effects, []);
+}
+
+#[test]
+fn a_search_that_fails_closes_the_source_and_says_why() {
+    let mut desk = Desk::with_agent();
+    let again = desk.system(Command::FindMasked { source: ONE }).unwrap();
+    let masked = desk.masked_columns(ONE).unwrap();
+    assert!(masked.is_being_read());
+    assert!(masked.known().is_some(), "the masks are the same as before");
+
+    let order = last_search(&again);
+    let failed = SourceChange::MaskedColumns {
+        order,
+        found: Err(RunError::ConnectionLost),
+    };
+    desk.system(Command::SourceChanged {
+        source: ONE,
+        change: failed,
+    })
+    .unwrap();
+    let masked = desk.masked_columns(ONE).unwrap();
+    assert_eq!(masked.known(), None);
+    assert_eq!(masked.error(), Some(&RunError::ConnectionLost));
+    assert!(masked.last().is_some() && !masked.is_being_read());
+}
+
+/// The runtime asks after every reading of the schemas, and the human whenever they open the menu.
+#[test]
+fn for_a_source_that_is_off_only_the_human_looks() {
+    let mut desk = Desk::with(vec![source(1)]);
+    let by_itself = desk.system(Command::FindMasked { source: ONE }).unwrap();
+    assert_eq!((by_itself.events, by_itself.effects), (vec![], vec![]));
+    let asked = desk.human(Command::FindMasked { source: ONE }).unwrap();
+    last_search(&asked);
+}
+
+#[test]
+fn a_new_table_is_new_until_the_human_has_looked_at_it() {
+    let mut desk = Desk::with(vec![source(1)]);
+    let look = |desk: &mut Desk, tables: &[u32]| {
+        let applied = desk.human(Command::FindMasked { source: ONE }).unwrap();
+        desk.found(ONE, last_search(&applied), vec![], tables)
+            .unwrap();
+        desk.policy(ONE).tables.clone().unwrap()
+    };
+    let first = look(&mut desk, &[1, 2]);
+    assert_eq!((first.known.len(), first.new.len()), (2, 0));
+    desk.wait(Duration::from_secs(60));
+    let since = desk.now;
+    let second = look(&mut desk, &[1, 3]);
+    assert_eq!(second.known, [1].into(), "2 is gone");
+    assert_eq!(second.new, [(3, since)].into());
+    desk.wait(Duration::from_secs(60));
+    assert_eq!(look(&mut desk, &[1, 3]), second, "it is from then");
+
+    desk.human(Command::SetMasks {
+        source: ONE,
+        columns: vec![],
+        seen: vec![3, 99],
+    })
+    .unwrap();
+    let seen = desk.policy(ONE).tables.clone().unwrap();
+    assert_eq!((seen.known, seen.new), ([1, 3].into(), [].into()));
+}
+
+// ------------------------------------------------------------ copies
+
+#[test]
+fn an_unmasked_original_takes_along_the_copies_that_have_no_other_reason() {
+    let (email, phone) = (column(1, 1, "email"), column(1, 2, "phone"));
+    let (view, over) = (column(2, 1, "a"), column(3, 1, "b"));
+    let (both, over_both) = (column(4, 1, "c"), column(5, 1, "d"));
+    let own = column(6, 1, "email");
+    let mut with_own = copy(&own, &[&email]);
+    with_own.why.push(MaskReason::Name("email".into()));
+    let list = MaskList {
+        at: now(),
+        masked: vec![
+            named(&email, "email"),
+            named(&phone, "phone"),
+            // A view of a view, and the one that is shown first comes last.
+            copy(&over, &[&view]),
+            copy(&view, &[&email]),
+            copy(&both, &[&email, &phone]),
+            copy(&over_both, &[&both]),
+            with_own,
+            MaskedColumn {
+                column: column(7, 1, "x"),
+                why: vec![MaskReason::NotKnown],
+            },
+            // No reason at all is no reason to open it.
+            copy(&column(8, 1, "y"), &[]),
+        ],
+        tables: vec![],
+    };
+    assert_eq!(list.going_with(&email), [&over, &view]);
+    assert!(list.going_with(&phone).is_empty());
+    assert_eq!(list.going_with(&both), [&over_both]);
+}
+
+/// A family can name each other as their originals.
+#[test]
+fn copies_in_a_circle_come_to_an_end() {
+    let (one, other) = (column(1, 1, "a"), column(2, 1, "a"));
+    let list = MaskList {
+        at: now(),
+        masked: vec![copy(&one, &[&other]), copy(&other, &[&one])],
+        tables: vec![],
+    };
+    assert_eq!(list.going_with(&one), [&other]);
+    assert!(list.going_with(&column(3, 1, "a")).is_empty());
+}

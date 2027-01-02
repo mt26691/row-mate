@@ -15,6 +15,9 @@ tandem-policy.workspace = true
 
 arrow.workspace = true
 async-trait.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -22,4 +25,5 @@ unicode-normalization.workspace = true
 
 [dev-dependencies]
 tandem-testkit.workspace = true
+serde_json.workspace = true
 tracing-subscriber.workspace = true

@@ -1,8 +1,9 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Actor, Hidden, Progress, Revision, RunError, RunId, SourceId, TabId, TabText, TextRange,
-    Timestamp,
+    Actor, Hidden, MaskPlan, Masks, Progress, Reason, Revision, RunError, RunId, SourceId,
+    StatementFacts, TabId, TabText, TextRange, Timestamp,
 };
 
 /// One statement that was, is or will be run. Later changes to the tab do not reach it.
@@ -25,6 +26,8 @@ pub struct Run {
     pub tally: Tally,
     /// Its rows are no longer in memory.
     pub evicted: bool,
+    /// Whether we know what is in its rows, so that agents may see them.
+    pub check: ResultCheck,
     pub created_at: Timestamp,
     /// When the statement went to the server.
     pub started_at: Option<Timestamp>,
@@ -32,6 +35,19 @@ pub struct Run {
 }
 
 impl Run {
+    /// What agents get of its rows, or why they get none. That agents see the source at all is for somebody else to know.
+    pub fn for_agents(&self) -> Result<&Arc<Checked>, Reason> {
+        if self.evicted {
+            return Err(Reason::RowsGone);
+        }
+        match &self.check {
+            ResultCheck::Done(checked) => Ok(checked),
+            ResultCheck::UnderWay(_) => Err(Reason::BeingChecked),
+            ResultCheck::Failed => Err(Reason::CheckFailed),
+            ResultCheck::NotWanted => Err(Reason::LoadedBefore),
+        }
+    }
+
     /// Takes in what the runtime reports. Reports can pass each other on their way, so nothing known is lost and
     /// nothing goes back.
     pub(crate) fn learn(&mut self, progress: Progress, at: Timestamp) {
@@ -56,6 +72,34 @@ impl Run {
         self.state = RunState::Finished(end);
         self.finished_at = Some(at);
     }
+}
+
+/// What is known about the columns of a result. Agents get values only from one that is [`Self::Done`]. The human never
+/// waits for any of this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResultCheck {
+    /// Agents could not see the source when this ran, so nobody looked, and nobody will. To share it, run it again.
+    NotWanted,
+    /// To be answered with [`Command::ResultChecked`](crate::Command::ResultChecked).
+    UnderWay(CheckOrder),
+    Done(Arc<Checked>),
+    /// Without an answer, for example because the connection was lost. Can be tried again.
+    Failed,
+}
+
+/// The masks that something has to be judged with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckOrder {
+    /// No two orders have the same. An answer to an old one is about masks that do not hold any more, and nobody wants it.
+    pub number: u64,
+    pub masks: Arc<Masks>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checked {
+    /// Says why a column is masked.
+    pub facts: StatementFacts,
+    pub masks: MaskPlan,
 }
 
 /// What the sender wants to run, in the text it saw.

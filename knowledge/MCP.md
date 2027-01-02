@@ -72,10 +72,11 @@ Build the answer in order of value and stop at 16 KB: status, columns, sample ro
 | --- | --- | --- |
 | `conflict` | The edit overlaps later changes, `old_text` is not found once, the revision is old, or the human is running this tab. Includes current text and revision. | `after_change` |
 | `not_allowed` | Mode or statement forbids it, or too many tabs. Says which, and for a statement which part we could not vouch for. For a definition function such as `pg_get_viewdef`, the hint names `schema_describe`. If the role may not read a column, names the columns it may. | `no` |
+| `not_found` | There is no source, tab, run or object with this id or name, or there is one on a source that is off. Nobody tells which. | `no` |
 | `paused_by_human` | Agents are paused | `no` |
 | `rejected_by_human` | With the human's note | `no` |
 | `rate_limited` | Request budget used up, with seconds to wait | `now`, after the wait |
-| `source_unavailable` | No connection, login expired, app closed | `after_change` |
+| `source_unavailable` | No connection, login expired, app closed, agents stopped because what they do cannot be recorded, or the masked columns of the source are not known | `after_change` |
 | `syntax_error` | A syntax or name error found by `Parse`, before anything ran: position and the server's message | `after_change` |
 | `database_error` | Any other error, also one of class 42 that came while running: code, position, names and our own sentence. Never the server's message, it can contain values. | `after_change` |
 | `not_checked_yet` | The human's result is still being checked. Ask again in a moment. | `now` |

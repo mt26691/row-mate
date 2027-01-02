@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 /// Everything we know about one statement. Names of things stand here, but never a value or the text around them.
 ///
 /// ```compile_fail,E0277
@@ -60,7 +62,7 @@ impl StatementFacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StatementClass {
     Read,
     Write,
@@ -71,7 +73,7 @@ pub enum StatementClass {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TransactionStep {
     Begin,
     Commit,
@@ -87,7 +89,7 @@ pub enum Answer {
     CannotTell,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum UnknownPart {
     /// The server sent no tree, or we could not read it to its end.
     Tree,
@@ -104,7 +106,7 @@ pub enum UnknownPart {
 }
 
 /// A function, operator or type of the server.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CodeRef {
     /// The server's own number for it.
     pub number: u32,
@@ -112,7 +114,7 @@ pub struct CodeRef {
     pub signature: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RelationRef {
     /// The server's own number, which tells a table from a new one under the same name. `None` if the statement is
     /// about to create it, or if the server has no such numbers.
@@ -121,7 +123,7 @@ pub struct RelationRef {
     pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ColumnRef {
     pub relation: RelationRef,
     /// The server's own number, which stays when the column is renamed.

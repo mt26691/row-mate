@@ -1,0 +1,130 @@
+use serde::Serialize;
+use tandem_core::{AgentMode, Code, Hidden, Reason};
+
+/// What an agent is told if it does not get what it asked for. As JSON it has the form that `MCP.md` describes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentError {
+    pub code: Code,
+    /// Can name tables and columns, so it is for the agent and not for a log.
+    pub message: Hidden<String>,
+    /// What to do now.
+    pub hint: Hidden<String>,
+    pub retry: Retry,
+}
+
+/// Whether the same call can work later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Retry {
+    No,
+    Now,
+    AfterChange,
+}
+
+impl AgentError {
+    /// Every error with this code can be tried again in the same way.
+    pub(super) fn new(code: Code, message: &str, hint: &str) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            hint: hint.into(),
+            retry: match code {
+                Code::NotAllowed
+                | Code::NotFound
+                | Code::NotShared
+                | Code::PausedByHuman
+                | Code::RejectedByHuman => Retry::No,
+                Code::NotCheckedYet | Code::RateLimited => Retry::Now,
+                Code::Conflict
+                | Code::DatabaseError
+                | Code::SourceUnavailable
+                | Code::StaleResult
+                | Code::SyntaxError
+                | Code::Timeout => Retry::AfterChange,
+            },
+        }
+    }
+}
+
+impl From<Reason> for AgentError {
+    fn from(reason: Reason) -> Self {
+        let (message, hint) = match &reason {
+            Reason::UnknownClient => (
+                "Tandem does not know this token. It may have been revoked.",
+                "Ask the human to connect you again in Tandem.",
+            ),
+            Reason::Paused => (
+                "The human has paused agents.",
+                "Stop here and tell the human. They can resume agents in Tandem.",
+            ),
+            Reason::Stopped => (
+                "Agents are stopped, because Tandem cannot tell what they may do or cannot record what they do.",
+                "Tell the human. Tandem says what is wrong.",
+            ),
+            // A source that is off must not give itself away by another answer.
+            Reason::NoSuchThing | Reason::Mode(AgentMode::Off) => (
+                "There is nothing with this id or name.",
+                "Call sources_list or workspace_context to see what there is.",
+            ),
+            Reason::Mode(AgentMode::Draft) => (
+                "This source is in Draft, and agents run nothing there.",
+                "Show the statement to the human, who can run it.",
+            ),
+            Reason::Mode(AgentMode::Read | AgentMode::WriteWithApproval) => (
+                "The mode of this source does not allow that.",
+                "Show the statement to the human, who can run it.",
+            ),
+            Reason::NotBuilt => (
+                "This version of Tandem cannot do that yet.",
+                "Tell the human what you wanted to do.",
+            ),
+            Reason::WorkIsHidden => (
+                "The human does not share the tabs and results of this source.",
+                "Ask the human for what you need.",
+            ),
+            Reason::LoadedBefore => (
+                "This result is from before agents could see the source.",
+                "Ask the human to run it again.",
+            ),
+            Reason::BeingChecked => (
+                "Tandem is still checking what of this result may be shown.",
+                "Ask again in a moment.",
+            ),
+            Reason::CheckFailed => (
+                "Tandem could not check this result, so nothing of it is shown.",
+                "Ask the human to run it again.",
+            ),
+            Reason::ColumnsNotKnown => (
+                "Tandem has not read yet which columns of this source are masked, so nothing of it is shown.",
+                "Ask again in a moment. If that does not help, tell the human.",
+            ),
+            Reason::RowsGone => (
+                "The rows of this result are not in memory any more.",
+                "Ask the human to run it again.",
+            ),
+            Reason::NotKnown(_) => (
+                "Tandem could not tell what this statement does.",
+                "Show the statement to the human, who can run it.",
+            ),
+        };
+        Self::new(reason.code(), message, hint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_that_is_off_answers_like_one_that_never_was() {
+        let off = AgentError::from(Reason::Mode(AgentMode::Off));
+        assert_eq!(off, Reason::NoSuchThing.into());
+        assert_eq!(off.code, Code::NotFound);
+    }
+
+    #[test]
+    fn a_log_does_not_get_the_words() {
+        let error = AgentError::new(Code::SyntaxError, "zq-marker", "zq-marker");
+        assert!(!format!("{error:?}").contains("zq-marker"));
+    }
+}

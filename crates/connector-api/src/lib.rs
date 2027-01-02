@@ -26,8 +26,9 @@ pub use language::{
 pub use rows::{ColumnKind, ColumnMeta, Flow, RowBatch, RowSink};
 
 pub use tandem_core::{
-    Answer, CodeRef, ColumnRef, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Extent,
-    Hidden, MaskedUse, Origin, Origins, Output, Outputs, ParameterUse, PostgresConfig, Refusal,
-    RelationRef, RunError, RunLimits, Secret, SideEffect, SourceConfig, StatementClass,
-    StatementFacts, TextRange, Timestamp, TlsMode, TransactionStep, UnknownPart, UsedFor,
+    Answer, CodeRef, ColumnRef, ColumnRule, ConnectCause, ConnectError, CopiedBy, DatabaseCause,
+    DatabaseError, Extent, Hidden, MaskList, MaskReason, MaskRule, MaskedColumn, MaskedUse, Masks,
+    NameRule, Origin, Origins, Output, Outputs, ParameterUse, PostgresConfig, Refusal, RelationRef,
+    RunError, RunLimits, Secret, SideEffect, SourceConfig, StatementClass, StatementFacts,
+    TextRange, Timestamp, TlsMode, TransactionStep, UnknownPart, UsedFor,
 };

@@ -1,6 +1,7 @@
 //! Commands in any order, from anyone, sensible or not, and the app ends and starts again in between. After each one,
 //! everything that must always hold is checked.
 
+mod agents;
 mod always;
 mod steps;
 
@@ -12,9 +13,13 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use tandem_core::*;
 
+use self::agents::Agents;
 use self::always::{Done, groups, is_over, stage};
 use self::steps::{Pick, Step, What, steps};
-use crate::desk::{FIRST_ID, add_source, config, edit, edit_tab, run_tab, source, tally};
+use crate::desk::{
+    CLIENT, FIRST_ID, add_source, agents as stored_agents, config, edit, edit_tab, run_tab,
+    set_mode, source, tally,
+};
 use crate::senders::{self, Who, sender};
 
 /// What `store` would hold, if it does what the workspace tells it.
@@ -25,6 +30,7 @@ struct Disk {
     /// Those that are just being removed.
     going: BTreeSet<SourceId>,
     workspace: StoredWorkspace,
+    agents: StoredAgents,
 }
 
 impl Disk {
@@ -38,6 +44,7 @@ impl Disk {
             unreadable: unreadable.into_iter().map(|one| (one.id, one)).collect(),
             going: BTreeSet::new(),
             workspace: stored.workspace,
+            agents: stored.agents.unwrap(),
         }
     }
 
@@ -48,7 +55,8 @@ impl Disk {
                 unreadable: self.unreadable.values().cloned().collect(),
             },
             workspace: self.workspace.clone(),
-            set_aside: None,
+            agents: Ok(self.agents.clone()),
+            ..Stored::default()
         }
     }
 
@@ -82,6 +90,7 @@ impl Disk {
                 Effect::SaveWorkspace(workspace) => {
                     self.workspace = StoredWorkspace::clone(workspace);
                 }
+                Effect::SaveAgents(agents) => self.agents = StoredAgents::clone(agents),
                 _ => {}
             }
         }
@@ -117,6 +126,7 @@ struct World {
     forgetting: BTreeMap<SourceId, u32>,
     /// Tabs that nobody has edited since the start.
     as_stored: BTreeSet<TabId>,
+    agents: Agents,
     /// What happened at least once, to prove that the steps get everywhere.
     seen: BTreeSet<String>,
 }
@@ -135,6 +145,7 @@ impl World {
                 readable: vec![source(1)],
                 unreadable: vec![unreadable],
             },
+            agents: Ok(stored_agents(AgentMode::Draft)),
             ..Stored::default()
         };
         Self {
@@ -142,13 +153,14 @@ impl World {
             disk: Disk::new(stored),
             now: 0,
             next: FIRST_ID,
-            used: [1, 2].into(),
+            used: [1, 2, CLIENT.number()].into(),
             texts: BTreeMap::new(),
             runs: BTreeSet::new(),
             newest: BTreeMap::new(),
             leads_to: BTreeMap::new(),
             forgetting: BTreeMap::new(),
             as_stored: BTreeSet::new(),
+            agents: Agents::with_a_draft(SourceId::new(1)),
             seen: BTreeSet::new(),
         }
     }
@@ -171,6 +183,11 @@ impl World {
         let closed: Vec<_> = closed.map(|closed| closed.tab.id).collect();
         let all: Vec<_> = self.texts.keys().copied().collect();
         one_of(pick, &closed, &all).unwrap_or(TabId::new(9_999))
+    }
+
+    fn client(&self, pick: &Pick) -> ClientId {
+        let clients: Vec<_> = self.workspace.clients().map(|client| client.id).collect();
+        one_of(pick, &clients, &clients).unwrap_or(ClientId::new(9_999))
     }
 
     fn run(&self, pick: &Pick) -> RunId {
@@ -204,6 +221,7 @@ impl World {
             What::ChangeSource {
                 source,
                 host,
+                environment,
                 password,
             } => {
                 let SourceConfig::Postgres(mut config) = config();
@@ -211,7 +229,7 @@ impl World {
                 Command::ChangeSource {
                     source: self.source(source),
                     name: "test".into(),
-                    environment: Environment::Local,
+                    environment: *environment,
                     config: SourceConfig::Postgres(config),
                     password: password.clone(),
                 }
@@ -333,6 +351,101 @@ impl World {
                 tally: tally(*rows),
             },
             What::Evict { run } => Command::ResultEvicted { run: self.run(run) },
+            What::AddClient { token } => Command::AddClient {
+                name: "an agent".into(),
+                token: TokenHash::new([*token; 32]),
+            },
+            What::ChangeClient { client, token } => Command::ChangeClient {
+                client: self.client(client),
+                name: "another".into(),
+                token: token.map(|token| TokenHash::new([token; 32])),
+            },
+            What::Revoke { client } => Command::ClientRevoked {
+                client: self.client(client),
+            },
+            What::Seen { client } => Command::ClientSeen(match client {
+                Some(client) => Caller::Client(self.client(client)),
+                None => Caller::Stranger { times: 2 },
+            }),
+            What::Pause(pause) => Command::PauseAgents { pause: *pause },
+            What::AgentStorage(state) => Command::AgentStorageChanged(*state),
+            What::Mode {
+                source,
+                mode,
+                asked,
+            } => set_mode(self.source(source).number(), *mode, *asked),
+            What::Share {
+                source,
+                shares_work,
+            } => Command::SetSharing {
+                source: self.source(source),
+                shares_work: *shares_work,
+            },
+            What::Mask {
+                source,
+                columns,
+                seen,
+            } => Command::SetMasks {
+                source: self.source(source),
+                columns: columns.clone(),
+                seen: seen.clone(),
+            },
+            What::FindMasked { source, .. } => Command::FindMasked {
+                source: self.source(source),
+            },
+            What::Found {
+                source,
+                late,
+                there,
+            } => {
+                let source = self.source(source);
+                let order = self.agents.searches.get(&source);
+                let found = there.as_ref().ok_or(RunError::ConnectionLost);
+                let found = found.map(|there| self.found(source, there).into());
+                let order = order.copied().unwrap_or(0) - u64::from(*late && order.is_some());
+                let change = SourceChange::MaskedColumns { order, found };
+                Command::SourceChanged { source, change }
+            }
+            What::CheckAgain { run } => Command::CheckResult { run: self.run(run) },
+            What::Checked { run, late, found } => {
+                let run = self.run(run);
+                let order = self.agents.checks.get(&run);
+                let facts = StatementFacts::not_known(UnknownPart::Tree);
+                Command::ResultChecked {
+                    run,
+                    order: order.copied().unwrap_or(0) - u64::from(*late && order.is_some()),
+                    facts: found.then(|| facts.into()),
+                }
+            }
+            What::Select {
+                tab,
+                old,
+                range: (start, end),
+            } => {
+                let tab = self.tab(tab);
+                let selection = Selection::Text {
+                    revision: self.revision(tab, *old),
+                    range: Some(TextRange::new(*start, *end)),
+                };
+                Command::SelectionChanged { tab, selection }
+            }
+            What::Look { tab, run, rows } => {
+                let tab = self.tab(tab);
+                let shown = self.workspace.tab(tab).and_then(|tab| tab.run);
+                let run = match run {
+                    Some(run) => self.run(run),
+                    None => shown.unwrap_or(RunId::new(9_999)),
+                };
+                let cells = Cells::new(0..2, 0..1, 2);
+                if *rows {
+                    let visible = Some(VisibleRows { run, cells });
+                    Command::ViewportChanged { tab, visible }
+                } else {
+                    let cells = Some(cells);
+                    let selection = Selection::Cells { run, cells };
+                    Command::SelectionChanged { tab, selection }
+                }
+            }
         })
     }
 
@@ -349,7 +462,14 @@ impl World {
         let used = used.map(|index| *index.get(&used_ids));
         let id = CommandId::new(used.unwrap_or(self.next));
         let (called, who) = sender(&command);
-        let usual = if who == Who::System {
+        let by_itself = matches!(
+            &step.what,
+            What::FindMasked {
+                by_itself: true,
+                ..
+            }
+        );
+        let usual = if who == Who::System || by_itself {
             Actor::System
         } else {
             Actor::Human
@@ -360,12 +480,17 @@ impl World {
         let envelope = Envelope::new(id, actor, at, command);
 
         let before = self.workspace.clone();
-        let result = self.workspace.apply(envelope.clone());
+        let result = self.workspace.apply(envelope.clone(), &self.gate());
         assert_eq!(may, result != Err(Rejection::NotAllowed));
         match &result {
             Ok(applied) => {
                 self.seen.insert(format!("{called} works"));
+                if matches!(envelope.actor, Actor::Agent { .. }) {
+                    self.seen.insert("an agent works".into());
+                }
                 self.remember(&envelope, applied);
+                self.agents
+                    .remember(&envelope, applied, &before, &self.workspace);
                 let runs: Vec<_> = self.runs.iter().copied().collect();
                 Done {
                     before: &before,
@@ -384,6 +509,14 @@ impl World {
             }
         }
         self.check_state();
+        self.check_snapshot();
+        // That takes its time, and no other command can change a mask.
+        if let Command::SetMasks { source, .. }
+        | Command::SourceChanged { source, .. }
+        | Command::ChangeSource { source, .. } = envelope.command
+        {
+            self.check_masks(source);
+        }
         self.check_disk();
         self.note_transitions(&before);
     }
@@ -444,11 +577,13 @@ impl World {
             Reply::SourceAdded(source) => source.number(),
             Reply::TabOpened { tab, .. } => tab.number(),
             Reply::RunStarted(run) => run.number(),
+            Reply::ClientAdded(client) => client.number(),
             Reply::Done | Reply::Edited { .. } => id,
         };
         let creates = matches!(
             envelope.command,
             Command::AddSource { .. }
+                | Command::AddClient { .. }
                 | Command::OpenTab { .. }
                 | Command::DuplicateTab { .. }
                 | Command::RunTab { .. }
@@ -459,6 +594,9 @@ impl World {
         }
         if let [Event::SourceRemoved(source)] = applied.events[..] {
             self.used.remove(&source.number());
+        }
+        if let Command::ClientRevoked { client } = envelope.command {
+            self.used.remove(&client.number());
         }
     }
 
@@ -583,6 +721,14 @@ impl World {
         assert_eq!(now.closed_tabs(), loaded.closed_tabs());
         assert_eq!(now.layout(), loaded.layout());
         assert_eq!(now.id(), loaded.id());
+        assert!(now.clients().eq(loaded.clients()));
+        assert_eq!(now.are_agents_paused(), loaded.are_agents_paused());
+        for source in now.sources().map(|source| source.id) {
+            assert_eq!(now.policy(source), loaded.policy(source));
+            let mode = now.agent_mode(source);
+            let gone = now.removal(source) == Some(Removal::UnderWay);
+            assert!(gone || mode == loaded.agent_mode(source));
+        }
     }
 
     fn restart(&mut self) {
@@ -595,6 +741,7 @@ impl World {
         self.newest.clear();
         self.leads_to.clear();
         self.forgetting.clear();
+        self.agents.restarted();
         self.as_stored = self.texts.keys().copied().collect();
         self.check_state();
         self.check_disk();
@@ -655,7 +802,8 @@ impl World {
         } else {
             Actor::Human
         };
-        let result = self.workspace.apply(Envelope::new(id, actor, at, command));
+        let envelope = Envelope::new(id, actor, at, command);
+        let result = self.workspace.apply(envelope, &self.gate());
         assert!(result.is_ok(), "{result:?}");
     }
 }
@@ -715,6 +863,10 @@ fn the_steps_get_everywhere() {
         "OutsideText",
         "AlreadyRunning",
         "TooLate",
+        "UnknownClient",
+        "NotOffered",
+        "AsksFirst",
+        "Refused",
         "Queued to Running",
         "Queued to Streaming",
         "Queued to Paused",
@@ -746,6 +898,17 @@ fn the_steps_get_everywhere() {
         "DropResult for the runtime",
         "EndSession for the runtime",
         "SaveWorkspace for the runtime",
+        "SaveAgents for the runtime",
+        "FindMasked for the runtime",
+        "CheckResult for the runtime",
+        "agents get rows",
+        "agents get no rows: LoadedBefore",
+        "agents get no rows: BeingChecked",
+        "agents get no rows: CheckFailed",
+        "agents get no rows: RowsGone",
+        "agents get no tab: WorkIsHidden",
+        "agents get no tab: ColumnsNotKnown",
+        "an agent works",
         "a split",
         "Current",
         "Outdated",

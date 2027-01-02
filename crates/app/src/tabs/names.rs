@@ -123,7 +123,7 @@ mod tests {
                 tabs,
                 ..StoredWorkspace::default()
             },
-            set_aside: None,
+            ..Stored::default()
         });
         let names = of_open(&workspace);
         let tabs = workspace.tabs().iter();

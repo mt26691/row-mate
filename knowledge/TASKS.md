@@ -562,11 +562,26 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 
 Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 → T312`
 
-**T301 · Types for clients, modes and masking** · `todo`
+**T301 · Types for clients, modes and masking** · `review`
 `core`, `policy`, `runtime` · all of S3 · after S2
 - **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `PauseAgents`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
-- **`policy`:** `MaskRule`, `MaskReason`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
+- **`policy`:** `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
 - **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
+- **Differs from the plan:** `MaskRule` and `MaskReason` are in `core`, because `store` knows nothing else. `Concern`, `Code` and `Reason` were planned for T501 and are there now. `ClientRevoked` comes from the human. New commands, because nothing else could do it: `AddClient`, `ChangeClient`, `SetSharing`, `SetMasks`, `FindMasked`, `CheckResult`, `AgentStorageChanged`. `AgentView` has one function for all tools, so a step cannot be left out for one of them.
+- **Closed until it is built:** `policy::Gate` masks every column of every result, `for_agent` masks every value, `AgentView::call` refuses, and `store` answers `NotBuilt`, so agents are stopped and every source is Off. The tests that say so, such as `policy/tests/closed.rs`, go with the task that builds the thing.
+- **For T302:** `Gate::check` gets the facts of what the human ran and returns one `ColumnMask` per column. `for_agent` gets a value and its `ColumnMask`; it can still get a parameter for the kind of the column, because JSON inside an array is masked as a whole. Our own tokens begin with `tdm_`, so the check of contents should know them.
+- **For T304:** `AgentView::call` has the first two steps. Recording comes before answering, also if whoever asked has gone. `Saving` already tells `AgentStorageChanged` for the rules, so an audit log that fails needs the same place, or "works" of one hides the trouble of the other. Nobody reports `ClientSeen` yet: collect it, and callers with a wrong token, and send it once a second at most, because 256 places lead to the interface. Ids leave as text such as `tab_7`: they are larger than what JSON numbers can hold in many clients. `Catalogs::search` does not find columns, and the brief wants them.
+- **For T305:** `store/src/agents.rs` is the place. One rule that cannot be read makes `agents` an error as a whole. Policies go with their source (`ON DELETE CASCADE`), because ids can repeat after a start that could not read them. `Stored::last_calls` comes from the audit log. Neither the port of the server nor whether it is on has a place yet; T318 needs both.
+- **For T306:** `AgentView::identify` for every request. Its error `source_unavailable` is no wrong token and must not count as one. `AgentError` is the JSON of the protocol, and `Answer::as_json` is sent as it is.
+- **For T309:** `tandem_runtime::new_token` makes the token and its hash, and `AddClient` takes the hash. `Workspace::has_called` says whether the first call with this token has come.
+- **For T310:** `SetAgentMode` answers `AsksFirst` for production until `for_production` is set. The next list may change what is masked, so `MaskList::going_with` names the copies that open together with an original. `SourcePolicy::tables` says which tables are new. `SelectionChanged` and `ViewportChanged` count rows as they were loaded and not as they are sorted.
+- **For T313:** its `Masks` cuts names at underscores only and cannot unmask. `connector-api` hands on `Masks` and `NameRule` of `core`, for columns and for keys in JSON.
+- **For T314:** it also needs `connector-api`, `testkit` and `runtime`, because `Session` has no method for it. It carries out `Effect::FindMasked`, which `effects.rs` answers with an error today. After a catalog was read again, the runtime sends `FindMasked` itself; the list before stays valid until then. In a tree of partitions, the reason belongs to the root.
+- **For T315:** it also needs `connector-api` and `testkit`. It carries out `Effect::CheckResult`, and the first check inside `StartRun`; `cannot_check` in `effects.rs` stands for both. `CheckResult` can come while the run is still going on.
+- **For T317:** the rows are in `HumanResults`, which stays on the thread of the interface. `AgentView` needs a way of its own to them.
+- **For T318:** after rules that could not be read, only a restart tries again. `Workspace::strangers` counts wrong tokens.
+- **For T401:** pausing, revoking and lowering a mode do not stop runs yet, because agents have none before S5.
+- **Cost of `Snapshot`:** 12 µs in a debug build for 60 tabs, one with 1 MB of text. Without an agent, nothing is copied.
 
 **T302 · Values are masked by rule, by origin and by content** · `todo`
 `policy` · SAFE-1 · after T301
@@ -698,7 +713,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 
 **T501 · Types for checks, limits and the agent's role** · `todo`
 `core`, `policy`, `connector-api` · all of S5 · after S4
-- **`core`:** `RunClassified`, `Concern`, `Code`, `Reason`, `AgentRunLimits`. **`policy`:** `AllowedCode` for functions, operators and foreign tables of one source.
+- **`core`:** `RunClassified`, more of `Concern` and `Reason`, `AgentRunLimits`. **`policy`:** `AllowedCode` for functions, operators and foreign tables of one source.
 - **`connector-api`:** `Session::classify` with `ClassifyError`, `AgentReadRequest`, `RoleScript`, `RoleReport`.
 
 **T503 · Every built-in function is reviewed** · `todo`
