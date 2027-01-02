@@ -420,11 +420,11 @@ async fn sch_1_and_sch_3_a_table_is_found_among_5_000_in_a_moment() {
 #[ignore = "run scripts/prove.sh S2"]
 async fn sch_1_and_edit_6_unikey_finds_a_name_from_its_first_letter_on() {
     let db = Database::on(18).await;
-    for (at, name) in ["don", "đơn hàng", "Ấp"].iter().enumerate() {
+    for (at, name) in ["don", "đơn hàng", "nợ"].iter().enumerate() {
         db.execute(&format!("CREATE TABLE \"{name}\" AS SELECT {at} AS a"))
             .await;
     }
-    for (way, order, hamlet) in [("telex", "ddown", "aasp"), ("vni", "d9o7n", "a61p")] {
+    for (way, order, debt) in [("telex", "ddown", "nowj"), ("vni", "d9o7n", "no75")] {
         let unikey = Unikey::start(way);
         let mut app = unikey.start_app();
         app.add_source("orders-dev", &address(&db.login()));
@@ -450,7 +450,7 @@ async fn sch_1_and_edit_6_unikey_finds_a_name_from_its_first_letter_on() {
         app.drive("key escape");
         app.take_keyboard();
         // Enter comes right behind the last letter, as from somebody who knows the name.
-        press_letters(hamlet);
+        press_letters(debt);
         app.press("Return");
         app.wait_for_cell("2");
     }
