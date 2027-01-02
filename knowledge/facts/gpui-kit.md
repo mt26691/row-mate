@@ -99,7 +99,8 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - `Window` can be resized and not moved by us. (source)
 - When the app quits, views are released before the observer of the end runs. What a view still has to say, it says in `on_release`. (tested)
 - **`App::reveal_path`** on Linux asks the desktop portal over D-Bus and, without one, starts `xdg-open` with the folder, not with the file. Nobody hears if that fails. (source, second half tested) The platform for tests panics there.
-- `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux)
+- `cx.quit()` is forgotten if it is called before the event loop runs. Call it from a spawned task. (tested on Linux) On the platform for tests it does nothing at all, so a test that the program ends has to look for the window: close it with `remove_window`. (source, tested)
+- **The × of the kit's `TitleBar` does not ask `on_window_should_close`.** It removes the window itself, unless the title bar has an `on_close_window`. Whoever asks before closing needs both. (source, not clicked: on X11 without a compositor the × is not drawn)
 - **Bringing a window forward is `Window::activate_window`.** `App::activate` does nothing on Linux, and on macOS it brings forward the program, so call both. (source)
   - **X11:** it sends `_NET_ACTIVE_WINDOW` as an application and without a time, and the window manager decides. With openbox 3.6.1 a covered and a minimised window come to the front with the keyboard. One on another workspace stays there and gets `_NET_WM_STATE_DEMANDS_ATTENTION`. (tested) Other window managers were not tried.
   - If the window is active already, no `FocusOut` comes, which would delete what an input method is composing. (tested with `xev`, openbox)

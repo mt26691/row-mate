@@ -626,7 +626,7 @@ The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must
 
 ### SAFE-1 Masking rules (Phase 2)
 
-- **Rules:** Each source lists its masked columns and why: name, added by hand, or as a copy of a masked column: view, partition, generated column, or filled by an approved write. The human can add a column or log field, and unmask a false hit after reading that the agent will see real values. New columns are checked when the catalog is read. A renamed column keeps its mask†. Value checks for tokens, keys and cards always stay on†.
+- **Rules:** Each source lists its masked columns and why: name, added by hand, or as a copy of a masked column: view, partition, generated column, or filled by an approved write. The human can add a column or log field, and unmask a false hit after reading that the agent will see real values. New columns are checked when the catalog is read. A renamed column keeps its mask†. Checks of the value for emails, tokens, keys and cards always stay on†.
 - **Agent:** Sees that a column is masked.
 - **Check:** Every masking case in `SECURITY.md`. Add `phone_2` by DDL: masked without any action.
 

@@ -1,9 +1,11 @@
 use std::fmt;
 
-use tandem_core::{ColumnMask, NameRule};
+use tandem_core::{ColumnMask, NameRule, Origin, Origins, Tab};
 
-/// A value that may leave for an agent: masked, or looked at and found harmless. Nobody can make one from a text, so a
-/// value in full does not fit where one of these is wanted:
+use crate::contents::{MASKED, cleaned, is_broken_json, mask};
+
+/// A value that may leave for an agent: masked, or looked at and found harmless. Nobody can make one from a text without
+/// that, so a value in full does not fit where one of these is wanted:
 ///
 /// ```
 /// # use tandem_core::{ColumnMask, NameRule};
@@ -11,7 +13,7 @@ use tandem_core::{ColumnMask, NameRule};
 /// fn send(_: AgentValue) {}
 ///
 /// let value = "anna@example.com";
-/// send(for_agent(Some(value), &ColumnMask::Open, &NameRule::default()));
+/// send(for_agent(Some(value), &ColumnMask::Open, &NameRule::default()).unwrap());
 /// ```
 /// ```compile_fail,E0308
 /// # use tandem_policy::AgentValue;
@@ -32,6 +34,12 @@ use tandem_core::{ColumnMask, NameRule};
 pub struct AgentValue(String);
 
 impl AgentValue {
+    /// The text of a tab, just as it is. An agent changes it by position, so it has to see every sign that is there, also an
+    /// email that the human has typed into a condition. `SECURITY.md` and the setup screen say so.
+    pub fn of_tab(tab: &Tab) -> Self {
+        Self(tab.text.to_string())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -63,13 +71,48 @@ impl fmt::Debug for AgentValue {
     }
 }
 
-/// What an agent gets of one value. `None` is `NULL`, and `names` are the words that make a key in JSON a sensitive one.
+/// What an agent gets of one value of a result. `None` is `NULL`, and `names` are the words that make a key in JSON a
+/// sensitive one. In a column that is hidden nobody hears that a value is `NULL`, because that says something about a
+/// person too.
 ///
-/// T302 says what becomes of each kind of column, and looks for what gives itself away, such as a token. Until then nobody
-/// has looked at the value, so none leaves, not even the one of a column that is open.
-pub fn for_agent(value: Option<&str>, column: &ColumnMask, names: &NameRule) -> AgentValue {
-    let (_, _, _) = (value, column, names);
-    AgentValue("[masked]".into())
+/// A column that is open can still hold what must not leave, so every value is looked into.
+pub fn for_agent(value: Option<&str>, column: &ColumnMask, names: &NameRule) -> Option<AgentValue> {
+    let hidden = match column {
+        ColumnMask::Masked(origins) | ColumnMask::Made(origins) => label(origins, names),
+        ColumnMask::NotKnown => MASKED.into(),
+        ColumnMask::Json(_) if is_broken_json(value?, names) => MASKED.into(),
+        ColumnMask::Open | ColumnMask::Json(_) => return Some(text_for_agent(value?, names)),
+    };
+    Some(AgentValue(hidden))
+}
+
+/// What an agent gets of a text that comes from no column of a result, such as the comment on a table or a message of the
+/// server.
+pub fn text_for_agent(text: &str, names: &NameRule) -> AgentValue {
+    AgentValue(cleaned(text, names).unwrap_or_else(|| text.to_owned()))
+}
+
+/// As PostgreSQL has it.
+const LONGEST_NAME: usize = 63;
+
+/// Says what was there if all of it comes from columns or keys of one kind. The name of a column is no secret.
+fn label(origins: &Origins, names: &NameRule) -> String {
+    // Anything else could look like more than a mask, or end it early.
+    let is_plain = |name: &&str| {
+        let is_sign = |sign: char| sign.is_alphanumeric() || sign == '_';
+        !name.is_empty() && name.chars().count() <= LONGEST_NAME && name.chars().all(is_sign)
+    };
+    let mut words = origins.iter().map(|origin| {
+        let name = match origin {
+            Origin::Column(column) => Some(&column.name),
+            Origin::JsonKey { key, .. } => key.as_ref(),
+        }?;
+        names.word_in(name).or(Some(name.as_str()).filter(is_plain))
+    });
+    match words.next() {
+        Some(Some(word)) if words.all(|other| other == Some(word)) => mask(word),
+        _ => MASKED.into(),
+    }
 }
 
 #[cfg(test)]

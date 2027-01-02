@@ -109,10 +109,10 @@ impl<T: Into<Self>> From<Vec<T>> for Content {
 /// Text for an agent, such as the message of an error.
 ///
 /// ```
-/// # use tandem_core::{ColumnMask, NameRule};
-/// # use tandem_policy::for_agent;
+/// # use tandem_core::NameRule;
+/// # use tandem_policy::text_for_agent;
 /// # use tandem_runtime::Words;
-/// let name = for_agent(Some("orders"), &ColumnMask::NotKnown, &NameRule::default());
+/// let name = text_for_agent("orders", &NameRule::default());
 /// let _ = Words::from(["There is no table ".into(), name.into(), ".".into()]);
 /// ```
 /// ```compile_fail,E0277

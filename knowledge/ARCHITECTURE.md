@@ -353,7 +353,7 @@ pub struct StatementFacts {                                     // lives in `cor
 - `Language::build` gives the same text for the same wish. So a tab whose text is still that of "open this table" was not changed, and comes forward instead of a second one.
 - Connectors depend on `connector-api` alone. It hands on the types of `core` that they need.
 - `app` may not know which connector it has. It calls `Language` through `runtime`, and shows or hides features by `Capabilities`.
-- `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
+- `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` is always masked: `policy` does not know whether the source masks anything. Where it masks nothing, whoever collects the facts can say `Clean`.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
 - The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.

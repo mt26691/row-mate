@@ -25,6 +25,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "cargo test --release -p tandem-core typing",
     ),
     (
+        "policy/tests/values/time.rs",
+        "a_megabyte_takes_no_time_that_anybody_notices",
+        "cargo test --release -p tandem-policy megabyte -- --nocapture",
+    ),
+    (
         "runtime/tests/runtime/speed.rs",
         "speed_of_a_large_catalog",
         "cargo test -p tandem-runtime --test runtime speed_of_a -- --ignored --nocapture",

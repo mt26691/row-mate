@@ -52,7 +52,7 @@ All tools return structured content plus the same JSON as text for older clients
 | `query_run` | `revision` is required. If the human is running this tab: `conflict`, use another | yes |
 | `query_status` | All states of `ARCHITECTURE.md` section 6, with the reason for `cancelled`. `outcome_unknown` comes with the hint not to repeat the write. | no |
 | `query_cancel` | Own runs only | yes |
-| `result_read` | Masked cells read `[masked:email]`. A result of the human's that is still being checked returns `not_checked_yet`. Values approved for another client stay masked. | no |
+| `result_read` | Masked cells read `[masked:email]`, or `[masked]` if nobody can say what it was, also where the value is `NULL`. A value can hold masks in the middle. A result of the human's that is still being checked returns `not_checked_yet`. Values approved for another client stay masked. | no |
 | `result_profile` | For a masked column only name and type | no |
 | `result_view` | Says whether the view is showing or only offered | yes |
 | `note_add` | The human sees it at once | yes |

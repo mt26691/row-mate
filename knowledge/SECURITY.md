@@ -111,7 +111,8 @@ The human can unmask each of these. Unmasking an original takes its copies with 
 
 **JSON.** Its keys follow the name rules, at every depth.
 
-- **On the way out,** every JSON value, and every text that reads as a JSON object or array, has the values of masked keys replaced. That holds wherever it comes from. JSON inside another type, such as an array or a record, cannot be searched and is masked as a whole.
+- **On the way out,** the values of masked keys are replaced in every JSON object and array, wherever it comes from: in a column of JSON or of text, in the middle of a log line, and in a text inside other JSON. `null` is replaced too.
+- **JSON that cannot be read** has no end that we could trust. In a column that the server calls JSON, or an array or record with JSON in it, the whole value is masked. In any other text that happens only if a masked key is in it. Otherwise `{1,2,3}` and `{see below}` would be masked as well, and people would unmask without reading.
 - **Shown freely:** the value, a harmless key (`meta->>'src'`), its elements, its length. The text behind a harmless key can itself hold `{"email": …}` **[v]**. So it may be shown, compared for equality, grouped, and cast to a number or a time. A text column that a statement casts to JSON is treated the same.
 - **Everything else asks:** a masked key, a key that is only known while the statement runs, `LIKE`, `<`, `ORDER BY`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
 
@@ -127,23 +128,39 @@ The agent reads them too, and nobody approved them for it. So:
 
 ### Further rules
 
-- **Values.** JWTs, API keys and card numbers are masked wherever they appear in plain form, emails also inside log text.
+- **`NULL` in a masked column** is a mask as well. Who has no email is something about a person too, and `WHERE email IS NULL` asks for the same reason.
 - **Errors.** The agent gets the code, the position, and the names of table, column and constraint from the server's separate fields. The server's own message goes along only for a syntax or name error (class 42) that `Parse` reported, before anything ran; everywhere else we write our own sentence. A trigger can raise class 42 with a row in its text **[v]**. Messages carry data: `invalid input syntax for type integer: "vip@example.com"` **[v]**. The human sees the original.
 - **Definitions.** `schema_describe` replaces the literals in defaults, checks, index conditions and partition bounds that touch a masked column **[v]**.
 - **Parameter values.** In a statement that uses a masked column, every value is masked for the agent unless it is compared directly with an unmasked column.
 - **Logs.** A comparison with a masked field, such as `jsonPayload.email=~"^a"`, needs approval. A bare search word does not, although it can match a masked field. At most 20 requests a minute make guessing slow.
+
+### What gives itself away
+
+Every value is looked into, whatever its column is called. Nothing switches this off, so an unmasked `email` still reads `[masked:email]` where the value is an email.
+
+| Masked in any text | How it is known |
+| --- | --- |
+| Email | `name@host.country`, in any script |
+| Card number | Beginning and length of Visa, Mastercard, American Express, Discover, JCB, Diners Club, UnionPay, Maestro, Mir or Napas, and the check digit. In one piece or in the usual groups |
+| JWT | Its beginning, so the end may be missing |
+| Key | Its beginning: about 45 of them, among others of AWS, Google, GitHub, Slack, Stripe, OpenAI and our own. Private keys by their first line |
+| Password or token | Where it stands: in an address (`postgres://app:…@db`, `?token=…`), behind `Bearer` and `Basic`, and behind a name that follows the rule for names, as in `password=…` and `password: "…"` |
+
+It is found as well if it is written with `%40` or `\u0040`, in letters that only look like the usual ones, in base64, or as bytes (`\x…`), and if up to eight of these are inside each other. What is packed deeper is masked without a look.
+
+- **Not found:** the secret key of AWS and other keys that look like nothing special, phone numbers and names of people in a text, `password: abc` in a sentence or in YAML, `{"key": "phone", "value": …}`, a Visa number with 13 or 19 digits, and anything encrypted, compressed or reversed.
+- **Masked for nothing:** one in ten of all numbers that begin like a card and are as long as one. Times, UUIDs, hashes and bar codes stay as they are.
 
 ### Known limits
 
 - Text in tabs goes to the agent as typed, including an email the human wrote into a condition. The setup screen says so.
 - Column names and row counts are never masked.
 - Copies we cannot see are not masked: made by triggers, functions, procedures, other programs, or before the app knew the source.
-- In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
+- In JSON, a value under a harmless key is shown if its content does not give it away. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
 - JSON kept in a text column is searched for masked keys only on the way out, or once a statement casts it to JSON. `replace(payload_text, …)` can change the key first. Mask the column if that matters.
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
-- A token that was encoded or reversed is not recognised as one.
 - Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped, a line names what could come back, and quitting asks. A signal of the system does not ask.
 - Somebody who drops an unmasked column and adds another one with the same name in its place, while no agent mode was on, gets one that Tandem takes for the old one.
 
