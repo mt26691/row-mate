@@ -24,21 +24,48 @@ fn schema(name: &str, tables: &[&str]) -> Schema {
     }
 }
 
-/// `public` and `billing` are read, and then `text` fails at `at` with this code.
-fn fails(text: &str, at: Option<&str>, code: &str, cx: &mut TestAppContext) -> Opened {
-    let mut public = schema("public", &["orders"]);
-    public.functions = Ok(vec![Function {
-        name: "refund".into(),
+fn with_function(name: &str, schema: Schema) -> Schema {
+    let function = Function {
+        name: name.into(),
         arguments: "order_id bigint".into(),
         returns: None,
         comment: None,
         extension: None,
-    }]);
+    };
+    Schema {
+        functions: Ok(vec![function]),
+        ..schema
+    }
+}
+
+/// `public` and `billing` are read, and then `text` fails at `at` with this code.
+fn fails(text: &str, at: Option<&str>, code: &str, cx: &mut TestAppContext) -> Opened {
+    fails_beside([], text, at, code, cx)
+}
+
+/// These schemas are read too. Those of PostgreSQL stand in their own row.
+fn fails_beside<const MORE: usize>(
+    more: [Schema; MORE],
+    text: &str,
+    at: Option<&str>,
+    code: &str,
+    cx: &mut TestAppContext,
+) -> Opened {
+    let public = with_function("refund", schema("public", &["orders"]));
     let billing = schema("billing", &["Settled", "settlements"]);
     let opened = a_tab_with(text, cx);
-    let list = schema_list(&[public.clone(), billing.clone()]);
-    opened.connector.set_catalog(list, vec![public, billing]);
-    for row in ["1", "1/public", "1/billing"] {
+    let all: Vec<_> = [public, billing].into_iter().chain(more).collect();
+    let mut list = schema_list(&all);
+    for schema in &mut list.schemas {
+        schema.is_system = ["information_schema", "pg_catalog"].contains(&&*schema.name);
+    }
+    let has_system = list.schemas.iter().any(|schema| schema.is_system);
+    let names = all.iter().map(|schema| format!("1/{}", schema.name));
+    let source = ["1".to_owned()].into_iter();
+    let system = has_system.then(|| "1//system".to_owned());
+    let rows: Vec<_> = source.chain(system).chain(names).collect();
+    opened.connector.set_catalog(list, all);
+    for row in rows {
         let arrow = ElementId::Name(format!("arrow/{row}").into());
         opened.click(arrow, cx);
         opened.pass(cx, TOLD);
@@ -168,6 +195,30 @@ fn nothing_is_said_about_what_we_do_not_know(cx: &mut TestAppContext) {
         let opened = fails(text, Some(at), code, cx);
         assert_eq!(found(&opened, cx), None, "{text}");
     }
+}
+
+/// The server looks into `pg_catalog` for every name, whatever its path says. So there is a `lower`, for other types.
+#[gpui_kit::test]
+fn the_functions_of_the_server_need_no_schema_in_front(cx: &mut TestAppContext) {
+    let catalog = with_function("lower", schema("pg_catalog", &["pg_class"]));
+    let text = "SELECT lower(1)";
+    let opened = fails_beside([catalog], text, Some("lower"), "42883", cx);
+    assert_eq!(found(&opened, cx), None);
+}
+
+/// `columns`, `tables` and `domains` are names that people use too.
+#[gpui_kit::test]
+fn a_table_of_a_person_is_offered_before_one_of_postgresql(cx: &mut TestAppContext) {
+    let all = ["information_schema", "shop"].map(|name| schema(name, &["columns"]));
+    let text = "SELECT * FROM columns";
+    let opened = fails_beside(all, text, Some("columns"), "42P01", cx);
+    assert_eq!(
+        found(&opened, cx).as_deref(),
+        Some(
+            "Tandem has read the schema again. There is a columns in shop and information_schema. Write shop.columns \
+             to use it."
+        )
+    );
 }
 
 #[gpui_kit::test]

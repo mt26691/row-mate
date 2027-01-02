@@ -14,7 +14,9 @@ tandem-core = { path = "crates/core" }
 tandem-policy = { path = "crates/policy" }
 tandem-connector-api = { path = "crates/connector-api" }
 tandem-connector-postgres = { path = "crates/connector-postgres" }
+tandem-connector-bigquery = { path = "crates/connector-bigquery" }
 tandem-connector-gcloud = { path = "crates/connector-gcloud" }
+tandem-google = { path = "crates/google" }
 tandem-runtime = { path = "crates/runtime" }
 tandem-store = { path = "crates/store" }
 tandem-mcp = { path = "crates/mcp" }
@@ -45,6 +47,8 @@ ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_l
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "cache"] }
 # `ring` and not the default aws-lc-rs: one cryptography library in the app, and no second large C build.
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+# To end a whole group of processes without `unsafe`. The version and the features that GPUI on Linux has.
+rustix = { version = "=1.1.7", default-features = false, features = ["process", "std"] }
 # What this machine trusts: the keychain on macOS, the certificate bundle on Linux.
 rustls-native-certs = "=0.8.5"
 serde = { version = "=1.0.230", features = ["derive"] }

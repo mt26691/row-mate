@@ -522,7 +522,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
 - **Also here:** the sentence "Tandem has read the schema again" under an error for a name that does not exist. `Catalogs::missing` has its words (T205).
 - **Where it is:** `schema/` is the whole sidebar below its heading. `rows.rs` makes the rows out of what is known, `place.rs` knows where they are, `draw.rs` draws one, `says.rs` has its words for a screen reader, the tooltip and `⌘C`. `errors/missing.rs` is the sentence under an error. The example `look` of `app` shows every state without a server; its arguments say which.
-- **Decided on the way:** the schemas of the search path stand first and those without access last, as in every mockup; `DESIGN.md` is silent about it. System schemas are not shown, and no schema is unfolded by itself. If the schema written before a name is gone, the sentence is "There is no schema biling now.", which is not in the design. Enter and the arrows that come before the filter has answered wait for what it finds (`Early` in `filter.rs`), or a fast typist runs the table that was selected before. Nothing is said about a function that exists and takes other types, nor about one without a schema that is nowhere, because the server's own functions are not read and could be meant.
+- **Decided on the way:** the schemas of the search path stand first and those without access last, as in every mockup; `DESIGN.md` is silent about it. No schema is unfolded by itself. If the schema written before a name is gone, the sentence is "There is no schema biling now.", which is not in the design. Enter and the arrows that come before the filter has answered wait for what it finds (`Early` in `filter.rs`), or a fast typist runs the table that was selected before. Nothing is said about a function that exists and takes other types, nor about one without a schema that is nowhere, because the server's own functions are not read and could be meant.
 - **Measured** with 5,000 tables of 20 columns, example `measure` of `app` with `tree`, without the graphics card and without what the thread waited for a core. Release, the worst of three runs, median and longest: the wheel by 37 rows 4.1 and 12.8 ms, folding 3.6 and 6.4 ms, the wheel while everything is read again 3.6 and 6.3 ms, a letter in the filter 4.6 and 11.4 ms. A debug build takes 47 and 122 ms for the wheel, 47 and 76 ms for folding, 37 and 72 ms for a letter.
 - **Not in here, and not shown either:** "Search every source" below a missing name, and Details and Definition in the menu of a table (SCH-2).
 - **For T213:** a group is a row above `List::source` in `rows::all` and `rows::found`, with a `Key` and a `What` of its own. Then the sources are on level 2, and `level` counts from `Below`, while `step` stays as it is because a group does not push its sources in. `place` of a source counts within its group. `place.rs` keeps every parent at the top while you scroll, so leave the group out there. `Turned` is forgotten at the end, and the fold of a group is part of the layout. In a filter, `found` has no groups yet, and `DESIGN.md` wants those with a match, open and without a number. `rebuild` keeps the row under the hand where it was, whatever you add. The menu of a source is `sidebar/menu.rs`, and the foot has room for Undo in `schema/foot.rs`, above all else there.
@@ -625,9 +625,17 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Left for S7, with SRC-3:** "Close 1 idle session" counts a connection that the server has ended while its tab was idle. Nobody hears of that before the next run. `Session` in `connector-api` needs a method that waits for the end, as `closed` in `connector-postgres/src/connect/way.rs` does for a helper program, and `Seat` in `runtime` has to wait for it between two runs and tell `SessionChanged`.
 - **Not tested:** the quotes on a Mac.
 
-**T217 · The system schemas can be opened** · `todo` · **UI**
+**T217 · The system schemas can be opened** · `done` · **UI**
 `app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
 - **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
+- **How:** `schema/system.rs` has the two names and decides what the filter takes from them, for the tree and later for the search in `⌘K` and `⌘P`. The row is `What::System`, its key `Key::System`.
+- **Decided on the way:** if only one of the two was read, the sentence and the button name the other: "information_schema is not read yet, so nothing of it is here." While your own schemas are still being read, nothing of the system stands there as "nothing else", or the first hit would go again under the hand. A source that was never opened does not stop the offer.
+- **The sentence below an error** knows them too, as soon as somebody has read them. `lower(1)` says nothing of `pg_catalog`, where the server looks by itself. A table that somebody here has made is named before one of the same name in `information_schema`.
+- **Checked against the servers:** every table and view of both schemas opens on 15 to 19 and has the columns that the tree shows, without the views about NUMA, which the server refuses on a machine without it. Every function and type is found by the name that `⌘C` copies.
+- **Measured:** nothing of them is read before somebody opens one, and then only that one. With 5,000 tables of a person the row makes no difference that shows: 0.6 to 4 ms for all rows in a debug build, with and without it.
+- **For `runtime`:** after every DDL and every "does not exist", `want_contents` reads again all that was ever opened, in the order of the names. Whoever has opened these two waits for them before `public`, 30 to 240 ms on this machine. They change only with the version of the server, so they can come last or stay as they are.
+- **Proof:** `sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree` in `proof/s2.rs`, on 15 to 19. In the proofs a source is found by its words, because the store does not number the first one 1.
+- **Not tested:** both schemas as an ordinary role. By hand, such a role may not read about 20 of their tables and views, and their rows do not say so before the server refuses.
 
 **T218 · The keychain says for whom a password is** · `done`
 `store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.
@@ -644,7 +652,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
 - **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
 
-**T220 · What the last review of S2 found** · `review` · **UI**
+**T220 · What the last review of S2 found** · `done` · **UI**
 `app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
 - **Done when:**
   - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
@@ -689,7 +697,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 
 **The smallest G1 that helps somebody** is GCP-1, 2, 3, 4 and 6: everything but T2012 and T2013. A person then picks a project, ticks databases, types one password and has its sources in a group. Each source knows its instance from the first day, and the look is stored, so "Look again" can follow in any later slice and finds them. Its entries stay hidden until then. Nothing smaller is useful: a list that makes no sources is a screen to copy addresses from.
 
-**T2001 · Types for Google's programs and what they find** · `todo`
+**T2001 · Types for Google's programs and what they find** · `done`
 `core` and `connector-api`, a new file `cloud.rs` in each; `FakeCloud` in `testkit`; the empty crates `google` and `connector-bigquery` · all of G1 · waits for nothing
 - **`core`:** `InstanceName`, `InstanceLink`, `Way`, `GoogleCertificate`, `CloudRefusal`. **`connector-api`:** `Cloud` and what it returns: besides addresses, kind and state also labels, which regions were silent or that this cannot be known, how many instances Tandem cannot open, and why one needs a proxy.
 - **Careful:** nothing that exists changes here. `Debug` leaves out every name, address and account.
@@ -705,18 +713,18 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **Brings:** `Connector::databases`, the three new `Capabilities`, `cancel` as a time that `runtime` then waits, `DatabaseCause::Cancelled`, `SourceReport` for both kinds, `CatalogScope::Relation`, columns and numbers of tables that are not known yet, nested fields, size, partition column, clustering and `days`.
 - **Done when:** nothing looks different: the pictures of S2 are the same, and a cancel on 15 to 19 ends as `Cancelled` while an administrator's `57014` does not. In the fake catalog a table with unread columns is found by its name, and nothing says that it has none.
 
-**T2004 · A fake `gcloud` records what it receives** · `todo`
+**T2004 · A fake `gcloud` records what it receives** · `done`
 `testkit`, folder `google` · GCP-1 to GCP-6 · waits for nothing
 - **Done when:** one script in Python, without outside modules, plays each case of `facts/gcp-databases.md` section 2 letter by letter, and also: 2,000 projects, a silent region, broken JSON with exit code 0, never answering, and a child that goes on when only its parent is ended. It asks whether it should switch an API on, and does so if a call lets it. Arguments, environment, input, start and end of each process are on record. Two tests at once do not see each other.
 - **Also:** the stand-in for Google's API that the facts were measured with comes into the repository. With it the real `gcloud` of this machine answers the same calls, in a test that is marked ignored. That is the only proof that Google's program takes our arguments.
 - **Careful:** the real one runs with an empty configuration folder of its own, and the test refuses to start if one endpoint does not point to this machine. All names are invented.
 
-**T2005 · Google's programs are found, called and ended** · `todo`
+**T2005 · Google's programs are found, called and ended** · `done`
 `google`, modules `find` and `call` · GCP-1, GCP-6 · after T2001, T2004
 - **Done when:** a login shell that hangs costs 3 s and not more. A chosen file that does not work is named, and no other program is taken. At the time limit, when the answer is dropped and when the runtime ends, no process of the group is left after 1 s†, the child of the fake included. A token in our environment does not reach the child. A marker in arguments, output and errors is not in the log.
 - **Careful:** the child gets our environment without what the facts remove. `CLOUDSDK_CONFIG`, `CLOUDSDK_PYTHON` and the settings of a proxy must pass. Like the token, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` win over the account that we name (source, `core/credentials/store.py`, not in the facts yet), so they go too.
 
-**T2006 · Accounts, projects and instances are listed, and a refusal is told apart** · `todo`
+**T2006 · Accounts, projects and instances are listed, and a refusal is told apart** · `done`
 `google`, module `lists` · GCP-1, GCP-2, GCP-6 · after T2005
 - **Done when:** each line of the table in the facts becomes its own `CloudRefusal`, and Cloud SQL's "does not have permission" becomes "API is off" if that is the reason. Only "not found" says that an instance is gone. On record are only the calls listed in the facts, each with account, project and all three locks. The real `gcloud` gives the same against the stand-in for the API.
 - **Careful:** in Cloud SQL `PRIMARY` is the public address, and `OUTGOING` is none. An authority of unknown kind counts as shared. Shared without a DNS name cannot be checked, and the row says so.
