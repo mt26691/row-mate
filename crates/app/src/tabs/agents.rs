@@ -1,0 +1,220 @@
+//! What the tabs have to do with agents: where the questions stand that come before agents get more, what becomes of the
+//! focus, and the line that says that they no longer see a source.
+
+use super::{Place, Tabs};
+use crate::{
+    agents::{self, LettingEvent},
+    errors::foreign,
+    masks::{Unmask, UnmaskEvent},
+    parts::{Tone, line::Line, question::Focus},
+    strings::agents::off_again,
+};
+use gpui_kit::{AnyView, App, AppContext, Context, Entity, FocusHandle, Subscription, Window};
+use std::collections::BTreeSet;
+use tandem_core::{AgentMode, ColumnRef, Command, Rejection, Removal, Side, SourceId};
+
+/// There is one at a time.
+pub(super) struct Asking {
+    source: SourceId,
+    question: Question,
+    pub at: Place,
+    /// What had the focus before.
+    back: Option<FocusHandle>,
+    _events: Subscription,
+}
+
+enum Question {
+    /// Whether agents may see a source of production.
+    LetIn(Entity<agents::Letting>),
+    /// Whether they may have the values of a column.
+    Unmask(Entity<Unmask>),
+}
+
+impl Asking {
+    pub fn question(&self, cx: &App) -> (AnyView, Focus) {
+        match &self.question {
+            Question::LetIn(question) => (question.clone().into(), question.read(cx).focus()),
+            Question::Unmask(question) => (question.clone().into(), question.read(cx).focus()),
+        }
+    }
+}
+
+/// Which sources agents see, and the one that they saw until a moment ago.
+pub(super) struct Seen {
+    now: BTreeSet<SourceId>,
+    off: Option<SourceId>,
+    /// Hides the line about it.
+    hide: FocusHandle,
+}
+
+impl Seen {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            now: BTreeSet::new(),
+            off: None,
+            hide: cx.focus_handle(),
+        }
+    }
+}
+
+impl Tabs {
+    /// Changes the mode of a source, and asks first if it is one of production.
+    pub(crate) fn set_agent_mode(
+        &mut self,
+        source: SourceId,
+        mode: AgentMode,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = Command::SetAgentMode {
+            source,
+            mode,
+            for_production: false,
+        };
+        let sent = self.desk.update(cx, |desk, cx| desk.send(command, cx));
+        // Refused for another reason only if the source goes. Nobody can choose while the rules cannot be read.
+        if sent.err() == Some(Rejection::AsksFirst) {
+            self.ask_to_let_in(source, back, window, cx);
+        }
+    }
+
+    /// Over what the person looks at now. `back` has the focus again when they have answered.
+    pub(crate) fn ask_to_let_in(
+        &mut self,
+        source: SourceId,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let question = cx.new(|cx| agents::Letting::new(self.desk.clone(), source, cx));
+        let events =
+            cx.subscribe_in(
+                &question,
+                window,
+                move |tabs, _, event, window, cx| match event {
+                    LettingEvent::Done => tabs.leave_asking(window, cx),
+                    LettingEvent::ShowMasked => {
+                        tabs.asking = None;
+                        tabs.show_masked(source, window, cx);
+                    }
+                },
+            );
+        self.ask(source, Question::LetIn(question), events, back, window, cx);
+    }
+
+    pub(super) fn ask_to_unmask(
+        &mut self,
+        source: SourceId,
+        column: ColumnRef,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let question = cx.new(|cx| Unmask::new(self.desk.clone(), source, column, cx));
+        let events = cx.subscribe_in(&question, window, |tabs, _, event, window, cx| {
+            let UnmaskEvent::Done = event;
+            tabs.leave_asking(window, cx);
+        });
+        self.ask(source, Question::Unmask(question), events, back, window, cx);
+    }
+
+    fn ask(
+        &mut self,
+        source: SourceId,
+        question: Question,
+        events: Subscription,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.list = None;
+        self.asking = Some(Asking {
+            source,
+            question,
+            at: self.top(cx),
+            back,
+            _events: events,
+        });
+        self.take_focus(window, cx);
+        cx.notify();
+    }
+
+    fn leave_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asking) = self.asking.take() else {
+            return;
+        };
+        let back = asking.back.filter(|back| back.is_rendered(window));
+        match back {
+            Some(back) => back.focus(window, cx),
+            None => self.take_focus(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// It goes if nobody has to answer any more: the source is gone, agents get it already, or its tab was closed.
+    pub(super) fn follow_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asking) = &self.asking else {
+            return;
+        };
+        let workspace = self.desk.read(cx).workspace();
+        let is_there = workspace.source(asking.source).is_some()
+            && workspace.removal(asking.source) != Some(Removal::UnderWay);
+        let is_settled = match &asking.question {
+            Question::LetIn(_) => workspace.agent_mode(asking.source) > AgentMode::Off,
+            Question::Unmask(question) => question.read(cx).is_settled(cx),
+        };
+        if is_there && !is_settled && self.all_places(cx).contains(&asking.at) {
+            return;
+        }
+        let around = asking.question(cx).1.around;
+        match around.contains_focused(window, cx) {
+            true => self.leave_asking(window, cx),
+            false => self.asking = None,
+        }
+    }
+
+    // ------------------------------------------------------------ a source that agents no longer see
+
+    /// Whoever switched it off: the human in its menu, or a new label or address in its form.
+    pub(super) fn follow_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.desk.read(cx).workspace();
+        let sources = workspace.sources().map(|source| source.id);
+        let now = sources.filter(|source| workspace.agent_mode(*source) > AgentMode::Off);
+        let now: BTreeSet<_> = now.collect();
+        let goes = |source: SourceId| {
+            workspace.source(source).is_none() || workspace.removal(source).is_some()
+        };
+        let mut off = self.seen_by_agents.now.difference(&now).copied();
+        let off = off.find(|source| !goes(*source));
+        let stays = |source: &SourceId| !now.contains(source) && !goes(*source);
+        let before = self.seen_by_agents.off.filter(stays);
+        // That page says it itself, beside the button.
+        let off = off.filter(|_| !self.connects_agent(cx)).or(before);
+        let had_focus = off.is_none() && self.seen_by_agents.hide.is_focused(window);
+        self.seen_by_agents.now = now;
+        self.seen_by_agents.off = off;
+        if had_focus {
+            self.take_focus(window, cx);
+        }
+    }
+
+    fn hide_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had_focus = self.seen_by_agents.hide.is_focused(window);
+        self.seen_by_agents.off = None;
+        if had_focus {
+            self.take_focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Over whatever is open there.
+    pub(super) fn draw_off(&self, side: Side, cx: &Context<Self>) -> Option<Line> {
+        let source = self.seen_by_agents.off.filter(|_| side == self.side(cx))?;
+        let source = self.desk.read(cx).workspace().source(source)?;
+        let words = off_again(&foreign::name(&source.name));
+        let line = Line::new("agents-off", Tone::Plain, words);
+        let hide = cx.listener(|tabs, _, window, cx| tabs.hide_off(window, cx));
+        Some(line.hide("agents-off-hide", &self.seen_by_agents.hide, hide))
+    }
+}

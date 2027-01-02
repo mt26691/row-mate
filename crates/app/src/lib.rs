@@ -40,6 +40,7 @@ pub mod editor;
 mod errors;
 pub mod grid;
 mod groups;
+mod masks;
 pub mod parts;
 mod schema;
 pub mod shell;

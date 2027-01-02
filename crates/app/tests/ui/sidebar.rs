@@ -1,3 +1,4 @@
+mod agents;
 pub mod menu;
 
 use crate::support::{Given, Opened, config, has_focus, is_on};

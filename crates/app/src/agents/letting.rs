@@ -4,17 +4,17 @@ use super::connect::refusal;
 use crate::{
     desk::Desk,
     errors::foreign,
+    masks::Known,
     parts::{
         self, Tone, note,
-        question::{Focus, Question, safe},
-        quiet, said,
+        question::{self, Focus, Question, safe},
+        quiet,
     },
     strings::{agents as text, form::Words},
-    theme::{self, tokens::Palette},
+    theme,
 };
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, IntoElement, ParentElement, Render, Role,
-    SharedString, Styled, Subscription, Window, component::v_flex, div, px,
+    App, Context, Entity, EventEmitter, IntoElement, Render, Styled, Subscription, Window, div,
 };
 use tandem_core::{AgentMode, Command, Event, SourceConfig, SourceId};
 
@@ -30,6 +30,8 @@ pub(crate) struct Letting {
 pub(crate) enum LettingEvent {
     /// They see it, or the human does not want that.
     Done,
+    /// The human wants to know first which columns are masked.
+    ShowMasked,
 }
 
 impl EventEmitter<LettingEvent> for Letting {}
@@ -77,7 +79,9 @@ impl Render for Letting {
             return div().into_any_element();
         };
         let SourceConfig::Postgres(config) = &source.config;
-        let facts = text::what_they_see(&foreign::name(&config.role));
+        let known = Known::of(self.source, self.desk.read(cx).workspace());
+        let masked = known.masked().map(|masked| masked.len());
+        let facts = text::what_they_see(&foreign::name(&config.role), masked);
         let for_good = text::for_good();
         let says = [text::EVERY_AGENT.to_owned()]
             .into_iter()
@@ -103,7 +107,7 @@ impl Render for Letting {
                 .map(|words| note("agents-question-trouble", Tone::Error, words, palette)),
         )
         .child(quiet("agents-question-who", text::EVERY_AGENT, palette).text_color(palette.text))
-        .child(draw_facts(facts, palette))
+        .child(question::facts("agents-question-fact", facts, palette))
         .child(note(
             "agents-question-for-good",
             Tone::Plain,
@@ -115,6 +119,10 @@ impl Render for Letting {
                 .on_click(cx.listener(|question, _, _, cx| question.let_in(cx))),
         )
         .answer(
+            parts::big_button("agents-show-masked", text::SHOW_MASKED)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(LettingEvent::ShowMasked))),
+        )
+        .answer(
             safe("agents-keep-off", text::KEEP_OFF, move |_, window, cx| {
                 keep(window, cx);
             })
@@ -122,23 +130,4 @@ impl Render for Letting {
         )
         .into_any_element()
     }
-}
-
-/// Two columns. A screen reader reads each line as one.
-fn draw_facts(facts: [Words; 4], palette: &Palette) -> Div {
-    let lines = facts.into_iter().enumerate().map(|(at, (what, how))| {
-        let line = SharedString::from(format!("{what}: {how}"));
-        said(("agents-question-fact", at), Role::Label, line)
-            .flex()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(120.))
-                    .text_color(palette.text_3)
-                    .child(what),
-            )
-            .child(div().flex_1().min_w_0().child(how))
-    });
-    v_flex().gap(px(5.)).children(lines)
 }

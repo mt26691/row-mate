@@ -78,7 +78,7 @@ use message::{Act, Button};
 use place::{Place, ROW};
 use rows::{Branch, Mark, Row, What};
 use std::{cell::RefCell, collections::HashMap, mem, sync::Arc, time::Duration};
-use tandem_core::{Event, GroupName, Source, SourceId};
+use tandem_core::{AgentMode, Event, GroupName, Source, SourceId};
 use tandem_runtime::{CatalogScope, Reading};
 
 /// With less than that, words go that the icon says too.
@@ -101,7 +101,7 @@ pub(crate) struct Tree {
     rows: Vec<Row>,
     selected: Option<usize>,
     place: Place,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
     /// Of the buttons in messages and at the foot.
     buttons: RefCell<HashMap<SharedString, FocusHandle>>,
     /// Where the mouse is over the rows, counted from their upper end.
@@ -251,6 +251,7 @@ impl Tree {
             source: source.clone(),
             view: catalogs.view(source),
             up: sidebar::mark::Mark::of(source.id, workspace),
+            is_seen: workspace.agent_mode(source.id) > AgentMode::Off,
         };
         self.branches = groups::in_order(workspace).iter().map(branch).collect();
         self.turned.fold(&workspace.layout().folded);

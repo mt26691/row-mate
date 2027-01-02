@@ -8,6 +8,7 @@ pub mod errors;
 pub mod form;
 pub mod grid;
 pub mod groups;
+pub mod masks;
 pub mod numbers;
 pub mod password;
 pub mod progress;

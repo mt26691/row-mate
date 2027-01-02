@@ -16,18 +16,18 @@
 //! | `find` | what the filter of the list finds |
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
-//! | `forms` | the forms in which sources are added and changed, and the page for a new agent |
+//! | `forms` | the forms in which sources are added and changed, and the pages about agents |
 //! | `split` | the two sides of the window |
 //! | `cover` | the question that covers what is on top |
 //! | `removing` | the questions before a source is removed, and what came of it |
-//! | `letting` | the question before agents see a source of production |
+//! | `agents` | the questions before agents get more, and the line that they no longer see a source |
 //! | `unstored` | says that the keychain did not take a password |
 
+mod agents;
 mod bar;
 mod cover;
 mod fit;
 mod forms;
-mod letting;
 mod list;
 mod marks;
 mod menu;
@@ -51,6 +51,7 @@ use crate::{
     sources::{Edit, Found, Start, StartEvent},
     strings::tabs as text,
 };
+use agents::{Asking, Seen};
 use bar::BarEvent;
 use cover::Covers;
 use forms::{FormId, OpenForm};
@@ -59,7 +60,6 @@ use gpui_kit::{
     ParentElement, Render, Styled, Subscription, Window,
     component::{menu::ShowContextMenu, v_flex},
 };
-use letting::Letting;
 use list::{List, ListEvent};
 use marks::{Mark, Unseen};
 use names::Name;
@@ -109,7 +109,8 @@ pub struct Tabs {
     connecting: Option<Entity<Connect>>,
     covers: Covers,
     removing: Removing,
-    letting: Option<Letting>,
+    asking: Option<Asking>,
+    seen_by_agents: Seen,
     unstored: Unstored,
     list: Option<OpenList>,
     menu: Option<OpenMenu>,
@@ -164,7 +165,8 @@ impl Tabs {
             connecting: None,
             covers: Covers::default(),
             removing: Removing::default(),
-            letting: None,
+            asking: None,
+            seen_by_agents: Seen::new(cx),
             unstored: Unstored::default(),
             list: None,
             menu: None,
@@ -313,6 +315,7 @@ impl Tabs {
         self.look_at_top(window, cx);
         self.follow_questions(window, cx);
         self.follow_unstored(window, cx);
+        self.follow_seen(window, cx);
         if out_of_sight {
             self.take_focus(window, cx);
         }

@@ -19,7 +19,7 @@ mod setup;
 mod tests;
 mod title;
 
-pub(crate) use connect::{Connect, ConnectEvent};
+pub(crate) use connect::{Connect, ConnectEvent, refusal};
 pub(crate) use letting::{Letting, LettingEvent};
 pub use setup::Kind;
 pub(crate) use title::Title;
@@ -33,7 +33,7 @@ use tandem_core::{AgentMode, Source, Workspace};
 
 /// A sentence of ours in which parts between ` are code, and those between ** stand out. Never for words of somebody else:
 /// these signs can be in them.
-fn marked(id: impl Into<ElementId>, words: &str, cx: &App) -> Said {
+pub(crate) fn marked(id: impl Into<ElementId>, words: &str, cx: &App) -> Said {
     let (mut plain, mut code, mut strong) = (String::new(), Vec::new(), Vec::new());
     for (at, part) in words.split("**").enumerate() {
         let from = plain.len();

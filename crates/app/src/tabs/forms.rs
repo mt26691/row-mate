@@ -1,23 +1,25 @@
-//! The pages that are no tabs of the workspace: the forms for sources, and the page on which an agent is connected. Each
-//! has a tab that stands behind those of the workspace, and is gone after a restart.
+//! The pages that are no tabs of the workspace: the forms for sources, the page on which an agent is connected, and the
+//! masked columns of a source. Each has a tab that stands behind those of the workspace, and is gone after a restart.
 //!
 //! There is one form for each source that is changed, one for a new source, and one for each copy. What was added and not
-//! touched since makes room for the next new one. An agent is connected on one page at a time.
+//! touched since makes room for the next new one. An agent is connected on one page at a time, and a source has one page
+//! for its columns.
 //!
 //! Nothing brings a form back that is closed. So if something in it would be lost, its tab asks first.
 
 use super::{Place, Tabs, names};
 use crate::{
     agents::{Connect, ConnectEvent},
+    masks::{self, PageEvent},
     parts::question::Focus,
     sources::{FormEvent, Found, Leave, LeaveEvent, SourceForm, Unsaved},
-    strings::{agents::CONNECT, form::NEW},
+    strings::{agents::CONNECT, form::NEW, masks::page as masked_columns},
 };
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
     WeakFocusHandle, Window,
 };
-use tandem_core::{GroupName, Side, Source, SourceId};
+use tandem_core::{AgentMode, GroupName, Side, Source, SourceId};
 use tandem_runtime::FoundSource;
 
 /// Counts from 1, and no number comes again.
@@ -39,6 +41,8 @@ pub(super) struct OpenForm {
 enum Page {
     Source(Entity<SourceForm>, OpenedFor),
     Agent(Entity<Connect>),
+    /// The masked columns of this source.
+    Masks(Entity<masks::Page>, SourceId),
 }
 
 struct Closing {
@@ -62,6 +66,7 @@ impl OpenForm {
         match &self.page {
             Page::Source(form, _) => form.clone().into(),
             Page::Agent(page) => page.clone().into(),
+            Page::Masks(page, _) => page.clone().into(),
         }
     }
 
@@ -69,16 +74,29 @@ impl OpenForm {
         matches!(self.page, Page::Agent(_))
     }
 
+    /// The source whose masked columns stand here.
+    pub fn masks_of(&self) -> Option<SourceId> {
+        match self.page {
+            Page::Masks(_, source) => Some(source),
+            Page::Source(..) | Page::Agent(_) => None,
+        }
+    }
+
     fn form(&self) -> Option<&Entity<SourceForm>> {
         match &self.page {
             Page::Source(form, _) => Some(form),
-            Page::Agent(_) => None,
+            Page::Agent(_) | Page::Masks(..) => None,
         }
     }
 
     /// The source that is changed here. `None` as long as it is not added.
-    fn source(&self, cx: &App) -> Option<SourceId> {
+    fn changes(&self, cx: &App) -> Option<SourceId> {
         self.form()?.read(cx).source()
+    }
+
+    /// The source that it is about. It goes with it.
+    fn source(&self, cx: &App) -> Option<SourceId> {
+        self.masks_of().or_else(|| self.changes(cx))
     }
 
     fn is_for(&self, what: OpenedFor) -> bool {
@@ -91,6 +109,7 @@ impl Focusable for OpenForm {
         match &self.page {
             Page::Source(form, _) => form.focus_handle(cx),
             Page::Agent(page) => page.focus_handle(cx),
+            Page::Masks(page, _) => page.focus_handle(cx),
         }
     }
 }
@@ -116,7 +135,7 @@ impl Tabs {
             .is_some_and(|form| form.read(cx).source().is_none())
     }
 
-    /// The source that this form changes. `None` as long as it is not added.
+    /// The source that this page is about. `None` as long as it is not added.
     pub(super) fn source_of(&self, form: FormId, cx: &App) -> Option<SourceId> {
         self.page(form)?.source(cx)
     }
@@ -198,7 +217,7 @@ impl Tabs {
     /// Goes to the form that changes this source.
     pub fn edit(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
         let mut forms = self.forms.iter();
-        let same = forms.find(|open| open.source(cx) == Some(source));
+        let same = forms.find(|open| open.changes(cx) == Some(source));
         if let Some(id) = same.map(|open| open.id) {
             self.turn_to(Place::Form(id), window, cx);
         } else {
@@ -290,6 +309,45 @@ impl Tabs {
         self.turn_to(Place::Form(id), window, cx);
     }
 
+    /// Goes to the page with the masked columns of this source.
+    pub(crate) fn show_masked(
+        &mut self,
+        source: SourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut forms = self.forms.iter();
+        let same = forms.find(|open| open.masks_of() == Some(source));
+        let id = match same.map(OpenForm::id) {
+            Some(id) => id,
+            None => self.open_masked(source, window, cx),
+        };
+        self.turn_to(Place::Form(id), window, cx);
+    }
+
+    fn open_masked(
+        &mut self,
+        source: SourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormId {
+        let id = self.next_form();
+        let page = cx.new(|cx| masks::Page::new(self.desk.clone(), source, window, cx));
+        let events = cx.subscribe_in(&page, window, move |tabs, _, event, window, cx| {
+            let back = window.focused(cx);
+            match event {
+                PageEvent::Unmask(column) => {
+                    tabs.ask_to_unmask(source, column.clone(), back, window, cx);
+                }
+                PageEvent::LetIn => {
+                    tabs.set_agent_mode(source, AgentMode::Draft, back, window, cx);
+                }
+            }
+        });
+        self.put_form(id, Page::Masks(page, source), events, cx);
+        id
+    }
+
     fn open_agent(
         &mut self,
         page: Option<Entity<Connect>>,
@@ -346,7 +404,12 @@ impl Tabs {
         let source = self.source_of(id, cx);
         let workspace = self.desk.read(cx).workspace();
         let name = source.and_then(|source| names::source_name(workspace, source));
-        name.unwrap_or(NEW.into())
+        let is_about_masks = self.page(id).is_some_and(|page| page.masks_of().is_some());
+        match name {
+            Some(name) if is_about_masks => masked_columns(&name).into(),
+            Some(name) => name,
+            None => NEW.into(),
+        }
     }
 
     /// What is lost if it goes now.

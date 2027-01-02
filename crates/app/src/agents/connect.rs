@@ -510,7 +510,7 @@ fn is_taken(name: &str, workspace: &Workspace) -> bool {
     names.any(|one| one == name)
 }
 
-pub(super) fn refusal(why: &Rejection) -> Words {
+pub(crate) fn refusal(why: &Rejection) -> Words {
     match why {
         Rejection::AgentsNotKnown => text::not_readable(),
         _ => text::refused(),

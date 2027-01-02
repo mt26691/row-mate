@@ -70,6 +70,7 @@ fn branch(schemas: Vec<Schema>) -> Branch {
             contents: contents.map(|one| (one.name.clone(), known(one))).collect(),
         }),
         up: None,
+        is_seen: false,
     }
 }
 

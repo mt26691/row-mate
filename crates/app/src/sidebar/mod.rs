@@ -4,9 +4,11 @@
 //! | --- | --- |
 //! | `mark` | what stands in the place of a source's icon while something is up with it |
 //! | `menu` | the menu of a source |
+//! | `agents` | the part of it that says what agents can do there |
 //!
 //! The rows are drawn by `schema`, the ones of the sources too.
 
+mod agents;
 pub(crate) mod mark;
 mod menu;
 

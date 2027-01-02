@@ -5,11 +5,14 @@
 //! focus is in here, and Tab stays in here too: what is below can be seen and not used.
 
 use crate::{
-    strings::{ESC, sources as text},
-    theme::{self, tokens},
+    strings::{ESC, form::Words, sources as text},
+    theme::{
+        self,
+        tokens::{self, Palette},
+    },
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, App, ClickEvent, Div, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Role,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::FocusTrapElement,
@@ -117,6 +120,29 @@ impl Question {
         self.answers.push(answer.into_any_element());
         self
     }
+}
+
+/// What is so, in two columns. A screen reader reads each line as one.
+pub(crate) fn facts(
+    id: &'static str,
+    facts: impl IntoIterator<Item = Words>,
+    palette: &Palette,
+) -> Div {
+    let lines = facts.into_iter().enumerate().map(|(at, (what, how))| {
+        let line = SharedString::from(format!("{what}: {how}"));
+        super::said((id, at), Role::Label, line)
+            .flex()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(120.))
+                    .text_color(palette.text_3)
+                    .child(what),
+            )
+            .child(div().flex_1().min_w_0().child(how))
+    });
+    v_flex().gap(px(5.)).children(lines)
 }
 
 /// The button for the safe answer, which Esc gives too.
