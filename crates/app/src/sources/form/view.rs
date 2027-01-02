@@ -639,6 +639,7 @@ impl Render for SourceForm {
             )
             .child(self.address_row(cx))
             .child(self.plain_row(Field::Label, cx))
+            .child(self.group_row(cx))
             .child(self.environment_row(window, cx))
             .child(self.server_row(cx))
             .child(self.plain_row(Field::Database, cx))

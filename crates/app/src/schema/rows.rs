@@ -9,12 +9,14 @@ use super::{
 };
 use crate::sidebar::mark;
 use crate::{
+    errors::foreign,
+    groups,
     parts::hidden::written_out,
     strings::{removing, schema as text},
 };
 use gpui_kit::SharedString;
 use std::{collections::BTreeMap, sync::Arc};
-use tandem_core::{Hidden, RelationRef, RunError, Source, SourceId, TextRange};
+use tandem_core::{GroupName, Hidden, RelationRef, RunError, Source, SourceId, TextRange};
 use tandem_runtime::{
     Cached, CatalogView, Found, FoundIn, Function, Hit, KeyKind, NoAccess, Partitions, Reading,
     Relation, RelationKind, Schema, SchemaInfo, TypeKind, UserType,
@@ -59,6 +61,17 @@ impl Branch {
         }
     }
 
+    fn need(&self) -> Option<Need> {
+        Some(match self.mark() {
+            Mark::None => return None,
+            Mark::Bad if self.is_lost() => Need::Lost,
+            Mark::Bad => Need::NotRead,
+            Mark::Waiting => Need::Password,
+            Mark::Removing => Need::Removing,
+            Mark::Reading => Need::Reading,
+        })
+    }
+
     pub fn was_never_opened(&self) -> bool {
         let list = &self.view.schemas;
         list.known.is_none() && matches!(list.reading, Reading::Idle)
@@ -100,7 +113,7 @@ pub(crate) struct Row {
     /// The one that it is about or stands below, if there is one.
     pub source: Option<SourceId>,
     pub what: What,
-    /// Its place in the list.
+    /// The row that it stands below.
     pub parent: Option<usize>,
     /// For a screen reader, from 1.
     pub level: usize,
@@ -130,8 +143,38 @@ pub(crate) enum What {
     /// One line of ours, and the row that it is about.
     Quiet(Key, SharedString),
     Message(Key, Arc<Message>),
-    /// So many sources cannot be used.
-    Unusable(usize),
+    Group(Arc<Group>),
+    /// So many sources cannot be used. And whether there are groups above it.
+    Unusable(usize, bool),
+}
+
+/// Sources under one name of the human's.
+pub(crate) struct Group {
+    pub name: GroupName,
+    /// How many of them this version can read.
+    pub sources: usize,
+    /// What they need while the group is folded, which hides them. The strongest first.
+    pub needs: Vec<(SharedString, Need)>,
+}
+
+/// What a source in a folded group needs, the strongest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Need {
+    Lost,
+    NotRead,
+    Password,
+    /// Nobody has to do anything about these two.
+    Removing,
+    Reading,
+}
+
+impl Need {
+    pub fn is_for_a_person(self) -> bool {
+        match self {
+            Self::Lost | Self::NotRead | Self::Password => true,
+            Self::Removing | Self::Reading => false,
+        }
+    }
 }
 
 pub(crate) struct SchemaRow {
@@ -188,6 +231,7 @@ impl Row {
             within(schema_of(relation), thing(relation.relation.name.clone()))
         };
         match &self.what {
+            What::Group(group) => Key::group(&group.name),
             What::Source(source, _) => Key::Source(source.id),
             What::Schema(schema) => within(&schema.name, Thing::Schema),
             What::Folder(schema, which, _) => within(&schema.name, Thing::Folder(*which)),
@@ -238,7 +282,7 @@ impl Row {
             What::Quiet(about, _) => Key::Words(Box::new(about.clone()), Words::Quiet),
             What::Message(Key::Nothing, _) => Key::Nothing,
             What::Message(about, _) => Key::Words(Box::new(about.clone()), Words::Message),
-            What::Unusable(_) => Key::Unusable,
+            What::Unusable(..) => Key::Unusable,
         }
     }
 
@@ -249,7 +293,9 @@ impl Row {
                 return matches!(&self.what, What::Source(of, _) if of.id == *source);
             }
             Key::In(source, schema, thing) => (source, schema, thing),
-            Key::Words(..) | Key::Nothing | Key::Unusable => return self.key() == *key,
+            Key::Group(_) | Key::Words(..) | Key::Nothing | Key::Unusable => {
+                return self.key() == *key;
+            }
         };
         if self.source != Some(*source) {
             return false;
@@ -293,7 +339,8 @@ impl Row {
             What::Type(schema, at) => written_out(&user_type(schema, *at).name).into(),
             What::Quiet(_, words) => words.clone(),
             What::Message(_, message) => message.title.clone(),
-            What::Unusable(count) => removing::unusable(*count).into(),
+            What::Group(group) => group.name.as_str().to_owned().into(),
+            What::Unusable(count, _) => removing::unusable(*count).into(),
         }
     }
 
@@ -319,7 +366,7 @@ impl Row {
     /// The schema that it stands in. `None` for a source and for the words below one.
     pub fn schema(&self) -> Option<&str> {
         match &self.what {
-            What::Source(..) | What::Unusable(_) => None,
+            What::Group(_) | What::Source(..) | What::Unusable(..) => None,
             What::Schema(schema) => Some(&schema.name),
             What::Folder(schema, ..)
             | What::Extension(schema, _)
@@ -451,17 +498,30 @@ pub(crate) fn count_tables(schema: &Schema) -> u64 {
 
 // ------------------------------------------------------------ without a filter
 
-/// The whole tree, with what is unfolded. So many sources are `unusable`.
+/// The whole tree, with what is unfolded. The branches are in the order of [`groups::in_order`], and so many sources are
+/// `unusable`.
 pub(crate) fn all(branches: &[Branch], unusable: usize, turned: &Turned) -> Vec<Row> {
     let mut list = List::new(turned);
-    let all = branches.len() + usize::from(unusable > 0);
-    for (at, branch) in branches.iter().enumerate() {
-        list.source(branch, (at + 1, all));
-    }
+    let branches: Vec<_> = branches.iter().collect();
+    let last = usize::from(unusable > 0);
+    list.groups(&branches, last, |list, branch, stands| {
+        list.source(branch, stands);
+    });
     if unusable > 0 {
-        list.push_alone(What::Unusable(unusable), (all, all));
+        let all = list.tops(&branches) + last;
+        let has_groups = branches.iter().any(|branch| branch.source.group.is_some());
+        let what = What::Unusable(unusable, has_groups);
+        list.push_alone(what, (all, all), None);
     }
     list.rows
+}
+
+/// Where a source stands.
+#[derive(Clone, Copy)]
+struct Stands {
+    /// The row of its group.
+    group: Option<usize>,
+    place: (usize, usize),
 }
 
 struct List<'a> {
@@ -526,8 +586,59 @@ impl<'a> List<'a> {
         self.rows.len() - 1
     }
 
-    /// One that stands below no other, and is about no source.
-    fn push_alone(&mut self, what: What, place: (usize, usize)) {
+    /// How many rows there are that stand below no other.
+    fn tops(&self, branches: &[&Branch]) -> usize {
+        chunks(branches)
+            .map(|chunk| match chunk[0].source.group {
+                Some(_) => 1,
+                None => chunk.len(),
+            })
+            .sum()
+    }
+
+    /// The sources in their groups. `behind` them come so many rows more that stand below no other.
+    fn groups(
+        &mut self,
+        branches: &[&Branch],
+        behind: usize,
+        mut source: impl FnMut(&mut Self, &Branch, Stands),
+    ) {
+        let all = self.tops(branches) + behind;
+        let mut at = 0;
+        for chunk in chunks(branches) {
+            let Some(name) = &chunk[0].source.group else {
+                for branch in chunk {
+                    at += 1;
+                    let (group, place) = (None, (at, all));
+                    source(self, branch, Stands { group, place });
+                }
+                continue;
+            };
+            at += 1;
+            let open = !self.turned.is_folded(name);
+            let needs = chunk.iter().filter(|_| !open);
+            let needs = needs.filter_map(|branch| {
+                let name = SharedString::from(foreign::name(&branch.source.name));
+                Some((name, branch.need()?))
+            });
+            let mut needs: Vec<_> = needs.collect();
+            needs.sort_by_key(|(_, need)| *need);
+            let group = Group {
+                name: name.clone(),
+                sources: chunk.len(),
+                needs,
+            };
+            self.push_alone(What::Group(Arc::new(group)), (at, all), Some(open));
+            let group = Some(self.rows.len() - 1);
+            for (at, branch) in chunk.iter().enumerate().filter(|_| open) {
+                let place = (at + 1, chunk.len());
+                source(self, branch, Stands { group, place });
+            }
+        }
+    }
+
+    /// One that stands below no other, and is about no single source.
+    fn push_alone(&mut self, what: What, place: (usize, usize), open: Option<bool>) {
         self.rows.push(Row {
             source: None,
             what,
@@ -535,27 +646,29 @@ impl<'a> List<'a> {
             level: 1,
             step: 0,
             place,
-            open: None,
+            open,
             marks: Vec::new(),
         });
     }
 
-    fn push_source(&mut self, branch: &Branch, place: (usize, usize), open: Option<bool>) -> Below {
+    /// In a group it is one level deeper, though nothing of it moves in.
+    fn push_source(&mut self, branch: &Branch, stands: Stands, open: Option<bool>) -> Below {
         let source = branch.source.id;
+        let level = 1 + usize::from(stands.group.is_some());
         self.rows.push(Row {
             source: Some(source),
             what: What::Source(branch.source.clone(), branch.mark()),
-            parent: None,
-            level: 1,
+            parent: stands.group,
+            level,
             step: 0,
-            place,
+            place: stands.place,
             open,
             marks: Vec::new(),
         });
         Below {
             source,
             parent: self.rows.len() - 1,
-            level: 2,
+            level: level + 1,
             step: 1,
         }
     }
@@ -568,10 +681,10 @@ impl<'a> List<'a> {
         self.push(below, What::Message(about, Arc::new(message)), (1, 1), None);
     }
 
-    fn source(&mut self, branch: &Branch, place: (usize, usize)) {
+    fn source(&mut self, branch: &Branch, stands: Stands) {
         let id = branch.source.id;
         let open = self.turned.source(id);
-        let below = self.push_source(branch, place, Some(open));
+        let below = self.push_source(branch, stands, Some(open));
         if !open {
             return;
         }
@@ -951,11 +1064,19 @@ pub(crate) fn found(
         .iter()
         .flat_map(visible)
         .any(|one| !one.own.is_empty());
-    for (at, (branch, found)) in with_hits.iter().enumerate() {
+    let hits_of = |source: SourceId| {
+        let mut all = with_hits.iter();
+        all.find(|(branch, _)| branch.source.id == source)
+    };
+    let sources: Vec<_> = with_hits.iter().map(|(branch, _)| *branch).collect();
+    list.groups(&sources, 0, |list, branch, stands| {
+        let Some((_, found)) = hits_of(branch.source.id) else {
+            return;
+        };
         let open = !turned.source(found.source);
-        let below = list.push_source(branch, (at + 1, with_hits.len()), Some(open));
+        let below = list.push_source(branch, stands, Some(open));
         if !open {
-            continue;
+            return;
         }
         let (mut at, of) = (0, schemas(found));
         let mut hits: Vec<_> = visible(found).filter(|one| one.count() > 0).collect();
@@ -964,20 +1085,26 @@ pub(crate) fn found(
             at += 1;
             list.found_in(one, own, (at, of), below);
         }
-    }
+    });
     if with_hits.is_empty() {
         let looked = found.iter().filter(|found| visible(found).next().is_some());
         let looked: Vec<_> = looked
             .filter_map(|found| branch_of(branches, found.source))
             .collect();
-        for (at, branch) in looked.iter().enumerate() {
-            list.push_source(branch, (at + 1, looked.len()), None);
-        }
+        list.groups(&looked, 0, |list, branch, stands| {
+            list.push_source(branch, stands, None);
+        });
         if !branches.is_empty() {
-            list.push_alone(What::Message(Key::Nothing, Arc::new(nothing())), (1, 1));
+            let what = What::Message(Key::Nothing, Arc::new(nothing()));
+            list.push_alone(what, (1, 1), None);
         }
     }
     list.rows
+}
+
+/// Those without a group, and then each group.
+fn chunks<'a>(branches: &'a [&'a Branch]) -> impl Iterator<Item = &'a [&'a Branch]> {
+    branches.chunk_by(|one, other| groups::are_together(&one.source, &other.source))
 }
 
 fn branch_of(branches: &[Branch], source: SourceId) -> Option<&Branch> {

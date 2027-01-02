@@ -40,7 +40,6 @@ impl SourceForm {
     pub fn copy(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
         self.fill_from(source, window, cx);
         self.is_copy = true;
-        self.group = source.group.clone();
         self.own.remove(&Field::Label);
         self.propose_label(Some(&text::copy_of(source.name.trim())), window, cx);
         self.own.insert(Field::Label);
@@ -61,6 +60,7 @@ impl SourceForm {
             self.set(field, value, window, cx);
         }
         self.is_all_chosen(source.environment, config);
+        self.set_group(source.group.clone(), window, cx);
     }
 
     /// From now on nothing in here follows something else, such as the label the host. Only TLS does, if it is what
@@ -102,6 +102,7 @@ impl SourceForm {
             || self.password(cx).is_some()
             || self.will_forget(cx)
             || self.value(Field::Label, cx) != old.name.trim()
+            || self.has_other_group(old.group.as_ref(), cx)
             || self.chosen_environment(cx).0 != Some(old.environment)
             || self.config(cx).as_ref() != Some(config)
     }

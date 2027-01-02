@@ -558,9 +558,16 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T211:** the test of `proof/s2.rs` covers the form, the question, a removal and a restart. There is no keychain on that display, so every removal is refused first. To try a real one see `facts/store.md`.
 - **To look at on a Mac:** the dialogs of the keychain at the first use, at a change and at a removal; the name of the app for passwords in the line about an entry that stayed; `⌫` on a row.
 
-**T213 · Sources stand in groups** · `todo` · **UI**
-`app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
+**T213 · Sources stand in groups** · `review` · **UI**
+`app`, modules `groups`, `schema` and `sources` · SRC-8 · after T207, T209
 - **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
+- **Where it is:** `groups/` has the order for every list of sources and the field that chooses a group, in the form and over the tree. `schema/group.rs` is the row of a group, its name, its menu and Undo, `schema/drag.rs` moves a source with the mouse, `sources/form/group.rs` is the field of the form. A new list of sources takes `groups::in_order`.
+- **Decided on the way, not in the mockups:** Undo is also offered after a plain new name and after one source was moved, and the foot says what happened. Something that a folded group says and the design does not have is "removing". A group cannot be changed while one of its sources is being removed, and the foot says so. Leaving the field of a name with the mouse keeps a new name, but puts nothing together: that needs Enter. Undo after a move folds the group again that had unfolded for it.
+- **The keys:** `⇧F6` stays the command of a tab, and the tree answers it only on the row of a group. `⌘G` and `⌘Z` of the tree are free while somebody types, so the editor can still have `⌘G` for "find next".
+- **Without groups nothing differs:** ten pictures of the tree, its filter and its faults in both themes are the same as before, pixel for pixel. The form has one field more, and the menu of a source one entry, as the design wants.
+- **For T211:** the test of `proof/s2.rs` covers the form, `⌘G`, dragging, a restart, putting two groups together and Undo. `tree` there says what a person sees of the groups.
+- **For T2013:** the mark "1 gone" of a folded group is not there, because nothing in `core` says so yet. It is one more `Need` in `schema/rows.rs`.
+- **To look at on a Mac:** `⌘G` and `⌘Z` in the tree, and what hangs at the mouse while a source is dragged.
 
 **T210 · A second start brings the first window forward** · `done`
 `desktop`, `run_with` in `app` · APP-1 · after T201

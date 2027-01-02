@@ -4,6 +4,7 @@
 
 pub(crate) mod copy;
 pub(crate) mod edge;
+pub(crate) mod find;
 pub(crate) mod hidden;
 pub(crate) mod line;
 pub(crate) mod menu;
