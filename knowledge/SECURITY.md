@@ -173,7 +173,8 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 ## Secrets and logs
 
 - Passwords and tokens live in the OS keychain. Types that hold them print as `[secret]`.
-- **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and the record of the source says whether it may be read: only after the keychain has confirmed that very password, and never again once the source leads elsewhere. So an app that ends halfway asks for the password once more. Tests with random orders and ends of the app look for a server that got one of another.
+- **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and **the entry itself says for which login its password is.** Whoever reads it names the login that he wants it for, and a password of another login counts as not there. This is one rule in one place, `store/src/entry.rs`. So our own file decides nothing here: an older copy that comes back, or a host that somebody has written into it, gets no password, and Tandem asks once. The record of the source only says whether there is one to look for: after the keychain has confirmed it, and no longer once the source leads elsewhere. So an app that ends halfway also asks once more. Tests with random orders, ends of the app and older files look for a server that got one of another.
+- Database, TLS and certificate authority are not part of the login. Whoever can write our file can still turn TLS off for the same host.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
 - gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
 

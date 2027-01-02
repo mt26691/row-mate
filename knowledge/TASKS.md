@@ -471,7 +471,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T209, the keychain:** `Saving` becomes `InKeychain`, or `OnlyThisSession` if the keychain refused or the source itself could not be saved; `StorePassword` tries again. If `has_left_password`, the keychain kept a password that nobody reads any more: say so, with the entry to delete. It ends when another one is stored or the source is removed.
 - **For T209, removing:** send `RemoveSource` with `leave_password: false`. While `removal` is `UnderWay` every command about the source is `TooLate`. `Failed(KeychainRefused)` means that nothing has changed, and only then offer `leave_password: true`. After `Failed` with an error of the disk the password is already gone from the keychain, and the state of the source says so. On a Linux without a keychain every removal is refused first, also of a source that never had a password there; say then that nothing can be left behind, if its state is `NotGiven` and `has_left_password` is false.
 - **A crash** between the keychain and the disk leaves a source without its password, never the other way round; it then asks. Two entries can stay that nobody reads: one of the old host, if the crash comes before the keychain has let go of it, and a typed one that was stored a moment before its source said so. Both go with the next password that is stored, or with the source.
-- **Repaired in T215:** this was not true for a password on its way. `Saving` on the disk counted as `InKeychain` at the next start, so an end while the keychain asked sent the password of the old host to the new one. Now only `InKeychain` does, which the keychain has confirmed for the login in that record. Whoever ends the app in those seconds types the password once more. `core` (`any_order`) and `runtime` (`restarts.rs`, with the real runtime) end the app at any step of random orders and look who got what.
+- **Repaired in T215:** this was not true for a password on its way. `Saving` on the disk counted as `InKeychain` at the next start, so an end while the keychain asked sent the password of the old host to the new one. Now only `InKeychain` does, which the keychain has confirmed for the login in that record. Whoever ends the app in those seconds types the password once more. `core` (`any_order`) and `runtime` (`restarts.rs`, with the real runtime) end the app at any step of random orders and look who got what. Since T218 the entry itself says for which login it is, so an older record cannot be wrong about it either.
 - **Nobody waits for the keychain to let go of an old password,** because it can ask the human first. The question for the new one comes before that, and until then nothing reads the entry. A test that looks into the keychain waits until the keychain itself says so.
 - **Shown against the real servers** in `desktop/tests/connections.rs`, because `runtime` may not know the connector: 15 to 19 count their connections in `pg_stat_activity` and say which role came, and the difficult server says which password was taken.
 - **Not in here:** the 10 idle minutes of ADR 6, and a check before use whether an idle connection still lives (SRC-3, S7).
@@ -617,6 +617,17 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
 - **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
 
+**T218 · The keychain says for whom a password is** · `review`
+`store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.
+- **Done when:** a password is handed out for the host, port and role that it was given for and for no other, whatever our own file says. An older copy of the file, and the one from before an update, lead to one question. The random orders in `restarts.rs` bring back any file that there ever was.
+- **How:** an entry is one line, `{"host":"db.example.com","port":5432,"role":"reader","password":"…"}`. `store/src/entry.rs` writes it and is the only place that decides whether it fits. `password` and `save_password` take the login, so nobody can forget to name one.
+- **An entry without a login,** as Tandem wrote it until now, belongs to nobody. Whoever tried a version before this one types each password once more.
+- **Two copies of one data folder** share their entries. If they lead to different hosts, each asks again after the other one has stored its password.
+- **For T2012 and T2013:** an instance that got another address keeps its password only if somebody takes it along. How is in [ADR 9](adr/0009-instance-by-name.md). It is work in `runtime/src/passwords/`, which neither of the two names yet.
+- **For a fake keychain in a test:** keep the login beside the password and ask `is_same_login`. Otherwise the test shows something that the real one does not do.
+- **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
+- **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
+
 ## G1 The databases of a Google Cloud project
 
 `T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2007 | T2008 | T2009 → T2010 | T2012 → T2011 → T2013 → T2014 → T2015`
@@ -707,6 +718,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 
 **T2012 · Two looks are compared** · `todo`
 `core` · GCP-5 · after T2008
+- **The password does not follow by itself:** since T218 its entry names the old address. ADR 9 says how `runtime` takes it along.
 - **Done when:** a table has each kind of change in the order of the design, and these: missing and not asked for is "could not be checked"; the same name with another id is gone and new, never a new address; an address typed by hand is not ticked; a new certificate authority at the same address is a change of its own. After applying everything, the same comparison finds nothing.
 
 **T2013 · Look again** · `todo` · **UI**

@@ -74,31 +74,26 @@ impl Passwords {
     pub fn save(&mut self, source: SourceId, password: Secret) {
         let (login, errands) = self.of(source);
         let save = login.change(|login| login.given(password.clone()));
-        let given_for = self.leads_to(&login);
-        let _ = errands.send(Errand::Save {
-            save,
-            given_for,
-            password,
-        });
+        let _ = errands.send(self.order(&login, save, password));
     }
 
     pub fn store_again(&mut self, source: SourceId) {
         let (login, errands) = self.of(source);
         if let Some((save, password)) = login.change(|login| login.held()) {
-            let given_for = self.leads_to(&login);
-            let _ = errands.send(Errand::Save {
-                save,
-                given_for,
-                password,
-            });
+            let _ = errands.send(self.order(&login, save, password));
         }
     }
 
-    /// Now, in the order of the effects.
-    fn leads_to(&self, login: &Login) -> GivenFor {
-        match login.look(|login| login.place().cloned()) {
+    /// For where the source leads now, in the order of the effects.
+    fn order(&self, login: &Login, save: u64, password: Secret) -> Errand {
+        let given_for = match login.look(|login| login.place().cloned()) {
             Some(place) => GivenFor::Known(place),
             None => GivenFor::AsStored(self.disk.leads_to(login.id)),
+        };
+        Errand::Save {
+            save,
+            given_for,
+            password,
         }
     }
 
