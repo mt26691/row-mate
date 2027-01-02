@@ -7925,8 +7925,10 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "async-trait",
+ "proptest",
  "serde",
  "tandem-connector-api",
+ "tandem-testkit",
  "thiserror 2.0.30",
  "tokio",
  "tracing",

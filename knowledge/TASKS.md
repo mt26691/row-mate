@@ -937,10 +937,12 @@ Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architectur
 - **Done when:** the same bytes, cut at any place, give the same entries, each as soon as its last byte is there. Something that is JSON and no entry comes out raw, and the ones after it are right. Random bytes and 100,000 open brackets neither panic nor fill the stack. The message comes from `textPayload`, then from the usual fields of `jsonPayload`, then from `protoPayload`, else from the first fields. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type. The JSON of an entry keeps every field and every digit, because it is what the human copies.
 - **Careful:** a timestamp has up to nine digits, and the grid keeps six. Keep its text, because paging needs it exactly. Whole numbers above 2^53 arrive whole, so do not read them as a float. An entry may be 16 MiB† at most; a larger one is named and skipped.
 
-**T2203 · The filter is read as a language** · `todo`
+**T2203 · The filter is read as a language** · `review`
 `connector-gcloud`, module `language` · LOG-2, LOG-3 · after T2001
 - **Done when:** a text is one statement, whatever is in it, also with blank lines and semicolons. Without anything but space and comments it is an empty filter, which is allowed. Strings, numbers, `AND`, `OR`, `NOT` and `--` comments have their colours, and a `--` inside a string is none. It says whether the filter sets `timestamp` itself: if it compares that field with something, in capitals or not, also behind `NOT` or in a part of an `OR`. The word alone, in a string or in a comment does not count, and neither do `receiveTimestamp` and `jsonPayload.timestamp`. It finds the place of an open string or of a bracket without its partner.
 - **Careful:** `build` is asked only to open tables, which logs do not have. Whatever is not certain gets no colour.
+- **For T2204:** `unpaired` answers for `compose`, and its test says what follows: such a filter can neither end our brackets nor hide their end. `is_empty` says when there is nothing to put into brackets. If the filter sets `timestamp` and the word is not in it in small letters, gcloud adds a day by itself, see the facts.
+- **For T2208:** `split` gives nothing for an empty filter, as the contract wants it, and today `runtime` then refuses the run with "no statement". For a source of logs it has to run. `sets_range` is a function in the module and waits for its place in `Language`.
 
 **T2204 · Filter and range become one** · `todo`
 `connector-gcloud`, module `compose` · LOG-2, LOG-3, LOG-1 · after T2201, T2203

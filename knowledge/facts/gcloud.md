@@ -12,7 +12,7 @@ Tested with Google Cloud SDK 594.0.0 on Linux on 2027-01-01, against a local sta
 - `--bucket`, `--location` and `--view` read from a log bucket, which central logging setups need. (source)
 - Starting gcloud alone took about 0.45 s here. Measure it on the user's Mac. (tested)
 - Google documents 60 `entries.list` requests per minute per project. Everyone using that project shares it. (source, quota page)
-- The 20,000 character filter limit was not confirmed. (unverified)
+- A filter has at most 20,000 characters, and an empty one is allowed and matches everything. (source, description of `ListLogEntriesRequest` in the SDK)
 
 Added on 2027-01-02, with the same version and a stand-in for `entries.list` on this machine, an invented login and an empty configuration folder. The scripts were not kept: T2201 builds them again as tests.
 
@@ -25,3 +25,24 @@ Added on 2027-01-02, with the same version and a stand-in for `entries.list` on 
 - `--limit=1001` makes two requests, for 1,000 and for 1. So whether there is more after a full page costs one request to know. (tested)
 - Timestamps keep their nine digits. In `jsonPayload`, 8841, 8841.0, 8841.5 and 9007199254740993 come out as they went in. Keys are sorted by name. (tested)
 - Entries with the same timestamp come in the order of their `insertId`. (source, description of `ListLogEntriesRequest` in the SDK)
+
+## The query language
+
+Added on 2027-01-02 for T2203. Google's page "Logging query language" cannot be reached from here. **(said)** means that a web search quoted or retold it, so it is second-hand. Nothing here was tried against Google.
+
+- `--` starts a comment that goes to the end of the line. Comments stand at the beginning, between words and at the end, and count for the 20,000 characters. (said) The older page "Advanced logs queries" says that there are none.
+- `AND`, `OR` and `NOT` count only in capitals. In small letters they are words to search for. `NOT` binds most, then `OR`, then `AND`. A missing operator means `AND`. (said) So `a OR b AND c` is `(a OR b) AND c`, other than in SQL.
+- These need `"…"`: text that begins with `+`, `-` or `.`, or has one of `~ = ( ) : > < , . *` in it. A `"` inside gets a backslash before it. (said)
+- Names of Google's own fields are read as `camelCase` exactly, or as `snake_case` in any case. So `TIMESTAMP` is the field `timestamp`. Keys in `jsonPayload` and `labels` have to be exact. A part of a path with special characters stands in `"…"`. (said)
+- A function can take the field too: `CAST(timestamp, STRING) =~ "…"`. (said) We do not count that as setting the range.
+- **gcloud adds a day by itself if the filter does not have the word `timestamp` in small letters.** `TIMESTAMP>="2020-01-01T00:00:00Z"` becomes `timestamp>="<a day ago>" AND TIMESTAMP>=…`, and older entries are missing in silence. The word in a comment is enough to stop it. It also puts no brackets around the filter: `a OR b` becomes `timestamp>="…" AND a OR b`. (tested, by calling `MakeTimestampFilters` and `JoinFilters` of `command_lib/logs/read.py`)
+
+What nobody says, and what the code does about it:
+
+| Question | What we do |
+| --- | --- |
+| Is `'…'` a string? | It gets no colour. Brackets have to be right in both cases. |
+| Is `--` inside a word a comment, as in `a=b--c`? | It belongs to the word, because comments stand between words. The rest of the line has no colour. |
+| May a string go over a line break? | Yes. If not, Google refuses the filter. |
+| Which numbers are there? | Digits with a fraction and an exponent, and a `-` directly behind a comparison. Everything else has no colour. |
+| Is another space than that of ASCII a space? | No, it is a letter, except around the whole filter. |
