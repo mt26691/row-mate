@@ -103,9 +103,11 @@ A column is masked by its name, by hand, or because it holds a copy of a masked 
 | Filled by an approved write, and what is generated from it | The server's tree of that write, including `SET (a, b) = (SELECT …)` and `excluded` **[v]**. The card says so: "Copies customers.email into notes.body" **[v]** |
 | Keys in JSON | See below |
 
-**The rule for names.** A column is masked if one of these words† is in its name: `apikey`, `birthdate`, `birthday`, `credential(s)`, `cvc`, `cvv`, `dob`, `email(s)`, `iban`, `jwt`, `mobile`, `otp`, `passport`, `passwd`, `password(s)`, `phone(s)`, `secret(s)`, `ssn`, `token`. A word ends at an underscore, at any other sign, beside a digit and at a capital letter, and two that stand next to each other also count as one: `work_email`, `workEmail`, `phone2`, `api_key` and `e_mail` are masked, and `phonetic` is not. The rule exists once, as `NameRule` in `core`, and keys in JSON follow it too.
+**The rule for names.** A column is masked if one of these words† is in its name: `apikey`, `birthdate`, `birthday`, `cardnumber`, `cccd`, `cmnd`, `credential`, `cvc`, `cvv`, `dienthoai`, `dob`, `email`, `iban`, `jwt`, `matkhau`, `medicare`, `mobile`, `otp`, `passport`, `passwd`, `password`, `phone`, `pin`, `sdt`, `secret`, `ssn`, `taxid`, `tfn`, `token`, or the plural of one. A word ends at an underscore, at any other sign, beside a digit and at a capital letter, and two that stand next to each other also count as one: `work_email`, `workEmail`, `phone2`, `api_keys`, `so_dien_thoai` and `e_mail` are masked, and `phonetic` and `spinner` are not. Case, accents and letters that only look like the usual ones make no difference: `EMAİL` and `Mật_khẩu` are masked. Names of people and addresses are left out on purpose: they would mask so much that people unmask without reading. The rule exists once, as `NameRule` in `core`, and keys in JSON follow it too.
 
-The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it.
+The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it. After a database was built again, when every table has a new number, it is found by its name and waits until then. Where the two disagree, more is masked and never less.
+
+**What was allowed holds for one database in one environment.** Both are stored with it. If the source has another host, port or database now, or another label, its mode is Off, and whatever was unmasked by hand is masked again. A mask by hand stays, because it only hides more. Going back to the old one does not bring the mode back.
 
 **JSON.** Its keys follow the name rules, at every depth.
 
@@ -142,6 +144,8 @@ The agent reads them too, and nobody approved them for it. So:
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.
+- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped, a line names what could come back, and quitting asks. A signal of the system does not ask.
+- Somebody who drops an unmasked column and adds another one with the same name in its place, while no agent mode was on, gets one that Tandem takes for the old one.
 
 ### Sharing the human's results
 
@@ -163,6 +167,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 - The approval card ignores Enter and never takes focus.
 - Text from rows, logs, comments and errors is wrapped as untrusted and never used in tool descriptions, policy or button labels.
 - **Pausing** cancels agent work that is queued, being checked or running. Requests waiting for approval stay but cannot be run. A write waiting for commit stays with its countdown: it holds locks, and the human decides.
+- **Rules that cannot be read** stop all agents. The human can start them over: every source is Off then, no mask by hand is left, and every agent has to connect again.
 - Lowering a mode, revoking a client or closing the tab cancels what is no longer allowed, including waiting requests, and tells the agent why.
 
 ## The MCP port

@@ -96,7 +96,7 @@ enum Inside {
         /// Of the button that has the focus.
         quit: FocusHandle,
     },
-    Work(Parts),
+    Work(Box<Parts>),
 }
 
 struct Parts {
@@ -240,7 +240,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.inside = match wiring {
-            Ok(wiring) => Inside::Work(self.parts(wiring, window, cx)),
+            Ok(wiring) => Inside::Work(Box::new(self.parts(wiring, window, cx))),
             Err(why) => Inside::Refused {
                 why,
                 quit: cx.focus_handle(),

@@ -447,6 +447,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Row conflict | **Nothing was written** Order 8841 was changed by someone else after you loaded it. | Drop my change to 8841 / Replace “refunded” with “paid” |
 | Not editable | These rows come from 3 tables | Open order 8841 in orders |
 | Storage full | Tabs and history are not being saved. The disk is full. · Tandem may not write to its folder. | Try saving again / Save “orders by status” as a file |
+| Agents closed, not saved | Claude Code is revoked, but this could not be saved. The disk is full. After the next start this agent could connect again. | Try saving again |
+| Quitting then | **What you decided about agents is not saved** Claude Code is revoked. After the next start this agent could connect again. | Quit without saving it / Stay in Tandem |
 | Storage damaged | Your sources, tabs and history could not be read | Show the file in Finder / Copy its path |
 | Updates | Tandem 1.4.1 is ready · Tandem 1.4.1 waits for your transaction · Tandem 1.4.1 was not installed · Tandem 1.4.1 could not start | Quit and install · Go to the tab · Download again · Try again when I quit |
 

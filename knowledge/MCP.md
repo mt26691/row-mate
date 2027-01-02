@@ -71,7 +71,7 @@ Build the answer in order of value and stop at 16 KB: status, columns, sample ro
 | Code | When | retry |
 | --- | --- | --- |
 | `conflict` | The edit overlaps later changes, `old_text` is not found once, the revision is old, or the human is running this tab. Includes current text and revision. | `after_change` |
-| `not_allowed` | Mode or statement forbids it, or too many tabs. Says which, and for a statement which part we could not vouch for. For a definition function such as `pg_get_viewdef`, the hint names `schema_describe`. If the role may not read a column, names the columns it may. | `no` |
+| `not_allowed` | Mode or statement forbids it, or too many tabs, or Tandem does not know the token. Says which, and for a statement which part we could not vouch for. For a definition function such as `pg_get_viewdef`, the hint names `schema_describe`. If the role may not read a column, names the columns it may. | `no` |
 | `not_found` | There is no source, tab, run or object with this id or name, or there is one on a source that is off. Nobody tells which. | `no` |
 | `paused_by_human` | Agents are paused | `no` |
 | `rejected_by_human` | With the human's note | `no` |
@@ -80,9 +80,9 @@ Build the answer in order of value and stop at 16 KB: status, columns, sample ro
 | `syntax_error` | A syntax or name error found by `Parse`, before anything ran: position and the server's message | `after_change` |
 | `database_error` | Any other error, also one of class 42 that came while running: code, position, names and our own sentence. Never the server's message, it can contain values. | `after_change` |
 | `not_checked_yet` | The human's result is still being checked. Ask again in a moment. | `now` |
-| `not_shared` | The human's result is older than the agent's access, or the human shares only what they send. The message for the first: "Ask the human to run it again." | `no` |
+| `not_shared` | The human's result is older than the agent's access, its check failed, or the human shares only what they send. The message for the first two: "Ask the human to run it again." If the human shares only what they send, the source says so, and a tab or a run that they have not sent is `not_found`, because its id would tell that it is there. | `no` |
 | `timeout` | The run passed its deadline | `after_change` |
-| `stale_result` | Evicted, from a closed tab, or from a closed workspace | `after_change` |
+| `stale_result` | Evicted, older than the newest run of its tab, from a closed tab, or from a closed workspace. Tandem tells these from an id that never was for the 1,000 newest runs and for the closed tabs that the human can open again. | `after_change` |
 
 Waiting for approval is a status, not an error.
 
