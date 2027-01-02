@@ -152,6 +152,92 @@ fn a_group_has_one_spelling_from_the_start() {
     assert_eq!(desk.in_group(&name("gone")), []);
 }
 
+/// The disk as it is when a rename was refused, one source was saved after it, and somebody has quit without the rest.
+/// Each of the sources that were left would call the group as before as soon as the first one leaves it.
+#[test]
+fn the_spelling_of_the_start_is_still_there_after_the_next_one() {
+    let stored = StoredSources {
+        readable: vec![readable(1, Some("Prod")), readable(3, Some("prod"))],
+        unreadable: vec![unreadable(2, Some("prod"))],
+    };
+    for leaves in ["for another group", "for good"] {
+        let mut desk = Desk::with(stored.clone());
+        let mut disk = stored.clone();
+        let mut applied = match leaves {
+            "for another group" => vec![desk.set_group(&[1], Some("archive")).unwrap()],
+            _ => {
+                let source = SourceId::new(1);
+                let leave_password = false;
+                let remove = Command::RemoveSource {
+                    source,
+                    leave_password,
+                };
+                let change = SourceChange::Removed(Ok(()));
+                let removed = Command::SourceChanged { source, change };
+                disk.readable.remove(0);
+                vec![desk.human(remove).unwrap(), desk.system(removed).unwrap()]
+            }
+        };
+        assert_eq!(desk.spelled(2).as_deref(), Some("Prod"), "{leaves}");
+        for effect in applied.drain(..).flat_map(|applied| applied.effects) {
+            save(effect, &mut disk);
+        }
+        let next = Desk::with(disk);
+        for source in [2, 3] {
+            assert_eq!(next.spelled(source), desk.spelled(source), "{leaves}");
+        }
+    }
+}
+
+/// The next start would bring it back.
+#[test]
+fn nobody_respells_a_source_that_is_being_removed() {
+    let stored = StoredSources {
+        readable: vec![readable(1, Some("Prod")), readable(3, Some("prod"))],
+        unreadable: vec![unreadable(2, Some("prod"))],
+    };
+    let saved = |applied: &Applied| -> Vec<SourceId> {
+        let changed = applied.effects.iter().filter_map(|effect| match effect {
+            Effect::SaveSources(changed) => Some(changed),
+            _ => None,
+        });
+        let ids = changed.flat_map(|changed| {
+            let readable = changed.readable.iter().map(|one| one.id);
+            readable.chain(changed.unreadable.iter().map(|one| one.id))
+        });
+        ids.collect()
+    };
+    let mut desk = Desk::with(stored);
+    let source = SourceId::new(3);
+    let remove = Command::RemoveSource {
+        source,
+        leave_password: false,
+    };
+    assert_eq!(saved(&desk.human(remove).unwrap()), ids(&[2]));
+    // It stays, and so it gets the spelling that everybody sees.
+    let change = SourceChange::Removed(Err(StoreError::KeychainRefused));
+    let stays = desk.system(Command::SourceChanged { source, change });
+    assert_eq!(saved(&stays.unwrap()), ids(&[3]));
+    let other = desk.set_group(&[1], Some("archive")).unwrap();
+    assert_eq!(saved(&other), ids(&[1]), "once is enough");
+}
+
+/// As the disk does it.
+fn save(effect: Effect, disk: &mut StoredSources) {
+    let Effect::SaveSources(changed) = effect else {
+        return;
+    };
+    for source in changed.readable {
+        disk.readable.retain(|one| one.id != source.id);
+        disk.readable.push(source);
+    }
+    for source in changed.unreadable {
+        disk.unreadable.retain(|one| one.id != source.id);
+        disk.unreadable.push(source);
+    }
+    disk.readable.sort_by_key(|one| one.id);
+}
+
 /// It sorts the list and does nothing else: no connection is closed, no password asked for.
 #[test]
 fn a_group_is_no_reason_for_a_new_connection() {

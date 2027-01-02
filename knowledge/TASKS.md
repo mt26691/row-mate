@@ -699,6 +699,12 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 - **Known, and left like that:** only the form of a source says that a password was left behind, and the next start does not know it any more.
 - **Not tested:** the real keychain.
 
+**T223 · A group keeps its spelling over a start** · `review`
+`core`, module `workspace/groups` · SRC-8 · after T220. Random orders found it. The disk refused to rename "prod" to "Prod", took one of the sources later, and somebody quit without the rest. The next start calls all of them "Prod". Once the first one had left the group, the start after that said "prod", though every save had worked.
+- **Done when:** what a start has spelled like the rest of its group is saved with the first command after it. A source that is being removed is left out, or it would come back, and gets its turn if it stays. If the disk refuses, those sources count as not saved, like any other.
+- **How:** `with_one_spelling` returns the sources that had another spelling, and `Workspace::apply` adds one `SaveSources`. Every random play starts with such a disk.
+- **A seed of `any_order` is good only as long as the steps are made in the same way.** T2002 added some, and an older seed now plays something else and passes also without the repair. So each fault gets a test in plain steps too. The one about a run that pauses without a row, and then loses its source, is in `rules.rs`.
+
 ## G1 The databases of a Google Cloud project
 
 `T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2008 | T2016 → T2010 → T2007 | T2009 | T2012 → T2011 → T2013 → T2014 → T2015`

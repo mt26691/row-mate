@@ -14,6 +14,8 @@ pub struct Done<'a> {
     /// Sources whose policy has to wait, before and after.
     pub not_stored: (&'a BTreeSet<SourceId>, &'a BTreeSet<SourceId>),
     pub on_disk: Option<&'a StoredAgents>,
+    /// Sources whose group the disk spells in another way.
+    pub respelled: &'a BTreeSet<SourceId>,
     pub envelope: &'a Envelope,
     pub applied: &'a Applied,
 }
@@ -200,6 +202,7 @@ impl Done<'_> {
         }
         work.extend(starts);
         work.extend(self.work_behind_runs());
+        work.extend(self.spellings());
         let stored = |workspace: &Workspace| StoredWorkspace {
             id: workspace.id(),
             tabs: workspace.tabs().to_vec(),
@@ -513,6 +516,20 @@ impl Done<'_> {
             }
             _ => vec![],
         }
+    }
+
+    /// With the first command that works after the start.
+    fn spellings(&self) -> Option<Effect> {
+        let is_meant = |id: SourceId| {
+            self.respelled.contains(&id) && self.after.removal(id) != Some(Removal::UnderWay)
+        };
+        let readable = self.after.sources().filter(|one| is_meant(one.id));
+        let unreadable = self.after.unreadable_sources().iter();
+        let changed = StoredSources {
+            readable: readable.map(|source| Source::clone(source)).collect(),
+            unreadable: unreadable.filter(|one| is_meant(one.id)).cloned().collect(),
+        };
+        (changed != StoredSources::default()).then_some(Effect::SaveSources(changed))
     }
 
     fn a_group_changes_only_by_its_commands(&self) {
