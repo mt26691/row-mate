@@ -213,16 +213,24 @@ async fn runs_that_fill_the_memory_together_stop_and_the_one_on_the_screen_keeps
 #[tokio::test(start_paused = true)]
 async fn the_cap_holds_while_nobody_listens() {
     let (mut app, cap) = room_for(3.5).await;
+    let mut runs = Vec::new();
     for _ in 0..4 {
-        start_large(&mut app);
+        runs.push(start_large(&mut app));
         let small = app.tab("SELECT 1");
-        app.run(small);
+        runs.push(app.run(small));
     }
     for _ in 0..100 {
         sleep(Duration::from_secs(1)).await;
         assert!(memory(&app) <= cap);
     }
-    assert!(memory(&app) > cap / 2);
+    // What is left can be little: a large result goes as a whole if the run that was started last needs its room. But
+    // no run stopped and no result went while everything still had room, which is 17,500 rows.
+    let mut together = 0;
+    for run in runs {
+        app.until_over(run).await;
+        together += app.workspace.run(run).unwrap().tally.rows;
+    }
+    assert!(together > 15_000, "{together}");
 }
 
 #[tokio::test(start_paused = true)]

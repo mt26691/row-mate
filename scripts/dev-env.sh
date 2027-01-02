@@ -31,7 +31,7 @@ if [ "$WHAT" != ui ]; then
 fi
 
 if [ "$WHAT" != pg ]; then
-  P="xvfb openbox imagemagick xdotool xclip mesa-vulkan-drivers libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libwayland-dev ibus ibus-unikey cmake clang"
+  P="xvfb openbox imagemagick xdotool xclip x11-utils mesa-vulkan-drivers libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libwayland-dev ibus ibus-unikey cmake clang"
   # shellcheck disable=SC2086
   dpkg -s $P >/dev/null 2>&1 || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $P >/dev/null; }
   # X11 input methods lose letters after characters like "ế" (knowledge/facts/gpui-kit.md). Fixed here for our own

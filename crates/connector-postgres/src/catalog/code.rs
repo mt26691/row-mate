@@ -6,17 +6,19 @@ use tandem_connector_api::{
 
 use super::ask::{Answers, Asker, Row};
 use super::is_cancelled;
+use super::schemas::{Extensions, Thing};
 
 /// Aggregates, window functions and procedures too. The types that a function takes are written like the server writes
 /// them in `DROP FUNCTION`, and with them it is the only one of its name.
-fn functions(schema: u32) -> String {
+pub(super) fn functions(schema: u32) -> String {
     format!(
         r#"
 SELECT p.proname,
        pg_catalog.oidvectortypes(p.proargtypes),
        p.prokind OPERATOR(pg_catalog.=) 'p'::pg_catalog."char",
        pg_catalog.pg_get_function_result(p.oid),
-       d.description
+       d.description,
+       p.oid
 FROM pg_catalog.pg_proc AS p
 LEFT JOIN pg_catalog.pg_description AS d
        ON d.objoid OPERATOR(pg_catalog.=) p.oid
@@ -26,20 +28,29 @@ WHERE p.pronamespace OPERATOR(pg_catalog.=) {schema}::pg_catalog.oid
     )
 }
 
-/// Every table, view and sequence has a type of its name, which nobody created. So does every type for its arrays, and
-/// every range for several of them.
-fn types(schema: u32) -> String {
+/// Every table, view and sequence has a type of its name, and every type one for its arrays. Nobody created those, and
+/// nobody has to look for them.
+///
+/// Those for arrays are found with a join, because the server would look at all types for each of them otherwise.
+///
+/// The number is the one by which an extension knows a type. 15 and 16 know nothing of the multirange that the server made
+/// with a range, so that one goes by the number of its range.
+pub(super) fn types(schema: u32) -> String {
     format!(
         r#"
-SELECT t.typname, t.typtype, d.description
+SELECT t.typname, t.typtype, d.description, COALESCE(r.rngtypid, t.oid)
 FROM pg_catalog.pg_type AS t
 LEFT JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) t.typrelid
+LEFT JOIN pg_catalog.pg_type AS e
+       ON e.oid OPERATOR(pg_catalog.=) t.typelem AND e.typarray OPERATOR(pg_catalog.=) t.oid
+LEFT JOIN pg_catalog.pg_range AS r ON r.rngmultitypid OPERATOR(pg_catalog.=) t.oid
 LEFT JOIN pg_catalog.pg_description AS d
        ON d.objoid OPERATOR(pg_catalog.=) t.oid
       AND d.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass
 WHERE t.typnamespace OPERATOR(pg_catalog.=) {schema}::pg_catalog.oid
-  AND (t.typtype OPERATOR(pg_catalog.=) ANY ('{{e,d,r}}'::pg_catalog."char"[])
-       OR c.relkind OPERATOR(pg_catalog.=) 'c'::pg_catalog."char")
+  AND (t.typtype OPERATOR(pg_catalog.=) ANY ('{{e,d,r,m}}'::pg_catalog."char"[])
+       OR c.relkind OPERATOR(pg_catalog.=) 'c'::pg_catalog."char"
+       OR (t.typtype OPERATOR(pg_catalog.=) 'b'::pg_catalog."char" AND e.oid IS NULL))
 "#
     )
 }
@@ -70,15 +81,19 @@ pub(super) async fn ask<'a>(asker: &'a Asker<'a>, schema: u32) -> Result<Rest<'a
 }
 
 impl Rest<'_> {
-    pub async fn read(mut self, found: &mut dyn CatalogSink) -> Result<(), RunError> {
-        let mut functions = listed(&mut self.functions, function).await?;
+    pub async fn read(
+        mut self,
+        extensions: &Extensions,
+        found: &mut dyn CatalogSink,
+    ) -> Result<(), RunError> {
+        let mut functions = listed(&mut self.functions, |row| function(row, extensions)).await?;
         if let Ok(all) = &mut functions {
             all.sort_unstable_by(|a, b| (&a.name, &a.arguments).cmp(&(&b.name, &b.arguments)));
         }
         drop(self.functions);
         self.back.finish().await?;
 
-        let mut types = listed(&mut self.types, user_type).await?;
+        let mut types = listed(&mut self.types, |row| user_type(row, extensions)).await?;
         if let Ok(all) = &mut types {
             all.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         }
@@ -94,7 +109,7 @@ impl Rest<'_> {
 /// `row` makes `None` of a row that is not what we asked for, and `Some(None)` of one that tells of nothing.
 async fn listed<T: Send>(
     answers: &mut Answers<'_>,
-    row: fn(&Row) -> Option<Option<T>>,
+    row: impl Fn(&Row) -> Option<Option<T>> + Send,
 ) -> Result<Listed<T>, RunError> {
     let mut list = Vec::new();
     let end = answers
@@ -110,7 +125,7 @@ async fn listed<T: Send>(
     }
 }
 
-fn function(row: &Row) -> Option<Option<Function>> {
+fn function(row: &Row, extensions: &Extensions) -> Option<Option<Function>> {
     let is_procedure = row.is(2)?;
     let returns = row.owned(3);
     // Somebody dropped it just now.
@@ -122,18 +137,22 @@ fn function(row: &Row) -> Option<Option<Function>> {
         arguments: row.owned(1)?,
         returns,
         comment: row.text(4).map(Into::into),
+        extension: extensions.of(Thing::Function, row.number(5)?),
     }))
 }
 
-fn user_type(row: &Row) -> Option<Option<UserType>> {
+fn user_type(row: &Row, extensions: &Extensions) -> Option<Option<UserType>> {
     Some(Some(UserType {
         name: row.owned(0)?,
         kind: match row.text(1)? {
             "e" => TypeKind::Enum,
             "d" => TypeKind::Domain,
             "r" => TypeKind::Range,
+            "m" => TypeKind::Multirange,
+            "b" => TypeKind::Base,
             _ => TypeKind::Composite,
         },
         comment: row.text(2).map(Into::into),
+        extension: extensions.of(Thing::Type, row.number(3)?),
     }))
 }

@@ -272,6 +272,7 @@ async fn a_role_that_may_do_nothing_sees_what_there_is() {
         assert_eq!(all.relation("orders").keys.len(), 2);
         let session = session(&db.login_as(&reader)).await;
         assert_eq!(read(&session, "shop").await, all);
+        let list = schemas(&session).await;
 
         // Somebody was told that this makes the server safer.
         db.execute("REVOKE SELECT ON pg_proc, pg_type FROM PUBLIC").await;
@@ -280,6 +281,9 @@ async fn a_role_that_may_do_nothing_sees_what_there_is() {
         for error in [less.functions.unwrap_err(), less.types.unwrap_err()] {
             assert_eq!(error.cause, Some(DatabaseCause::MissingPrivilege));
         }
+        db.execute("GRANT SELECT ON pg_proc, pg_type TO PUBLIC; REVOKE SELECT ON pg_extension FROM PUBLIC").await;
+        assert_eq!(read(&session, "shop").await, all);
+        assert_eq!(schemas(&session).await, list);
         assert!(session.heard.is_idle());
     })
     .await;

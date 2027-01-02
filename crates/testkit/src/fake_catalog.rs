@@ -29,15 +29,17 @@ pub fn table(schema: &str, name: &str, columns: &[(&str, &str)]) -> Relation {
         keys: Vec::new(),
         indexes: Vec::new(),
         partitions: None,
+        extension: None,
     }
 }
 
 /// All of these schemas, open, with the first one as the path.
 pub fn schema_list(schemas: &[Schema]) -> SchemaList {
     let info = |schema: &Schema| {
-        let is_table =
-            |kind: RelationKind| matches!(kind, RelationKind::Table | RelationKind::ForeignTable);
-        let tables = schema.relations.iter().filter(|one| is_table(one.kind));
+        let tables = schema.relations.iter().filter(|one| {
+            matches!(one.kind, RelationKind::Table | RelationKind::ForeignTable)
+                && one.extension.is_none()
+        });
         SchemaInfo {
             name: schema.name.clone(),
             is_system: false,

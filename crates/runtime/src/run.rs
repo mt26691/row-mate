@@ -9,23 +9,24 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    ColumnMeta, Connector, Extent, Flow, RowBatch, RowSink, RunSummary, Statement,
+    ColumnMeta, Connector, Extent, Flow, RowBatch, RowSink, RunSummary, Statement, StatementClass,
 };
 use tandem_core::{
-    CancelReason, Command, DatabaseError, Envelope, Progress, Run, RunEnd, RunError, RunId, Source,
-    Tally,
+    CancelReason, Command, DatabaseError, Envelope, Progress, Run, RunEnd, RunError, RunId, Tally,
+    TextRange,
 };
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
-use tokio::sync::{OwnedMutexGuard, oneshot};
+use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::Pending;
 use crate::answers::Reply;
-use crate::guard::{Broke, guard};
-use crate::passwords::Passwords;
+use crate::catalog::{AfterRun, Catalogs};
+use crate::guard::{Broke, blocking, guard};
+use crate::passwords::{NotConnected, Ticket};
 use crate::results::{Parcel, Rows, Store, Writer};
-use crate::sessions::{Link, Open, Seat, Seated};
+use crate::sessions::{InUse, Link, Seat};
 use crate::statement;
 
 /// A session that does not end its run in this time after it was asked to is given up (RUN-1). Connectors are tested
@@ -36,7 +37,7 @@ pub const CANCEL_PATIENCE: Duration = Duration::from_secs(5);
 const ASK_AGAIN: Duration = Duration::from_millis(500);
 
 /// Lets 30 reports a second through. Nobody sees more.
-const BETWEEN_REPORTS: Duration = Duration::from_nanos(33_333_334);
+pub(crate) const BETWEEN_REPORTS: Duration = Duration::from_nanos(33_333_334);
 
 /// What the human wants of a run that was started.
 #[derive(Clone, Copy, Debug)]
@@ -48,12 +49,14 @@ pub(crate) enum Order {
 
 pub(crate) struct Job {
     pub run: Arc<Run>,
-    pub source: Arc<Source>,
     pub rows: Arc<Rows>,
     pub results: Arc<Store>,
     pub connector: Arc<dyn Connector>,
-    pub passwords: Arc<Passwords>,
-    pub seat: Seat,
+    pub ticket: Ticket,
+    pub seat: Arc<Seat>,
+    /// See [`Seat::since`].
+    pub since: u64,
+    pub catalogs: Catalogs,
     pub reply: Reply,
     pub orders: UnboundedReceiver<Order>,
 }
@@ -81,28 +84,27 @@ impl Job {
             let (place, statement) =
                 statement::find(self.connector.clone(), self.run.clone()).await?;
             report(Progress::Found(place)).await;
-            let mut seat = self.seat.clone().lock_owned().await;
-            seat.connect(&self.source, &self.connector, &self.passwords)
+            let seat = self.seat.take().await;
+            let session = seat
+                .connect(self.since, &self.ticket, &self.connector)
                 .await?;
             report(Progress::Started).await;
-            Ok((statement, seat))
+            Ok::<_, NotConnected>((place, statement, session))
         };
         let prepared = tokio::select! {
             biased;
             reason = cancelled(orders) => return Ended::early(RunEnd::Cancelled(reason)),
             prepared = prepare => prepared,
         };
-        let (statement, mut seat) = match prepared {
+        let (place, statement, session) = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return Ended::early(RunEnd::Failed(error)),
-        };
-        let Some(open) = seat.take() else {
-            return Ended::early(broken());
+            Err(why) => return Ended::early(why.into()),
         };
 
+        let class = class(self.connector, self.run.clone(), place);
         let (to_us, from_connector) = mpsc::channel(1);
         let work = work(
-            open.link.clone(),
+            session.link(),
             statement,
             self.run.clone(),
             Sink {
@@ -115,7 +117,7 @@ impl Job {
             id,
             work: Pending::start(&Handle::current(), || Err(Broke), guard(work)),
             from_connector,
-            link: open.link.clone(),
+            link: session.link(),
             rows: Writer::new(self.results, self.rows),
             clock: Clock::started(),
             reply: self.reply,
@@ -130,13 +132,22 @@ impl Job {
             asking: None,
         };
         let (end, known) = live.watch(&mut self.orders).await;
+        let (tally, asking) = (live.tally(), live.asking.take());
+        // It uses the session too, and that is gone when somebody says so.
+        drop(live);
+        self.catalogs.after_run(&AfterRun {
+            source: self.ticket.source(),
+            run: &self.run,
+            place,
+            class: class.await,
+            end: &end,
+        });
         Ended {
             end,
-            tally: live.tally(),
+            tally,
             used: known.then_some(Used {
-                seat,
-                open,
-                asking: live.asking,
+                session,
+                asking,
                 orders: self.orders,
             }),
         }
@@ -166,8 +177,7 @@ fn broken() -> RunEnd {
 
 /// A session after its run.
 struct Used {
-    seat: OwnedMutexGuard<Seated>,
-    open: Open,
+    session: InUse,
     asking: Option<Asking>,
     orders: UnboundedReceiver<Order>,
 }
@@ -180,13 +190,15 @@ impl Used {
                 biased;
                 // The app closes, because nobody can cancel a run that is over.
                 _ = cancelled(&mut self.orders) => false,
+                // Then there is no next statement, and nobody waits for a connection that has to go.
+                () = self.session.is_unwanted() => false,
                 arrived = timeout_at(Instant::now() + CANCEL_PATIENCE, asking) => arrived == Ok(Ok(())),
             };
             if !arrived {
                 return;
             }
         }
-        self.seat.put_back(self.open);
+        self.session.leave();
     }
 }
 
@@ -199,6 +211,20 @@ async fn cancelled(orders: &mut UnboundedReceiver<Order>) -> CancelReason {
             None => return CancelReason::TabClosed,
         }
     }
+}
+
+/// Worked out beside the run, so that it delays neither its begin nor its end.
+fn class(
+    connector: Arc<dyn Connector>,
+    run: Arc<Run>,
+    place: TextRange,
+) -> Pending<StatementClass> {
+    let look = move || {
+        let statement = run.text.slice(place).to_string();
+        connector.language().quick_look(&statement).class
+    };
+    let look = async { blocking(look).await.unwrap_or(StatementClass::Unknown) };
+    Pending::start(&Handle::current(), || StatementClass::Unknown, look)
 }
 
 async fn work(

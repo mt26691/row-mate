@@ -20,7 +20,10 @@
 
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
-use tandem_core::{Actor, Applied, Command, Envelope, Event, Rejection, Reply, Stored, Workspace};
+use tandem_core::{
+    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Side, SourceId, Stored,
+    TabId, Workspace,
+};
 use tandem_runtime::{Answers, Ids, Runtime};
 
 /// How many answers of the runtime are applied before a key press gets its turn.
@@ -36,7 +39,11 @@ pub struct Wiring {
     pub answers: Answers,
     /// The same that the runtime uses.
     pub ids: Ids,
+    /// Under which account the keychain has the password of a source. For the screen alone, and never for a log.
+    pub account: Account,
 }
+
+type Account = Box<dyn Fn(SourceId) -> String + Send>;
 
 /// Why there is nothing to work with, although the program runs. The window says so, and `strings::trouble` has the words.
 ///
@@ -72,6 +79,7 @@ pub struct Desk {
     workspace: Workspace,
     runtime: Runtime,
     ids: Ids,
+    account: Account,
     _listening: Task<()>,
 }
 
@@ -85,11 +93,13 @@ impl Desk {
             runtime,
             answers,
             ids,
+            account,
         } = wiring;
         cx.new(|cx| Self {
             workspace: Workspace::new(stored),
             runtime,
             ids,
+            account,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -99,6 +109,34 @@ impl Desk {
         self.apply(self.ids.envelope(Actor::Human, command), cx)
     }
 
+    /// Changes the layout as it is at this moment. Nothing is sent if it stays the same.
+    pub fn change_layout(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
+        let before = self.workspace.layout();
+        let mut layout = before.clone();
+        change(&mut layout);
+        if layout != *before {
+            // Refused only if it names a tab that is not there, and whoever changes that has just looked.
+            let _ = self.send(Command::SetLayout(layout), cx);
+        }
+    }
+
+    /// Brings a tab to the top of its side, and the person is there from now on.
+    pub fn show_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(side) = self.workspace.tab(tab).map(|tab| tab.side) else {
+            return;
+        };
+        self.change_layout(
+            |layout| {
+                layout.focused = side;
+                match side {
+                    Side::Left => layout.left = Some(tab),
+                    Side::Right => layout.right = Some(tab),
+                }
+            },
+            cx,
+        );
+    }
+
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
     }
@@ -106,6 +144,21 @@ impl Desk {
     /// For rows, and for everything that changes no state and so needs no command.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
+    pub fn account(&self, source: SourceId) -> String {
+        (self.account)(source)
+    }
+
+    /// As if the runtime had said it.
+    #[cfg(test)]
+    pub(crate) fn hear(
+        &mut self,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Result<Reply, Rejection> {
+        self.apply(self.ids.envelope(Actor::System, command), cx)
     }
 
     fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {

@@ -54,6 +54,12 @@ pub enum What {
         source: Pick,
         now: PasswordState,
     },
+    HasForgotten {
+        source: Pick,
+    },
+    LeftPassword {
+        source: Pick,
+    },
     IsSaved {
         source: Pick,
         saved: bool,
@@ -266,6 +272,8 @@ fn about_a_source() -> impl Strategy<Value = What> {
         1 => pick().prop_map(|source| What::NobodyAsks { source }),
         3 => (pick(), answer()).prop_map(|(source, answer)| What::Answer { source, answer }),
         2 => (pick(), now).prop_map(|(source, now)| What::PasswordIs { source, now }),
+        3 => pick().prop_map(|source| What::HasForgotten { source }),
+        1 => pick().prop_map(|source| What::LeftPassword { source }),
         2 => (pick(), any::<bool>()).prop_map(|(source, saved)| What::IsSaved { source, saved }),
         3 => (prop::collection::vec(pick(), 0..3), prop::option::of(group()))
             .prop_map(|(sources, group)| What::SetGroup { sources, group }),

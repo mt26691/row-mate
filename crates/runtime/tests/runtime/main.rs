@@ -2,15 +2,20 @@
 #![cfg(test)]
 
 mod cancelling;
+mod catalog;
 mod closing;
+mod door;
 mod forms;
 mod memory;
 mod numbers;
 mod odd;
 mod passwords;
+mod questions;
+mod removing;
 mod reports;
 mod runs;
 mod saving;
+mod sessions;
 mod side_by_side;
 mod speed;
 mod support;

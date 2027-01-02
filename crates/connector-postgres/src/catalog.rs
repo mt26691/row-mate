@@ -39,6 +39,7 @@ use crate::read::roll_back;
 use crate::session::PostgresSession;
 use ask::Asker;
 use page::Page;
+use schemas::Opened;
 
 /// Stands for an expression that is there and that nobody can read now: somebody else has the table to himself, or
 /// something in the expression is gone. A comment, so that it is no SQL that means something else.
@@ -128,6 +129,7 @@ struct Entry {
     name: String,
     kind: RelationKind,
     rows: Option<u64>,
+    extension: Option<String>,
 }
 
 impl<'a> Reading<'a> {
@@ -163,8 +165,8 @@ impl<'a> Reading<'a> {
 
     /// From the last table that was handed over to the end, in a transaction of its own.
     async fn go_on(&mut self, found: &mut dyn CatalogSink) -> Result<(), Stop> {
-        let (schema, strict, list) = self.open().await?;
-        let mut to_ask = list.as_slice();
+        let opened = self.open().await?;
+        let mut to_ask = opened.tables.as_slice();
         let mut asked = VecDeque::new();
         let mut rest = None;
         loop {
@@ -178,12 +180,12 @@ impl<'a> Reading<'a> {
                 self.next = size.larger();
             }
             if to_ask.is_empty() && rest.is_none() {
-                rest = Some(code::ask(self.asker, schema).await?);
+                rest = Some(code::ask(self.asker, opened.number).await?);
             }
             let Some((size, page)) = asked.pop_front() else {
                 break;
             };
-            let relations = page.read(&strict).await;
+            let relations = page.read(&opened.strict_domains).await;
             let relations = relations.map_err(|error| Stop::AtPage(size, error))?;
             self.asker.expect_no_cancel()?;
             if let Some(last) = relations.last() {
@@ -194,22 +196,21 @@ impl<'a> Reading<'a> {
             found.take(CatalogPart::Relations(relations));
         }
         if let Some(rest) = rest {
-            rest.read(found).await?;
+            rest.read(&opened.extensions, found).await?;
         }
         Ok(())
     }
 
-    /// The number of the schema, the domains that take no NULL, and the tables that are still to come.
-    async fn open(&self) -> Result<(u32, HashSet<u32>, Vec<Entry>), RunError> {
-        let opened = schemas::open(self.asker, self.schema).await?;
-        let mut list = opened.tables;
-        list.retain(|one| {
+    /// With the tables that are still to come.
+    async fn open(&self) -> Result<Opened, RunError> {
+        let mut opened = schemas::open(self.asker, self.schema).await?;
+        opened.tables.retain(|one| {
             let is_later = self.last.as_ref().is_none_or(|last| one.name > *last);
             is_later && !self.done.contains(&one.number)
         });
         // Not by the server, because it compares in the encoding of the database.
-        list.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        Ok((opened.number, opened.strict_domains, list))
+        opened.tables.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        Ok(opened)
     }
 }
 

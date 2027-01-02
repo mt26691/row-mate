@@ -1,7 +1,7 @@
 //! Compares what we read with what `\d+` of the `psql` of the same version writes, line by line. Somebody else made that
 //! one, and it asks the server in its own way.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use tandem_connector_api::{
@@ -304,6 +304,73 @@ async fn compare(db: &Database, schema: &str) -> usize {
     same
 }
 
+/// The extension, and what it brought.
+type Members = BTreeSet<(String, String)>;
+
+fn members(whole: &Whole) -> Members {
+    let relations = whole.relations.iter().map(|one| {
+        let kind = if one.kind == RelationKind::View {
+            "view"
+        } else {
+            "table"
+        };
+        (
+            &one.extension,
+            format!("{kind} {}", quoted(&one.relation.name)),
+        )
+    });
+    let functions = whole.functions.iter().flatten().map(|one| {
+        let arguments = one.arguments.replace(", ", ",");
+        (
+            &one.extension,
+            format!("function {}({arguments})", quoted(&one.name)),
+        )
+    });
+    let types = whole.types.iter().flatten();
+    let types = types.map(|one| (&one.extension, format!("type {}", quoted(&one.name))));
+    let all = relations.chain(functions).chain(types);
+    all.filter_map(|(extension, thing)| Some((extension.clone()?, thing)))
+        .collect()
+}
+
+fn members_by_psql(db: &Database) -> Members {
+    let mut command = psql(db.version());
+    command.args([
+        &format!("--port={}", 5500 + db.version()),
+        &format!("--dbname={}", db.name()),
+        "--no-align",
+        "--command",
+        r"\dx+",
+    ]);
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut all = Members::new();
+    let mut extension = String::new();
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("Objects in extension \"") {
+            extension = name.trim_end_matches('"').to_owned();
+        }
+        let kind = line.split(' ').next();
+        if matches!(kind, Some("view" | "table" | "function" | "type")) {
+            // Written like this if the server has one of the same name itself.
+            all.insert((extension.clone(), line.replacen(" public.", " ", 1)));
+        }
+    }
+    // From 17 on it also names what the server makes with a type and with a table.
+    let made_with = |one: &(String, String)| {
+        let Some(name) = one.1.strip_prefix("type ") else {
+            return false;
+        };
+        let of = |kind: &str| all.contains(&(one.0.clone(), format!("{kind} {name}")));
+        name.ends_with("[]") || of("view") || of("table")
+    };
+    all.iter().filter(|one| !made_with(one)).cloned().collect()
+}
+
 /// Two hundred relations that the server makes itself, and what its extensions bring along.
 #[tokio::test]
 async fn what_we_did_not_make_is_as_psql_sees_it() {
@@ -318,14 +385,25 @@ async fn what_we_did_not_make_is_as_psql_sees_it() {
         )
         .await;
         compare(&db, "public").await;
-        let whole = read(&session(&db.login()).await, "public").await;
+        let session = session(&db.login()).await;
+        let (public, servers) = (
+            read(&session, "public").await,
+            read(&session, "pg_catalog").await,
+        );
         let count: usize = db
             .value("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace")
             .await
             .parse()
             .unwrap();
         assert!(count > 500, "{count} functions");
-        assert_eq!(whole.functions.unwrap().len(), count);
+        assert_eq!(public.functions.as_ref().unwrap().len(), count);
+
+        let mut ours = members(&public);
+        ours.append(&mut members(&servers));
+        assert!(ours.len() > count, "{} things of extensions", ours.len());
+        let theirs = members_by_psql(&db);
+        let different: Vec<_> = ours.symmetric_difference(&theirs).collect();
+        assert!(different.is_empty(), "{different:#?}");
     })
     .await;
 }

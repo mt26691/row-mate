@@ -53,10 +53,10 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
         let list = read_list(&*session).await;
         let found = read_schema(&*session, &catalog.open).await;
         check_schema(&found, &catalog.open);
-        let tables = found
-            .relations
-            .iter()
-            .filter(|one| matches!(one.kind, RelationKind::Table | RelationKind::ForeignTable));
+        let tables = found.relations.iter().filter(|one| {
+            matches!(one.kind, RelationKind::Table | RelationKind::ForeignTable)
+                && one.extension.is_none()
+        });
         let listed = info(&list, &catalog.open).map(|info| info.tables);
         assert_eq!(
             listed,

@@ -15,10 +15,21 @@ fn it_says_that_nothing_is_written_and_whether_there_is_a_source(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn with_a_source_it_no_longer_says_that_there_is_none(cx: &mut TestAppContext) {
+fn with_a_source_it_says_that_no_tab_is_open_and_then_when_it_connects(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
-    opened.look(cx, |window, _| {
+    opened.look(cx, |window, cx| {
         assert!(window.find("status-only-reads").visible());
-        assert!(window.try_find(("status", 0usize)).is_none());
+        assert_eq!(window.find(("status", 0usize)).label(), Some("No tab open"));
+        window.click(("source", 1u64), cx);
+    });
+    opened.look(cx, |window, _| {
+        let says = [0usize, 1].map(|at| window.find(("status", at)).label().map(str::to_owned));
+        assert_eq!(
+            says.map(Option::unwrap),
+            [
+                "Not connected",
+                "orders-dev connects when you run something"
+            ]
+        );
     });
 }

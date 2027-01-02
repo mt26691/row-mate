@@ -11,3 +11,5 @@ One file per choice that is hard to reverse. All are **proposed** until the user
 | [5](0005-reading-rows.md) | Humans read rows directly, agents through a cursor, both as text |
 | [6](0006-sessions.md) | One session per human tab, separate sessions for the agent |
 | [7](0007-composition-crate.md) | One extra crate that wires the app |
+| [8](0008-bigquery-through-bq.md) | BigQuery through `bq`: one warm shell per source, values from its log, and a fallback that names what is lost |
+| [9](0009-instance-by-name.md) | A source knows its instance by Google's own name, and that decides whether the password stays |

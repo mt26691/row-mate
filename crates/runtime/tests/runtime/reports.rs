@@ -75,9 +75,9 @@ async fn an_interface_that_is_behind_slows_the_run_down() {
     let pause = Duration::from_millis(40);
     let (mut app, run) = start(often(1_000, pause));
     sleep(Duration::from_secs(600)).await;
-    // The channel holds 256 commands. Two came before the rows, and one batch is on its way.
+    // The channel holds 256 commands. Three came before the rows, and one batch is on its way.
     let loaded = app.rows(run);
-    assert_eq!(loaded / 500, 256 - 2 + 1, "the run waits");
+    assert_eq!(loaded / 500, 256 - 3 + 1, "the run waits");
 
     assert_eq!(
         app.until_over(run).await,

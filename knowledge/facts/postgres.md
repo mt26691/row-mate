@@ -189,6 +189,8 @@ Checked with the raw protocol, with `connect/tests/`, and on servers of our own 
 `tokio-postgres` 0.7.19 and `rustls` 0.23.49:
 
 - The driver sends the password in clear text to every server that asks, whatever `SslMode` says, and tries the next address of a host after **any** error, so a wrong password counts twice. (source, `connect_raw.rs`, `connect.rs`)
+- If the server asks for a password and the driver has none, the driver gives up by itself, and the error has no SQLSTATE. A refused one has `28P01`. So "there was none" and "it was wrong" can be told apart. (tested, 18)
+- A connection that is given up while it is being opened, at any moment of the first 10 ms, leaves no session on the server. (tested, all, `desktop/tests/connections.rs`)
 - `Connection` used as a future logs the text of every notice at info level. Driven with `poll_message` it does not. (tested)
 - At debug level the driver logs the text of every statement. (source, and tested)
 - `prepare` asks the server for every type that it does not know, one after the other, with statements of its own that a `DEALLOCATE ALL` of the human removes for good. It asks for none if `RowDescription` says `text`. (source, `prepare.rs`; tested, all)
@@ -242,6 +244,8 @@ Checked with `connector-postgres/src/catalog/tests/`, and by hand with `psql` on
 - `reltuples` is -1 until `VACUUM`, `ANALYZE` or the making of an index has counted, and 0 for an empty table that was counted. (tested, all)
 - `atttypid` of a column can be a domain that takes no NULL, while `attnotnull` is false. `\d+` does not show it. From 18 on, `NOT NULL … NOT VALID` sets `attnotnull` although old rows can hold NULL. (tested, all; 18 and 19)
 - `COMMENT ON COLUMN t.ctid` works, so `pg_description.objsubid` can be below 0. No index can have such a column. (tested, all; the index on 15, 18 and 19)
+- **What an extension brought** stands in `pg_depend` with `deptype = 'e'`. One thing belongs to one extension at most, and tables, functions and types count their numbers apart. 17 began to list the types that are made with something, also those of tables and arrays. So the multirange of an extension's range is not listed in 15 and 16. What we read is the same as in `\dx+` for every extension that comes with the server. (tested, all)
+- A type is the list type of another one exactly if that one's `typarray` names it. Without those and the types of tables, what is left of `typtype = 'b'` are the types with code of their own. Find that one by its number, which stands in `typelem`. With `NOT EXISTS` on `typarray`, which has no index, the server looked at all types for each type: 4 s for 5,000 tables instead of a few ms. (tested, all)
 - A foreign key to a partitioned table has one more row in `pg_constraint` for each partition, with `conparentid`. (tested, all)
 - The server writes `CASE` over several lines if `pg_get_expr` is asked to write nicely, as `\d+` does. (tested, all)
 - `pg_get_expr` gives all expressions of a partition key as one text with commas between them, and no function gives one of them. (tested, all)
@@ -255,7 +259,7 @@ Checked with `connector-postgres/src/catalog/tests/`, and by hand with `psql` on
 - With `client_encoding = UTF8` the names of a `LATIN1` database arrive right, and a name that it cannot write is one that does not exist. In a `SQL_ASCII` database a single name that is not UTF-8 ends every question that returns it, with `22021`. (tested, all; `SQL_ASCII` by hand on 18)
 - On a replica the whole reading works as on its primary. (by hand, 18)
 - Somebody who may not read `pg_type` or `pg_proc`, because the right was taken from `PUBLIC`, still gets everything about tables. But `run` asks `pg_type` for the names of domains, so no statement works for him without `pg_type`. (tested, all)
-- **5,000 tables with 20 columns, one of them with 402 partitions, and 1,000 functions:** the first 100 tables are there after 40 to 90 ms and all after 0.6 to 1.0 s, with 21 texts. The server works 0.5 to 0.8 s for that. 50 ms away it is 140 to 160 ms and 0.8 to 1.1 s. Measured by `how_long_5_000_tables_take` in a debug build, on a machine with four cores and other work on it; the work of the server is from `/proc/<pid>/schedstat`. (tested, all)
+- **5,000 tables with 20 columns, one of them with 402 partitions, and 1,000 functions:** the first 100 tables are there after 40 to 90 ms and all after 0.6 to 1.0 s, with 21 texts, or 0.7 to 1.8 s while four others were building on the same machine. The server works 0.5 to 0.8 s for that. 50 ms away it is 140 to 160 ms and 0.8 to 1.1 s. Measured by `how_long_5_000_tables_take` in a debug build, on a machine with four cores and other work on it; the work of the server is from `/proc/<pid>/schedstat`. (tested, all)
 
 ## Servers for testing
 

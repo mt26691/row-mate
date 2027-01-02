@@ -3,6 +3,8 @@
 //! How the mark follows its line through every kind of change is tested in `src/editor/place.rs`, and what needs the
 //! kit's own editor in `src/editor/tests.rs`.
 
+mod missing;
+
 use crate::{
     editor::{a_tab_with, able, press, run, says, sent, text},
     support::{Given, Opened, has_focus},
@@ -252,6 +254,7 @@ fn a_run_that_did_not_get_an_answer_says_so(cx: &mut TestAppContext) {
     assert!(buttons(&opened, cx).is_empty());
 }
 
+/// A wrong password is not among these: the run waits until the human has answered.
 #[gpui_kit::test]
 fn a_source_that_cannot_be_reached_says_it_as_its_form_does(cx: &mut TestAppContext) {
     let certificate = "The certificate of the server expired on 2026-11-30.";
@@ -267,12 +270,6 @@ fn a_source_that_cannot_be_reached_says_it_as_its_form_does(cx: &mut TestAppCont
             None,
             "Connection refused",
             "The server refused the connection on port 5432.",
-        ),
-        (
-            ConnectCause::WrongPassword,
-            Some("28P01"),
-            "password authentication failed",
-            "PostgreSQL did not let tester in.",
         ),
         (
             ConnectCause::UnknownDatabase,

@@ -393,7 +393,10 @@ async fn functions_and_types_are_what_somebody_created() {
         db.execute(
             r#"CREATE TYPE mood AS ENUM ('ok'); CREATE TYPE span AS RANGE (subtype = float8);
                CREATE DOMAIN short AS varchar(3); CREATE TYPE "Pair" AS (x int); CREATE TABLE no_type (a int);
-               CREATE TYPE shell;
+               CREATE TYPE shell; CREATE TYPE code;
+               CREATE FUNCTION code_in(cstring) RETURNS code LANGUAGE internal STRICT IMMUTABLE AS 'textin';
+               CREATE FUNCTION code_out(code) RETURNS cstring LANGUAGE internal STRICT IMMUTABLE AS 'textout';
+               CREATE TYPE code (INPUT = code_in, OUTPUT = code_out, LIKE = text);
                CREATE FUNCTION f() RETURNS void LANGUAGE sql AS '';
                CREATE FUNCTION f(int) RETURNS SETOF mood LANGUAGE sql AS 'SELECT ''ok''::mood';
                CREATE FUNCTION f(a int[], VARIADIC b text[], OUT x int, OUT y text) LANGUAGE sql AS 'SELECT 1, ''a''';
@@ -417,7 +420,8 @@ async fn functions_and_types_are_what_somebody_created() {
             })
             .collect();
         // Those of the range `span` are made with it, and can be called like any other.
-        let own: Vec<_> = functions.iter().filter(|one| !one.starts_with("span")).collect();
+        let is_own = |one: &&String| !one.starts_with("span") && !one.starts_with("code_");
+        let own: Vec<_> = functions.iter().filter(is_own).collect();
         assert_eq!(
             own,
             [
@@ -437,9 +441,59 @@ async fn functions_and_types_are_what_somebody_created() {
             types,
             [
                 ("Pair", TypeKind::Composite),
+                ("code", TypeKind::Base),
                 ("mood", TypeKind::Enum),
                 ("short", TypeKind::Domain),
-                ("span", TypeKind::Range)
+                ("span", TypeKind::Range),
+                ("span_multirange", TypeKind::Multirange)
+            ]
+        );
+    })
+    .await;
+}
+
+/// What belongs to one is compared with `psql` in `described`. Here is what nobody would see there.
+#[tokio::test]
+async fn an_extension_is_known_by_its_things() {
+    on_each_version(async |db| {
+        db.execute(
+            "CREATE SCHEMA other; CREATE EXTENSION lo SCHEMA other; CREATE EXTENSION citext;
+             CREATE TYPE span AS RANGE (subtype = float8); CREATE TYPE own AS RANGE (subtype = float8);
+             CREATE TABLE t (a int); CREATE TABLE ours (a int); ALTER EXTENSION lo ADD TYPE span;
+             ALTER EXTENSION lo ADD TABLE t;
+             -- None of these counts as a table, so none may be taken from the number of ours.
+             CREATE TABLE many (a int) PARTITION BY LIST (a); CREATE TABLE one PARTITION OF many DEFAULT;
+             CREATE VIEW v AS SELECT 1 AS a; CREATE SEQUENCE s; ALTER EXTENSION lo ADD TABLE one;
+             ALTER EXTENSION lo ADD VIEW v; ALTER EXTENSION lo ADD SEQUENCE s;
+             -- It has an element and is no array, like `point`.
+             CREATE TYPE pair; CREATE FUNCTION pair_in(cstring) RETURNS pair STRICT IMMUTABLE LANGUAGE internal AS 'textin';
+             CREATE FUNCTION pair_out(pair) RETURNS cstring STRICT IMMUTABLE LANGUAGE internal AS 'textout';
+             CREATE TYPE pair (INPUT = pair_in, OUTPUT = pair_out, INTERNALLENGTH = 16, ELEMENT = float8,
+                 SUBSCRIPT = raw_array_subscript_handler);
+             -- Everything has its own numbers, so something else can have that of a table.
+             INSERT INTO pg_depend VALUES ('pg_cast'::regclass, 'ours'::regclass, 0, 'pg_extension'::regclass,
+                 (SELECT oid FROM pg_extension WHERE extname = 'lo'), 0, 'e')",
+        )
+        .await;
+        let session = session(&db.login()).await;
+        let list = schemas(&session).await;
+        assert_eq!(info(&list, "public").unwrap().tables, 2, "{}", db.version());
+        assert_eq!(info(&list, "other").unwrap().tables, 0);
+        let whole = read(&session, "public").await;
+        let of = |name: &str| whole.relation(name).extension.as_deref();
+        assert_eq!((of("t"), of("ours")), (Some("lo"), None));
+        let types = whole.types.unwrap();
+        let types: Vec<_> = types.iter().map(|one| (one.name.as_str(), one.extension.as_deref())).collect();
+        assert_eq!(
+            types,
+            [
+                ("citext", Some("citext")),
+                ("own", None),
+                ("own_multirange", None),
+                ("pair", None),
+                ("span", Some("lo")),
+                // 15 and 16 do not write that down.
+                ("span_multirange", Some("lo")),
             ]
         );
     })

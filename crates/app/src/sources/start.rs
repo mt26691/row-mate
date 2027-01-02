@@ -1,6 +1,6 @@
-//! What stands in the window before the first tab: how to get a source, or which one to take.
+//! What stands in the window before there is a source: how to get one.
 
-use super::Found;
+use super::{Found, set_aside};
 use crate::{
     desk::Desk,
     parts::{self, Tone},
@@ -20,7 +20,6 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative,
 };
-use tandem_core::Event;
 use tandem_runtime::FoundSource;
 
 pub enum StartEvent {
@@ -32,26 +31,18 @@ pub struct Start {
     desk: Entity<Desk>,
     found: Entity<Found>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _found: Subscription,
 }
 
 impl EventEmitter<StartEvent> for Start {}
 
 impl Start {
     pub fn new(desk: Entity<Desk>, found: Entity<Found>, cx: &mut Context<Self>) -> Self {
-        let subscriptions = [
-            cx.observe(&found, |_, _, cx| cx.notify()),
-            cx.subscribe(&desk, |_, _, event, cx| {
-                if let Event::SourceAdded(_) = event {
-                    cx.notify();
-                }
-            }),
-        ];
         Self {
-            desk,
-            found,
             focus: cx.focus_handle(),
-            _subscriptions: subscriptions,
+            desk,
+            _found: cx.observe(&found, |_, _, cx| cx.notify()),
+            found,
         }
     }
 
@@ -113,15 +104,6 @@ impl Focusable for Start {
 impl Render for Start {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        if self.desk.read(cx).workspace().sources().next().is_some() {
-            return start_screen(
-                text::CHOOSE,
-                text::CHOOSE_WHERE.into(),
-                Vec::new(),
-                &self.focus,
-                palette,
-            );
-        }
         let found = self.found.read(cx);
         let nothing = found.sources().is_empty();
         let note = match (nothing, found.is_looking()) {
@@ -146,7 +128,16 @@ impl Render for Start {
         }
         below.extend(ignored);
         below.push(h_flex().child(enter).into_any_element());
-        start_screen(text::ADD_TO_START, note, below, &self.focus, palette)
+        let damaged = self.desk.read(cx).workspace().set_aside();
+        let damaged = damaged.map(|file| set_aside::card(file, cx).into_any_element());
+        screen(
+            damaged,
+            text::ADD_TO_START,
+            note,
+            below,
+            &self.focus,
+            palette,
+        )
     }
 }
 
@@ -158,10 +149,26 @@ pub fn start_screen(
     focus: &FocusHandle,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
+    screen(None, title, note, below, focus, palette)
+}
+
+fn screen(
+    above: Option<AnyElement>,
+    title: &'static str,
+    note: SharedString,
+    below: Vec<AnyElement>,
+    focus: &FocusHandle,
+    palette: &Palette,
+) -> impl IntoElement + use<> {
+    let from_top = match above {
+        Some(_) => px(40.),
+        None => px(56.),
+    };
     let content = v_flex()
         .w_full()
         .max_w(px(760.))
         .gap(px(20.))
+        .children(above)
         .child(
             v_flex()
                 .child(
@@ -199,7 +206,7 @@ pub fn start_screen(
                 .items_start()
                 .justify_center()
                 .px(tokens::space::XXL)
-                .pt(px(56.))
+                .pt(from_top)
                 .pb(tokens::space::XXL)
                 .child(content)
                 .overflow_y_scrollbar(),

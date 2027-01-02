@@ -25,14 +25,19 @@
 //! # }
 //! ```
 //!
+//! What the sources contain is in [`Catalogs`], which agents use as well.
+//!
 //! Everything that changes no state, such as testing a connection, is a [`Pending`] of its own: await it, or drop it to
 //! give it up. Both work in any executor.
 
 mod answers;
+mod catalog;
 mod connectors;
+mod disk;
 mod effects;
 mod guard;
 mod ids;
+mod news;
 mod passwords;
 mod pending;
 mod results;
@@ -44,6 +49,7 @@ mod statement;
 mod workers;
 
 pub use answers::Answers;
+pub use catalog::{Catalogs, Found, FoundIn, Hit, Missing, Thing, Unread, WhyNot};
 pub use ids::Ids;
 pub use pending::Pending;
 pub use results::{Cell, HumanResults, MEMORY_CAP, ResultRows};

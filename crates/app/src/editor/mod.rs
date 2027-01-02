@@ -8,6 +8,7 @@
 //! | `place` | where the error of the newest run is in the text |
 //! | `mark` | underlines it |
 //! | `colors` | colors the words, strings and comments |
+//! | `source` | the button that shows the source of the tab and changes it |
 //! | `progress` | how far the newest run has come. Stands in the lower half. |
 
 mod bracket;
@@ -15,20 +16,22 @@ mod colors;
 mod mark;
 mod place;
 mod progress;
+mod source;
 mod statements;
 #[cfg(test)]
 mod tests;
 mod text;
 
 pub(crate) use place::Place;
-pub(crate) use progress::Progress;
+pub(crate) use progress::{Asked, Progress};
 
 use crate::{
     commands::{self, editor as actions},
     desk::Desk,
     errors::foreign,
-    parts,
-    strings::{editor as words, errors, sources},
+    parts::{self, menu::OpenMenu},
+    shell::fit::Fit,
+    strings::{editor as words, errors},
     theme::{self, tokens},
 };
 use colors::Colors;
@@ -36,7 +39,6 @@ use gpui_kit::{
     App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures,
     InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
-    assets::IconName,
     component::{
         Disableable,
         button::{Button, ButtonVariants},
@@ -50,8 +52,8 @@ use place::Trail;
 use statements::{Found, Statements};
 use std::{mem, sync::Arc, time::Duration};
 use tandem_core::{
-    Command, Event, Rejection, Revision, Rope, Run, RunLimits, RunState, RunTarget, TabId, TabText,
-    TextRange, Workspace,
+    Command, Event, Rejection, Removal, Revision, Rope, Run, RunLimits, RunState, RunTarget,
+    SourceId, TabId, TabText, TextRange, Workspace,
 };
 use tandem_runtime::StatementSpan;
 use text::{Agreed, Change};
@@ -60,12 +62,17 @@ use text::{Agreed, Change};
 /// milliseconds, so this is over only when something is stuck.
 const PATIENCE: Duration = Duration::from_millis(500);
 
+/// The narrowest pane that has the keys behind Run and Cancel.
+const ROOM_FOR_HINTS: f32 = 760.;
+
 /// Of the word with the error, a screen reader says this much.
 const WORD: usize = 40;
 
 pub struct Editor {
     desk: Entity<Desk>,
     tab: TabId,
+    /// The source whose language the text is shown in.
+    on: Option<SourceId>,
     /// The kit's editor. It owns the text on the screen, the cursor, the scroll position and the undo history.
     state: Entity<EditorState>,
     agreed: Agreed,
@@ -79,6 +86,9 @@ pub struct Editor {
     /// Why the last Run or Cancel did nothing.
     refused: Option<SharedString>,
     able: Able,
+    /// Of the sources.
+    menu: Option<OpenMenu>,
+    source: FocusHandle,
     /// Around the kit's editor, which has a focus of its own.
     around: FocusHandle,
     _watching: [Subscription; 2],
@@ -116,7 +126,8 @@ impl Editor {
         let opened = workspace.tab(tab);
         let revision = opened.map_or(Revision::FIRST, |tab| tab.revision);
         let content = opened.map_or_else(String::new, |tab| tab.text.to_string());
-        let source = opened.and_then(|tab| workspace.source(tab.source));
+        let on = opened.map(|tab| tab.source);
+        let source = on.and_then(|source| workspace.source(source));
         let language = source.map(|source| desk.read(cx).runtime().language(&source.config));
         let state = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -146,6 +157,7 @@ impl Editor {
             statements: Statements::new(target(state.read(cx))),
             trail: Trail::default(),
             reveal: false,
+            on,
             desk,
             tab,
             state,
@@ -153,6 +165,8 @@ impl Editor {
             can_run_again: false,
             refused: None,
             able,
+            menu: None,
+            source: cx.focus_handle(),
             around: cx.focus_handle(),
             _watching: watching,
         };
@@ -195,9 +209,38 @@ impl Editor {
                     cx.notify();
                 }
             }
-            Event::SourceChanged(_) => cx.notify(),
+            Event::TabChanged(tab) if *tab == self.tab => self.follow_tab(cx),
+            Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
+                let able = Able::now(self.desk.read(cx).workspace(), self.tab);
+                if mem::replace(&mut self.able, able) != able {
+                    self.look_again(cx);
+                }
+                cx.notify();
+            }
             _ => {}
         }
+    }
+
+    /// The tab may be on another source now: nothing has run there, and it may split a text in another way.
+    fn follow_tab(&mut self, cx: &mut Context<Self>) {
+        let desk = self.desk.read(cx);
+        let workspace = desk.workspace();
+        self.able = Able::now(workspace, self.tab);
+        let source = workspace.tab(self.tab).map(|tab| tab.source);
+        if source != self.on {
+            self.on = source;
+            let source = source.and_then(|source| workspace.source(source));
+            if let Some(source) = source {
+                let language = desk.runtime().language(&source.config);
+                self.state
+                    .update(cx, |state, cx| Colors::new(language).show_in(state, cx));
+            }
+            self.refused = None;
+            self.ask_text(cx);
+            self.ask_selection(cx);
+        }
+        self.follow_run(cx);
+        cx.notify();
     }
 
     /// Looks at what is on the screen now and takes over what has changed since the last time.
@@ -339,7 +382,7 @@ impl Editor {
 
     /// Runs what the person sees. That includes letters that are still being composed, and the composition goes on:
     /// ending it here would leave the input method with letters of its own, which it would send once more.
-    fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.look(window, cx);
         let shown = self.state.read(cx).text().clone();
         self.agreed.make_sure(&shown, cx);
@@ -461,35 +504,20 @@ impl Editor {
         cx.notify();
     }
 
-    fn row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let palette = theme::palette(cx);
+    /// On one side of a split window there is none.
+    fn has_room_for_hints(&self, window: &Window, cx: &App) -> bool {
         let workspace = self.desk.read(cx).workspace();
-        let source = workspace
-            .tab(self.tab)
-            .and_then(|tab| workspace.source(tab.source));
-        let source = source.map(|source| {
-            let name = SharedString::from((*source.name).clone());
-            h_flex()
-                .flex_none()
-                .gap(px(6.))
-                .child(parts::small(IconName::Database).text_color(palette.text_2))
-                .child(
-                    div()
-                        .id("editor-source")
-                        .role(Role::Label)
-                        .aria_label(name.clone())
-                        .test_support()
-                        .max_w(px(280.))
-                        .truncate()
-                        .child(name),
-                )
-                .child(parts::environment(
-                    "editor-environment".into(),
-                    source.environment,
-                    sources::environment_label(source.environment),
-                    palette,
-                ))
-        });
+        let side = workspace.tab(self.tab).map(|tab| tab.side);
+        let fit = Fit::now(window, workspace.layout());
+        side.is_none_or(|side| fit.side(side) >= ROOM_FOR_HINTS)
+    }
+
+    fn row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = theme::palette(cx);
+        let press = match self.has_room_for_hints(window, cx) {
+            true => press,
+            false => press_narrow,
+        };
         h_flex()
             .flex_none()
             .h(px(36.))
@@ -498,7 +526,7 @@ impl Editor {
             .border_b_1()
             .border_color(palette.line)
             .text_size(tokens::size::BODY)
-            .children(source)
+            .child(self.source_button(cx))
             .child(div().flex_none().w(px(1.)).h(px(16.)).bg(palette.line))
             .child(
                 press("editor-run", &actions::RUN)
@@ -569,6 +597,12 @@ fn press(id: &'static str, command: &commands::Command) -> Button {
     parts::button(id, command.title).children(parts::keys(command))
 }
 
+/// The same where there is no room for the keys. They are in its tooltip.
+fn press_narrow(id: &'static str, command: &commands::Command) -> Button {
+    let button = parts::button(id, command.title);
+    button.tooltip_with_action(command.title, &*(command.action)(), None)
+}
+
 /// Cancels the newest run of this tab, if there is something to cancel.
 fn cancel(desk: &Entity<Desk>, tab: TabId, cx: &mut App) -> Result<(), Rejection> {
     let workspace = desk.read(cx).workspace();
@@ -605,12 +639,18 @@ fn can_cancel(state: &RunState) -> bool {
 impl Able {
     fn now(workspace: &Workspace, tab: TabId) -> Self {
         let state = newest_run(workspace, tab).map(|run| &run.state);
+        let source = workspace
+            .tab(tab)
+            .and_then(|tab| workspace.source(tab.source));
+        let has_source =
+            source.is_some_and(|source| workspace.removal(source.id) != Some(Removal::UnderWay));
+        // At the limit too. The new run then ends the one that waits there.
+        let is_over = matches!(
+            state,
+            None | Some(RunState::Finished(_) | RunState::Paused { .. })
+        );
         Self {
-            // At the limit too. The new run then ends the one that waits there.
-            run: matches!(
-                state,
-                None | Some(RunState::Finished(_) | RunState::Paused { .. })
-            ),
+            run: has_source && is_over,
             cancel: state.is_some_and(can_cancel),
         }
     }
@@ -623,14 +663,14 @@ impl Focusable for Editor {
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.agreed.is_shown();
         let palette = theme::palette(cx);
         let gutter = GutterStyle::default()
             .with_gap(bracket::ROOM)
             .with_line_number_color(palette.text_3.into())
             .with_active_line_number_color(palette.text_3.into());
-        v_flex().size_full().child(self.row(cx)).child(
+        v_flex().size_full().child(self.row(window, cx)).child(
             div()
                 .id("editor")
                 .test_support()

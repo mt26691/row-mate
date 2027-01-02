@@ -80,7 +80,7 @@ fn what_comes_late_fills_the_window_and_takes_the_focus(cx: &mut TestAppContext)
         assert!(window.find("sidebar").visible());
         assert_eq!(
             window.find("start-title").label(),
-            Some(strings::start::CHOOSE)
+            Some(strings::tabs::NONE_OPEN)
         );
         assert!(window.focused(cx).is_some(), "without focus no key arrives");
     });

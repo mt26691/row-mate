@@ -37,7 +37,7 @@ pub fn time_limit(after: Option<Duration>) -> Words {
 }
 
 /// As somebody has set it, so usually a whole number.
-fn limit(after: Duration) -> String {
+pub(super) fn limit(after: Duration) -> String {
     match after.as_millis() {
         ms if ms < 1_000 => format!("{ms} ms"),
         ms if ms % 60_000 == 0 => format!("{} min", ms / 60_000),
@@ -97,15 +97,15 @@ pub fn connection_lost(source: &str, rows: u64) -> Words {
 pub fn unknown_host() -> Words {
     words(
         form::unknown_host().0,
-        "If it is known only inside your network, connect to the VPN first. If it is misspelt, add the source again: \
-         this version cannot change one.",
+        "If it is known only inside your network, connect to the VPN first. If it is misspelt, change it \
+         in the source settings.",
     )
 }
 
 pub fn closed_port(port: u16) -> Words {
     words(
         form::closed_port(port).0,
-        "Check that PostgreSQL runs there. If the port is wrong, add the source again: this version cannot change one.",
+        "Check that PostgreSQL runs there. If the port is wrong, change it in the source settings.",
     )
 }
 
@@ -122,12 +122,12 @@ pub fn not_let_in(role: &str, with_password: bool) -> Words {
     match with_password {
         true => words(
             form::wrong_password(role).0,
-            "Role or password is wrong, and the server does not say which. Add the source again with the right ones: \
-             this version cannot change one.",
+            "Role or password is wrong, and the server does not say which. You can change both in the source \
+             settings.",
         ),
         false => words(
             form::password_wanted(role).0,
-            "Tandem holds no password for this source. Add the source again with one, or look into ~/.pgpass.",
+            "Tandem has no password for this source. Type one in the source settings, or look into ~/.pgpass.",
         ),
     }
 }
@@ -135,7 +135,7 @@ pub fn not_let_in(role: &str, with_password: bool) -> Words {
 pub fn unknown_database(database: &str) -> Words {
     words(
         form::unknown_database(database).0,
-        "Upper and lower case count. If it is misspelt, add the source again: this version cannot change one.",
+        "Upper and lower case count. If it is misspelt, change it in the source settings.",
     )
 }
 
@@ -234,11 +234,77 @@ pub fn marked(line: usize, word: &str) -> String {
 pub const LINE_CHANGED: &str = "The line with the error has changed since.";
 pub const STATEMENT_CHANGED: &str = "The statement has changed since. Run sends it as it is now.";
 
+// A name that the server did not find.
+
+/// `Neither public nor billing has an order_notes now.` `schemas` are those that were read again.
+pub fn still_missing(name: &str, schemas: &[String]) -> Words {
+    let name = with_article(name);
+    let not_there = match schemas {
+        [only] => format!("{only} does not have {name} now."),
+        [one, other] => format!("Neither {one} nor {other} has {name} now."),
+        all => format!("None of {} has {name} now.", listed(all)),
+    };
+    // Of the schemas that nobody has opened Tandem knows only the names.
+    let elsewhere = "The name may belong to another schema or source.";
+    words(READ_AGAIN, format!("{not_there} {elsewhere}"))
+}
+
+pub fn no_such_schema(schema: &str) -> Words {
+    words(READ_AGAIN, format!("There is no schema {schema} now."))
+}
+
+/// `write` is the name as it has to stand in a statement, if it can be shown as it is.
+pub fn in_another_schema(
+    name: &str,
+    schemas: &[String],
+    write: Option<&str>,
+    read_again: bool,
+) -> Words {
+    let there = format!("There is {} in {}.", with_article(name), listed(schemas));
+    let there = match write {
+        Some(write) => format!("{there} Write {write} to use it."),
+        None => there,
+    };
+    words(if read_again { READ_AGAIN } else { "" }, there)
+}
+
+pub fn no_place(read_again: bool) -> Words {
+    words(
+        if read_again { READ_AGAIN } else { "" },
+        "The server did not say where in your statement the error is. \
+         The name may stand inside a function or a view that it uses.",
+    )
+}
+
+const READ_AGAIN: &str = "Tandem has read the schema again.";
+
+fn with_article(name: &str) -> String {
+    let first = name.chars().next().map(|first| first.to_ascii_lowercase());
+    match first {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => format!("an {name}"),
+        _ => format!("a {name}"),
+    }
+}
+
+/// `public, billing and audit`, or only the first of very many.
+fn listed(names: &[String]) -> String {
+    let (names, more) = match names.len() {
+        0..=4 => (names, None),
+        all => (&names[..3], Some(format!("{} more", all - 3))),
+    };
+    let names: Vec<_> = names.iter().chain(&more).map(String::as_str).collect();
+    match names.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{} and {last}", before.join(", ")),
+        _ => names.concat(),
+    }
+}
+
 /// Once, for a screen reader. The server's text can be long, so only its beginning.
 pub fn announced(
     plain: Option<&Words>,
     said: Option<(&str, &str)>,
     place: Option<String>,
+    found: Option<&str>,
 ) -> String {
     let mut all = match plain {
         Some((what, then)) => format!("{what} {then}"),
@@ -249,6 +315,9 @@ pub fn announced(
     }
     if let Some(place) = place {
         all.push_str(&format!(" {place}."));
+    }
+    if let Some(found) = found {
+        all.push_str(&format!(" {found}"));
     }
     all
 }
