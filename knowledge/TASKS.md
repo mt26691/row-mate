@@ -640,6 +640,19 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
 - **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
 
+**T219 · A promise about time measures our time** · `todo`
+tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
+- **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
+
+**T220 · What the last review of S2 found** · `todo` · **UI**
+`app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
+- **Done when:**
+  - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
+  - A password that was entered for a source that the disk refused is stored together with the source when there is room again.
+  - Two rules are held by a test that fails without them: `has.group == source.group` in `desk/on_disk.rs`, and the clock of 300 ms in `shell/leaving.rs` that tells the window.
+  - `in_any_order_nothing_goes_that_nobody_gave_up` passes with `FROM=5000 SEEDS=80`: its player looks whether the window is still open after each step.
+  - Saving a source that hangs does not say "Trying…" for longer than a text does.
+
 ## G1 The databases of a Google Cloud project
 
 `T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2007 | T2008 | T2009 → T2010 | T2012 → T2011 → T2013 → T2014 → T2015`
