@@ -91,16 +91,16 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SAFE-4 | Allow a function for agents | 2 | inferred: the check refuses what it does not know | yes |
 | NOTE-1 | Notes | 2 | brief (C3) | yes |
 | NOTE-2 | Incident summary | 3 | inferred: incidents end in a report | yes |
-| LOG-1 | Add a source of Google Cloud logs | 1, L1 | brief, now: user, 2027-01-02 | part |
-| LOG-2 | Write and run a filter | 1, L1 | brief, now: user, 2027-01-02 | part |
-| LOG-3 | Time range | 1, L1 | brief, now: user, 2027-01-02 | part |
+| LOG-1 | Add a source of Google Cloud logs | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-2 | Write and run a filter | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-3 | Time range | 1, L1 | brief, now: user, 2027-01-02 | yes |
 | LOG-4 | Histogram | 1, L2 | brief, now: user, 2027-01-02 | yes |
-| LOG-5 | Entries, details and older entries | 1, L1 | brief, now: user, 2027-01-02 | part |
+| LOG-5 | Entries, details and older entries | 1, L1 | brief, now: user, 2027-01-02 | yes |
 | LOG-6 | Filter from a field or a trace | 1, L2 | brief, now: user, 2027-01-02 | yes |
 | LOG-7 | Entries around this one | 3 | inferred: common in log explorers | yes |
 | LOG-8 | Follow new entries | 3 | brief | yes |
-| LOG-9 | Request budget | 1, L1 | brief, now: user, 2027-01-02 | part |
-| LOG-10 | Login and gcloud problems | 1, L1 | brief, now: user, 2027-01-02 | part |
+| LOG-9 | Request budget | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-10 | Login and gcloud problems | 1, L1 | brief, now: user, 2027-01-02 | yes |
 | LOG-11 | Take logs elsewhere | 3 | inferred: colleagues use the console | yes |
 | GCP-1 | Choose a Google account and project | 1, G1 | user, 2027-01-01 | yes |
 | GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | yes |
@@ -129,7 +129,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | APP-1 | Window, panels and split | 1 | brief | part |
 | APP-2 | Palette and search | 1 | brief | yes |
 | APP-3 | Shortcuts and keymaps | 1 | brief | yes |
-| APP-4 | Settings, appearance, time zone | 1, the time zone with L1 | brief, one time zone inferred | part |
+| APP-4 | Settings, appearance, time zone | 1, the time zone with L1 | brief, one time zone inferred | yes |
 | APP-5 | Trouble with our own storage | 1 | inferred: architecture 13 | yes |
 | APP-6 | Diagnostics | 1 | inferred: there is no telemetry | yes |
 | APP-7 | Accessibility | 1 | brief | yes |
@@ -500,7 +500,7 @@ A folder in Saved: active sessions, who blocks whom, long transactions, largest 
 
 ### AGT-2 Manage connected agents (Phase 2)
 
-- **Rules:** Name, last call, calls today. Rename, new token, revoke. Revoking ends reads and waiting requests at once; a write waiting for commit stays for the human. Suggests one token per terminal, so that two sessions can be told apart.
+- **Rules:** Name, last call, calls today. Rename, new token, revoke. Revoking ends reads and waiting requests at once; a write waiting for commit stays for the human. Suggests one token per folder, because Claude Code knows its servers by the folder and ours is always called `tandem`. Two sessions in one folder look like one agent.
 - **Fails:** Ten wrong tokens in a minute: a notice with the time.
 - **Check:** Revoke during a query: the query ends and the next call is refused.
 
@@ -1321,16 +1321,6 @@ For the designer: what the mockups do not show yet. Everything else in this docu
 **Phase 4**
 
 - SRC-7: where a trusted host key is forgotten. A line beside the SSH fields.
-
-**Logs, L1**
-
-- APP-4: the choice of the zone at the words in the status bar; the computer's zone not known
-- LOG-1: the form with account and project of GCP-1, and with agents Off; no entry in the last hour; a bucket without its location
-- LOG-2: an empty tab with its examples; a bracket left open; no entries, with the sentence about severity
-- LOG-3: a typed `23:50` with the date it means; an end before its start
-- LOG-5: the line where the day changes; several lines of text in the details; copying a value and an entry; "Open around this time"; loading older entries failed
-- LOG-9: the requests left without those of agents; Google's limit reached, with entries that stay
-- LOG-10: nothing for 60 s, still running; ended after 10 minutes, with entries and without
 
 **Google Cloud, G2**
 

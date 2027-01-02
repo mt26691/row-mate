@@ -61,6 +61,14 @@ pub fn comes_back(closed: &ComesBack, name: &str) -> Words {
     }
 }
 
+/// Of an agent that has another token than the first one, when not even that may be saved.
+pub fn may_not_know(name: &str) -> Words {
+    (
+        format!("{name} has a new token"),
+        "After the next start Tandem would not know this agent, or only with the old one.".into(),
+    )
+}
+
 /// The same for what else the person has decided about agents.
 pub fn is_forgotten(decided: &Forgotten, name: &str) -> Words {
     match decided {

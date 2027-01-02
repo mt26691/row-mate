@@ -6,6 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,8 @@ use crate::{CheckOrder, ColumnRef, RelationRef, RunError, Timestamp, read_as};
 /// made of one of ours and of words that often stand beside it, with nothing left over: `phonetic` is not.
 ///
 /// A name that says something about the secret and is not the secret itself is open: `input_tokens`, `email_verified`,
-/// `password_changed_at`.
+/// `password_changed_at`. Only the last part of a name can say so, with all of its words in it: `params[count][token]` is a
+/// token.
 ///
 /// Names are compared [as they read](read_as), so accents, the form in which Unicode stores a letter and letters that only
 /// look like the usual ones make no difference: `Mật khẩu` is `mat khau`, and the `İ` of `EMAİL` is an `i`. Keys in JSON
@@ -139,9 +141,19 @@ impl NameRule {
         &["version"],
     ];
 
-    /// Beside `token`, these say that tokens are counted. An `input_token` in the singular can be one.
-    const COUNTS: [&str; 4] = ["count", "max", "min", "total"];
-    const COUNTS_MANY: [&str; 2] = ["input", "output"];
+    /// Beside `tokens`, these say that they are counted. An `input_token` in the singular can be one, and of those only
+    /// `token_count` is open.
+    const COUNTS: [&str; 9] = [
+        "cached",
+        "completion",
+        "count",
+        "input",
+        "max",
+        "min",
+        "output",
+        "prompt",
+        "total",
+    ];
 
     /// For tests and for a list of the human's own.
     pub fn new(words: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
@@ -156,7 +168,7 @@ impl NameRule {
     /// hide it, and whoever knows that it holds a boolean must not ask, see [`Masks::reason_of_boolean`].
     pub fn word_in(&self, name: &str) -> Option<&str> {
         let name = as_read(name);
-        let words = words_of(&name);
+        let (words, last) = words_of(&name);
         let mut first: Option<&str> = None;
         let mut add = |word| first = Some(first.map_or(word, |first| first.min(word)));
         for start in 0..words.len() {
@@ -165,7 +177,7 @@ impl NameRule {
                 run.push_str(next);
                 let alone = || self.in_one_word(&run).filter(|_| end == start + 1);
                 if let Some(word) = self.one_or_many(&run).or_else(alone)
-                    && !is_about(&words, start, end, word)
+                    && !is_about(&words, last, start..end, word)
                 {
                     add(word);
                 }
@@ -276,9 +288,13 @@ fn lengths(text: &str, word: &str) -> [Option<usize>; 2] {
     [Some(word.len()), ending.map(|ending| word.len() + ending)]
 }
 
-/// Whether the words around it say that this is not the secret but something about it.
-fn is_about(words: &[String], start: usize, end: usize, word: &str) -> bool {
-    let behind = words.get(end..).unwrap_or_default();
+/// Whether the words around it say that this is not the secret but something about it. `last` is where the last part of the
+/// name begins.
+fn is_about(words: &[String], last: usize, found: Range<usize>, word: &str) -> bool {
+    let Some(before) = words.get(last..found.start) else {
+        return false;
+    };
+    let behind = words.get(found.end..).unwrap_or_default();
     let is_companion = |word: &&String| NameRule::COMPANIONS.contains(&word.as_str());
     // More of them are in no name, but a key in JSON can go on as long as somebody likes.
     let more = behind.iter().take(3).take_while(is_companion).count();
@@ -288,39 +304,43 @@ fn is_about(words: &[String], start: usize, end: usize, word: &str) -> bool {
     if NameRule::ABOUT.iter().any(is_end) {
         return true;
     }
-    let before = start.checked_sub(1).and_then(|before| words.get(before));
-    let are_many = words.get(end - 1).is_some_and(|last| last.ends_with('s'));
-    let mut beside = before.into_iter().chain(behind.first());
+    let is_count = |word: &String| NameRule::COUNTS.contains(&word.as_str());
+    let name = words.get(found.end - 1);
     word == "token"
-        && beside.any(|beside| {
-            NameRule::COUNTS.contains(&beside.as_str())
-                || are_many && NameRule::COUNTS_MANY.contains(&beside.as_str())
-        })
+        && match name.is_some_and(|name| name.ends_with('s')) {
+            true => before.last().is_some_and(is_count) || behind.first().is_some_and(is_count),
+            false => before.is_empty() && *behind == ["count"],
+        }
 }
 
 /// Cuts at everything that is no letter, and where a small letter is followed by a large one. In `APIToken` the last
-/// large letter belongs to the next word.
-fn words_of(name: &str) -> Vec<String> {
+/// large letter belongs to the next word. Also says with which word the last part of the name begins: `usage.max_tokens`
+/// is the name of something and of something in it.
+fn words_of(name: &str) -> (Vec<String>, usize) {
     let letters: Vec<char> = name.chars().collect();
-    let mut words = vec![String::new()];
+    let mut words: Vec<String> = Vec::new();
+    let mut last = 0;
+    let (mut is_in_word, mut is_in_part) = (false, true);
     for (at, letter) in letters.iter().enumerate() {
         if !letter.is_alphabetic() {
-            words.push(String::new());
+            is_in_word = false;
+            is_in_part &= !matches!(letter, '.' | '[' | ']' | '/' | ':');
             continue;
         }
         let before = at.checked_sub(1).and_then(|before| letters.get(before));
         let begins = letter.is_uppercase()
             && (before.is_some_and(|before| before.is_lowercase())
                 || letters.get(at + 1).is_some_and(|next| next.is_lowercase()));
-        if begins {
-            words.push(String::new());
+        match words.last_mut() {
+            Some(word) if is_in_word && !begins => word.push(*letter),
+            _ => words.push(letter.to_string()),
         }
-        if let Some(word) = words.last_mut() {
-            word.push(*letter);
+        if !is_in_part {
+            last = words.len() - 1;
         }
+        (is_in_word, is_in_part) = (true, true);
     }
-    let words = words.iter().filter(|word| !word.is_empty());
-    words.map(|word| folded(word)).collect()
+    (words.iter().map(|word| folded(word)).collect(), last)
 }
 
 /// Everything that decides about a column by itself.

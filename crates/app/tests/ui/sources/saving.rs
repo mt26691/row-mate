@@ -44,7 +44,9 @@ fn the_form_says_what_became_of_it_and_is_the_form_of_that_source_now(cx: &mut T
     save(&opened, cx);
     let changed = sources(&opened, cx);
     assert_eq!(changed.len(), 1, "it is the same one");
-    let SourceConfig::Postgres(config) = &changed[0].config;
+    let SourceConfig::Postgres(config) = &changed[0].config else {
+        panic!("not PostgreSQL")
+    };
     assert_eq!(config.host, "other.example.com");
     assert_eq!(says(&opened, cx, "form-added").unwrap(), "Saved.");
     opened.click("form-close", cx);

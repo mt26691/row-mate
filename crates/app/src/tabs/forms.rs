@@ -1,21 +1,23 @@
-//! The forms for sources. Each is a tab that stands behind those of the workspace, and is gone after a restart.
+//! The pages that are no tabs of the workspace: the forms for sources, and the page on which an agent is connected. Each
+//! has a tab that stands behind those of the workspace, and is gone after a restart.
 //!
-//! There is one for each source that is changed, one for a new source, and one for each copy. What was added and not
-//! touched since makes room for the next new one.
+//! There is one form for each source that is changed, one for a new source, and one for each copy. What was added and not
+//! touched since makes room for the next new one. An agent is connected on one page at a time.
 //!
 //! Nothing brings a form back that is closed. So if something in it would be lost, its tab asks first.
 
 use super::{Place, Tabs, names};
 use crate::{
+    agents::{Connect, ConnectEvent},
     parts::question::Focus,
     sources::{FormEvent, Found, Leave, LeaveEvent, SourceForm, Unsaved},
-    strings::form::NEW,
+    strings::{agents::CONNECT, form::NEW},
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
+    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
     WeakFocusHandle, Window,
 };
-use tandem_core::{GroupName, Side, Source, SourceId};
+use tandem_core::{GroupName, Side, Source, SourceConfig, SourceId};
 use tandem_runtime::FoundSource;
 
 /// Counts from 1, and no number comes again.
@@ -24,15 +26,19 @@ pub(super) struct FormId(u64);
 
 pub(super) struct OpenForm {
     id: FormId,
-    pub form: Entity<SourceForm>,
+    page: Page,
     pub side: Side,
     pub on_top: bool,
-    opened_for: OpenedFor,
     /// What in the form had the focus when it left.
     last: Option<WeakFocusHandle>,
     /// The question whether it may be closed.
     closing: Option<Closing>,
     _events: Subscription,
+}
+
+enum Page {
+    Source(Entity<SourceForm>, OpenedFor),
+    Agent(Entity<Connect>),
 }
 
 struct Closing {
@@ -51,6 +57,42 @@ impl OpenForm {
     pub fn id(&self) -> FormId {
         self.id
     }
+
+    pub fn view(&self) -> AnyView {
+        match &self.page {
+            Page::Source(form, _) => form.clone().into(),
+            Page::Agent(page) => page.clone().into(),
+        }
+    }
+
+    pub fn is_for_agent(&self) -> bool {
+        matches!(self.page, Page::Agent(_))
+    }
+
+    fn form(&self) -> Option<&Entity<SourceForm>> {
+        match &self.page {
+            Page::Source(form, _) => Some(form),
+            Page::Agent(_) => None,
+        }
+    }
+
+    /// The source that is changed here. `None` as long as it is not added.
+    fn source(&self, cx: &App) -> Option<SourceId> {
+        self.form()?.read(cx).source()
+    }
+
+    fn is_for(&self, what: OpenedFor) -> bool {
+        matches!(self.page, Page::Source(_, opened_for) if opened_for == what)
+    }
+}
+
+impl Focusable for OpenForm {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.page {
+            Page::Source(form, _) => form.focus_handle(cx),
+            Page::Agent(page) => page.focus_handle(cx),
+        }
+    }
 }
 
 impl FormId {
@@ -60,14 +102,23 @@ impl FormId {
 }
 
 impl Tabs {
-    pub(super) fn form(&self, id: FormId) -> Option<&Entity<SourceForm>> {
-        let mut forms = self.forms.iter();
-        forms.find(|open| open.id == id).map(|open| &open.form)
+    pub(super) fn page(&self, id: FormId) -> Option<&OpenForm> {
+        self.forms.iter().find(|open| open.id == id)
+    }
+
+    fn form(&self, id: FormId) -> Option<&Entity<SourceForm>> {
+        self.page(id)?.form()
+    }
+
+    /// Whether this is a source that is not added yet.
+    pub(super) fn is_new_source(&self, id: FormId, cx: &App) -> bool {
+        self.form(id)
+            .is_some_and(|form| form.read(cx).source().is_none())
     }
 
     /// The source that this form changes. `None` as long as it is not added.
     pub(super) fn source_of(&self, form: FormId, cx: &App) -> Option<SourceId> {
-        self.form(form)?.read(cx).source()
+        self.page(form)?.source(cx)
     }
 
     pub(super) fn forms_on(&self, side: Side, cx: &App) -> impl Iterator<Item = &OpenForm> {
@@ -115,9 +166,7 @@ impl Tabs {
         cx: &mut Context<Self>,
     ) {
         let mut forms = self.forms.iter();
-        let is_empty = |open: &&OpenForm| {
-            open.opened_for == OpenedFor::New && open.form.read(cx).source().is_none()
-        };
+        let is_empty = |open: &&OpenForm| open.is_for(OpenedFor::New) && open.source(cx).is_none();
         let id = match forms.find(is_empty).map(|open| open.id) {
             Some(id) => id,
             None => {
@@ -136,9 +185,11 @@ impl Tabs {
         let side = self.side(cx);
         let forms = self.forms_on(side, cx);
         let done: Vec<_> = forms
-            .filter(|open| open.opened_for != OpenedFor::Change)
-            .filter(|open| open.form.read(cx).source().is_some())
-            .filter(|open| !open.form.read(cx).is_changed(cx))
+            .filter(|open| !open.is_for(OpenedFor::Change) && open.source(cx).is_some())
+            .filter(|open| {
+                let form = open.form().map(|form| form.read(cx));
+                form.is_some_and(|form| !form.is_changed(cx))
+            })
             .map(|open| open.id)
             .collect();
         self.forms.retain(|open| !done.contains(&open.id));
@@ -147,7 +198,7 @@ impl Tabs {
     /// Goes to the form that changes this source.
     pub fn edit(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
         let mut forms = self.forms.iter();
-        let same = forms.find(|open| open.form.read(cx).source() == Some(source));
+        let same = forms.find(|open| open.source(cx) == Some(source));
         if let Some(id) = same.map(|open| open.id) {
             self.turn_to(Place::Form(id), window, cx);
         } else {
@@ -171,6 +222,11 @@ impl Tabs {
         let Some(source) = self.desk.read(cx).workspace().source(source).cloned() else {
             return;
         };
+        match source.config {
+            SourceConfig::Postgres(_) => {}
+            // It gets a form of its own (T2113), and this one would make a server of it.
+            SourceConfig::BigQuery(_) => return,
+        }
         let id = self.open_form(opened_for, window, cx);
         if let Some(form) = self.form(id).cloned() {
             form.update(cx, |form, cx| fill(form, &source, window, cx));
@@ -184,8 +240,7 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FormId {
-        self.last_form = FormId(self.last_form.0 + 1);
-        let id = self.last_form;
+        let id = self.next_form();
         let form = cx.new(|cx| SourceForm::new(self.desk.clone(), self.found.clone(), window, cx));
         let events = cx.subscribe_in(
             &form,
@@ -202,24 +257,76 @@ impl Tabs {
                 FormEvent::Close => tabs.close_now(Place::Form(id), false, window, cx),
             },
         );
-        self.forms.push(OpenForm {
-            id,
-            form,
-            side: self.side(cx),
-            on_top: false,
-            opened_for,
-            last: None,
-            closing: None,
-            _events: events,
-        });
+        self.put_form(id, Page::Source(form, opened_for), events, cx);
         // Somebody may have edited the files since the last look.
         self.found.update(cx, Found::look);
         id
     }
 
+    fn next_form(&mut self) -> FormId {
+        self.last_form = FormId(self.last_form.0 + 1);
+        self.last_form
+    }
+
+    fn put_form(&mut self, id: FormId, page: Page, events: Subscription, cx: &App) {
+        self.forms.push(OpenForm {
+            id,
+            page,
+            side: self.side(cx),
+            on_top: false,
+            last: None,
+            closing: None,
+            _events: events,
+        });
+    }
+
+    /// Goes to the page on which an agent is connected.
+    pub fn connect_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut forms = self.forms.iter();
+        let id = match forms.find(|open| open.is_for_agent()).map(OpenForm::id) {
+            Some(id) => id,
+            None => {
+                // Somebody has copied a command, closed the page and wants to know now what became of it.
+                let waiting = self.connecting.take();
+                let waiting = waiting.filter(|page| page.read(cx).is_waiting(cx));
+                self.open_agent(waiting, window, cx)
+            }
+        };
+        self.turn_to(Place::Form(id), window, cx);
+    }
+
+    fn open_agent(
+        &mut self,
+        page: Option<Entity<Connect>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormId {
+        let id = self.next_form();
+        let page = page.unwrap_or_else(|| cx.new(|cx| Connect::new(self.desk.clone(), window, cx)));
+        let events = cx.subscribe_in(
+            &page,
+            window,
+            move |tabs, _, event, window, cx| match event {
+                ConnectEvent::LetIn(source) => {
+                    let back = window.focused(cx);
+                    tabs.ask_to_let_in(*source, back, window, cx);
+                }
+                ConnectEvent::Another => {
+                    tabs.forms.retain(|open| open.id != id);
+                    let id = tabs.open_agent(None, window, cx);
+                    tabs.turn_to(Place::Form(id), window, cx);
+                }
+                ConnectEvent::ToTabs => tabs.close_now(Place::Form(id), false, window, cx),
+            },
+        );
+        self.connecting = Some(page.clone());
+        self.put_form(id, Page::Agent(page), events, cx);
+        id
+    }
+
     /// Returns whether the focus was in one of those that go.
     pub(super) fn drop_forms_of(&mut self, source: SourceId, window: &Window, cx: &App) -> bool {
-        let goes = |open: &OpenForm| open.form.read(cx).source() == Some(source);
+        let goes = |open: &OpenForm| open.source(cx) == Some(source);
         let mut going = self.forms.iter().filter(|open| goes(open));
         let had_focus = going.any(|open| {
             let side = self.still(open.side, cx);
@@ -238,6 +345,9 @@ impl Tabs {
 
     /// As in its tab.
     pub(super) fn name_of_form(&self, id: FormId, cx: &App) -> SharedString {
+        if self.page(id).is_some_and(OpenForm::is_for_agent) {
+            return CONNECT.into();
+        }
         let source = self.source_of(id, cx);
         let workspace = self.desk.read(cx).workspace();
         let name = source.and_then(|source| names::source_name(workspace, source));
@@ -343,7 +453,7 @@ impl Tabs {
         let now = window.focused(cx).filter(|_| here);
         let last = open.last.as_ref().and_then(WeakFocusHandle::upgrade);
         let last = last.filter(|last| last.is_rendered(window));
-        Some(now.or(last).unwrap_or_else(|| open.form.focus_handle(cx)))
+        Some(now.or(last).unwrap_or_else(|| open.focus_handle(cx)))
     }
 
     /// Those with something in them that would be lost. What is seen now comes first, then they follow the bars.

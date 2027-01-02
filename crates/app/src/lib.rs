@@ -14,6 +14,7 @@
 //! | `editor` | the upper half of a SQL tab |
 //! | `grid` | the lower half |
 //! | `errors` | why a run failed, in the lower half |
+//! | `agents` | connecting an agent, and how agents are, in the title bar |
 //! | `status` | the bar at the bottom |
 //!
 //! | For all of them | Holds |
@@ -31,6 +32,7 @@ extern crate self as tandem_app;
 #[expect(dead_code, reason = "the tests in here need only a part of it")]
 mod support;
 
+mod agents;
 mod assets;
 pub mod commands;
 pub mod desk;
@@ -48,8 +50,8 @@ pub mod strings;
 pub mod tabs;
 pub mod theme;
 
-use desk::{NoWiring, Trouble, Wiring};
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, QuitMode};
+use desk::{Desk, NoWiring, Trouble, Wiring};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, QuitMode};
 use shell::Shell;
 use std::{
     cell::RefCell,
@@ -109,6 +111,34 @@ pub fn run_with(
     show: impl AsyncFnMut() + 'static,
     before_exit: impl FnOnce() + 'static,
 ) -> Result<(), StartError> {
+    run(wiring, quit, show, before_exit, |_, _| {})
+}
+
+/// The same for `examples/look`. `play` gets the desk when the window opens, if the data is there by then, and can say there
+/// what nobody reports yet.
+#[cfg(feature = "driver")]
+pub fn run_and_play(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    before_exit: impl FnOnce() + 'static,
+    play: impl FnOnce(&Entity<Desk>, &mut App) + 'static,
+) -> Result<(), StartError> {
+    use std::future::pending;
+    run(
+        wiring,
+        pending(),
+        async || pending().await,
+        before_exit,
+        play,
+    )
+}
+
+fn run(
+    wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
+    quit: impl Future<Output = ()> + 'static,
+    show: impl AsyncFnMut() + 'static,
+    before_exit: impl FnOnce() + 'static,
+    play: impl FnOnce(&Entity<Desk>, &mut App) + 'static,
+) -> Result<(), StartError> {
     let failure = Failure::default();
     gpui_kit::application()
         .with_assets(assets::Assets)
@@ -132,7 +162,7 @@ pub fn run_with(
                     cx.update(|cx| cx.quit());
                 })
                 .detach();
-                if let Err(error) = open(wiring, show, failure.clone(), cx) {
+                if let Err(error) = open(wiring, show, play, failure.clone(), cx) {
                     stop(error, &failure, cx);
                 }
             }
@@ -145,6 +175,7 @@ type Failure = Rc<RefCell<Option<StartError>>>;
 fn open(
     wiring: impl Future<Output = Result<Wiring, NoWiring>> + 'static,
     show: impl AsyncFnMut() + 'static,
+    play: impl FnOnce(&Entity<Desk>, &mut App) + 'static,
     failure: Failure,
     cx: &mut App,
 ) -> Result<(), StartError> {
@@ -170,8 +201,13 @@ fn open(
             gpui_kit::open_window(options, cx, |window, cx| Shell::open(wiring, window, cx))
         });
         match window.await {
-            Ok((window, _)) => {
+            Ok((window, shell)) => {
                 tracing::info!("window open");
+                cx.update(|cx| {
+                    if let Some(desk) = shell.read(cx).desk().cloned() {
+                        play(&desk, cx);
+                    }
+                });
                 // It fails if the window is gone already, which ends the app.
                 let _ = window.update(cx, |_, window, cx| {
                     shell::opened(place.as_ref(), window, cx);

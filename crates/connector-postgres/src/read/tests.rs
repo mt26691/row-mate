@@ -25,7 +25,9 @@ mod only_reads;
 mod values;
 
 pub(crate) async fn session(login: &Login) -> PostgresSession {
-    let SourceConfig::Postgres(config) = &login.config;
+    let SourceConfig::Postgres(config) = &login.config else {
+        panic!("not PostgreSQL")
+    };
     let nowhere = Places::new(None, |_| None);
     open(config, login.password.as_ref(), &nowhere, LIMIT)
         .await

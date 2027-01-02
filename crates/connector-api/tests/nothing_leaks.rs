@@ -46,6 +46,7 @@ fn a_source_stays_hidden_while_it_is_found_and_tested() {
             schema: None,
             tls: TlsMode::VerifyFull,
             authority: None,
+            instance: None,
         }),
         password: Some(Secret::new(MARKER)),
     };

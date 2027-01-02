@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::open;
+use crate::planted::base64;
 
 /// Each is repeated until the value is long enough.
 const PATTERNS: &[&str] = &[
@@ -112,6 +113,24 @@ const PATTERNS: &[&str] = &[
     "/*",
     "/* */",
     "token/* */:",
+    "/* /* ",
+    "/* /* */ ",
+    "/*/",
+    "*/",
+    "%2F\\/*token%3D\\u003d*/",
+    "token=(",
+    "token=()",
+    "token=[a] ",
+    "token=<a",
+    "token=token",
+    "token=no\"",
+    "token='\\'",
+    "token='\\''",
+    "token=''",
+    "token=`\"'",
+    "token=$a$",
+    "token=$$",
+    "token=$$ ",
     "token=[",
     "token=<",
     "token: {",
@@ -119,11 +138,25 @@ const PATTERNS: &[&str] = &[
     "{\"access_key_",
     "{\"emailaddressnumber\":1,",
     "password '",
+    "password '' ",
+    "password e'",
+    "password $$ ",
+    "password $a$ ",
+    "password $a",
     "password ",
     "cookie: a=",
     "cookie:",
     "x-api-key: ",
     "authorization: digest ",
+    "'authorization': '",
+    "'authorization': a1 ",
+    "\"cookie: \\\"",
+    "cookie: [",
+    "'cookie':''",
+    "'cookie':\\'\\'",
+    "{\"cookie\":[\"a=\"],",
+    "$1$",
+    "$1$SCRAM-SHA-256$",
     "$",
     "$2b$",
     "$argon2",
@@ -183,6 +216,24 @@ fn time_grows_with_the_length_and_not_faster() {
             assert!(is_linear, "{pattern:?} in way {at}");
         }
     }
+}
+
+/// Each way to read such a text finds another text in it, and so on. With three ways and seven levels that would be 2,187
+/// texts.
+#[test]
+fn nobody_can_make_the_ways_to_read_multiply() {
+    let mut value = "nothing to see here at all, and no end of it".repeat(4);
+    for _ in 0..7 {
+        let half = base64(value.as_bytes());
+        // Ends at a whole number of signs, so that what follows begins another text and also goes on with this one.
+        let half = half.trim_end_matches('=');
+        let half = &half[..half.len() / 4 * 4];
+        value = format!("{half}/*x*/%41%41%41%41\\n{half}");
+    }
+    let plain = "nothing to see here at all, and no end of it".repeat(value.len() / 44);
+    // Measured by what a text takes that is read once. Tried again if that looks bad, because this machine has other work too.
+    let is_bounded = (0..5).any(|_| took(&value) < took(&plain) * 130);
+    assert!(is_bounded);
 }
 
 /// Says how long a megabyte takes, for `knowledge/TASKS.md`.

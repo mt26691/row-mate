@@ -76,9 +76,17 @@ The basis of ADR 3. Proof in `../proof/`.
 - The build script of `pg_query` writes its own `src/protobuf.rs` in Cargo's registry anew if `protoc` is installed. Debug builds switch on PostgreSQL's assertions. (source, 18.1.0)
 - `tokio-postgres` delivers it through `Connection::poll_message` as `AsyncMessage::Notice`. It arrives before `prepare` returns. (tested, all)
 - Size is 1 to 16 KB for ordinary statements and about 50 KB for system views. A `Parse` took 0.3 ms longer. (tested, all)
-- The tree also goes to the server's own log unless `log_min_messages = fatal`. That needs a privilege, which `GRANT SET ON PARAMETER` gives from 15 on. Set it **before** the debug setting, or that statement itself is logged. (tested, all)
+- **A notice with that title is not always the tree of the statement.** The check of a domain runs during the `Parse`. What the server prints for the statements in it has a context ("PL/pgSQL function …"), and only the first time, because then they are prepared. A `RAISE LOG 'rewritten parse tree:' USING DETAIL = …` looks the same but comes from the routine `exec_stmt_raise` and has a context. The statement's own tree comes from `elog_node_display` and has none. The same check can also switch the printing off, so that only the forged one arrives, and our first walker believed it. (tested, all)
+- Such a check can change how the tree is written: `debug_pretty_print = on` breaks lines at every label and brace, `client_encoding = GBK` changes bytes. It runs before the tree is printed, so the settings still show it afterwards. (tested, all)
+- **A tree can be 35,000 times as long as its text.** 200 references to a view with 1,500 columns, 2.9 KB, give 102 MB in 1.4 s. `1 IN (1,1,…)` with 1 MB gives 76 MB. 2,000 references give 1,018 MB in 9 s, and 2,300 end with 54000, "string buffer exceeds maximum allowed length". (tested on 15, 19; the largest on 18)
+- **Neither a cancel nor `statement_timeout` ends the server's work on such a tree**, not while it builds it and not while it waits for us to read. Both count only after the last byte, and then the transaction has failed. Closing our end of the connection ends the process within 13 ms. (tested on 15, 19)
+- The driver keeps every notice until its end and then copies it: 102 MB of tree took 194 MB more at the peak, and 100 MB stayed with the process. So `connect/listener.rs` turns a notice of 16 MB or more into a short one while it arrives, and the process does not grow. (tested, 18)
+- An empty text, and one with only a comment, has no tree and gives no error. (tested, all)
+- `tokio-postgres` decodes notices leniently: bytes that are no UTF-8 become `\u{FFFD}`, and the session goes on. (source, 0.7.19)
+- `tokio-postgres` passes an error on before the `ReadyForQuery` behind it. Whoever asks right then whether a transaction is open gets the old answer. (tested, 18)
+- The tree also goes to the server's own log unless `log_min_messages = fatal`. In 19 this setting is a list such as `warning, walwriter:debug1`, and still takes one word. That needs a privilege, which `GRANT SET ON PARAMETER` gives from 15 on. Set it **before** the debug setting, or that statement itself is logged. (tested, all)
 - The locks `Parse` takes stay until the transaction ends. **`ROLLBACK TO` a savepoint set before the `Parse` gives them away**: another session's `ALTER TABLE` and `CREATE OR REPLACE VIEW` went through at once. So switch the debug settings back with `SET LOCAL`, not with a savepoint. (tested, all)
-- Text is wrapped at 78 columns, **also inside names**, so a blank and a line break cannot be told apart. Only blanks, `(`, `)`, `{` and `}` end a token; a backslash protects the next character; quotes mean nothing. Read it exactly like that: names chosen by an attacker can look like labels. A name without a blank is cut after 78 bytes, so `(((…[` can leave a `[` that stands alone. A reader that skips `[ … ]` after any label then skips real parts of the tree, even a `DELETE`. Only `:constvalue` has `[ … ]`, with numbers inside. (tested, all)
+- Text is wrapped at 78 columns, **also inside names**, so a blank and a line break cannot be told apart. Only blanks, `(`, `)`, `{` and `}` end a token; a backslash protects the next character; quotes mean nothing. Read it exactly like that: names chosen by an attacker can look like labels. A name without a blank is cut after 78 bytes, so `(((…[` can leave a `[` that stands alone. The cut can fall between a backslash and the bracket behind it, and a line break that belongs to the name does not prevent it: 30 brackets, a line break and 32 more give a cut line that looks like two short ones. So count the bytes across an escaped line break. A reader that skips `[ … ]` after any label then skips real parts of the tree, even a `DELETE`. Only `:constvalue` has `[ … ]`, with numbers inside. (tested, all)
 - A view's entry carries its object id from 16 on. On 15, the id is only in the first entry of the view's own list, a plain relation of kind `v` that is not in `FROM`. An alias `old` is not proof. (tested, all)
 - On 15, the trees of `CREATE TABLE AS`, `EXPLAIN` and `COPY (…) TO` do not show the inner query. (tested)
 - For an `ORDER BY` on a `UNION`, the target list names only the columns of the first branch. (tested, all)
@@ -87,13 +95,37 @@ The basis of ADR 3. Proof in `../proof/`.
 - In the tree of an `INSERT` or `UPDATE`, each target entry names the column it fills. (tested, all)
 - The columns behind a generated column are in `pg_depend` through `pg_attrdef`. (tested, all)
 - `SET (a, b) = (SELECT …)` keeps its subquery in a hidden target entry, and the visible entries are parameters of kind 3. (tested, all)
-- `xmin` of catalog rows works as a change mark: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
+- **A transaction that is `REPEATABLE READ` reads the catalog as of its beginning, but names are always resolved as of now.** After another session replaced a view, the statement read `u.email` while `pg_get_viewdef` still said `u.nick`. (tested, all)
+- `SET TRANSACTION ISOLATION LEVEL` fails after any query of the transaction, also one that `ROLLBACK TO` a savepoint took back. (tested, all)
+- **`pg_get_expr` waits for a lock on the table**, `pg_get_viewdef`, `format_type` and `::regclass` do not. (tested, all)
+- A materialized view keeps its rows when a view below it is replaced with `CREATE OR REPLACE VIEW`, and then its definition no longer says what they are. (tested, all)
+- A base type with `element` is in category `U`, and `pg_type.typelem` is set like that of an array. Only the type that `typarray` of its element names is an array. (tested, all)
+- A query begins with `SELECT`, `VALUES`, `TABLE`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or a parenthesis, and nothing else does. (source, `gram.y` of 18; tested with the cases of the proof)
+- `debug_print_rewritten` writes each constant as the bytes the server keeps in memory: the length first, a `jsonb` in its binary form, and a text in the encoding of the database, not of the client. (source, `jsonb.h` and `array.h` of 18; tested, all)
+- **A `jsonb` inside a constant of another type leaves no sign of itself.** In `'(1,"{""email"": …}")'::cj`, a row, in an array of a domain over `jsonb`, and in a range it stands in its binary form, without a brace, a bracket or a backslash. A constant of a domain has the type it is based on, one of an enum is only a number, and its word is in `pg_enum`. (tested, all)
+- **Quotes in the text of a row or a range can open and close in the middle of a word.** `'(1,"{""e"mail""": 1}")'::cj` holds the key `email`. In an array they cannot, and a quote inside of an element needs a backslash. (tested, all)
+- `ALTER TYPE … ADD VALUE` changes `pg_enum` and leaves the row of the type in `pg_type` as it is. (tested, all)
+- `CREATE OR REPLACE VIEW` that leaves the columns as they are changes no row of `pg_attribute`, only `pg_class` and `pg_rewrite`. `pg_class` changes with `ANALYZE` too, so `pg_rewrite` is the one to watch. (tested, all)
+- **`xmin` stays the same inside of one transaction**, and only `ctid` tells that a column was renamed right after its table was made. (tested, all)
+- `xmin` of catalog rows works as a change mark between transactions: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
 
 ## Copies of values and code that runs unseen
 
 - A materialized view, a generated column, a partition read directly, and a table filled by `CREATE TABLE AS` show a column's values under another name or table. (tested, all)
 - Inside a read-only transaction, code ran that the statement does not name: row-level policies, domain checks, a user's default operator class in `ORDER BY`, and a remote view behind a foreign table, which could write. (tested; 19 refused the write)
 - So did a user's cast to JSON inside `to_json`, `json_agg` and `row_to_json`, a user's operator class inside `greatest`, and a domain's check inside `record_in`, `array_in` and `domain_in`, whose argument names the type. (tested)
+- So does code that somebody attached to a table. The hash function of a partition key runs when the server picks the partitions for `WHERE n = 5`, the compare function of an index when it looks into it, and a function in the condition of an index already while it plans. PostgreSQL insists on immutable functions in the condition of an index, and on nothing in an operator class. (tested on 15, 19)
+- **What reading a table runs of what is attached to it.** Every function in these tests said so in a notice, was replaced after the table was made, and was read by a new session. (tested on 15, 19)
+  - A call without a column, such as `calm(5)`, runs while the server plans, whatever the statement asks for: in the expression and in the condition of an index, in extended statistics, in a partition key, and in a check of a table that inherits. Also if it only loses its column on the way: `calm(coalesce(5, id))`, `slug(v || NULL)`.
+  - With `constraint_exclusion = on`, which the owner of a database can set for everybody, also in the checks of the table itself, and a partition that is read directly runs the key of its parent.
+  - A simple SQL function is written into the expression, so `calm(5)` inside of it runs too, and so does the check of a domain in `'{5}'::small[]`.
+  - `greatest('a'::odd, 'b'::odd)` and `'{a}'::odd[] < '{b}'::odd[]` call the compare function of the default operator class that somebody made for the enum `odd`. Nothing in the expression names it.
+  - The condition of an index becomes the "Recheck Cond" of a bitmap scan if the statement implies it in another way, and is then tried on every row of a page that did not fit into `work_mem`.
+  - Apart from such a condition, a call with a column, for example `slug(title)` in PL/pgSQL, ran in none of these places.
+  - A virtual column is replaced with what computes it. 18 refuses it in indexes and statistics; 19 allows it in statistics, where `calm(five)` then ran with `five` as `GENERATED ALWAYS AS (5) VIRTUAL`.
+- `citext` brings SQL functions named `replace`, `translate`, `split_part`, `strpos` and `regexp_replace`. Whoever looks for the names of foreign functions in a text finds these. (tested, 19)
+- Asking which of 5,000 functions of the user's own an expression leads to took 0.23 s the first time and 66 ms afterwards. (measured with `psql`, 19)
+- Every role sees `application_name` of every session in `pg_stat_activity`. `query` and `state` it sees only of its own. (tested on 15, 19)
 - An error of class 42 can come from a trigger (`USING ERRCODE = 'insufficient_privilege'`) or from text that a function runs, with row values in its message. (tested, all)
 - An unqualified `CREATE FUNCTION` with `pg_catalog` first in `search_path` creates it in `pg_catalog`. (tested on 15, 18, 19)
 - `invalid input syntax for type integer: "…"` shows a value in the message, not in the detail. (tested, all)
@@ -104,8 +136,13 @@ The basis of ADR 3. Proof in `../proof/`.
 Declared volatility is a hint, not a guarantee. It is not used to decide what an agent may run (ADR 3).
 
 - Volatile: `pg_terminate_backend`, `pg_read_file`, `pg_ls_dir`, `lo_export`, `set_config`, `pg_notify`, `pg_advisory_lock`, `pg_sleep`, `query_to_xml`, `nextval`, `setval`. Also volatile but harmless: `random`, `clock_timestamp`, `pg_relation_size`, `pg_total_relation_size`, `pg_database_size`, `pg_blocking_pids`. (tested, all)
+- **Immutable and built in is not enough either.** `satisfies_hash_partition(regclass, …)` runs the operator class of a partition key, also one in PL/pgSQL. (tested, all) `pg_indexam_progress_phasename(oid, bigint)` asks an access method, and `to_tsvector(regconfig, text)` and its kin run the dictionaries of a configuration. (documented; not tried with foreign code, which only a superuser can bring there)
+- Of the immutable functions of the server, 153 to 162 take an `oid`, a `reg…` type, a `name`, `"any"` or a record, and some 430 a text. None finds an object by a text or a name. Those that turn a name into a `regclass` are stable. (read from `pg_proc`, all)
+- `btree_gist` brings operator classes for `int4`, `text` and many more, and each is the default of its type, but for `gist` only. What sorts or hashes uses those of `btree` (403) and `hash` (405). (tested, all)
 - Stable, but reads any table by name or shows other sessions' statements: `table_to_xml` and its family, `pg_stat_get_activity`, `pg_stat_get_backend_activity`. (tested, all)
 - Extensions declare functions that run SQL text as stable: `crosstab`, `connectby`, `xpath_table`. (tested)
+- **The owner of a database can install `citext` without being a superuser, and then `ALTER EXTENSION citext ADD FUNCTION` any function of their own.** Only a superuser can create one in C. (tested, all)
+- In `citext`, conversions are `internal`, comparisons are in C, and `regexp_*`, `strpos`, `replace`, `split_part` and `translate` are SQL. Versions 1.6 (15 to 17) and 1.8 (18, 19) have the same signatures, and so has `pg_trgm` on all five. (tested, all)
 - `(999999).pg_terminate_backend` and `u.wipe` call functions, and `pg_query` lists no function for them. (tested, all)
 - Aggregates and operators are not marked volatile when the function behind them is. (tested)
 - Names in `pg_catalog` by declared volatility:
@@ -115,6 +152,13 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 | Immutable | 1,954 | 1,975 | 1,988 | 2,030 | 2,026 |
 | Stable | 499 | 522 | 528 | 540 | 548 |
 | Volatile | 223 | 229 | 235 | 249 | 255 |
+
+## Casts and what they cut
+
+- A cast to `name` cuts at 63 bytes, one to `varchar(n)` or `char(n)` at `n` letters, without an error. An object that is cut is no JSON any more. (tested, all)
+- In the tree, `text` to `varchar` and `bpchar` without a length is a `RELABELTYPE`, and with a length a function of three arguments. `name`, `"char"` and `bool` from or to `text` are functions of one. `json` and `jsonb` turn into each other, and into a text, by `COERCEVIAIO`. (tested, all)
+- A cast of an array, `text[]` to `jsonb[]`, is an `ARRAYCOERCEEXPR`, in which a `CASETESTEXPR` stands for each element. (tested, all)
+- Collations that the server brings along call only identical texts equal. One that a user creates with `deterministic = false` can call different ones equal. (tested, all)
 
 ## Where a column comes from
 
@@ -192,10 +236,12 @@ What libpq does. Checked with `psql` against a server of our own that asks for t
 
 `pg_query` 18.1.0 contains the grammar of 18.6. Limits were found with a probe in debug and release builds on Linux.
 
-- Every thread that calls `pg_query` takes one of the process's 1,024 pthread keys and never gives it back. After 1,100 short threads none was left. So all parsing runs on one thread, `language/parser.rs`. (tested; macOS has fewer keys, unverified)
+- Every thread that calls `pg_query` takes one of the process's 1,024 pthread keys and never gives it back. After 1,100 short threads none was left. So everything that parses or scans runs on one thread, `language/parser.rs`: 3,000 threads that ask it use one key together, and 1,023 if they call `pg_query` themselves. (tested on Linux; macOS has fewer keys, unverified)
 - With a stack of 64 KB it overflowed and ended the process. From 128 KB on, 3,000 levels of nesting gave an error and no crash, and so did 200,000 levels with 8 MB. It limits itself to the stack that is left, at most 2 MB. (tested, source)
 - **Runs of operator characters take quadratic time**: 10,000 comments inside each other without a blank between them, 40 KB, took 1.7 s in a release build. 200,000 did not end within two minutes in a debug build. PostgreSQL's scanner reads the whole run again at each `/*`. (tested, source)
 - A release build parses 1 MB of `VALUES` in 0.3 s and 10 MB in 3.5 s. One string of 10 MB takes 60 ms. (tested)
+- **The worst of 16 shapes of 1 MB, `SELECT -a,-a,…`, takes 1.5 to 2.1 s to parse**, and 1 MB of operators 0.7 s to scan. With 100 KB it is 0.14 s and 0.06 s. (tested, release build, time of the processor)
+- So a question to the parser thread waits up to two seconds for each text of 1 MB that is in front of it, and everybody who asks has at most one there. `facts::judge` asks twice, first to scan and then to parse. Until it returns, there are no facts. (source, ours; a test keeps the thread busy meanwhile)
 - A NUL byte gives an error. Broken text gives an error too, and then there is **no token at all**, not even those before the fault. So the scanner of `pg_query` cannot split a text somebody is typing. (tested)
 - **A word is a name where the statement gives the same tree with the word in quotes.** That tells for every place what a word is that is not reserved. We read the SQL files that come with PostgreSQL's source that way and kept only how often a word stands behind which other one; the table in `language/words.rs` is written by hand from the grammar and checked with our own statements. (tested)
 - In `B'…'` and `X'…'` two quotes are the end and a new string, not one quote. Every server refuses `$1a`, and the scanner of `pg_query` reads it as two tokens. (tested, all)

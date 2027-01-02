@@ -14,7 +14,9 @@ use tandem_connector_api::{PostgresConfig, SourceConfig, TlsMode};
 use tandem_testkit::{Database, DifficultServer, Login, on_each_version, versions};
 
 fn postgres(login: &Login) -> &PostgresConfig {
-    let SourceConfig::Postgres(config) = &login.config;
+    let SourceConfig::Postgres(config) = &login.config else {
+        panic!("not PostgreSQL")
+    };
     config
 }
 
@@ -331,7 +333,9 @@ async fn the_difficult_server_lets_the_right_login_in() {
 async fn the_difficult_server_fails_in_every_way() {
     let server = DifficultServer::take().await;
     let mut plain = server.login();
-    let SourceConfig::Postgres(config) = &mut plain.config;
+    let SourceConfig::Postgres(config) = &mut plain.config else {
+        panic!("not PostgreSQL")
+    };
     config.tls = TlsMode::Off;
     let no_password = Login {
         password: None,

@@ -56,7 +56,9 @@ fn world(in_keychain: Option<&str>) -> (Door, Arc<FakeStore>, App) {
 
 /// Everything as it is, but at this host.
 fn change(host: &str, password: PasswordChange) -> Command {
-    let SourceConfig::Postgres(mut config) = config();
+    let SourceConfig::Postgres(mut config) = config() else {
+        panic!("not PostgreSQL")
+    };
     config.host = host.into();
     Command::ChangeSource {
         source: ID,
@@ -215,7 +217,9 @@ async fn a_changed_database_ends_also_the_one_whose_answer_is_on_its_way() {
     door.fake.on_connect(script().hang());
     app.answer(ID, kept("right"));
     app.listen_for(Duration::from_secs(1)).await;
-    let SourceConfig::Postgres(mut elsewhere) = config();
+    let SourceConfig::Postgres(mut elsewhere) = config() else {
+        panic!("not PostgreSQL")
+    };
     elsewhere.database = "other".into();
     app.press(Command::ChangeSource {
         source: ID,
@@ -575,7 +579,9 @@ async fn a_source_at_another_host_has_no_password_even_if_nobody_says_so() {
     door.demand(ELSEWHERE, "other");
     let run = app.runs(1);
     app.all_end(&run, &ALL).await;
-    let SourceConfig::Postgres(mut config) = config();
+    let SourceConfig::Postgres(mut config) = config() else {
+        panic!("not PostgreSQL")
+    };
     config.host = ELSEWHERE.into();
     let mut source = stored(ID.number(), PasswordState::InKeychain);
     source.config = SourceConfig::Postgres(config);
@@ -765,7 +771,9 @@ async fn a_password_that_was_forgotten_before_it_was_stored_is_never_stored() {
 
 #[tokio::test(start_paused = true)]
 async fn a_change_is_tested_with_the_password_only_for_the_same_login() {
-    let SourceConfig::Postgres(same) = config();
+    let SourceConfig::Postgres(same) = config() else {
+        panic!("not PostgreSQL")
+    };
     let mut other_database = same.clone();
     other_database.database = "other".into();
     other_database.schema = Some("sales".into());

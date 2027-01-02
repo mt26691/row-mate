@@ -54,7 +54,9 @@ fn change(environment: Environment, config: SourceConfig) -> Command {
 }
 
 fn postgres(edit: impl FnOnce(&mut PostgresConfig)) -> SourceConfig {
-    let SourceConfig::Postgres(mut config) = config();
+    let SourceConfig::Postgres(mut config) = config() else {
+        panic!("not PostgreSQL")
+    };
     edit(&mut config);
     SourceConfig::Postgres(config)
 }
@@ -161,8 +163,8 @@ fn the_word_for_production_ends_with_production() {
     let mut desk = Desk::with(vec![production()]);
     desk.human(set_mode(1, AgentMode::Draft, true)).unwrap();
     desk.human(change(Environment::Local, config())).unwrap();
-    assert_eq!(desk.agent_mode(ONE), AgentMode::Draft);
     assert!(!desk.policy(ONE).for_production);
+    desk.set_mode(1, AgentMode::Draft).unwrap();
     desk.human(change(Environment::Production, config()))
         .unwrap();
     assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
@@ -182,14 +184,22 @@ fn production_without_the_word_is_off_whatever_the_disk_says() {
 }
 
 #[test]
-fn another_database_is_off_and_keeps_only_what_masks() {
+fn another_database_or_label_is_off_and_keeps_only_what_masks() {
     let (hidden, open) = (column(1, 1, "note"), column(1, 2, "email"));
-    let elsewhere: [fn(&mut PostgresConfig); 3] = [
-        |config| config.host = "db.example.com".into(),
-        |config| config.port = 5433,
-        |config| config.database = "other".into(),
+    let changes = [
+        change(
+            Environment::Local,
+            postgres(|config| config.host = "db.example.com".into()),
+        ),
+        change(Environment::Local, postgres(|config| config.port = 5433)),
+        change(
+            Environment::Local,
+            postgres(|config| config.database = "other".into()),
+        ),
+        change(Environment::Development, config()),
+        change(Environment::Production, config()),
     ];
-    for edit in elsewhere {
+    for change in changes {
         let mut desk = Desk::with_agent();
         let columns = vec![
             (hidden.clone(), MaskWish::Mask),
@@ -203,8 +213,7 @@ fn another_database_is_off_and_keeps_only_what_masks() {
         .unwrap();
         assert!(desk.policy(ONE).masks.is_shown(&open));
 
-        desk.human(change(Environment::Local, postgres(edit)))
-            .unwrap();
+        desk.human(change).unwrap();
         assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
         let masks = desk.policy(ONE).masks.clone();
         assert!(masks.reason(&hidden).is_some());
@@ -1267,9 +1276,10 @@ fn full() -> Command {
     Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull))
 }
 
-/// The next start finds the rules of the source under its old label, and does not trust those that open something.
+/// The next start finds the rules of the source under its old label, and does not trust those that open something. Neither
+/// does the app that is running.
 #[test]
-fn a_column_that_is_shown_is_shown_no_more_if_only_the_new_label_is_saved() {
+fn a_column_that_was_shown_is_masked_under_another_label_whether_it_is_saved_or_not() {
     let mut desk = Desk::with_agent();
     let show = desk.human(Command::SetMasks {
         source: ONE,
@@ -1291,6 +1301,9 @@ fn a_column_that_is_shown_is_shown_no_more_if_only_the_new_label_is_saved() {
         password: PasswordChange::Keep,
     })
     .unwrap();
-    assert_eq!(desk.is_forgotten(), [Forgotten::Source(ONE)]);
+    // Nothing is lost with that, as it is masked again already.
+    let email = column(1, 1, "email");
+    assert!(desk.policy(ONE).masks.reason(&email).is_some());
+    assert_eq!(desk.is_forgotten(), []);
     assert_eq!(desk.comes_back(), []);
 }

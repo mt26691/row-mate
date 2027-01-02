@@ -74,10 +74,10 @@ fn what_gives_itself_away_is_masked_behind_a_harmless_key_too() {
             r#"["a\nanna@example.com\t\"b\""]"#,
             r#"["a\n[masked:email]\t\"b\""]"#,
         ),
-        // The rest of a text that has to be written again. Half a pair is no character.
+        // The rest stays as it was written, whatever it says.
         (
-            r#"["\ud83d\udc18 \u0001 \ud83d anna@example.com"]"#,
-            "[\"🐘 \\u0001 \u{fffd} [masked:email]\"]",
+            r#"["\ud83d\udc18 \u0001 \ud83d \q anna\u0040example.com \/"]"#,
+            r#"["\ud83d\udc18 \u0001 \ud83d \q [masked:email] \/"]"#,
         ),
     ]);
 }

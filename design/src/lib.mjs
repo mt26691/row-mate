@@ -119,6 +119,9 @@ export function shell({ solo, agent, doing = 'idle', paused, follow = true, side
 }
 // Status bar: what this tab is doing on the left, what holds for the whole app on the right.
 export const stat = (...a) => a.map(x => `<span>${x}</span>`).join('');
-export const zone = '<span class="grow"></span><span title="Change it in Settings">Times in UTC+7</span>';
-export const requests = (left, agents) => `<span class="grow"></span><span title="Requests left this minute for project checkout-prod">Log requests left: ${left} of 40, agents ${agents} of 20</span><span title="Change it in Settings">Times in UTC+7</span>`;
+// The words are a menu, and look like words until the mouse or the focus is on them.
+export const zoneMenu = (z = 'UTC+7', open) => `<button class="s-btn" aria-haspopup="menu" aria-expanded="${!!open}" title="Choose the zone of all times in Tandem">Times in ${z}</button>`;
+export const zone = `<span class="grow"></span>${zoneMenu()}`;
+// agents: how many of them agents may still use. Left out while agents know nothing of logs.
+export const requests = (left, agents, more = zoneMenu()) => `<span class="grow"></span><span title="Requests left this minute for project checkout-prod, counted by Tandem over all its tabs">Log requests left: ${left} of 40${agents === undefined ? '' : `, agents ${agents} of 20`}</span>${more}`;
 export const budget = requests(31, 14);

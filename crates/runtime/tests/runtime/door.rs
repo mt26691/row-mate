@@ -43,7 +43,9 @@ impl Door {
 
     /// Notes it, and then the fake behaves as this server would.
     fn open(&self, to: &SourceConfig, password: Option<&Secret>) -> Option<Secret> {
-        let SourceConfig::Postgres(to) = to;
+        let SourceConfig::Postgres(to) = to else {
+            panic!("not PostgreSQL")
+        };
         let password = password.map(|password| password.expose().to_owned());
         self.came.lock().unwrap().push(Came {
             host: to.host.clone(),

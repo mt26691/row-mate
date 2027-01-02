@@ -290,6 +290,12 @@ fn a_source_that_cannot_be_reached_says_it_as_its_form_does(cx: &mut TestAppCont
             "Tandem could not connect.",
         ),
         (
+            ConnectCause::NoAnswer,
+            None,
+            "the server did not answer in 10 s",
+            "Tandem could not connect.",
+        ),
+        (
             ConnectCause::BadCertificate,
             None,
             certificate,
