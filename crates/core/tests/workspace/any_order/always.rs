@@ -1,6 +1,6 @@
 //! What must hold for each command that was not rejected, seen from the workspace before it and after it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tandem_core::*;
 
@@ -9,6 +9,9 @@ pub struct Done<'a> {
     pub after: &'a Workspace,
     /// All of this session, in the order of their ids.
     pub runs: &'a [RunId],
+    /// Sources whose policy has to wait, before and after.
+    pub not_stored: (&'a BTreeSet<SourceId>, &'a BTreeSet<SourceId>),
+    pub on_disk: Option<&'a StoredAgents>,
     pub envelope: &'a Envelope,
     pub applied: &'a Applied,
 }
@@ -201,19 +204,29 @@ impl Done<'_> {
             closed: workspace.closed_tabs().to_vec(),
             layout: workspace.layout().clone(),
         };
-        let policies = |workspace: &Workspace| {
+        let policies = |workspace: &Workspace, not_stored: &BTreeSet<SourceId>| {
             let known = workspace.sources().map(|source| source.id);
+            let known = known.filter(|id| !not_stored.contains(id));
             let policies = known.map(|id| (id, workspace.policy(id)));
             policies
                 .filter(|(_, policy)| **policy != SourcePolicy::at_first())
                 .collect::<Vec<_>>()
         };
-        let decided = |workspace: &Workspace| (clients(workspace), policies(workspace));
+        let decided = |workspace: &Workspace, not_stored| {
+            let paused = workspace.are_agents_paused();
+            (clients(workspace), paused, policies(workspace, not_stored))
+        };
         let saves = |effect: &&Effect| matches!(effect, Effect::SaveAgents(_));
         let saved = self.applied.effects.iter().filter(saves);
         let saved: Vec<_> = saved.cloned().collect();
-        if decided(self.before) != decided(self.after) {
+        if decided(self.before, self.not_stored.0) != decided(self.after, self.not_stored.1) {
             assert_eq!(saved.len(), 1, "what the human decided is not saved");
+        }
+        if let [Effect::SaveAgents(now)] = &saved[..] {
+            assert!(
+                self.on_disk != Some(&**now),
+                "nothing has changed, and it is saved"
+            );
         }
         // What is in it is compared with the next start.
         work.extend(saved);
@@ -230,7 +243,11 @@ impl Done<'_> {
             Command::SetAgentMode { source, .. }
             | Command::SetMasks { source, .. }
             | Command::FindMasked { source }
-            | Command::ChangeSource { source, .. } => source,
+            | Command::ChangeSource { source, .. }
+            | Command::SourceChanged {
+                source,
+                change: SourceChange::Removed(_),
+            } => source,
             _ => return None,
         };
         let is_search = |effect: &&Effect| matches!(effect, Effect::FindMasked { .. });
@@ -477,9 +494,10 @@ fn clients(workspace: &Workspace) -> Vec<Client> {
 }
 
 /// Everything about agents that is not about a source.
-fn agents(workspace: &Workspace) -> (Vec<Client>, AgentsState, bool) {
+fn agents(workspace: &Workspace) -> (Vec<Client>, AgentsState, bool, Vec<ComesBack>) {
     let paused = workspace.are_agents_paused();
-    (clients(workspace), workspace.agents_state(), paused)
+    let state = workspace.agents_state();
+    (clients(workspace), state, paused, workspace.comes_back())
 }
 
 /// What the human has decided about agents and a source, and what they get of it.

@@ -127,6 +127,7 @@ fn tab(id: u64) -> Tab {
         revision: Revision::FIRST,
         run: None,
         no_run: NoRun::Never,
+        opened_by: None,
     }
 }
 
@@ -180,6 +181,11 @@ fn every_number_that_was_ever_given_counts_for_the_next_one() {
         ..tab(9)
     };
     assert_eq!(with(orphan).highest_number(), Some(30));
+    let opened = Tab {
+        opened_by: Some(ClientId::new(20)),
+        ..tab(9)
+    };
+    assert_eq!(with(opened).highest_number(), Some(20));
 
     let mut stored = with(tab(9));
     stored.workspace.closed.push(ClosedTab {

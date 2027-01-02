@@ -40,6 +40,19 @@ impl Run {
         if self.evicted {
             return Err(Reason::RowsGone);
         }
+        self.checked()
+    }
+
+    /// The same for what the server said when the run failed. A message can have a value in it, so it waits for the same
+    /// check. Unlike the rows it stays.
+    pub fn error_for_agents(&self) -> Result<Option<&RunError>, Reason> {
+        match &self.state {
+            RunState::Finished(RunEnd::Failed(error)) => self.checked().map(|_| Some(error)),
+            _ => Ok(None),
+        }
+    }
+
+    fn checked(&self) -> Result<&Arc<Checked>, Reason> {
         match &self.check {
             ResultCheck::Done(checked) => Ok(checked),
             ResultCheck::UnderWay(_) => Err(Reason::BeingChecked),

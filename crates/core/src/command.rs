@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::{
     AgentMode, Caller, CancelReason, CheckOrder, ClientId, ColumnRef, CommandId, Environment,
-    GroupName, Hidden, Layout, MaskList, MaskWish, PasswordAnswer, PasswordChange,
+    FoundColumns, GroupName, Hidden, Layout, MaskWish, PasswordAnswer, PasswordChange,
     PasswordQuestion, PasswordState, Reason, Revision, Run, RunEnd, RunError, RunId, RunLimits,
     RunTarget, Secret, Selection, Side, Source, SourceConfig, SourceId, StatementFacts,
     StorageState, StoreError, StoredAgents, StoredSources, StoredWorkspace, TabId, TabText, Tally,
@@ -201,6 +201,9 @@ pub enum Command {
     PauseAgents {
         pause: bool,
     },
+    /// When what agents may do [could not be read](crate::AgentsState::Stopped): nobody is connected, every source is off,
+    /// and every mask by hand is forgotten. Without this, agents would be stopped for good.
+    StartAgentsOver,
     /// For all agents. Only the modes in [`AgentMode::OFFERED`]. Going back to off takes everything from them at once.
     SetAgentMode {
         source: SourceId,
@@ -278,8 +281,11 @@ pub enum Command {
         order: u64,
         facts: Option<Box<StatementFacts>>,
     },
-    /// Somebody called at the port for agents. Send it for the first call of an agent, and then once a second at most.
+    /// Somebody called at the port for agents. Send it for the first call of an agent, and then once a second at most, with
+    /// what was true when the call came.
     ClientSeen(Caller),
+    /// What came of [`Effect::SaveAgents`], each time that it worked: all of this is on the disk.
+    AgentsSaved(Arc<StoredAgents>),
     /// Saving stopped working, or works again.
     StorageChanged(StorageState),
     /// The same for what agents may do and for the record of what they do. If one of the two cannot be saved, agents are
@@ -309,7 +315,7 @@ pub enum SourceChange {
     MaskedColumns {
         /// [`CheckOrder::number`]
         order: u64,
-        found: Result<Arc<MaskList>, RunError>,
+        found: Result<FoundColumns, RunError>,
     },
 }
 
@@ -439,8 +445,9 @@ pub enum Effect {
     /// [`WorkspaceStore::save_workspace`](crate::WorkspaceStore::save_workspace).
     SaveWorkspace(Arc<StoredWorkspace>),
     /// Save it now, without waiting for more: a token that was revoked must not be back after a crash. Each holds
-    /// everything, so an old one is not worth saving any more. Say [`Command::AgentStorageChanged`] when that stops
-    /// working and when it works again.
+    /// everything, so an old one is not worth saving any more. It names no source that was not
+    /// [saved](SourceChange::Saved) before. Say [`Command::AgentsSaved`] when it is done, and
+    /// [`Command::AgentStorageChanged`] when that stops working and when it works again.
     SaveAgents(Arc<StoredAgents>),
     /// Look at all columns of the source with these masks, and answer with [`SourceChange::MaskedColumns`] either way. An
     /// older order for the same source is not worth finishing.
@@ -480,7 +487,7 @@ pub enum Rejection {
     #[error("the tab is running something else")]
     AlreadyRunning(RunId),
     /// The run is over or no longer paused, the question for a password is answered or gone, no password is held that
-    /// could be stored, or the source is being removed.
+    /// could be stored, the source is being removed, or there is nothing to start over.
     #[error("too late for that")]
     TooLate,
     #[error("no such agent")]

@@ -1,12 +1,13 @@
 //! Who may send what, for every command there is. An agent can do nothing that is for the human alone.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use tandem_core::*;
 
 use crate::desk::{
     CLIENT, Desk, add_source, agent, agents, column, config, edit, edit_tab, last_search, open_tab,
-    run_tab, set_mode, source, tally,
+    run_tab, seen, set_mode, source, tally,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +85,8 @@ senders! {
     Command::ClientSeen(_) => "ClientSeen", System;
     Command::StorageChanged(_) => "StorageChanged", System;
     Command::AgentStorageChanged(_) => "AgentStorageChanged", System;
+    Command::AgentsSaved(_) => "AgentsSaved", System;
+    Command::StartAgentsOver => "StartAgentsOver", Human;
 }
 
 /// A desk, and for each command one that works there if its sender is the right one.
@@ -272,8 +275,10 @@ fn all_of_them() -> (Desk, Vec<Command>) {
             order: desk.order(run).unwrap(),
             facts: None,
         },
-        Command::ClientSeen(Caller::Client(CLIENT)),
+        seen(desk.now),
         Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
+        Command::AgentsSaved(Arc::default()),
+        Command::StartAgentsOver,
     ];
     (desk, commands)
 }
@@ -281,6 +286,10 @@ fn all_of_them() -> (Desk, Vec<Command>) {
 #[test]
 fn everyone_sends_only_what_is_theirs() {
     let (desk, commands) = all_of_them();
+    let unreadable = Workspace::new(Stored {
+        agents: Err(StoreError::NotReadable),
+        ..Stored::default()
+    });
     let sent: BTreeSet<_> = commands.iter().map(|command| sender(command).0).collect();
     assert_eq!(sent, ALL.iter().copied().collect(), "one is never sent");
 
@@ -289,7 +298,11 @@ fn everyone_sends_only_what_is_theirs() {
         for actor in [Actor::Human, agent(), Actor::System] {
             let may = who.includes(&actor);
             // Each one starts from the same place, where the command is fine if its sender is.
-            let mut workspace = Workspace::clone(&desk);
+            let before = match command {
+                Command::StartAgentsOver => &unreadable,
+                _ => &*desk,
+            };
+            let mut workspace = before.clone();
             let id = CommandId::new(900);
             let result = workspace.apply(
                 Envelope::new(id, actor.clone(), desk.now, command.clone()),
@@ -298,12 +311,12 @@ fn everyone_sends_only_what_is_theirs() {
             if may {
                 let applied = result.expect(name);
                 let nothing =
-                    applied.events.is_empty() && applied.effects.is_empty() && workspace == *desk;
+                    applied.events.is_empty() && applied.effects.is_empty() && workspace == *before;
                 assert!(!nothing, "{name} from {actor:?} did nothing");
             } else {
                 assert_eq!(result, Err(Rejection::NotAllowed), "{name} from {actor:?}");
                 assert!(
-                    workspace == *desk,
+                    workspace == *before,
                     "{name} from {actor:?} changed something"
                 );
             }

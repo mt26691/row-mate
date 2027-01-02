@@ -1,7 +1,7 @@
 //! A workspace with short words for what the tests send again and again.
 
 use std::ops::Deref;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tandem_core::*;
@@ -96,7 +96,9 @@ impl Desk {
             masked,
             tables: tables.iter().map(|table| relation(*table)).collect(),
         };
-        let found = Ok(Arc::new(list));
+        let masks = self.policy(source).masks.clone();
+        let number = order;
+        let found = Ok(FoundColumns::new(&CheckOrder { number, masks }, list));
         let change = SourceChange::MaskedColumns { order, found };
         self.system(Command::SourceChanged { source, change })
     }
@@ -255,6 +257,7 @@ pub fn client() -> Client {
 /// The client above, and one source that somebody has set to this mode.
 pub fn agents(mode: AgentMode) -> StoredAgents {
     let policy = SourcePolicy {
+        given_for: Some(GivenFor::of(&source(1))),
         mode,
         ..SourcePolicy::at_first()
     };
@@ -263,6 +266,12 @@ pub fn agents(mode: AgentMode) -> StoredAgents {
         clients: [(CLIENT, client().into())].into(),
         policies: [(SourceId::new(1), policy.into())].into(),
     }
+}
+
+/// A call of that client now, with its token.
+pub fn seen(at: Timestamp) -> Command {
+    let Client { id, token, .. } = client();
+    Command::ClientSeen(Caller::Client { id, token, at })
 }
 
 pub fn set_mode(source: u64, mode: AgentMode, for_production: bool) -> Command {

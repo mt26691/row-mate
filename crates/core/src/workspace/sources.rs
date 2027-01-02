@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use super::{Workspace, done, note};
 use crate::{
-    Applied, CancelReason, Effect, Environment, Event, Hidden, PasswordAnswer, PasswordChange,
-    PasswordQuestion, PasswordState, Rejection, Removal, Reply, Secret, SessionState, Source,
-    SourceChange, SourceConfig, SourceId, StoreError, Timestamp,
+    AgentMode, Applied, CancelReason, Effect, Environment, Event, Hidden, PasswordAnswer,
+    PasswordChange, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Secret,
+    SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, Timestamp,
 };
 
 impl Workspace {
@@ -31,6 +31,7 @@ impl Workspace {
         let id = source.id;
         let source = Arc::new(source);
         self.sources.insert(id, source.clone());
+        self.not_stored.insert(id);
         let mut effects = vec![Effect::SaveSource(source)];
         effects.extend(password.map(|password| Effect::SavePassword {
             source: id,
@@ -251,11 +252,17 @@ impl Workspace {
             self.removals.insert(id, Removal::Failed(error));
             // It stays, and what changed meanwhile was not saved.
             let save = self.source(id).cloned().map(Effect::SaveSource);
-            return Ok(done([Event::SourceChanged(id)], save));
+            let mut applied = done([Event::SourceChanged(id)], save);
+            // Whoever wanted this meanwhile was told that it is too late.
+            if self.agent_mode(id) > AgentMode::Off {
+                self.find_masked(id, true, &mut applied);
+            }
+            return Ok(applied);
         }
         self.removals.remove(&id);
         self.questions.remove(&id);
         self.unsaved.remove(&id);
+        self.not_stored.remove(&id);
         self.forgetting.remove(&id);
         self.left_passwords.remove(&id);
         self.sources.remove(&id);
@@ -319,6 +326,7 @@ impl Workspace {
 
     fn source_is_saved(&mut self, id: SourceId, saved: bool) -> Applied {
         let news = if saved {
+            self.not_stored.remove(&id);
             self.unsaved.remove(&id)
         } else {
             self.unsaved.insert(id)

@@ -17,6 +17,7 @@ fn tab(id: u64) -> Tab {
         revision: Revision::new(12),
         run: None,
         no_run: NoRun::Never,
+        opened_by: None,
     }
 }
 

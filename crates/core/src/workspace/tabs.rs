@@ -113,6 +113,7 @@ impl Workspace {
             revision: Revision::FIRST,
             run: None,
             no_run: NoRun::Never,
+            opened_by: None,
             ..Tab::clone(&self.tabs[at])
         };
         let side = tab.side;

@@ -32,8 +32,10 @@ mod time;
 mod workspace;
 
 pub use audit::{AuditEntry, AuditLog, DecidedBy, Decision, Request, Sent};
-pub use characters::is_hidden;
-pub use client::{AgentStore, AgentsState, Caller, Client, StoredAgents, Strangers, TokenHash};
+pub use characters::{is_hidden, read_as};
+pub use client::{
+    AgentStore, AgentsState, Caller, Client, ComesBack, StoredAgents, Strangers, TokenHash,
+};
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,
 };
@@ -48,19 +50,19 @@ pub use ids::{ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
 pub use layout::{Fills, Layout, Panel, Side, WindowPlace, Within};
 pub use look::{Cells, Look, Selection, VisibleRows};
 pub use masks::{
-    ColumnRule, CopiedBy, MaskList, MaskReason, MaskRule, MaskWish, MaskedColumn, MaskedColumns,
-    Masks, NameRule,
+    ColumnRule, CopiedBy, FoundColumns, MaskList, MaskReason, MaskRule, MaskWish, MaskedColumn,
+    MaskedColumns, Masks, NameRule,
 };
 pub use policy::{
-    AgentMode, Code, ColumnMask, Concern, KnownTables, MaskPlan, PolicyGate, Reason, SourcePolicy,
-    Verdict,
+    AgentMode, Code, ColumnMask, Concern, GivenFor, KnownTables, MaskPlan, PolicyGate, Reason,
+    SourcePolicy, Verdict,
 };
 pub use ropey::Rope;
 pub use run::{
     CancelReason, CheckOrder, Checked, Extent, ResultCheck, Run, RunEnd, RunLimits, RunState,
     RunTarget, Tally,
 };
-pub use snapshot::{SharedSource, SharedTab, SharedWork, Snapshot};
+pub use snapshot::{SharedRun, SharedSource, SharedState, SharedTab, SharedWork, Snapshot};
 pub use source::{
     Environment, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed, PasswordQuestion,
     PasswordState, PostgresConfig, Removal, SessionState, Source, SourceConfig, SourceStore,

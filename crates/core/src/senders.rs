@@ -32,6 +32,7 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::ChangeClient { .. } => matches!(actor, Human),
         Command::ClientRevoked { .. } => matches!(actor, Human),
         Command::PauseAgents { .. } => matches!(actor, Human),
+        Command::StartAgentsOver => matches!(actor, Human),
         Command::SetAgentMode { .. } => matches!(actor, Human),
         Command::SetSharing { .. } => matches!(actor, Human),
         Command::SetMasks { .. } => matches!(actor, Human),
@@ -48,6 +49,7 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::CatalogChanged { .. } => matches!(actor, System),
         Command::ResultChecked { .. } => matches!(actor, System),
         Command::ClientSeen(_) => matches!(actor, System),
+        Command::AgentsSaved(_) => matches!(actor, System),
         Command::StorageChanged(_) => matches!(actor, System),
         Command::AgentStorageChanged(_) => matches!(actor, System),
     }

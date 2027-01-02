@@ -7,8 +7,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Actor, MaskList, MaskedUse, Masks, NameRule, Origins, StatementClass, StatementFacts,
-    Timestamp, UnknownPart,
+    Actor, Environment, MaskedUse, Masks, NameRule, Origins, Source, SourceConfig, StatementClass,
+    StatementFacts, Timestamp, UnknownPart,
 };
 
 /// What agents may do with a source. Holds for all of them alike. A later one allows everything that the ones before it
@@ -38,6 +38,8 @@ impl AgentMode {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourcePolicy {
+    /// The source that the human was looking at. `None` if nobody has decided anything yet.
+    pub given_for: Option<GivenFor>,
     /// Ask [`Workspace::agent_mode`](crate::Workspace::agent_mode) for what holds: a source that is being removed is off.
     pub mode: AgentMode,
     /// The human was asked about this source while it was marked as production, and wanted the mode all the same. Without
@@ -51,6 +53,27 @@ pub struct SourcePolicy {
     pub tables: Option<KnownTables>,
 }
 
+/// What a [`SourcePolicy`] is about. It is kept with the policy, because the source is saved in a step of its own: if the
+/// app ends between the two, the next start finds a policy for something else.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenFor {
+    pub environment: Environment,
+    pub config: SourceConfig,
+}
+
+impl GivenFor {
+    pub fn of(source: &Source) -> Self {
+        Self {
+            environment: source.environment,
+            config: source.config.clone(),
+        }
+    }
+
+    fn is_still(&self, source: &Source) -> bool {
+        self.environment == source.environment && self.config.is_same_database(&source.config)
+    }
+}
+
 /// So that a new table is not missed: its columns are only masked if their names say something.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownTables {
@@ -61,24 +84,18 @@ pub struct KnownTables {
 }
 
 impl KnownTables {
-    /// With what a new list says. The first one makes no table new: the human is asked about the whole of it when they
+    /// With those that are `there` now. The first time makes no table new: the human is asked about all of them when they
     /// let agents in.
-    pub(crate) fn with(before: Option<&Self>, list: &MaskList) -> Self {
-        let there: BTreeSet<_> = list
-            .tables
-            .iter()
-            .filter_map(|table| table.number)
-            .collect();
+    pub(crate) fn with(before: Option<&Self>, there: &BTreeSet<u32>, now: Timestamp) -> Self {
         let Some(before) = before else {
             return Self {
-                known: there,
+                known: there.clone(),
                 new: BTreeMap::new(),
             };
         };
-        let (known, others): (BTreeSet<_>, BTreeSet<_>) = there
-            .into_iter()
-            .partition(|table| before.known.contains(table));
-        let since = |table: u32| before.new.get(&table).copied().unwrap_or(list.at);
+        let (known, others): (BTreeSet<_>, BTreeSet<_>) =
+            there.iter().partition(|table| before.known.contains(table));
+        let since = |table: u32| before.new.get(&table).copied().unwrap_or(now);
         Self {
             known,
             new: others
@@ -99,12 +116,44 @@ impl SourcePolicy {
     /// Where every source starts, whatever it is and wherever it comes from.
     pub fn at_first() -> Self {
         Self {
+            given_for: None,
             mode: AgentMode::Off,
             for_production: false,
             shares_work: true,
             masks: Arc::new(Masks::new(NameRule::default(), None)),
             tables: None,
         }
+    }
+
+    /// When the app starts. The mode itself goes down and not only what comes of it, or the next change of the label could
+    /// bring it back.
+    pub(crate) fn meet(&mut self, source: &Source) {
+        let is_still = |given: &GivenFor| given.is_still(source);
+        if !self.given_for.as_ref().is_some_and(is_still) {
+            self.close();
+            self.given_for = Some(GivenFor::of(source));
+        }
+        self.for_production &= source.environment == Environment::Production;
+        if source.environment == Environment::Production && !self.for_production {
+            self.mode = AgentMode::Off;
+        }
+    }
+
+    /// Whether agents see less with it than with this one.
+    pub(crate) fn is_closer_than(&self, other: &Self) -> bool {
+        other.mode > AgentMode::Off
+            && (self.mode < other.mode
+                || other.shares_work && !self.shares_work
+                || !Arc::ptr_eq(&self.masks, &other.masks)
+                    && self.masks.hide_more_than(&other.masks))
+    }
+
+    /// For another database, whose columns can have the numbers and names of the old ones. What hides something stays.
+    pub(crate) fn close(&mut self) {
+        self.mode = AgentMode::Off;
+        self.for_production = false;
+        self.tables = None;
+        Arc::make_mut(&mut self.masks).close_all();
     }
 }
 
@@ -244,7 +293,8 @@ pub enum Reason {
     Mode(AgentMode),
     /// This version cannot do it yet.
     NotBuilt,
-    /// The human hides their tabs and results on this source.
+    /// The human hides their tabs and results on this source. Only for an answer about the source: whoever asks for a
+    /// hidden tab hears that there is none.
     WorkIsHidden,
     /// The result is from before agents could see the source.
     LoadedBefore,
@@ -254,6 +304,10 @@ pub enum Reason {
     ColumnsNotKnown,
     /// The rows are no longer in memory.
     RowsGone,
+    /// The tab was closed, so it and its runs are gone.
+    TabClosed,
+    /// Its tab has run something else since, or has another source.
+    OlderRun,
     /// What we could not vouch for.
     NotKnown(BTreeSet<UnknownPart>),
 }
@@ -270,7 +324,7 @@ impl Reason {
             Self::Stopped | Self::ColumnsNotKnown => Code::SourceUnavailable,
             Self::WorkIsHidden | Self::LoadedBefore | Self::CheckFailed => Code::NotShared,
             Self::BeingChecked => Code::NotCheckedYet,
-            Self::RowsGone => Code::StaleResult,
+            Self::RowsGone | Self::TabClosed | Self::OlderRun => Code::StaleResult,
         }
     }
 }

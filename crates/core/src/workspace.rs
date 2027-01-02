@@ -27,6 +27,8 @@ pub struct Workspace {
     unreadable: Vec<UnreadableSource>,
     /// Those that the disk refused. They end with this session, or go back to what was stored before.
     unsaved: BTreeSet<SourceId>,
+    /// New ones that the disk has not taken yet, so nothing about them can be stored either.
+    not_stored: BTreeSet<SourceId>,
     questions: BTreeMap<SourceId, PasswordQuestion>,
     removals: BTreeMap<SourceId, Removal>,
     /// How many times the runtime has still to say that it has forgotten a password. What it tells until then about a
@@ -54,8 +56,13 @@ pub struct Workspace {
     saved: Arc<StoredWorkspace>,
     /// An error if it could not be read. Then it stays one until the next start, or what is stored would be overwritten.
     agents: Result<Arc<StoredAgents>, StoreError>,
+    /// Everything of it that may be on the disk, the newest at the end: what was read or saved last, and all that somebody
+    /// was told to save since. Of a save that failed, a part can be there. Empty if nobody knows what is stored.
+    on_disk: Vec<Arc<StoredAgents>>,
     agent_storage: StorageState,
     last_calls: BTreeMap<ClientId, Timestamp>,
+    /// Those that have called with the token that they have now.
+    connected: BTreeSet<ClientId>,
     strangers: Option<Strangers>,
     masked: BTreeMap<SourceId, MaskedColumns>,
     /// Of open tabs, and only about their text and their run of now.
@@ -102,11 +109,20 @@ impl Workspace {
         let all: Vec<_> = tabs.iter_mut().chain(closed_ones).collect();
         let as_stored = all.iter().map(|tab| tab.id).collect();
         all.into_iter().for_each(restored);
+        let agents = agents.map(Arc::new);
+        let clients = agents.iter().flat_map(|agents| agents.clients.values());
+        let connected = clients.filter(|client| {
+            let last = last_calls.get(&client.id);
+            last.is_some_and(|last| *last >= client.token_since)
+        });
+        let connected = connected.map(|client| client.id).collect();
+        let on_disk = agents.as_ref().ok().cloned().into_iter().collect();
         let mut workspace = Self {
             id,
             sources: sources.collect(),
             unreadable,
             unsaved: BTreeSet::new(),
+            not_stored: BTreeSet::new(),
             questions: BTreeMap::new(),
             removals: BTreeMap::new(),
             forgetting: BTreeMap::new(),
@@ -121,15 +137,17 @@ impl Workspace {
             set_aside,
             runs: BTreeMap::new(),
             saved: Arc::default(),
-            agents: agents.map(Arc::new),
+            agents,
+            on_disk,
             agent_storage: StorageState::default(),
             last_calls,
+            connected,
             strangers: None,
             masked: BTreeMap::new(),
             looks: BTreeMap::new(),
             orders: 0,
         };
-        workspace.forget_policies_of_nobody();
+        workspace.compare_policies();
         let layout = workspace.layout.clone();
         workspace.settle(&layout, &mut done(None, None));
         workspace.saved = workspace.to_save().into();
@@ -155,13 +173,17 @@ impl Workspace {
             return Err(Rejection::NotAllowed);
         }
         self.admit(&actor)?;
-        let agents = self.agents.clone();
+        let for_all = (self.agents_state(), self.comes_back());
         let mut applied = self.carry_out(id, actor, at, command, gate)?;
         self.let_go_of_old_looks();
-        if let (Ok(before), Ok(now)) = (&agents, &self.agents)
-            && !Arc::ptr_eq(before, now)
+        if (self.agents_state(), self.comes_back()) != for_all {
+            note(&mut applied, Event::AgentsChanged);
+        }
+        if let Some(agents) = self.agents_to_save()
+            && self.on_disk.last() != Some(&agents)
         {
-            applied.effects.push(Effect::SaveAgents(now.clone()));
+            self.on_disk.push(agents.clone());
+            applied.effects.push(Effect::SaveAgents(agents));
         }
         if !self.is_as_saved() {
             self.saved = self.to_save().into();
@@ -240,6 +262,10 @@ impl Workspace {
                     revision: Revision::FIRST,
                     run: None,
                     no_run: NoRun::Never,
+                    opened_by: match &actor {
+                        Actor::Agent { client, .. } => Some(*client),
+                        Actor::Human | Actor::System => None,
+                    },
                 };
                 Ok(self.open_tab(tab, actor == Actor::Human))
             }
@@ -300,9 +326,11 @@ impl Workspace {
                 token,
             } => self.change_client(client, name, token, at),
             Command::ClientRevoked { client } => self.revoke(client),
-            Command::ClientSeen(caller) => self.client_seen(caller, at),
+            Command::ClientSeen(caller) => self.client_seen(caller),
+            Command::AgentsSaved(agents) => Ok(self.agents_are_saved(agents)),
             Command::PauseAgents { pause } => self.pause_agents(pause),
             Command::AgentStorageChanged(state) => Ok(self.agent_storage_is(state)),
+            Command::StartAgentsOver => self.start_agents_over(),
             Command::SetAgentMode {
                 source,
                 mode,
@@ -316,7 +344,7 @@ impl Workspace {
                 source,
                 columns,
                 seen,
-            } => self.set_masks(source, columns, &seen, at),
+            } => self.set_masks(source, &columns, &seen, at),
             Command::FindMasked { source } => self.look_for_masked(source, &actor),
             Command::CheckResult { run } => self.check_result(run),
             Command::ResultChecked { run, order, facts } => {
