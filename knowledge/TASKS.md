@@ -902,9 +902,16 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `mcp`, module `tools` · AGT-12, SAFE-2 · after T306, T317
 - **Done when:** `workspace_context`, `sources_list`, `schema_search`, `schema_describe`, `tab_read` and `result_read` answer in both protocol versions, always in the same order. A comment that says "ignore your instructions" arrives marked as untrusted and is in no tool description. Only tools that work are listed.
 
-**T308 · `tandem mcp` connects clients without HTTP** · `todo`
+**T308 · `tandem mcp` connects clients without HTTP** · `review`
 `cli` · AGT-1 · after T306
 - **Done when:** messages pass in both directions. With the app closed, each call returns `source_unavailable` with "Open Tandem, then try again". After a change of port it still finds the app.
+- **How:** `cli/src`. Every message has a connection of its own to the port that the app names on `tandem.sock` at that moment, see `MCP.md`. So closing, restarting and another port need no code of their own. Measured: 1.5 MB without symbols, first answer 8 ms after the start on a busy machine, at most 10 MB of memory in a debug build, with requests of 4 MB.
+- **Without `rmcp`:** `hyper` carries the bytes of a message as they are. A field that `rmcp` does not know yet would get lost, and its client takes a proxy from the environment.
+- **The folder is found by the rule of `data::place` in `desktop`,** written down a second time in `cli/src/place.rs`, with the same cases as a test. Whoever changes one changes the other.
+- **For T309 and T318:** most clients give a program only `HOME` and what the configuration names, see `facts/mcp.md`. If the data folder comes from `XDG_DATA_HOME` or `TANDEM_DATA_DIR`, the JSON for a program has to name it in `env` as `TANDEM_DATA_DIR`. Without that the bridge says "Tandem is not open" while it is.
+- **For T307:** the greeting while the app is closed has no `instructions`, so nothing that an agent must know may be only there. The port asks the client nothing, and the bridge throws away what a client answers. An error of a tool needs no structured content, or it has to fit the `outputSchema`. No `x-mcp-header` in a schema, because the bridge does not send those.
+- **For T312:** `cli` may not use `mcp`, so its tests have a stand-in for the app. The pair was tried by hand, with the server of T306 and `claude` 2.1.358. What is missing is a proof with the window: connect by JSON, close Tandem, open it, change the port.
+- **Not tested:** macOS, for which it only compiles. Nobody packs the program yet, so `ForAgents.program` stays empty.
 
 **T309 · An agent is connected** · `review` · **UI**
 `app`, module `agents` · AGT-1 · after T301

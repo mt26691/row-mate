@@ -15,6 +15,12 @@ A small separate program that copies messages between standard input and the app
 - It finds the app through a file in the user's data folder with port and process id, readable only by the user.
 - Its token comes from `TANDEM_TOKEN`, which the setup screen writes into the client's configuration.
 - If the app is not running, every call returns `source_unavailable` with "Open Tandem, then try again".
+- **How a tool says no:** in its result, with `isError` and the JSON of "Errors" as text. Many clients show an agent only the message of an error of the protocol. There is no structured content, because some clients compare it with what the tool promises for a success. Every other request gets an error of JSON-RPC with the number that the port uses, and its message is a sentence for the human.
+- **A client may be there before Tandem.** While the app is closed, the bridge answers `initialize` itself, and nothing else: a client without that answer gives the server up until somebody starts it again. When Tandem opens, the bridge sends `notifications/tools/list_changed`, and the client gets its tools. A client that knows no `initialize` has to connect again.
+- **Cancelling closes the connection** to the app, which is what the port understands. The client gets no answer to that request any more.
+- **Nothing is sent twice.** If a connection ends before the answer, the hint says that Tandem may have done it.
+- **The limits are those of the port,** and the agent reads what the port says. A line of more than 4 MiB† is thrown away without being read, so its answer has no id.
+- It starts nothing, writes no log, and takes no argument but `mcp`. When the client closes its end, it waits up to 1 s† for answers and ends.
 - macOS file systems usually ignore case, so `Tandem` and `tandem` cannot share a folder in the app bundle. The bridge goes to `Contents/Resources/bin/tandem`.
 
 ## Behaviour the brief leaves open
