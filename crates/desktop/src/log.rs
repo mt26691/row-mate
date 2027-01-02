@@ -340,7 +340,9 @@ mod tests {
         database.execute(&format!("SELECT '{MARKER}'")).await;
         let postgres = PostgresConnector::new(Places::of_this_machine());
         let password = Some(Secret::new(MARKER));
-        let SourceConfig::Postgres(mut config) = database.login().config;
+        let SourceConfig::Postgres(mut config) = database.login().config else {
+            panic!("not PostgreSQL")
+        };
         config.schema = Some(MARKER.into());
         let to = SourceConfig::Postgres(config.clone());
         postgres.connect(&to, password.as_ref()).await.unwrap();

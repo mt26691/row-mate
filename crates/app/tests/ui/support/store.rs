@@ -251,7 +251,8 @@ impl SourceStore for MemoryStore {
         let kept = self.kept();
         let found = kept.passwords.iter().find(|(other, given_for, _)| {
             let given_for = given_for.as_ref();
-            *other == source && given_for.is_none_or(|one| one.is_same_login(login))
+            *other == source
+                && given_for.is_none_or(|one| one.password_login() == login.password_login())
         });
         Ok(found.map(|(.., password)| password.clone()))
     }

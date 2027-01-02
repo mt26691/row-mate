@@ -132,7 +132,9 @@ pub fn blame(
             text::unknown_database(&asked.database),
         ),
         ConnectCause::NoFreeSlot => (Some(Field::Host), text::no_free_slot()),
-        ConnectCause::Other => (None, text::other_failure()),
+        ConnectCause::NoAnswer | ConnectCause::Cloud(_) | ConnectCause::Other => {
+            (None, text::other_failure())
+        }
     };
     let said = match field {
         Some(Field::Tls) => String::new(),

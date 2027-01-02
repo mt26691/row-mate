@@ -220,8 +220,11 @@ impl Ask {
 
     /// Why it is asked, and what was wrong with the answer before, which stands at the field.
     fn why(&self, question: &PasswordQuestion, source: &Source, cx: &App) -> Why {
-        let SourceConfig::Postgres(config) = &source.config;
-        let role = foreign::name(&config.role);
+        let role = match &source.config {
+            SourceConfig::Postgres(config) => foreign::name(&config.role),
+            // It has no password, so nobody asks for one.
+            SourceConfig::BigQuery(_) => String::new(),
+        };
         if question.answered {
             return match self.gave {
                 Some(Gave::Keychain) => Why::AskingKeychain,

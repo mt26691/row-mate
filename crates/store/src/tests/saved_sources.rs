@@ -4,8 +4,9 @@ use std::thread;
 
 use rusqlite::params;
 use tandem_core::{
-    Environment, GroupName, PasswordState, Source, SourceConfig, SourceId, SourceStore, StoreError,
-    StoredSources, TlsMode, Unreadable, UnreadableSource, Workspace,
+    Authority, Environment, GoogleCertificate, GroupName, InstanceLink, InstanceName,
+    PasswordState, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources, TlsMode,
+    Unreadable, UnreadableSource, Way, Workspace,
 };
 
 use super::{Place, source};
@@ -75,7 +76,9 @@ fn a_source_returns_exactly_as_it_was_saved() {
             PasswordState::InKeychain,
         ),
     ] {
-        let SourceConfig::Postgres(mut config) = source(number).config;
+        let SourceConfig::Postgres(mut config) = source(number).config else {
+            panic!("not PostgreSQL")
+        };
         config.tls = tls;
         expected.push(Source {
             environment,
@@ -86,7 +89,9 @@ fn a_source_returns_exactly_as_it_was_saved() {
         });
     }
     // What the form leaves empty.
-    let SourceConfig::Postgres(config) = &mut expected[0].config;
+    let SourceConfig::Postgres(config) = &mut expected[0].config else {
+        panic!("not PostgreSQL")
+    };
     (config.host, config.role) = Default::default();
     (config.schema, config.authority) = Default::default();
 
@@ -184,7 +189,9 @@ fn rows_of_the_first_version_stay_readable() {
     );
     let found = store.sources().unwrap().readable;
     assert_eq!(found.len(), 2);
-    let SourceConfig::Postgres(config) = &found[0].config;
+    let SourceConfig::Postgres(config) = &found[0].config else {
+        panic!("not PostgreSQL")
+    };
     assert_eq!(config.host, "db.example.com");
     assert_eq!(config.tls, TlsMode::VerifyFull);
     assert_eq!(found[1].environment, Environment::Local);
@@ -212,7 +219,9 @@ fn what_this_version_does_not_know_hides_only_itself() {
     let place = Place::new();
     let store = place.open().unwrap();
     store.save_source(&source(1)).unwrap();
-    let SourceConfig::Postgres(known) = source(1).config;
+    let SourceConfig::Postgres(known) = source(1).config else {
+        panic!("not PostgreSQL")
+    };
     let known = serde_json::to_string(&known).unwrap();
     insert(&store, 2, "Local", r#"{"Oracle":{"host":"x"}}"#);
     insert(&store, 3, "Moon", &format!(r#"{{"Postgres":{known}}}"#));
@@ -282,13 +291,62 @@ fn what_this_version_does_not_know_hides_only_itself() {
     assert_eq!(stored, 7, "the others are still there");
 }
 
+/// A newer version has made it. Its name and its group are for the human as ever, and everything else waits for it.
+#[test]
+fn a_source_of_big_query_is_named_and_left_as_it_is() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    let of_a_newer_version = r#"{"BigQuery":{"account":"linh@example.com","project":"shop-events","shown":["shop-public"],"dataset":"web_events","limits":{"ask_above":21474836480,"refuse_above":1099511627776,"cents_per_tib":625}}}"#;
+    assert!(serde_json::from_str::<SourceConfig>(of_a_newer_version).is_ok());
+    insert(&store, 1, "Production", of_a_newer_version);
+    let mut found = store.sources().unwrap();
+    assert_eq!(found.readable, []);
+    assert_eq!(found.unreadable.len(), 1);
+    assert_eq!(found.unreadable[0].why, Unreadable::Config);
+
+    found.unreadable[0].group = group("prod");
+    store.save_sources(&found).unwrap();
+    assert_eq!(store.sources(), Ok(found));
+    assert_eq!(column(&store, "config", 1).unwrap(), of_a_newer_version);
+}
+
+#[test]
+fn a_source_keeps_the_instance_that_it_was_found_by() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    let mut found = source(1);
+    let SourceConfig::Postgres(config) = &mut found.config else {
+        panic!("not PostgreSQL")
+    };
+    config.instance = Some(Box::new(InstanceLink {
+        name: InstanceName::AlloyDb {
+            project: "shop-dev".into(),
+            region: "asia-southeast1".into(),
+            cluster: "orders".into(),
+            instance: "orders-primary".into(),
+        },
+        id: Some("7c3e1a52-90f4-4d1b-8a6e-2b5d9c07f318".into()),
+        way: Way::Private,
+        certificate: Some(GoogleCertificate::Own {
+            authority: Authority {
+                certificate: "-----BEGIN CERTIFICATE-----".into(),
+                fingerprint: None,
+            },
+        }),
+    }));
+    store.save_source(&found).unwrap();
+    assert_eq!(store.sources(), Ok(vec![found].into()));
+}
+
 #[test]
 fn a_path_that_json_cannot_hold_is_an_error_and_changes_nothing() {
     let place = Place::new();
     let store = place.open().unwrap();
     store.save_source(&source(1)).unwrap();
     let mut odd = source(1);
-    let SourceConfig::Postgres(config) = &mut odd.config;
+    let SourceConfig::Postgres(config) = &mut odd.config else {
+        panic!("not PostgreSQL")
+    };
     config.authority = Some(OsString::from_vec(vec![b'/', 0xff]).into());
     assert_eq!(store.save_source(&odd), Err(StoreError::NotWritable));
     assert_eq!(store.sources(), Ok(vec![source(1)].into()));
@@ -389,7 +447,9 @@ fn several_sources_change_in_one_step_or_not_at_all() {
 
     // The last one cannot be written, so the others stay as well.
     let mut odd = source(3);
-    let SourceConfig::Postgres(config) = &mut odd.config;
+    let SourceConfig::Postgres(config) = &mut odd.config else {
+        panic!("not PostgreSQL")
+    };
     config.authority = Some(OsString::from_vec(vec![b'/', 0xff]).into());
     let broken = StoredSources {
         readable: vec![source(1), source(2), odd],
@@ -451,7 +511,9 @@ fn what_a_newer_version_has_written_stays_until_the_human_changes_it() {
     assert_eq!(column(&store, "group_name", 1).unwrap(), long);
 
     found = in_group(found, "prod");
-    let SourceConfig::Postgres(config) = &mut found.config;
+    let SourceConfig::Postgres(config) = &mut found.config else {
+        panic!("not PostgreSQL")
+    };
     config.port = 6432;
     store.save_source(&found).unwrap();
     assert_eq!(store.sources(), Ok(vec![found].into()));

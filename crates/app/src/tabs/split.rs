@@ -341,8 +341,8 @@ impl Tabs {
                 // `follow` makes one for every tab that comes to the top.
                 None => div().into_any_element(),
             },
-            Place::Form(form) => match self.form(form) {
-                Some(form) => form.clone().into_any_element(),
+            Place::Form(form) => match self.page(form) {
+                Some(form) => form.view().into_any_element(),
                 None => div().into_any_element(),
             },
             Place::Nothing => self.nothing.clone().into_any_element(),

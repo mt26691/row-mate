@@ -72,18 +72,21 @@ struct About {
 impl About {
     fn of(source: SourceId, workspace: &Workspace) -> Option<Self> {
         if let Some(one) = workspace.source(source) {
-            let SourceConfig::Postgres(config) = &one.config;
+            let role = match &one.config {
+                SourceConfig::Postgres(config) => Some(foreign::name(&config.role)),
+                SourceConfig::BigQuery(_) => None,
+            };
             return Some(Self {
                 name: foreign::name(&one.name),
                 environment: Some(one.environment),
-                role: Some(foreign::name(&config.role)),
+                role,
                 password: match one.password {
                     _ if workspace.has_left_password(source) => Password::InKeychain,
                     PasswordState::InKeychain | PasswordState::Saving => Password::InKeychain,
                     PasswordState::OnlyThisSession | PasswordState::OnlyThisSessionByChoice => {
                         Password::OnlyThisSession
                     }
-                    PasswordState::NotGiven => Password::None,
+                    PasswordState::NotGiven | PasswordState::NotNeeded => Password::None,
                 },
             });
         }

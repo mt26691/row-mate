@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use tandem_connector_api::{Answer, Language, QuickLook, StatementClass, TransactionStep};
 
 use super::PostgresLanguage;
+use crate::language::parser;
 
 fn look(statement: &str) -> QuickLook {
     PostgresLanguage.quick_look(statement)
@@ -347,13 +348,73 @@ fn hostile_text_gets_an_answer() {
 }
 
 /// Worker threads come and go, and each that calls `pg_query` itself would use up one of 1,024 keys for good.
+///
+/// Counting takes every key there is for a moment, so it happens in a process of its own.
+#[cfg(unix)]
 #[test]
-fn many_threads_can_ask() {
-    for _ in 0..20 {
+fn many_threads_use_one_key() {
+    const ALONE: &str = "TANDEM_TEST_COUNTS_KEYS";
+    if std::env::var_os(ALONE).is_none() {
+        let this = std::env::current_exe().unwrap();
+        let mut alone = std::process::Command::new(this);
+        alone.args(["--exact", "--nocapture"]);
+        alone.args(["language::tests::look::many_threads_use_one_key"]);
+        let output = alone.env(ALONE, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        // Otherwise a test that was renamed would run nothing and succeed.
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let at_first = keys::free();
+    for _ in 0..30 {
         std::thread::scope(|scope| {
-            for _ in 0..100 {
-                scope.spawn(|| all_are(StatementClass::Read, &["SELECT 1"]));
+            for at in 0..100 {
+                scope.spawn(move || {
+                    if at % 2 == 0 {
+                        all_are(StatementClass::Read, &["SELECT 1"]);
+                    } else {
+                        assert_eq!(parser::tokens("SELECT 1").unwrap().len(), 2);
+                    }
+                });
             }
         });
+    }
+    assert_eq!(at_first - keys::free(), 1);
+}
+
+/// The keys for data per thread, of which a process has 1,024 on Linux and 512 on macOS.
+#[cfg(unix)]
+mod keys {
+    use std::ffi::{c_int, c_void};
+
+    #[cfg(target_vendor = "apple")]
+    type Key = std::ffi::c_ulong;
+    #[cfg(not(target_vendor = "apple"))]
+    type Key = std::ffi::c_uint;
+
+    type Destructor = unsafe extern "C" fn(*mut c_void);
+
+    unsafe extern "C" {
+        fn pthread_key_create(key: *mut Key, destructor: Option<Destructor>) -> c_int;
+        fn pthread_key_delete(key: Key) -> c_int;
+    }
+
+    /// How many the process can still get.
+    pub fn free() -> usize {
+        let mut taken = Vec::new();
+        let mut key = 0;
+        // SAFETY: `key` is a place for one key, and the system fills it if it says 0.
+        while unsafe { pthread_key_create(&raw mut key, None) } == 0 {
+            taken.push(key);
+        }
+        for key in &taken {
+            // SAFETY: we just got this key and nobody has used it.
+            assert_eq!(unsafe { pthread_key_delete(*key) }, 0);
+        }
+        taken.len()
     }
 }

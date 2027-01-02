@@ -72,7 +72,7 @@ pub(super) fn wrong(
 }
 
 /// A few choices side by side, of which one is on.
-pub(super) struct Choices<T: 'static> {
+pub(crate) struct Choices<T: 'static> {
     /// Of the place around them. Each choice has it with its number, from 0.
     pub id: &'static str,
     /// What a screen reader calls all of them.

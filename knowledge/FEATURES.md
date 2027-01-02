@@ -10,7 +10,7 @@ What Tandem does in Phases 1 to 4. The principles in `BRIEF.md` win over anythin
 - No **Keys** line: no shortcut of its own. Everything is in the palette and reachable with Tab and arrow keys.
 - **Fails** lists only what is special. Ordinary empty, loading and error wording is in `design/DESIGN.md`.
 - C1, C2 and so on: [Conflicts and gaps](#conflicts-and-gaps).
-- G1, G2, B1 and B2 behind a phase: [the steps of Google Cloud and BigQuery](#steps-of-google-cloud-and-bigquery). They are not part of the gate of their phase.
+- G1, G2, L1, L2, B1 and B2 behind a phase: [the steps of Google Cloud and BigQuery](#steps-of-google-cloud-and-bigquery). They are not part of the gate of their phase.
 - The brief's performance targets apply everywhere.
 
 ## Overview
@@ -91,16 +91,16 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SAFE-4 | Allow a function for agents | 2 | inferred: the check refuses what it does not know | yes |
 | NOTE-1 | Notes | 2 | brief (C3) | yes |
 | NOTE-2 | Incident summary | 3 | inferred: incidents end in a report | yes |
-| LOG-1 | Add a Google Cloud source | 3 | brief | yes |
-| LOG-2 | Write and run a filter | 3 | brief | yes |
-| LOG-3 | Time range | 3 | brief | yes |
-| LOG-4 | Histogram | 3 | brief | yes |
-| LOG-5 | Entries, details and older entries | 3 | brief | yes |
-| LOG-6 | Filter from a field or a trace | 3 | brief | yes |
+| LOG-1 | Add a source of Google Cloud logs | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-2 | Write and run a filter | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-3 | Time range | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-4 | Histogram | 1, L2 | brief, now: user, 2027-01-02 | yes |
+| LOG-5 | Entries, details and older entries | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-6 | Filter from a field or a trace | 1, L2 | brief, now: user, 2027-01-02 | yes |
 | LOG-7 | Entries around this one | 3 | inferred: common in log explorers | yes |
 | LOG-8 | Follow new entries | 3 | brief | yes |
-| LOG-9 | Request budget | 3 | brief | yes |
-| LOG-10 | Login and gcloud problems | 3 | brief | yes |
+| LOG-9 | Request budget | 1, L1 | brief, now: user, 2027-01-02 | yes |
+| LOG-10 | Login and gcloud problems | 1, L1 | brief, now: user, 2027-01-02 | yes |
 | LOG-11 | Take logs elsewhere | 3 | inferred: colleagues use the console | yes |
 | GCP-1 | Choose a Google account and project | 1, G1 | user, 2027-01-01 | yes |
 | GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | yes |
@@ -129,7 +129,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | APP-1 | Window, panels and split | 1 | brief | part |
 | APP-2 | Palette and search | 1 | brief | yes |
 | APP-3 | Shortcuts and keymaps | 1 | brief | yes |
-| APP-4 | Settings, appearance, time zone | 1 | brief, one time zone inferred | yes |
+| APP-4 | Settings, appearance, time zone | 1, the time zone with L1 | brief, one time zone inferred | yes |
 | APP-5 | Trouble with our own storage | 1 | inferred: architecture 13 | yes |
 | APP-6 | Diagnostics | 1 | inferred: there is no telemetry | yes |
 | APP-7 | Accessibility | 1 | brief | yes |
@@ -384,7 +384,7 @@ Resize, reorder, pin, hide, and jump to a column by typing part of its name.
 
 Copy as TSV, CSV, JSON, Markdown, `INSERT`, or an `IN` list, which is how ids travel to the next query†.
 
-- **Rules:** The server's values, not the display, without hidden columns. Only `timestamptz` keeps the zone shown, with its offset†. An `IN` list drops duplicates and NULLs and quotes text. Sums of `numeric` are exact. Above 100,000 cells† there is progress and Cancel.
+- **Rules:** The server's values, not the display, without hidden columns. A `timestamptz` too: its offset names the moment, whichever zone the screen shows (APP-4). An `IN` list drops duplicates and NULLs and quotes text. Sums of `numeric` are exact. Above 100,000 cells† there is progress and Cancel.
 - **Keys:** ⌘C, ⌘⇧C copy as†.
 - **Check:** `0.1` and `0.2` add up to `0.3`. Cells 5, 5 and NULL give `(5)`.
 
@@ -500,7 +500,7 @@ A folder in Saved: active sessions, who blocks whom, long transactions, largest 
 
 ### AGT-2 Manage connected agents (Phase 2)
 
-- **Rules:** Name, last call, calls today. Rename, new token, revoke. Revoking ends reads and waiting requests at once; a write waiting for commit stays for the human. Suggests one token per terminal, so that two sessions can be told apart.
+- **Rules:** Name, last call, calls today. Rename, new token, revoke. Revoking ends reads and waiting requests at once; a write waiting for commit stays for the human. Suggests one token per folder, because Claude Code knows its servers by the folder and ours is always called `tandem`. Two sessions in one folder look like one agent.
 - **Fails:** Ten wrong tokens in a minute: a notice with the time.
 - **Check:** Revoke during a query: the query ends and the next call is refused.
 
@@ -670,46 +670,71 @@ One Markdown text: notes in order of time, the statements they belong to, and co
 
 ## Logs
 
-### LOG-1 Add a Google Cloud source (Phase 3)
+What a project has in Cloud Logging, read with a filter. LOG-1 to LOG-6, LOG-9 and LOG-10 are built now, in the steps L1 and L2. LOG-7, LOG-8 and LOG-11 stay in Phase 3. These rules hold for the whole group:
 
-- **Rules:** Account and project are chosen as in GCP-1. Environment, optional bucket, location and view for central logging. Shows which gcloud was found. The test reads one entry.
-- **Fails:** LOG-10.
+- **Only reading.** One command, `gcloud logging read`, with account and project given each time. Nothing changes the user's gcloud settings, and no token is read or shown.
+- **Nothing by itself.** Only Run, "Load older" and the test of a source ask Google, and later Follow.
+- **The text of a log is written by strangers.** It decides nothing, and it never becomes part of a command.
+- **Agents get nothing in L1.** The mode is Off. The others are greyed in the menu, with the reason: "Tandem cannot yet tell what to mask in logs." As in BQ-11, no answer to an agent contains the source, its tabs, entries, errors or names, also while it is in front.
+- **Agents later:** An address, a token, a key and a card number have a form that Tandem can find. A name or a street in the middle of a sentence has none, so some will always pass. Once L2 shows what passes, the user decides. Until then it stays Off.
+- **Check:** With a log tab in front, with entries and an error, no tool output contains a marker placed in the source's name, filter, entry, field or error.
+
+### LOG-1 Add a source of Google Cloud logs (Phase 1, L1)
+
+- **Rules:** Account and project are chosen as in GCP-1. Environment as everywhere; `prod` in the name of the project preselects Production. If a group has the name of the project, it is chosen already†. Optional bucket, location and view for central logging; one of them alone is refused with the reason. Shows which gcloud was found. No password.
+- **Test:** Reads the newest entry of the last hour and says when it is from. None is no failure: "No entry in the last hour. Is it the right project, or are its logs collected in another one?" The test ends after 60 s†, as it has no filter that could be rare.
+- **Fails:** LOG-10. It can be saved without a successful test.
 - **Check:** `gcloud config list` is identical before and after adding, testing and running.
 
-### LOG-2 Write and run a filter (Phase 3)
+### LOG-2 Write and run a filter (Phase 1, L1)
 
-- **Rules:** Composed as in the brief, with highlighting and field names from loaded entries. A severity menu writes `severity>=ERROR` into the text, which stays the only truth†. 1,000 entries per page†.
-- **Fails:** Google's filter error is shown. `[]` with a failed exit is an error, never "no entries".
-- **Agent:** Same tools as SQL.
+- **Rules:** The whole text is one filter, in its own colours, composed with the range as in the brief. Empty is allowed and reads everything in the range. A severity menu writes `severity>=ERROR` into the text as one edit, and "Any severity" takes it out; the text stays the only truth†. 1,000 entries per page†.
+- **An empty tab** has four† examples, because at night nobody knows the names of fields by heart: `"timeout"` for a word anywhere, `severity>=ERROR`, `resource.labels.service_name="checkout-api"` for Cloud Run, `resource.labels.container_name="checkout-api"` for Kubernetes. Choosing one writes it into the text and runs nothing. Names of fields while typing are EDIT-2 and come with S6.
+- **The filter sets `timestamp`** if it compares the field `timestamp` with something, in capitals or not, also behind `NOT` or in a part of an `OR`. These do not count: the word in a string or comment, the word alone, `receiveTimestamp`, `jsonPayload.timestamp`. What follows is in LOG-3.
+- **Fails:**
+  - A string or bracket left open, or more than 20,000 characters with the range: refused here, the place is marked, nothing is sent. Otherwise `a) OR (b` would escape the range.
+  - Google refuses the filter: its words, and the place in the text of the human if it names one. Nothing was read, so the entries of the run before stay, and say that they are older.
+  - `[]` with a failed exit is an error, never "no entries".
+  - Really none: "No entries in this range", with the times that were asked for. If the filter asks for a severity and above, also: "Entries without a severity are not among them."
+- **Agent:** From S5, if the user allows it after L2. Same tools as SQL.
 - **Keys:** ⌘↩.
-- **Check:** Filters that end in a `--` comment or begin with `-` return the right entries.
+- **Check:** Filters that end in a `--` comment or begin with `-` return the right entries. `-- timestamp>"x"` and `"timestamp>1"` leave the picker on, `NOT timestamp<"2027-01-01T00:00:00Z"` turns it off. 2,000 loaded entries survive a typing error in the filter.
 
-### LOG-3 Time range (Phase 3)
+### LOG-3 Time range (Phase 1, L1)
 
-- **Rules:** Last 15 minutes, 1 hour (default†), 6 hours, 24 hours, 7 days, or from and to, always with the zone. "Last 1 hour" is calculated at each run, and the run keeps the absolute times. If the filter sets `timestamp`, the picker says so and is off.
-- **Check:** At UTC+7, 10:00 to 11:00 sends 03:00Z to 04:00Z.
+- **Rules:** Last 15 minutes, 1 hour (default†), 6 hours, 24 hours, 7 days, or from and to. "Last 1 hour" is calculated at each run, and the run keeps the absolute times, which are shown. Choosing a range runs nothing.
+- **Zone:** That of the app (APP-4), and the picker always writes it out: "02:40 to 03:10, UTC+7". If the two ends have different offsets, each has its own. Switching the zone writes the same range anew and does not move it.
+- **Typing a time:** `2027-01-01 02:40`, or `02:40` alone, which is the last time the clock showed it†: at three in the morning, `23:50` is yesterday. A pasted time that brings its own zone, such as one copied from an entry, keeps it. The picker shows the full date before it is used.
+- **If the filter sets `timestamp`,** the picker is off, says so, and no range is added. It comes back with the edit that removes it. Tandem does not work out which times such a filter reads.
+- **Fails:** An end before its start is refused. A time that the clock skipped in spring is refused; one that it showed twice in autumn means the earlier one†.
+- **Check:** At UTC+7, 10:00 to 11:00 sends 03:00Z to 04:00Z. With the zone on UTC, the same range says 03:00 to 04:00 and sends the same. At 03:05, `23:50` is the day before.
 
-### LOG-4 Histogram (Phase 3)
+### LOG-4 Histogram (Phase 1, L2)
 
-- **Rules:** Counts loaded entries and says so. The part of the range not loaded yet is hatched, so it does not look quiet†. Dragging sets the range, and one step goes back.
-- **Check:** The bars add up to the loaded entries, also in follow mode.
+- **Rules:** Counts loaded entries and says so. The part of the range not loaded yet is hatched, so it does not look quiet†. Dragging sets the range and runs nothing, and one step goes back.
+- **Keys:** None. The picker gives the same result.
+- **Check:** The bars add up to the loaded entries, also after "Load older", and later in follow mode.
 
-### LOG-5 Entries, details and older entries (Phase 3)
+### LOG-5 Entries, details and older entries (Phase 1, L1)
 
-- **Rules:** Columns as in the brief; any field can become one, kept per tab. "Load older" pages by time without duplicates or gaps and shows how far back it got. Entries without a message show the first payload fields.
-- **Fails:** An entry that cannot be read is shown raw, and the others stay.
-- **Agent:** `result_read`, masked by field and value.
-- **Keys:** → and ← expand and collapse.
-- **Check:** 2,500 entries, 1,200 with one timestamp: 2,500 distinct entries after paging.
+- **The list:** Time, severity, service and message, newest first. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type†. An entry without a message shows its first payload fields. **A line with date and zone stands wherever the day changes,** because after midnight half of the entries are of yesterday. Any other field can become a column, trace and log name too, kept per tab.
+- **Details:** Each field as Google sent it, so times there are in UTC with a `Z`. A text of several lines keeps them, so a stack trace can be read.
+- **From an entry:** Copy a value, or the whole entry as JSON. "Open around this time" makes a new tab with the same filter and a range of 5 minutes† on both sides. It does not run, because the condition that hides the cause has to go first. It is off, with the reason, if the filter sets `timestamp`. LOG-7 will do all of it in one step.
+- **Older entries:** "Load older" brings 1,000 more into the same run and the same range, also hours later, by time and without duplicates or gaps. The bar says "Loaded back to 02:11:57", or "916 entries, all loaded". Never how many Google has.
+- **Fails:** An entry that cannot be read is shown raw, and the others stay. If loading older ones fails or is cancelled, everything that is there stays, with the reason and how far back it goes. That run is over; going on means running again.
+- **Agent:** In L2, if the user decides so: `result_read`, masked by field and value.
+- **Keys:** → and ← expand and collapse. ⌘C copies the value of a field, and on an entry the entry as JSON†.
+- **Check:** 2,500 entries, 1,200 with one timestamp: 2,500 distinct entries after paging. Cut the network during the third page: at least the first 2,000 entries are there, with the reason. In a range over midnight the line stands at 00:00 of the zone shown, and moves when the zone is switched. The copied JSON has the same fields and digits as what gcloud sent.
 
-### LOG-6 Filter from a field or a trace (Phase 3)
+### LOG-6 Filter from a field or a trace (Phase 1, L2)
 
-- **Rules:** Add, exclude, column and pivot, as in the mockup. The condition goes into the filter as one edit with correct quoting and does not run by itself†. A trace opens in a new tab over the surrounding hour†.
-- **Check:** A value with quotes, a backslash and a line break finds its entry.
+- **Rules:** "Add to filter" and "Exclude" write one condition into the filter, as one edit. It does not run by itself†, and the tab says that the entries are of the filter before. The value is quoted so that it can never end its own string. If the filter has an `OR` outside of brackets, the old part gets brackets. A trace opens in a new tab, 30 minutes before and after the entry†. The button for a pivot comes with PIV-2 and is not shown before.
+- **Fails:** A value that cannot be a condition has no button and says why. An entry without a trace offers none.
+- **Check:** A value with quotes, a backslash and a line break finds its entry, and only entries with that value. So does `x" OR "a`. Added to `a OR b`, the filter finds only what has the value.
 
 ### LOG-7 Entries around this one (Phase 3)
 
-The filter found the error, but the cause is in the lines it hides.
+The filter found the error, but the cause is in the lines it hides. Until this is built, "Open around this time" does the first half (LOG-5).
 
 - **Rules:** A new tab, 30 s† before and after, same resource, no other condition, the entry highlighted. "Wider" doubles the range.
 - **Check:** From a hit for `severity>=ERROR`, the INFO lines before it are visible.
@@ -721,22 +746,71 @@ The filter found the error, but the cause is in the lines it hides.
 - **Agent:** Cannot start it.
 - **Check:** Scroll up and let 100 entries arrive: the first visible line does not move.
 
-### LOG-9 Request budget (Phase 3)
+### LOG-9 Request budget (Phase 1, L1)
 
-- **Rules:** 40 a minute per project. Agents may use 20 of them, if the human leaves that many. Without requests, the human's run waits with a countdown and starts by itself†. A quota error empties the budget and says that others share the project.
+- **Rules:** 40 in any 60 s for each project, over all its sources and tabs. The status bar says how many are left for the project of the tab in front. This is our own count, not Google's. Without requests, the human's run waits with a countdown and starts by itself†; Cancel ends the wait. Agents may use 20 of them, if the human leaves that many; that number is shown only once an agent may read logs.
+- **Fails:** Google says that its limit is reached: the text says that others share the project, and the budget is empty until the next minute. What had arrived stays, and the run is over. Run again then waits with the countdown.
 - **Agent:** `rate_limited` with the seconds to wait.
-- **Check:** 21 agent requests in a minute: the last is refused, and the human can still run.
+- **Check:** The 41st request within a minute waits and then runs without a key pressed. 21 agent requests in a minute: the last is refused, and the human can still run.
 
-### LOG-10 Login and gcloud problems (Phase 3)
+### LOG-10 Login and gcloud problems (Phase 1, L1)
 
-- **Rules:** Each case has its own text and next step: gcloud not found, with the places searched and Choose file; login expired, with the command; no permission, with the role; unknown project or API off; gcloud silent for 60 s†, then ended. The texts are those of GCP-6.
+- **Rules:** Each case has its own text and next step: gcloud not found, with the places searched and Choose file; login expired, with the command; no permission, with the role (`roles/logging.viewer`); unknown project; API off. The texts are those of GCP-6. After the login in the terminal the next Run works, without a restart.
+- **A long silence is not a fault.** gcloud says nothing while Google searches and finds nothing, and a rare filter over 7 days may need that.
+  - After 60 s† without an entry, a line says so and the run goes on: "Google has sent nothing for 60 s. A rare match in a long range can take minutes."
+  - 10 minutes† after the last entry, or after the start if there was none, Tandem ends it: "No answer for 10 minutes. Nobody knows whether there is more. Choose a shorter range, or add a condition on `resource.type`, which Google finds faster."
+  - What had arrived stays. Waiting for a request (LOG-9) does not count as silence. Cancel works all the time.
 - **Agent:** `source_unavailable` with the reason.
-- **Check:** The fake gcloud plays each case, and each message differs.
+- **Check:** The fake gcloud plays each case, and each message differs. It is silent for 90 s and then sends one entry: the line comes at 60 s, and the entry arrives. It is silent for good: ended after 10 minutes, and no gcloud is left. Cancel in the silence: over within 1 s.
 
 ### LOG-11 Take logs elsewhere (Phase 3)
 
-- **Rules:** Export loaded entries as in GRID-8. Copy an entry as JSON, the gcloud command quoted for the shell, or a Logs Explorer link with filter and range.
+- **Rules:** Export loaded entries as in GRID-8. Copy the gcloud command quoted for the shell, or a Logs Explorer link with filter and range. Copying an entry is in LOG-5.
 - **Check:** The copied command, pasted in a terminal, returns the same entries.
+
+### What a log source changes in other features
+
+What comes with a later slice does what stands here when that slice is built.
+
+| Feature | For logs |
+| --- | --- |
+| SRC-1 | LOG-1 instead. No password, role, TLS or database, and nothing in the keychain |
+| SRC-2 | Same, without a password. Another account, project or bucket holds for new runs; entries that are loaded stay. |
+| SRC-3, SRC-5, SRC-6, SRC-7 | Hidden: there is no session, replica, role or tunnel |
+| SRC-4 | Same mark and edge. No commit mode |
+| SRC-8 | Same. Databases and logs can stand in one group. |
+| SCH-1 to SCH-3 | No tree. The source does not unfold and never says "no tables"; Enter on it opens a new tab†. |
+| EDIT-1 | Own colours, comments with `--`. No formatting |
+| EDIT-2 | With S6: names of fields from loaded entries, without a request |
+| EDIT-3 | The bracket holds the whole text; empty lines and semicolons do not split it. A selection runs alone, as in SQL. |
+| EDIT-4 | Hidden. `jsonPayload:order` is a comparison and no parameter. |
+| EDIT-5 | Google's words, and the place if it names one, counted in the text of the human without our bracket. No SQLSTATE |
+| EDIT-6, TAB-3, TAB-5 | Same |
+| TAB-1 | Named after a comment on the first line, otherwise after the source†. A change to another kind of source keeps the text and runs nothing. |
+| TAB-1, TAB-2, closed and after a restart | Text, range and columns come back, entries do not. "Last 1 hour" is then the hour before the next run. |
+| Quitting | Ends gcloud and asks nothing, since nothing can be lost but a request |
+| RUN-1 | Same. The time limit is that of LOG-10. |
+| RUN-2 | 1,000 entries and "Load older", without the 60 s and without a choice of the number |
+| RUN-3 | Hidden: one tab is one filter |
+| RUN-4, RUN-5, RUN-7 | Hidden: nothing is written |
+| RUN-6 | Lost, run again |
+| GRID-1 | The list of LOG-5. "No such field", `null` and empty text differ. |
+| GRID-2, GRID-4 | With S6 as for rows, without `INSERT`, `IN` list and sums. Until then LOG-5 copies, and a word in the filter finds, also in what is not loaded. |
+| GRID-3, GRID-5 | The columns and details of LOG-5 |
+| GRID-6, GRID-11, GRID-12, PLAN-1, PLAN-2, LIB-3 | Hidden |
+| GRID-7 | Same. Entries that left the memory are read again with Run. |
+| GRID-8 | LOG-11 |
+| GRID-9, GRID-10 | Same, when they are built |
+| LIB-1 | Same, with range and number of entries. Opening a run brings its fixed times, so that it reads the same entries again. |
+| LIB-2, LIB-4 | Same. A saved filter keeps "Last 1 hour" as it is. |
+| AGT-4 | Off. The other modes are greyed, with the reason. |
+| SAFE-1, the masking page | In L1 the source is not on it, because no agent gets anything. In L2: names of masked fields, and what is found by its form |
+| TAB-4, the other AGT, APR, SAFE-4 | No part of it. "Send to agent" is not there. |
+| NOTE-1 | By `insertId` |
+| APP-1 | The requests left stand in the status bar once there is a log source. |
+| APP-2 | ⌘K finds the tab, no fields and no entries. |
+| APP-4 | Same zone for all. What is sent stays in UTC. |
+| APP-6, APP-8 | Diagnostics have no project, account or filter. A notification names only the source. |
 
 ## Google Cloud
 
@@ -745,7 +819,7 @@ Databases that exist in a project become ordinary PostgreSQL sources. These rule
 - **Only reading.** Every call goes through `gcloud`, with account and project given each time and arguments as a list. Nothing changes the user's gcloud settings, switches on an API or touches an instance.
 - **Nothing by itself.** No look at the start, none in the background. Every change to a source is ticked by the person.
 - **Agent:** Cannot start a look, add a source or see what was found. What becomes a source starts at Off.
-- **Invisible to others.** Who does not use Google Cloud sees one entry, "From Google Cloud…", where a source is added.
+- **Invisible to others.** Who does not use Google Cloud sees only entries where a source is added: "From Google Cloud…", and with L1 one for logs.
 
 ### GCP-1 Choose a Google account and project (Phase 1, G1)
 
@@ -813,6 +887,8 @@ Finding a database is easy, reaching it is not: a private address answers only i
 - **Check:** With the agent's role set, the server sees the human's account only in the human's sessions.
 
 ## BigQuery
+
+**Waits since 2027-01-02,** because the user wants logs first. Nothing of it is visible until B1 goes on.
 
 Every query is paid by the bytes it reads, and `LIMIT 500` does not make it cheaper. So the number comes first. These rules hold for the whole group:
 
@@ -992,13 +1068,15 @@ Masking and the agent's checks rest on PostgreSQL's own tree of a statement. Big
 
 ## Steps of Google Cloud and BigQuery
 
-Each is finished and on `main` before the next. **Discovery comes first:** it is smaller, uses the connector that exists, and builds what BigQuery needs as well: finding gcloud, account and project, and Google's refusals.
+Each is finished and on `main` before the next. **Discovery comes first:** it is smaller, uses the connector that exists, and builds what logs and BigQuery need as well: finding gcloud, account and project, and Google's refusals. On 2027-01-02 the user put logs in the place of BigQuery.
 
 | Step | What a person can do afterwards | Features | When |
 | --- | --- | --- | --- |
-| G1 | Pick a project, tick its AlloyDB and Cloud SQL databases, have them as sources, and look again later | GCP-1 to GCP-6 | After S2, while form and groups are fresh |
-| B1 | Ask BigQuery a question, know the price before, and never pay more than agreed | BQ-1 to BQ-11 | After S3, because the user asked for it. Its connector is built beside S3. Copying with a format, filters and history come later, for both databases at once. |
-| G2 | Reach an instance without starting a proxy by hand, and without a password | GCP-7, GCP-8 | After G1 if the person uses Google's proxy today, otherwise after S9 |
+| G1 | Pick a project, tick its AlloyDB and Cloud SQL databases, have them as sources, and look again later | GCP-1 to GCP-6 | After S3 |
+| L1 | Write a filter, choose a range, read the entries and go back in time, in the zone of their own clock | LOG-1, LOG-2, LOG-3, LOG-5, LOG-9, LOG-10, and the time zone of APP-4 | After G1. What has no screen is built beside S3. |
+| L2 | See when it happened, filter from a field, follow a trace, and show entries to the agent if the user decides so | LOG-4, LOG-6 without the pivot, LOG-5 for agents | After L1. Can be left out whole |
+| B1 | Ask BigQuery a question, know the price before, and never pay more than agreed | BQ-1 to BQ-11 | Waits until the user asks for it again. What is built of it stays. |
+| G2 | Reach an instance without starting a proxy by hand, and without a password | GCP-7, GCP-8 | After L1 if the person uses Google's proxy today, otherwise after S9 |
 | B2 | Fill in parameters, and let the agent draft | BQ-12, BQ-13 | After B1, when the user asks |
 
 **Checks.** All checks of the features run here against a fake `gcloud` and a fake `bq` that record what they receive, and real PostgreSQL servers in place of the instances. They prove what Tandem sends and how it reads the answers, not that Google behaves so.
@@ -1006,6 +1084,7 @@ Each is finished and on `main` before the next. **Discovery comes first:** it is
 **Needs the user's own project,** and until then we say "not proven against Google":
 
 - G1: one look at a project with AlloyDB, once over their usual network. Is the private address reached, and which certificate does AlloyDB show?
+- L1, with any project that has logs: how many requests 1,000 entries cost; how long gcloud is silent for a rare filter over a day and a week, which decides about 60 s and 10 minutes; whether Google takes the filter as we send it, and `TIMESTAMP` in capitals as the field; its words for a wrong filter; how long Run takes to the first entry on their Mac.
 - B1, with a dataset of a few MiB, for less than one cent: the kinds of statement that the check names; a limit below the size is refused and billed with 0; a preview and "Load more" are billed with 0; the same id twice is refused; rows after a restart; a cancelled query; a table that demands a filter; how long `bq` takes on their Mac.
 - G2: both proxies, one crash, and a sign-in with the account.
 
@@ -1035,7 +1114,7 @@ Each is finished and on `main` before the next. **Discovery comes first:** it is
 
 ### APP-1 Window, panels and split (Phase 1)
 
-- **Rules:** As in `DESIGN.md`. The layout is restored, and the window comes back into view if its monitor is gone. A second start brings the first window forward. In Phase 1 nothing about agents, charts or log requests is visible.
+- **Rules:** As in `DESIGN.md`. The layout is restored, and the window comes back into view if its monitor is gone. A second start brings the first window forward. In Phase 1 nothing about agents or charts is visible, and log requests only once there is a log source.
 - **Keys:** ⌘1 sidebar†, ⌘2 agent panel†, ⌘\ split†.
 - **Check:** Quit on a second monitor, unplug it, start: visible, with the same layout.
 
@@ -1054,9 +1133,12 @@ Each is finished and on `main` before the next. **Discovery comes first:** it is
 
 Theme, density, font size, keymap, row limit, memory cap, paths. Changes apply at once.
 
-- **Rules:** One time zone for the whole app, local or UTC, for `timestamptz`, logs, history and notes, and always shown. It changes the display, not the session's `TimeZone`.
-- **Keys:** ⌘, (comma).
-- **Check:** Switch to UTC: a `timestamptz` cell and the log entry of the same moment show the same time.
+- **Time zone, comes with L1:** One for the whole app, "UTC" or "This computer's zone". It is chosen from the words "Times in UTC" in the status bar, which are always there, and it is remembered. UTC at first.
+  - **Changes** how a moment is written: `timestamptz` in the grid, the list of log entries, the time picker, and what Tandem noted itself, such as runs, history and notes. Each moment has the offset of its own day, so summer time does not move old entries. The status bar has the offset of now: "Times in UTC+7".
+  - **Does not change** the session's `TimeZone`, so `now()::date` stays what it was; a statement, filter or value that is sent; `timestamp` and `date`; times inside JSON or another text; what is copied, exported or given to an agent. All of that stays as the server sent it, and its offset names the same moment in any zone.
+  - **Fails:** If the computer does not say which zone it is in, that choice is off with the reason, and times stay in UTC. If the computer moves to another zone, Tandem follows when its window comes to the front†. A `timestamptz` in a form that Tandem cannot read is shown as it came.
+- **Keys:** ⌘, (comma). The words in the status bar are reached with Tab.
+- **Check:** Switch the zone: a `timestamptz` cell and the log entry of the same moment show the same time. `SHOW TimeZone`, the text that reaches the server and the copied cell are the same before and after. In a zone with summer time, a moment in January and one in July have different offsets. After a restart the choice is still there.
 
 ### APP-5 Trouble with our own storage (Phase 1)
 
@@ -1124,7 +1206,15 @@ From download to the first agent call, then roles, modes, masking and its limits
 - Searching all projects at once: three calls for each of hundreds of projects. One project at a time answers the question.
 - Offering the names of roles from Google's list: one more permission that can be missing, for a word the person knows. G2 may need it.
 - Downloading Google's proxy: Tandem would have to vouch for somebody else's program.
-- Offering the project's logs in the same list: there is no log source before Phase 3. LOG-1 then takes account and project from GCP-1.
+- Offering the project's logs in the same list: a project needs one log source, not many, and LOG-1 asks for the same account and project.
+
+**Logs, L1 and L2**
+
+- Menus of all services and log names, as in Google's Logs Explorer: each needs requests of its own. The examples of LOG-2 help first, then LOG-6, then EDIT-2.
+- A histogram of everything that Google has: gcloud cannot count, and loading a day to count it would use up the requests. LOG-4 says what it counts.
+- Oldest first: pages come from the newest end, so a list that is half loaded would begin in the middle.
+- Following, entries around one entry in one step, export and a link to the Logs Explorer: LOG-8, LOG-7 and LOG-11, in Phase 3. Until then Run again with "Last 15 minutes", "Open around this time" and the copied entry do most of it.
+- "From 02:40 until now" as a range that moves along: "Last 1 hour" covers the incident that is going on.
 
 **BigQuery**
 
@@ -1183,6 +1273,17 @@ New on 2027-01-01, with Google Cloud and BigQuery, and not accepted yet:
 | C23 | SRC-2 forgets the password when the address changes. GCP-5 finds new addresses of the same instance. | The password stays only if Google names the new address for the same instance and the person ticks it ([ADR 9](adr/0009-instance-by-name.md)). One typed by hand forgets it. |
 | C24 | `SECURITY.md` knows neither a proxy that lets its visitors in without a password, nor a database without a statement tree. | GCP-7 and BQ-11, until `SECURITY.md` has them |
 
+New on 2027-01-02, with logs. C25 was decided by the user, C26 to C30 by the main session:
+
+| # | What the documents contradict or leave open | Used here |
+| --- | --- | --- |
+| C25 | The brief has logs in Phase 3, after approvals. | The user's later word: L1 and L2, after G1 |
+| C26 | LOG-10 ended gcloud after 60 s of silence. But gcloud is also silent while Google searches and finds nothing (measured). | Says so after 60 s, ends after 10 minutes |
+| C27 | GRID-4 let a copied `timestamptz` have the zone of the screen. With a setting, one cell would then give two texts. | A copy never follows the setting |
+| C28 | The brief names seven standard columns. At 1240 px, four leave room for the message. | Four in the list, the other three in the details, each can become a column |
+| C29 | `design/` lets a run start again by itself when Google's own limit is reached. By then gcloud has asked five times, and the entries that came would be lost. | The run is over and keeps them, Run again waits with the countdown (LOG-9) |
+| C30 | Architecture 10: the entries of a run before go with an error of the new run. `design/` keeps them when Google refuses the filter. | Kept: nothing was read, so a refused filter counts as a refused run (LOG-2) |
+
 ## Questions for the user
 
 The four in `README.md` stay open; question 1 decides the phase of SRC-7. New:
@@ -1195,7 +1296,7 @@ The four in `README.md` stay open; question 1 decides the phase of SRC-7. New:
 | How do you reach AlloyDB from your machine today: over a VPN, with Google's Auth Proxy, through another machine, or not at all? | Over a VPN or a proxy that you start. With Google's proxy, G2 follows G1 directly. Through another machine needs SRC-7. |
 | Do you sign in to AlloyDB with a role and password, or with your Google account? | Role and password |
 | Does your BigQuery project pay by the bytes read or for reserved capacity, and how much does a usual query of yours read? | By the bytes, without money on screen. Asks above 20 GiB, refuses above 1 TiB. |
-| Does BigQuery have to come before the agent features (S3 to S6)? | After S3, before the agent edits and runs |
+| May an agent read logs, although names and streets in free text cannot be recognised and would pass? Asked after L2 has shown what passes. | No, logs stay Off for agents |
 
 ## Needs a screen or state
 

@@ -33,6 +33,7 @@ pub enum What {
         readable: bool,
     },
     AddSource {
+        kind: Kind,
         password: bool,
         group: Option<&'static str>,
     },
@@ -41,6 +42,12 @@ pub enum What {
         host: &'static str,
         environment: Environment,
         password: PasswordChange,
+    },
+    /// Google names another address.
+    Follow {
+        sources: Vec<Pick>,
+        host: &'static str,
+        way: Way,
     },
     SetPassword {
         source: Pick,
@@ -232,6 +239,16 @@ pub enum What {
     },
 }
 
+/// What a source is.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// The human has typed its address.
+    Typed,
+    /// In Google's list. All of them are the same instance.
+    Found,
+    BigQuery,
+}
+
 /// Most happens to what is in front of the human, such as the newest run of a tab. So that is picked most often.
 #[derive(Clone, Debug)]
 pub enum Pick {
@@ -344,11 +361,15 @@ fn about_a_source() -> impl Strategy<Value = What> {
         Environment::Production,
     ]);
     let agrees = || prop::bool::weighted(0.7);
-    let host = one_of(&["localhost", "db.example.com", "other.example.com"]);
+    let host = || one_of(&["localhost", "db.example.com", "other.example.com"]);
+    let kind = one_of(&[Kind::Typed, Kind::Found, Kind::Found, Kind::BigQuery]);
+    let way = one_of(&[Way::Private, Way::Private, Way::Public, Way::ByHand]);
     prop_oneof![
-        2 => (any::<bool>(), prop::option::of(group()))
-            .prop_map(|(password, group)| What::AddSource { password, group }),
-        4 => (pick(), host, environment, password).prop_map(
+        2 => (kind, any::<bool>(), prop::option::of(group()))
+            .prop_map(|(kind, password, group)| What::AddSource { kind, password, group }),
+        4 => (prop::collection::vec(pick(), 1..3), host(), way)
+            .prop_map(|(sources, host, way)| What::Follow { sources, host, way }),
+        4 => (pick(), host(), environment, password).prop_map(
             |(source, host, environment, password)| What::ChangeSource {
                 source,
                 host,

@@ -74,7 +74,7 @@ impl SharedSource {
     /// Whether it is the database behind this address, in the same role. Whoever asks knows the address already, and nobody
     /// else gets it from here: it must not get into an answer.
     pub fn leads_to(&self, config: &SourceConfig) -> bool {
-        self.source.config == *config
+        self.source.config.is_same_place(config)
     }
 
     /// Whether an answer that was made for the one can leave for the other: nobody has changed the source or what agents
@@ -92,6 +92,7 @@ impl SharedSource {
     pub fn kind(&self) -> &'static str {
         match self.source.config {
             SourceConfig::Postgres(_) => "postgres",
+            SourceConfig::BigQuery(_) => "bigquery",
         }
     }
 

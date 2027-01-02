@@ -43,6 +43,7 @@ pub fn config() -> SourceConfig {
         schema: None,
         tls: TlsMode::Off,
         authority: None,
+        instance: None,
     })
 }
 
@@ -450,7 +451,8 @@ impl SourceStore for FakeStore {
         *self.asked.lock().unwrap() += 1;
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
         let found = self.passwords.lock().unwrap().get(&source).cloned();
-        let found = found.filter(|(given_for, _)| given_for.is_same_login(login));
+        let found =
+            found.filter(|(given_for, _)| given_for.password_login() == login.password_login());
         Ok(found.map(|(_, password)| password))
     }
 

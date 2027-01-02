@@ -131,6 +131,7 @@ fn source(number: u64) -> Source {
             schema: Some("sales".to_owned()),
             tls: TlsMode::VerifyFull,
             authority: Some("/etc/ssl/shop.pem".into()),
+            instance: None,
         }),
         password: PasswordState::Saving,
         group: None,

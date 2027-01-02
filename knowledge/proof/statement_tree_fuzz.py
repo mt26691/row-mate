@@ -22,13 +22,18 @@ def name(rnd):
     else: n = ''.join(rnd.choice(PIECES) for _ in range(rnd.randint(1, 4)))
     return n.encode()[:63].decode(errors='ignore')
 
+def statement(rnd):
+    """(the number of its shape, the statement)"""
+    while True:
+        i = rnd.randrange(len(SHAPES)); names = ['"' + name(rnd).replace('"', '""') + '"' for _ in 'abc']
+        if len(set(names)) == 3 and '""' not in names: return i, SHAPES[i].format(a=names[0], b=names[1], c=names[2])
+
 def run(port, secs):
     rnd, count, weaker, db = random.Random(port), collections.Counter(), [], 'tree_fuzz'
     dsn = f'host=127.0.0.1 port={port} user=postgres dbname='
     with psycopg.connect(dsn + 'postgres', autocommit=True) as a: a.execute(f'drop database if exists {db} with (force)'); a.execute(f'create database {db}')
     with psycopg.connect(dsn + db, autocommit=True) as c:
-        c.execute(C.SETUP); notes = []
-        c.add_notice_handler(lambda d: notes.append(d.message_detail) if d.message_primary == 'rewritten parse tree:' else None)
+        c.execute(C.SETUP); notes = []; C.hear(c, notes)
         def tree(sql):
             notes.clear(); r = c.pgconn.prepare(b'', sql.encode())
             if r.status != 1: c.execute('rollback to t'); raise LookupError
@@ -39,9 +44,7 @@ def run(port, secs):
             c.execute('set local debug_pretty_print=off; set local client_min_messages=log; set local debug_print_rewritten=on; savepoint t'); cat = C.Cat(c, tree)
             base = [verdict(s.format(a='"aa"', b='"bb"', c='"cc"')) for s in SHAPES]; end = time.time() + secs
             while time.time() < end:
-                i = rnd.randrange(len(SHAPES)); names = ['"' + name(rnd).replace('"', '""') + '"' for _ in 'abc']
-                if len(set(names)) < 3 or '""' in names: continue
-                sql = SHAPES[i].format(a=names[0], b=names[1], c=names[2])
+                i, sql = statement(rnd)
                 try: got, f = verdict(sql)
                 except (LookupError, psycopg.Error): count['refused by the server'] += 1; continue
                 count['tried'] += 1

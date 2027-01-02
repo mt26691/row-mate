@@ -19,7 +19,7 @@ pub(crate) struct Disk(UnboundedSender<Ask>);
 
 enum Ask {
     Save(Arc<Source>),
-    /// All or none of them, and only their group has changed.
+    /// All or none of them.
     SaveAll(StoredSources),
     IsAsSaved(SourceId, oneshot::Sender<bool>),
     LeadsTo(SourceId, oneshot::Sender<Option<SourceConfig>>),

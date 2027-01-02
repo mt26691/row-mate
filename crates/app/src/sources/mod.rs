@@ -18,6 +18,7 @@ pub use form::{FormEvent, READING_ENDS_AFTER, SourceForm, TEST_ENDS_AFTER};
 pub use found::Found;
 pub(crate) use leave::{Leave, LeaveEvent, Unsaved};
 pub(crate) use remove::{Failed, Remove, RemoveEvent};
+pub(crate) use rows::Choices;
 pub(crate) use start::start_screen;
 pub use start::{Start, StartEvent};
 pub(crate) use unreadable::{Unreadable, UnreadableEvent};

@@ -29,6 +29,41 @@ fn config() -> SourceConfig {
         schema: Some(MARKER.into()),
         tls: TlsMode::VerifyFull,
         authority: Some(MARKER.into()),
+        instance: Some(instance().into()),
+    })
+}
+
+fn instance() -> InstanceLink {
+    InstanceLink {
+        name: InstanceName::AlloyDb {
+            project: MARKER.into(),
+            region: MARKER.into(),
+            cluster: MARKER.into(),
+            instance: MARKER.into(),
+        },
+        id: Some(MARKER.into()),
+        way: Way::Private,
+        certificate: Some(GoogleCertificate::Shared {
+            authority: Authority {
+                certificate: MARKER.into(),
+                fingerprint: None,
+            },
+            dns_name: MARKER.into(),
+        }),
+    }
+}
+
+fn big_query() -> SourceConfig {
+    SourceConfig::BigQuery(BigQueryConfig {
+        account: MARKER.into(),
+        project: MARKER.into(),
+        shown: vec![MARKER.into()],
+        dataset: Some(MARKER.into()),
+        limits: CostLimits {
+            ask_above: 1,
+            refuse_above: 2,
+            cents_per_tib: Some(625),
+        },
     })
 }
 
@@ -37,6 +72,16 @@ fn connect_error() -> ConnectError {
         cause: ConnectCause::UntrustedCertificate,
         code: Some("28P01".into()),
         message: MARKER.into(),
+    }
+}
+
+fn cloud_error() -> ConnectError {
+    let said = CloudRefusal::NoPermission {
+        said: MARKER.into(),
+    };
+    ConnectError {
+        cause: ConnectCause::Cloud(said),
+        ..connect_error()
     }
 }
 
@@ -59,6 +104,7 @@ fn database_error() -> DatabaseError {
 fn run_errors() -> Vec<RunError> {
     vec![
         RunError::Connect(connect_error()),
+        RunError::Connect(cloud_error()),
         RunError::ConnectionLost,
         RunError::Database(Box::new(database_error())),
         RunError::Refused(Refusal::OnlyReads),
@@ -413,6 +459,19 @@ fn commands() -> Vec<Command> {
             config: config(),
             password: PasswordChange::New(Secret::new(MARKER)),
         },
+        Command::ChangeSource {
+            source,
+            name: MARKER.into(),
+            environment: Environment::Staging,
+            config: big_query(),
+            password: PasswordChange::Keep,
+        },
+        Command::FollowInstances(vec![InstanceAddress {
+            source,
+            host: MARKER.into(),
+            port: 5432,
+            instance: instance(),
+        }]),
         Command::RemoveSource {
             source,
             leave_password: false,
@@ -572,6 +631,7 @@ fn commands() -> Vec<Command> {
             | Command::RenameGroup { .. }
             | Command::AnswerPassword { .. }
             | Command::ChangeSource { .. }
+            | Command::FollowInstances(_)
             | Command::RemoveSource { .. }
             | Command::SaveSourcesAgain { .. }
             | Command::RenameTab { .. }
@@ -696,6 +756,9 @@ fn rejections() -> Vec<Rejection> {
         Rejection::UnknownClient,
         Rejection::AgentsNotKnown,
         Rejection::NotOffered,
+        Rejection::OtherKind,
+        Rejection::NeedsNoPassword,
+        Rejection::OtherInstance,
         Rejection::AsksFirst,
         Rejection::Refused(Reason::Paused),
         Rejection::Refused(Reason::NotKnown(facts().unknown)),
@@ -715,6 +778,9 @@ fn rejections() -> Vec<Rejection> {
             | Rejection::UnknownClient
             | Rejection::AgentsNotKnown
             | Rejection::NotOffered
+            | Rejection::OtherKind
+            | Rejection::NeedsNoPassword
+            | Rejection::OtherInstance
             | Rejection::AsksFirst
             | Rejection::Refused(_) => {}
         }
@@ -780,6 +846,8 @@ fn errors_hide_them_in_both_ways_of_printing() {
     for rejection in rejections() {
         assert_clean("a rejection", format!("{rejection:?} {rejection}"));
     }
+    let cloud = cloud_error();
+    assert_clean("what Google refuses", format!("{cloud:?} {cloud}"));
     let (connect, database) = (connect_error(), database_error());
     assert_clean("a failed connection", format!("{connect:?} {connect}"));
     assert_clean("a database error", format!("{database:?} {database}"));

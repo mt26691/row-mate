@@ -67,7 +67,8 @@ impl SourceStore for Kept {
         login: &SourceConfig,
     ) -> Result<Option<Secret>, StoreError> {
         let found = self.keychain.borrow().get(&source).cloned();
-        let found = found.filter(|(given_for, _)| given_for.is_same_login(login));
+        let found =
+            found.filter(|(given_for, _)| given_for.password_login() == login.password_login());
         Ok(found.map(|(_, password)| password))
     }
 
@@ -357,7 +358,9 @@ async fn roles(db: &Database) -> Vec<String> {
 }
 
 fn postgres(login: Login) -> PostgresConfig {
-    let SourceConfig::Postgres(config) = login.config;
+    let SourceConfig::Postgres(config) = login.config else {
+        panic!("not PostgreSQL")
+    };
     config
 }
 
