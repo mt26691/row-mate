@@ -15,7 +15,9 @@ use crate::{
 };
 use gpui_kit::{AnyView, App, AppContext, Context, FocusHandle, Subscription, Window};
 use std::{collections::BTreeMap, sync::Arc};
-use tandem_core::{Command, PasswordState, Removal, Side, Source, SourceId, StoreError, Workspace};
+use tandem_core::{
+    AgentMode, Command, PasswordState, Removal, Side, Source, SourceId, StoreError, Workspace,
+};
 
 #[derive(Default)]
 pub(super) struct Removing {
@@ -45,6 +47,8 @@ struct Going {
     password: Password,
     /// What came of it in an attempt before this one.
     gone: Gone,
+    /// Agents saw it until somebody wanted to remove it.
+    is_closed: bool,
     side: Side,
     back: Option<FocusHandle>,
 }
@@ -62,11 +66,12 @@ struct Left {
 impl Going {
     /// The password goes first. So the disk can refuse when it is gone already.
     fn gone_by_now(&self, why: StoreError, now: Option<&Arc<Source>>) -> Gone {
-        let still_there = |now: &Arc<Source>| now.password == PasswordState::InKeychain;
-        match self.password {
+        match (self.password, now.map(|now| now.password)) {
             _ if why == StoreError::KeychainRefused => self.gone,
-            Password::InKeychain if !now.is_some_and(still_there) => Gone::Yes,
-            Password::Unknown => Gone::Maybe,
+            (Password::InKeychain, Some(PasswordState::InKeychain)) => self.gone,
+            (Password::InKeychain, Some(PasswordState::OnlyThisSession)) => Gone::ExceptHere,
+            (Password::InKeychain, _) => Gone::Yes,
+            (Password::Unknown, _) => Gone::Maybe,
             _ => self.gone,
         }
     }
@@ -208,7 +213,10 @@ impl Tabs {
         let Some(open) = self.removing.drop_question(Some(source)) else {
             return;
         };
-        let name = name_of(source, self.desk.read(cx).workspace());
+        let workspace = self.desk.read(cx).workspace();
+        let name = name_of(source, workspace);
+        let is_closed = workspace.agent_mode(source) > AgentMode::Off
+            || open.failed.is_some_and(|failed| failed.is_closed);
         let command = Command::RemoveSource {
             source,
             leave_password,
@@ -223,6 +231,7 @@ impl Tabs {
                     .failed
                     .map(|failed| failed.password)
                     .unwrap_or_default(),
+                is_closed,
                 side: self.side(cx),
                 back: open.back.clone(),
             };
@@ -259,7 +268,12 @@ impl Tabs {
                 }
                 Some(Removal::Failed(why)) => {
                     let password = one.gone_by_now(why, workspace.source(source));
-                    failed.push((source, Failed { why, password }, one.back));
+                    let failure = Failed {
+                        why,
+                        password,
+                        is_closed: one.is_closed,
+                    };
+                    failed.push((source, failure, one.back));
                 }
                 // The source is gone. Without a keychain it says this of every source, and most of them had nothing there.
                 None => {

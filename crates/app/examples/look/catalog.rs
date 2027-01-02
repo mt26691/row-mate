@@ -31,7 +31,7 @@ pub const CUSTOMERS: [(&str, &str); 8] = [
     ("phone", "text"),
     ("city", "text"),
     ("created_at", "timestamptz"),
-    ("email_verified", "bool"),
+    ("email_domain", "text"),
     ("settings", "jsonb"),
 ];
 
@@ -56,12 +56,24 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) -> Vec<Sch
         }
         .into());
     }
-    let mut all = vec![billing, public(many), reporting()];
+    let system = [information_schema(), pg_catalog()];
+    let all = vec![billing, public(many), reporting()].into_iter();
+    let mut all: Vec<_> = all.chain(system).collect();
     let relations = all.iter_mut().flat_map(|schema| &mut schema.relations);
     for (number, relation) in (16_400..).zip(relations) {
         Arc::make_mut(relation).relation.number = Some(number);
     }
     let mut list = schema_list(&all);
+    for schema in &mut list.schemas {
+        schema.is_system = ["information_schema", "pg_catalog"].contains(&&*schema.name);
+    }
+    list.schemas.push(SchemaInfo {
+        name: "pg_toast".into(),
+        is_system: true,
+        tables: 38,
+        comment: None,
+        no_access: None,
+    });
     for name in ["audit", "payroll"] {
         list.schemas.push(SchemaInfo {
             name: name.into(),
@@ -295,6 +307,69 @@ fn reporting() -> Schema {
         ]),
         ..schema("reporting", views.collect())
     }
+}
+
+/// As the tree shows them in the mockups. The numbers are about those of a small database.
+fn pg_catalog() -> Schema {
+    const TABLES: [(&str, u64); 14] = [
+        ("pg_aggregate", 157),
+        ("pg_am", 7),
+        ("pg_amop", 945),
+        ("pg_amproc", 696),
+        ("pg_attrdef", 0),
+        ("pg_attribute", 3_100),
+        ("pg_auth_members", 3),
+        ("pg_class", 415),
+        ("pg_constraint", 112),
+        ("pg_database", 4),
+        ("pg_index", 164),
+        ("pg_namespace", 5),
+        ("pg_proc", 3_380),
+        ("pg_type", 620),
+    ];
+    const ACTIVITY: [(&str, &str); 8] = [
+        ("datid", "oid"),
+        ("datname", "name"),
+        ("pid", "int4"),
+        ("leader_pid", "int4"),
+        ("usesysid", "oid"),
+        ("usename", "name"),
+        ("application_name", "text"),
+        ("client_addr", "inet"),
+    ];
+    let tables = TABLES.map(|(name, rows)| Relation {
+        rows: (rows > 0).then_some(rows),
+        ..table("pg_catalog", name, &[("oid", "oid")])
+    });
+    let views = ["pg_locks", "pg_settings", "pg_stat_all_indexes", "pg_views"];
+    let views = views.map(|name| view("pg_catalog", name, RelationKind::View));
+    let activity = Relation {
+        kind: RelationKind::View,
+        ..table("pg_catalog", "pg_stat_activity", &ACTIVITY)
+    };
+    let all = tables.into_iter().chain(views).chain([activity]);
+    Schema {
+        functions: Ok(vec![
+            function("lower", "text", None),
+            function("pg_sleep", "float8", None),
+            function("record_out", "record", None),
+        ]),
+        types: Ok(vec![a_type("int8", TypeKind::Base, None)]),
+        ..schema("pg_catalog", all.collect())
+    }
+}
+
+fn information_schema() -> Schema {
+    let views = ["check", "domain", "referential", "table"].map(|of| {
+        let name = format!("{of}_constraints");
+        view("information_schema", &name, RelationKind::View)
+    });
+    let tables = ["sql_features", "sql_implementation_info", "sql_parts"];
+    let tables = tables.map(|name| table("information_schema", name, &[("feature_id", "text")]));
+    schema(
+        "information_schema",
+        tables.into_iter().chain(views).collect(),
+    )
 }
 
 fn index(name: &str, column: &str, condition: Option<&str>) -> Index {

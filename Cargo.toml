@@ -32,6 +32,11 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre
 getrandom = "=0.4.4"
 # Only for tests: the text system that GPUI has on Linux. The one of its test windows never leaves anything out.
 gpui_renderer_wgpu = { version = "=0.3.0", default-features = false }
+# The server for agents speaks HTTP itself, so that it decides before `rmcp` who is let in. `rmcp` and its client bring
+# the same versions of these three.
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.23", default-features = false, features = ["tokio"] }
 keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
 pg_query = "=18.1.0"
 proptest = "=1.12.0"

@@ -4,8 +4,10 @@
 //! something has changed. Drawing takes the few that are visible.
 
 use super::{
+    draw::LAST_STEP,
     key::{Folder, InSchema, Key, Part, Thing, Turned, Words},
     message::{self, Message},
+    system,
 };
 use crate::sidebar::mark;
 use crate::{
@@ -79,11 +81,20 @@ impl Branch {
         list.known.is_none() && matches!(list.reading, Reading::Idle)
     }
 
-    /// The schemas that the tree shows. Those of the server itself are left out.
+    /// The schemas that people have made here.
     pub fn schemas(&self) -> impl Iterator<Item = &SchemaInfo> {
+        self.listed().filter(|schema| !schema.is_system)
+    }
+
+    /// Those of PostgreSQL itself, as far as the tree shows them.
+    fn of_system(&self) -> impl Iterator<Item = &SchemaInfo> {
+        let all = self.listed().filter(|schema| schema.is_system);
+        all.filter(|schema| system::is_shown(&schema.name))
+    }
+
+    pub fn listed(&self) -> impl Iterator<Item = &SchemaInfo> {
         let list = self.view.schemas.known.iter();
         list.flat_map(|known| &known.content.schemas)
-            .filter(|schema| !schema.is_system)
     }
 
     /// The schemas where the server looks by itself stand first, and the others by name behind them.
@@ -132,6 +143,7 @@ pub(crate) struct Row {
 pub(crate) enum What {
     Source(Arc<Source>, Mark),
     Schema(Box<SchemaRow>),
+    System(Box<SystemRow>),
     Folder(Arc<Schema>, Folder, Count),
     Extension(Arc<Schema>, Box<Extension>),
     Relation(Arc<Relation>, FoundParts),
@@ -184,6 +196,13 @@ pub(crate) struct SchemaRow {
     pub mark: Mark,
     pub end: End,
     pub no_access: Option<NoAccess>,
+}
+
+/// What PostgreSQL itself has in every database.
+pub(crate) struct SystemRow {
+    /// The names of its schemas.
+    pub schemas: Vec<String>,
+    pub found: Option<usize>,
 }
 
 /// What stands at the right end of a schema.
@@ -240,6 +259,7 @@ impl Row {
         match &self.what {
             What::Group(group) => Key::group(&group.name),
             What::Source(source, _) => Key::Source(source.id),
+            What::System(_) => self.source.map_or(Key::Nothing, Key::System),
             What::Schema(schema) => within(&schema.name, Thing::Schema),
             What::Folder(schema, which, _) => within(&schema.name, Thing::Folder(*which)),
             What::Extension(schema, extension) => {
@@ -299,6 +319,9 @@ impl Row {
             Key::Source(source) => {
                 return matches!(&self.what, What::Source(of, _) if of.id == *source);
             }
+            Key::System(source) => {
+                return matches!(self.what, What::System(_)) && self.source == Some(*source);
+            }
             Key::In(source, schema, thing) => (source, schema, thing),
             Key::Group(_) | Key::Words(..) | Key::Nothing | Key::Unusable => {
                 return self.key() == *key;
@@ -326,6 +349,7 @@ impl Row {
         match &self.what {
             What::Source(source, _) => written_out(&source.name).into(),
             What::Schema(schema) => written_out(&schema.name).into(),
+            What::System(_) => text::SYSTEM.into(),
             What::Folder(_, which, _) => match which {
                 Folder::Views => text::VIEWS,
                 Folder::Functions => text::FUNCTIONS,
@@ -370,10 +394,10 @@ impl Row {
         }
     }
 
-    /// The schema that it stands in. `None` for a source and for the words below one.
+    /// The schema that it stands in. `None` for a source, and for what stands right below one and is no schema.
     pub fn schema(&self) -> Option<&str> {
         match &self.what {
-            What::Group(_) | What::Source(..) | What::Unusable(..) => None,
+            What::Group(_) | What::Source(..) | What::System(_) | What::Unusable(..) => None,
             What::Schema(schema) => Some(&schema.name),
             What::Folder(schema, ..)
             | What::Extension(schema, _)
@@ -543,6 +567,8 @@ struct Below {
     parent: usize,
     level: usize,
     step: usize,
+    /// Nothing below it moves in further than that.
+    last_step: usize,
 }
 
 impl Below {
@@ -550,8 +576,17 @@ impl Below {
         Self {
             parent,
             level: self.level + 1,
-            step: self.step + 1,
+            step: (self.step + 1).min(self.last_step),
             ..self
+        }
+    }
+
+    /// As [`Self::deeper`], for schemas that begin one step further in than others. What they contain would lack the
+    /// room that it has elsewhere.
+    fn in_system(self, parent: usize) -> Self {
+        Self {
+            last_step: LAST_STEP - 1,
+            ..self.deeper(parent)
         }
     }
 }
@@ -677,6 +712,7 @@ impl<'a> List<'a> {
             parent: self.rows.len() - 1,
             level: level + 1,
             step: 1,
+            last_step: LAST_STEP,
         }
     }
 
@@ -719,13 +755,37 @@ impl<'a> List<'a> {
         let mut schemas: Vec<_> = branch.schemas().collect();
         // Nobody can do anything with those that are closed.
         schemas.sort_by_key(|info| (info.no_access.is_some(), branch.place_of(&info.name)));
+        let of_system: Vec<_> = branch.of_system().collect();
+        let all = schemas.len() + usize::from(!of_system.is_empty());
         let mut has_tables = false;
         for (at, info) in schemas.iter().enumerate() {
-            has_tables |= self.schema(branch, info, below, (at + 1, schemas.len())) > 0;
+            has_tables |= self.schema(branch, info, below, (at + 1, all)) > 0;
         }
         if !has_tables {
             self.message(below, about, message::empty(branch));
         }
+        if of_system.is_empty() {
+            return;
+        }
+        let open = self.turned.system(id);
+        let row = self.system_row(branch, None, below, (all, all), open);
+        for (at, info) in of_system.iter().enumerate().filter(|_| open) {
+            let place = (at + 1, of_system.len());
+            self.schema(branch, info, below.in_system(row), place);
+        }
+    }
+
+    fn system_row(
+        &mut self,
+        branch: &Branch,
+        found: Option<usize>,
+        below: Below,
+        place: (usize, usize),
+        open: bool,
+    ) -> usize {
+        let schemas = branch.of_system().map(|info| info.name.clone()).collect();
+        let what = What::System(Box::new(SystemRow { schemas, found }));
+        self.push(below, what, place, Some(open))
     }
 
     /// Answers how many tables it has.
@@ -1051,26 +1111,23 @@ impl<'a> List<'a> {
 /// So many hits of an extension are shown at once, as long as something else was found too.
 const SHOWN_AT_ONCE: usize = 10;
 
-/// What a filter found. `turned` is what the person has folded or unfolded since.
+/// What a filter found, without what [`system::leave_out`] takes away. `turned` is what the person has folded or
+/// unfolded since.
 pub(crate) fn found(
     branches: &[Branch],
     found: &[Found],
     turned: &Turned,
     nothing: impl FnOnce() -> Message,
 ) -> Vec<Row> {
-    let schemas = |found: &Found| -> usize {
-        let hits = visible(found).map(FoundIn::count);
-        hits.filter(|hits| *hits > 0).count()
-    };
     let mut list = List::new(turned);
-    let with_hits = found.iter().filter(|found| schemas(found) > 0);
+    let with_hits = found
+        .iter()
+        .filter(|found| with_hits(found).next().is_some());
     let with_hits: Vec<_> = with_hits
         .filter_map(|found| Some((branch_of(branches, found.source)?, found)))
         .collect();
-    let own = found
-        .iter()
-        .flat_map(visible)
-        .any(|one| !one.own.is_empty());
+    let mut schemas = found.iter().flat_map(|found| &found.schemas);
+    let own = schemas.any(|one| !one.own.is_empty());
     let hits_of = |source: SourceId| {
         let mut all = with_hits.iter();
         all.find(|(branch, _)| branch.source.id == source)
@@ -1085,16 +1142,26 @@ pub(crate) fn found(
         if !open {
             return;
         }
-        let (mut at, of) = (0, schemas(found));
-        let mut hits: Vec<_> = visible(found).filter(|one| one.count() > 0).collect();
-        hits.sort_by_key(|one| branch.place_of(&one.schema.name));
-        for one in hits {
-            at += 1;
-            list.found_in(one, own, (at, of), below);
+        let (of_system, mut others): (Vec<_>, Vec<_>) =
+            self::with_hits(found).partition(|one| one.is_system);
+        others.sort_by_key(|one| branch.place_of(&one.schema.name));
+        let all = others.len() + usize::from(!of_system.is_empty());
+        for (at, one) in others.into_iter().enumerate() {
+            list.found_in(one, own, (at + 1, all), below);
+        }
+        if of_system.is_empty() {
+            return;
+        }
+        let hits = of_system.iter().map(|one| one.count()).sum();
+        let open = !turned.system(found.source);
+        let row = list.system_row(branch, Some(hits), below, (all, all), open);
+        for (at, one) in of_system.iter().enumerate().filter(|_| open) {
+            let place = (at + 1, of_system.len());
+            list.found_in(one, own, place, below.in_system(row));
         }
     });
     if with_hits.is_empty() {
-        let looked = found.iter().filter(|found| visible(found).next().is_some());
+        let looked = found.iter().filter(|found| !found.schemas.is_empty());
         let looked: Vec<_> = looked
             .filter_map(|found| branch_of(branches, found.source))
             .collect();
@@ -1118,9 +1185,8 @@ fn branch_of(branches: &[Branch], source: SourceId) -> Option<&Branch> {
     branches.iter().find(|branch| branch.source.id == source)
 }
 
-/// The schemas of the server itself are hidden in the tree, so nothing is found in them either.
-pub(crate) fn visible(found: &Found) -> impl Iterator<Item = &FoundIn> {
-    found.schemas.iter().filter(|one| !one.is_system)
+fn with_hits(found: &Found) -> impl Iterator<Item = &FoundIn> {
+    found.schemas.iter().filter(|one| one.count() > 0)
 }
 
 impl List<'_> {

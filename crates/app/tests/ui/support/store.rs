@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -21,10 +21,16 @@ pub struct MemoryStore {
     /// How often it still works before it is full.
     room_for: Arc<Mutex<Option<usize>>>,
     keychain_is_locked: Arc<AtomicBool>,
+    /// Until something else is saved.
+    agents_are_damaged: Arc<AtomicBool>,
     takes: Arc<Mutex<Duration>>,
     pub sources_gate: Gate,
     pub tabs_gate: Gate,
     pub keychain_gate: Gate,
+    tab_saves: Arc<AtomicUsize>,
+    /// Each password that the keychain ever took, one after the other.
+    stored: Arc<Mutex<Vec<(SourceId, Secret)>>>,
+    pub agents_gate: Gate,
 }
 
 /// Before a part of the store that can hang.
@@ -95,6 +101,10 @@ impl MemoryStore {
         }
     }
 
+    pub fn damage_agents(&self) {
+        self.agents_are_damaged.store(true, Ordering::Relaxed);
+    }
+
     /// Whether it takes, gives and deletes no password from now on.
     pub fn lock_keychain(&self, locked: bool) {
         self.keychain_is_locked.store(locked, Ordering::Relaxed);
@@ -126,6 +136,13 @@ impl MemoryStore {
             .any(|(other, ..)| *other == source)
     }
 
+    /// The passwords that the keychain took after the first so many.
+    #[allow(dead_code, reason = "only the tests about passwords need it")]
+    pub fn stored_after(&self, count: usize) -> Vec<(SourceId, Secret)> {
+        let stored = self.stored.lock().expect("nobody panics with it");
+        stored[count..].to_vec()
+    }
+
     /// A source as it is on the disk now.
     pub fn saved_source(&self, source: SourceId) -> Option<Source> {
         let kept = self.kept();
@@ -142,6 +159,12 @@ impl MemoryStore {
         let group = group.and_then(|(_, group)| group.clone());
         drop(kept);
         group.or_else(|| self.saved_source(source)?.group)
+    }
+
+    /// How often somebody wanted to save the tabs.
+    #[allow(dead_code, reason = "only the tests about quitting need it")]
+    pub fn tab_saves(&self) -> usize {
+        self.tab_saves.load(Ordering::Relaxed)
     }
 
     /// The tabs and the layout as they are on the disk now.
@@ -212,6 +235,8 @@ impl SourceStore for MemoryStore {
         kept.passwords.retain(|(other, ..)| *other != source);
         let entry = (source, Some(login.clone()), password.clone());
         kept.passwords.push(entry);
+        let mut stored = self.stored.lock().expect("nobody panics with it");
+        stored.push((source, password.clone()));
         Ok(())
     }
 
@@ -232,6 +257,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
+        self.keychain_gate.pass();
         let takes = *self.takes.lock().expect("nobody panics with it");
         if !takes.is_zero() {
             std::thread::sleep(takes);
@@ -244,7 +270,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
-        if self.disk_is_full.load(Ordering::Relaxed) {
+        if !self.has_room() {
             return Err(StoreError::NotWritable);
         }
         self.kept().sources.retain(|other| other.id != source);
@@ -262,6 +288,7 @@ impl WorkspaceStore for MemoryStore {
         now: &StoredWorkspace,
         _before: Option<&StoredWorkspace>,
     ) -> Result<(), StoreError> {
+        self.tab_saves.fetch_add(1, Ordering::Relaxed);
         self.tabs_gate.pass();
         if !self.has_room() {
             return Err(StoreError::DiskFull);
@@ -273,6 +300,9 @@ impl WorkspaceStore for MemoryStore {
 
 impl AgentStore for MemoryStore {
     fn agents(&self) -> Result<StoredAgents, StoreError> {
+        if self.agents_are_damaged.load(Ordering::Relaxed) {
+            return Err(StoreError::NotReadable);
+        }
         Ok(self.kept().agents.clone())
     }
 
@@ -281,10 +311,12 @@ impl AgentStore for MemoryStore {
         now: &StoredAgents,
         _before: Option<&StoredAgents>,
     ) -> Result<(), StoreError> {
+        self.agents_gate.pass();
         if self.disk_is_full.load(Ordering::Relaxed) {
             return Err(StoreError::DiskFull);
         }
         self.kept().agents = now.clone();
+        self.agents_are_damaged.store(false, Ordering::Relaxed);
         Ok(())
     }
 }

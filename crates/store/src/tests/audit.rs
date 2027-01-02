@@ -173,6 +173,10 @@ fn nothing_changes_or_takes_away_what_was_recorded() {
         "DELETE FROM agent_call",
         "INSERT INTO agent_call SELECT * FROM agent_call WHERE true
             ON CONFLICT (id) DO UPDATE SET name = 'somebody else'",
+        "INSERT OR REPLACE INTO agent_call
+            SELECT id, at, client, 'somebody else', asked, source, class, decision, took FROM agent_call",
+        "REPLACE INTO agent_call (id, at, client, name, asked, decision, took)
+            VALUES (1, 1, 5, 'somebody else', '', '', 0)",
     ];
     for sql in change {
         let changed = store.database.write(|data| data.execute(sql, []));

@@ -15,6 +15,7 @@ use tandem_core::{
 use super::saved_workspaces::Dice;
 use super::{LONG, Place, StandIn, folder, in_process, source, with};
 use crate::Store;
+use crate::agents::save_clients;
 
 pub fn at(micros: i64) -> Timestamp {
     Timestamp::from_micros(micros)
@@ -287,6 +288,23 @@ fn a_token_that_is_gone_is_in_no_file_any_more() {
     let known = place.open().unwrap().agents().unwrap().clients;
     assert_eq!(known.len(), 39);
     assert!(!known.contains_key(&ClientId::new(7)));
+}
+
+/// The first try has deleted the token, and the disk was full when the journal had to be emptied.
+#[test]
+fn the_second_try_finishes_what_the_first_one_left_in_the_journal() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    let all = agents([client(7, "one"), client(8, "two")], []);
+    store.save_agents(&all, None).unwrap();
+    let mut now = all.clone();
+    now.clients.remove(&ClientId::new(7));
+    let first = store.database.write(|data| save_clients(data, &now));
+    assert_eq!(first, Ok(true));
+    let journal = |place: &Place| holds(&files_now(&place.data()), &hash(7));
+    assert!(journal(&place), "the journal has nothing to lose");
+    store.save_agents(&now, None).unwrap();
+    assert!(!journal(&place));
 }
 
 /// What is not understood could be the one mask that matters.

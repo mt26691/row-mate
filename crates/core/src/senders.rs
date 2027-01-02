@@ -28,6 +28,7 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::EndSession { .. } => matches!(actor, Human),
         Command::SetLayout(_) => matches!(actor, Human),
         // What agents may do is never up to one of them.
+        Command::SaveSourcesAgain { .. } => matches!(actor, Human),
         Command::AddClient { .. } => matches!(actor, Human),
         Command::ChangeClient { .. } => matches!(actor, Human),
         Command::ClientRevoked { .. } => matches!(actor, Human),
@@ -50,6 +51,7 @@ pub(crate) fn may_send(actor: &Actor, command: &Command) -> bool {
         Command::ResultChecked { .. } => matches!(actor, System),
         Command::ClientSeen(_) => matches!(actor, System),
         Command::AgentsSaved(_) => matches!(actor, System),
+        Command::AgentsNotSaved { .. } => matches!(actor, System),
         Command::StorageChanged(_) => matches!(actor, System),
         Command::AgentStorageChanged(_) => matches!(actor, System),
     }

@@ -8,7 +8,8 @@ pub(super) struct Json<'n> {
     pub at: Range<usize>,
     /// The values behind sensitive keys, and the word that makes each key one. None of them is inside another.
     pub hidden: Vec<(Range<usize>, &'n str)>,
-    /// The other keys, texts and numbers. Somebody still has to look into them. A text stands here with its quotes.
+    /// Every key, and the other texts and numbers. Somebody still has to look into them: a key can hold an email or a
+    /// whole address. A text stands here with its quotes.
     pub open: Vec<Range<usize>>,
 }
 
@@ -81,10 +82,9 @@ pub(super) fn read<'n>(text: &str, from: usize, names: &'n NameRule) -> Result<J
                 }
                 at = behind_gap(signs, at + 1);
                 if hiding.is_none() {
-                    match names.word_in(&written_in(text, start..end)) {
-                        Some(word) => hiding = Some((inside.len(), at, word)),
-                        None => open.push(start..end),
-                    }
+                    open.push(start..end);
+                    let word = names.word_in(&written_in(text, start..end));
+                    hiding = word.map(|word| (inside.len(), at, word));
                 }
                 next = Next::Value;
                 continue;
@@ -110,7 +110,10 @@ pub(super) fn read<'n>(text: &str, from: usize, names: &'n NameRule) -> Result<J
         // A value has ended.
         match hiding {
             Some((depth, value, word)) if depth == inside.len() => {
-                hidden.push((value..at, word));
+                // `has_phone` is no phone number.
+                if !matches!(text.get(value..at), Some("true" | "false")) {
+                    hidden.push((value..at, word));
+                }
                 hiding = None;
             }
             None if is_value => open.push(start..at),

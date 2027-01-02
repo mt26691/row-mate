@@ -487,7 +487,6 @@ fn customers() -> Script {
     let cities = ["Đà Nẵng", "Huế", "Cần Thơ"];
     let kind = |type_name: &str| match type_name {
         "int8" => ColumnKind::Integer,
-        "bool" => ColumnKind::Boolean,
         "timestamptz" => ColumnKind::TimestampTz,
         "jsonb" => ColumnKind::Json,
         _ => ColumnKind::Text,
@@ -511,9 +510,7 @@ fn customers() -> Script {
             at(&|row| format!("+84 900 000 {row:03}")),
             at(&|row| cities[row % 3].into()),
             Arc::new(TimestampMicrosecondArray::from_iter_values(moments).with_timezone("UTC")),
-            Arc::new(BooleanArray::from_iter(
-                rows.clone().map(|row| Some(row % 4 != 1)),
-            )),
+            at(&|_| "example.com".into()),
             at(&|row| format!(r#"{{"language": "vi", "newsletter": {}}}"#, row % 2 == 0)),
         ])
     })

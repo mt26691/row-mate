@@ -1,7 +1,7 @@
 //! Names in a statement, as SQL writes them. This only looks for hints about what to read again, so it takes what stands
 //! in strings and comments for names too. That costs a reading and is never wrong about what a schema contains.
 
-use tandem_connector_api::{Partitions, Schema, SchemaList};
+use tandem_connector_api::{Partitions, Schema, SchemaInfo, SchemaList};
 
 /// What kind of thing the server looked for when it did not find a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +18,8 @@ pub struct Missing {
     /// If one is written in front of it.
     pub schema: Option<String>,
     pub name: String,
-    /// Where the server looked, as far as we have read it: the schema that is written, or those of the path.
+    /// Where the server looked, as far as we have read it: the schema that is written, or those of the path without the
+    /// ones of the server itself.
     pub not_in: Vec<String>,
     /// Every other schema that we have read and that has one of this name. What is something else has no place in the
     /// statement there.
@@ -27,14 +28,13 @@ pub struct Missing {
 
 /// The schemas that a statement is about, after the server did not find something in it. `at` is where the server says
 /// that it is.
+///
+/// Those of the server itself only if the name can be written with one of them. To read them takes longer than all others
+/// together, and nobody's table has gone there.
 pub(super) fn schemas_of(statement: &str, at: Option<usize>, list: &SchemaList) -> Vec<String> {
-    let is_open = |name: &String| {
-        let found = list
-            .schemas
-            .binary_search_by(|schema| schema.name.cmp(name));
-        found.is_ok_and(|at| list.schemas[at].no_access.is_none())
-    };
+    let is_open = |name: &String| info(list, name).is_some_and(|one| one.no_access.is_none());
     let here = at.and_then(|at| dotted(statement.get(at..)?));
+    let is_known = here.is_some();
     if let Some((mut words, _)) = here {
         words.pop();
         words.retain(is_open);
@@ -43,11 +43,28 @@ pub(super) fn schemas_of(statement: &str, at: Option<usize>, list: &SchemaList) 
         }
     }
     let mut schemas = before_dots(statement);
-    schemas.retain(is_open);
-    schemas.extend(list.path.iter().cloned());
+    schemas.retain(|name| is_open(name) && !(is_known && is_system(list, name)));
+    schemas.extend(path(list));
     schemas.sort_unstable();
     schemas.dedup();
     schemas
+}
+
+/// Where the server looks for a name that is written without a schema, and where a table of a person can be.
+pub(super) fn path(list: &SchemaList) -> impl Iterator<Item = String> {
+    let path = list.path.iter().filter(|name| !is_system(list, name));
+    path.cloned()
+}
+
+fn is_system(list: &SchemaList, name: &str) -> bool {
+    info(list, name).is_some_and(|one| one.is_system)
+}
+
+fn info<'a>(list: &'a SchemaList, name: &str) -> Option<&'a SchemaInfo> {
+    let found = list
+        .schemas
+        .binary_search_by(|one| one.name.as_str().cmp(name));
+    found.ok().map(|at| &list.schemas[at])
 }
 
 pub(super) fn missing(
@@ -182,8 +199,12 @@ mod tests {
 
     /// The place of the error is where `^` stands.
     fn about(statement: &str) -> Vec<String> {
+        about_in(&list(&["public"]), statement)
+    }
+
+    fn about_in(list: &SchemaList, statement: &str) -> Vec<String> {
         let at = statement.find('^');
-        schemas_of(&statement.replace('^', ""), at, &list(&["public"]))
+        schemas_of(&statement.replace('^', ""), at, list)
     }
 
     #[test]
@@ -229,6 +250,33 @@ mod tests {
         }
         assert_eq!(schemas_of("đ", Some(1), &list(&[])), [""; 0]);
         assert_eq!(schemas_of("x", Some(99), &list(&["app"])), ["app"]);
+    }
+
+    /// To read all of `pg_catalog` takes longer than everything else together.
+    #[test]
+    fn a_schema_of_the_server_is_read_only_if_the_name_is_written_with_it() {
+        let names = ["app", "information_schema", "pg_catalog", "public"];
+        let mut list = schema_list(&names.map(Schema::new));
+        for one in &mut list.schemas[1..3] {
+            one.is_system = true;
+        }
+        list.path = ["public", "pg_catalog"].map(Into::into).into();
+        for (statement, schemas) in [
+            ("SELECT * FROM ^orders", &["public"][..]),
+            (
+                "SELECT pg_catalog.lower(x) FROM app.a, ^orders",
+                &["app", "public"],
+            ),
+            ("SELECT ^c.nam FROM pg_catalog.pg_class c", &["public"]),
+            ("SELECT * FROM ^pg_catalog.pg_clas", &["pg_catalog"]),
+            // Without a place it can be this one.
+            (
+                "SELECT * FROM information_schema.x, app.y",
+                &["app", "information_schema", "public"],
+            ),
+        ] {
+            assert_eq!(about_in(&list, statement), schemas, "{statement}");
+        }
     }
 
     #[test]

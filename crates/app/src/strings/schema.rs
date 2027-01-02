@@ -20,6 +20,8 @@ pub const TREE: &str = "Sources and their schemas";
 
 // ------------------------------------------------------------ the folders
 
+/// The schemas that PostgreSQL itself has in every database.
+pub const SYSTEM: &str = "System schemas";
 pub const VIEWS: &str = "Views";
 pub const FUNCTIONS: &str = "Functions";
 pub const TYPES: &str = "Types";
@@ -216,10 +218,65 @@ pub const PART_NOT_SEARCHED: &str =
 
 /// Schemas and sources that the filter did not look into: `billing is not read yet, so nothing of it is here.`
 pub fn not_searched(schemas: &[String], sources: usize) -> String {
-    let (who, many) = unread(schemas, sources);
+    nothing_of(unread(schemas, sources))
+}
+
+fn nothing_of((who, many): (String, bool)) -> String {
     match many {
         false => format!("{who} is not read yet, so nothing of it is here."),
         true => format!("{who} are not read yet, so nothing of them is here."),
+    }
+}
+
+/// Which of the schemas of PostgreSQL itself are not read.
+pub enum OfSystem {
+    One(String),
+    Some,
+    All,
+}
+
+impl OfSystem {
+    /// As [`unread`].
+    fn unread(&self) -> (String, bool) {
+        match self {
+            Self::One(name) => (name.clone(), false),
+            Self::Some => ("Some system schemas".to_owned(), true),
+            Self::All => ("The system schemas".to_owned(), true),
+        }
+    }
+}
+
+/// `The system schemas are not read yet, so nothing of them is here.`
+pub fn of_system_not_searched(them: &OfSystem) -> String {
+    nothing_of(them.unread())
+}
+
+/// `In orders-dev your role may not look into pg_catalog.`
+pub fn closed(schema: &str, sources: &[String]) -> String {
+    format!("{}.", may_not_look(schema, sources))
+}
+
+/// The same, where something was found elsewhere.
+pub fn closed_not_searched(schema: &str, sources: &[String]) -> String {
+    let may_not = may_not_look(schema, sources);
+    format!("{may_not}, so nothing of it is here.")
+}
+
+fn may_not_look(schema: &str, sources: &[String]) -> String {
+    let sources = list(sources, "source");
+    format!("In {sources} your role may not look into {schema}")
+}
+
+/// `The system schemas are not read yet.`
+pub fn of_system_not_read(them: &OfSystem) -> String {
+    not_yet(them.unread())
+}
+
+/// `Read them too`, below a sentence that names them.
+pub fn read_of_system(them: &OfSystem) -> String {
+    match them {
+        OfSystem::One(name) => format!("Read {name} too"),
+        OfSystem::Some | OfSystem::All => "Read them too".to_owned(),
     }
 }
 
@@ -252,15 +309,16 @@ pub fn nothing_called(
     };
     let rest = match (schemas.len(), sources) {
         (0, 0) => String::new(),
-        _ => {
-            let (who, many) = unread(schemas, sources);
-            format!(" {who} {} not read yet.", if many { "are" } else { "is" })
-        }
+        _ => format!(" {}", not_yet(unread(schemas, sources))),
     };
     words(
         &format!("Nothing is called “{typed}”"),
         &format!("{what}{rest}"),
     )
+}
+
+fn not_yet((who, many): (String, bool)) -> String {
+    format!("{who} {} not read yet.", if many { "are" } else { "is" })
 }
 
 /// The subject of a sentence, and whether it is more than one.
@@ -340,6 +398,11 @@ pub fn extension(name: &str, holds: &[usize; 4]) -> String {
         .filter(|(number, _)| **number > 0)
         .map(|(number, what)| plural(*number, what));
     format!("Extension {name}: {}", all.collect::<Vec<_>>().join(", "))
+}
+
+/// What stands in the row of the schemas that PostgreSQL itself has in every database.
+pub fn system(schemas: &[String]) -> String {
+    format!("Belongs to PostgreSQL itself:\n{}", schemas.join(", "))
 }
 
 /// `box(geometry) → box2d`
@@ -644,6 +707,34 @@ mod tests {
         assert_eq!(
             nothing_called("x", &[], None, &[], 2).1,
             "Tandem has read no schema yet. Two sources are not read yet."
+        );
+    }
+
+    #[test]
+    fn what_was_not_read_of_postgresql_is_said_as_far_as_it_is_true() {
+        let one = OfSystem::One("information_schema".to_owned());
+        assert_eq!(
+            [&one, &OfSystem::Some, &OfSystem::All].map(of_system_not_read),
+            [
+                "information_schema is not read yet.",
+                "Some system schemas are not read yet.",
+                "The system schemas are not read yet.",
+            ]
+        );
+        assert_eq!(read_of_system(&one), "Read information_schema too");
+        assert_eq!(read_of_system(&OfSystem::Some), "Read them too");
+    }
+
+    #[test]
+    fn a_closed_schema_is_named_with_its_sources() {
+        let sources = ["orders", "staging", "audit"].map(str::to_owned);
+        assert_eq!(
+            closed("pg_catalog", &sources[..2]),
+            "In orders and staging your role may not look into pg_catalog."
+        );
+        assert_eq!(
+            closed_not_searched("pg_catalog", &sources),
+            "In three sources your role may not look into pg_catalog, so nothing of it is here."
         );
     }
 

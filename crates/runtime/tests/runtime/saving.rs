@@ -8,7 +8,7 @@ use tandem_core::{
     SourceId, StorageState, StoreError, StoredSources, StoredWorkspace, Tab, TabId, Unreadable,
     UnreadableSource,
 };
-use tandem_testkit::{FakeConnector, script};
+use tandem_testkit::{FakeConnector, Watch, script};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::support::{App, FakeStore, Lock, Mood, stored};
@@ -291,15 +291,15 @@ async fn a_disk_that_does_not_answer_is_told_and_holds_up_nobody() {
     assert_eq!(app.storage().await, [NOT_WRITABLE]);
 
     // The interface never waits, however much comes.
-    let start = Instant::now();
+    let watch = Watch::start();
     for key in 0..10_000 {
         app.types(&format!("key {key}"));
     }
-    let took = start.elapsed();
+    let took = watch.elapsed();
     assert!(took < ms(1_000), "{took:?}");
-    let start = Instant::now();
+    let (start, watch) = (Instant::now(), Watch::start());
     assert_eq!(app.runtime().save_again().await, NOT_WRITABLE);
-    assert!(start.elapsed() < ms(1_000), "there is nothing to wait for");
+    assert!(watch.elapsed() < ms(1_000), "there is nothing to wait for");
 
     store.set_disk(Mood::Works);
     lock.open();

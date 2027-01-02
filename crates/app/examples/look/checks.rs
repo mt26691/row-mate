@@ -192,7 +192,7 @@ fn facts(run: &Run, schemas: &[Schema]) -> StatementFacts {
             let mut all = vec![Output::Clean; catalog::CUSTOMERS.len()];
             for (at, (name, _)) in catalog::CUSTOMERS.iter().enumerate() {
                 all[at] = match *name {
-                    "email" | "phone" | "email_verified" => Output::Plain(of(name)),
+                    "email" | "phone" | "email_domain" => Output::Plain(of(name)),
                     "settings" => Output::Json(of(name)),
                     _ => Output::Clean,
                 };

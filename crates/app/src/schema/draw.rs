@@ -36,6 +36,7 @@ use tandem_core::Environment;
 
 /// How far in a row begins. Deeper than that nothing moves in any further, because a name needs the room.
 const STEPS: [f32; 6] = [12., 28., 44., 62., 82., 102.];
+pub(super) const LAST_STEP: usize = STEPS.len() - 1;
 /// What a row keeps free at both ends for the line around it when it has the keyboard.
 const LINE: f32 = 2.;
 /// The kit's rows have 1, which cuts off what is above and below a Vietnamese vowel.
@@ -63,7 +64,7 @@ pub(super) struct Stuck {
 }
 
 pub(super) fn step(of: usize) -> Pixels {
-    px(STEPS[of.min(STEPS.len() - 1)])
+    px(STEPS[of.min(LAST_STEP)])
 }
 
 impl Tree {
@@ -95,7 +96,12 @@ impl Tree {
             None => key.id(),
         };
         let quiet = matches!(row.what, What::Quiet(..));
-        let dim = quiet || matches!(&row.what, What::Schema(schema) if schema.no_access.is_some());
+        let color = match &row.what {
+            What::Quiet(..) => palette.text_3,
+            What::Schema(schema) if schema.no_access.is_some() => palette.text_3,
+            What::System(_) => palette.text_2,
+            _ => palette.text,
+        };
         let line = h_flex()
             .id(id)
             .map(|line| match look.stuck {
@@ -115,7 +121,7 @@ impl Tree {
             })
             .text_size(tokens::size::BODY)
             .line_height(relative(TEXT_LINE))
-            .text_color(if dim { palette.text_3 } else { palette.text })
+            .text_color(color)
             .when(look.selected, |line| line.bg(palette.human_tint))
             .when(!look.selected, |line| {
                 line.hover(|style| style.bg(palette.hover))
@@ -351,6 +357,7 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
             Some(icon.into_any_element())
         }
         What::Schema(schema) => marked(schema.mark, IconName::Folder),
+        What::System(_) => small(IconName::Folder),
         What::Folder(_, _, super::rows::Count::NotRead) => marked(Mark::Bad, IconName::Folder),
         What::Folder(_, which, _) => match which {
             super::key::Folder::Views => small(IconName::PanelTop),
@@ -388,7 +395,9 @@ fn name(row: &Row, cx: &App) -> (Div, Shown) {
     let shown = Shown::As(name, words.layout().clone());
     let place = div().min_w(px(24.)).whitespace_nowrap().overflow_hidden();
     let place = match &row.what {
-        What::Folder(..) | What::Part(..) | What::Extension(..) => place.text_ellipsis(),
+        What::System(_) | What::Folder(..) | What::Part(..) | What::Extension(..) => {
+            place.text_ellipsis()
+        }
         // Its table stands above it, and the end tells it from the others.
         What::Partition(_) => place.text_ellipsis_start(),
         _ => place.text_ellipsis_middle(),

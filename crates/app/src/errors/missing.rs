@@ -4,7 +4,10 @@
 //! server, which is in any language.
 
 use super::foreign;
-use crate::strings::{errors as text, form::Words};
+use crate::{
+    schema::system,
+    strings::{errors as text, form::Words},
+};
 use std::slice::from_ref;
 use tandem_core::{DatabaseError, RelationRef, Run, RunEnd, RunError, RunState, Source, Timestamp};
 use tandem_runtime::{CatalogView, Known, Missing, Reading, Runtime, Sought};
@@ -99,14 +102,17 @@ fn said(
         schema,
         name,
         mut not_in,
-        is_in,
+        mut is_in,
     } = missing;
     let looked_in = schema.as_ref().map_or(&*list.content.path, from_ref);
     // It is where the server looked. A function may take other types, and then the server says so, or somebody has just
     // made it.
-    if is_in.iter().any(|one| looked_in.contains(one)) {
+    let is_searched = |one: &String| looked_in.contains(one) || is_always_searched(one, &schema);
+    if is_in.iter().any(is_searched) {
         return None;
     }
+    // A table that somebody here has made is meant before one of the same name that every database has.
+    is_in.sort_by_key(|one| system::is_shown(one));
     let shown = foreign::name(&name);
     if let [first, ..] = &*is_in {
         let write = write(first, &name);
@@ -124,7 +130,7 @@ fn said(
     {
         return Some(text::no_such_schema(&foreign::name(schema)));
     }
-    // The functions of the server itself are not read, and one of them may have this name.
+    // Mostly nobody has read the functions of the server itself, and one of them may have this name.
     if sought == Sought::Function && schema.is_none() {
         return None;
     }
@@ -133,6 +139,11 @@ fn said(
         known.is_some_and(|known| is_since(known.at, run))
     });
     (!not_in.is_empty()).then(|| text::still_missing(&shown, &names(&not_in)))
+}
+
+/// Without a schema in front, the server finds its own names before those of its path.
+fn is_always_searched(schema: &str, written: &Option<String>) -> bool {
+    written.is_none() && schema == system::CATALOG
 }
 
 fn names(names: &[String]) -> Vec<String> {

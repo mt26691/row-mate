@@ -15,6 +15,7 @@ Read: architecture 2, 3, 5, 6, 7 and `SECURITY.md`.
 - `policy` is table-driven and only sees facts. The hostile statements themselves are tested in `connector-postgres`.
 - `StatementFacts`, the audit trait, and which columns are masked and why live in `core`, since `policy`, `store` and the connectors need them. What becomes of a value lives in `policy`.
 - Tests inside `core` that need `testkit` go to `tests/`, or its types exist twice.
+- A test that promises a time measures it with `testkit::Watch`, in any crate. The clock also counts what the machine does for others.
 - These types are frozen before other crates are built in parallel. Changing one afterwards is a task of its own.
 
 ## connector-postgres

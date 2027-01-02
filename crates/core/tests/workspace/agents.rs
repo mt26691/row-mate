@@ -255,15 +255,9 @@ fn a_source_that_is_being_removed_is_off_and_its_policy_goes_with_it() {
     // Somebody wants to know the masked columns meanwhile.
     let search = Command::FindMasked { source: ONE };
     assert_eq!(desk.system(search), Err(Rejection::TooLate));
-    // It stays, and then so does what the human had allowed.
-    assert_eq!(desk.policy(ONE).mode, AgentMode::Draft);
+    // If it stays, the human lets agents in again or does not.
     let stays = desk.system(removed(Err(StoreError::DiskFull))).unwrap();
-    assert_eq!(desk.agent_mode(ONE), AgentMode::Draft);
-    last_search(&stays);
-
-    desk.set_mode(1, AgentMode::Off).unwrap();
-    desk.human(remove.clone()).unwrap();
-    let stays = desk.system(removed(Err(StoreError::DiskFull))).unwrap();
+    assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
     let is_search = |effect: &Effect| matches!(effect, Effect::FindMasked { .. });
     assert!(!stays.effects.iter().any(is_search), "nobody waits for it");
     desk.set_mode(1, AgentMode::Draft).unwrap();
@@ -1107,6 +1101,170 @@ fn a_source_that_agents_see_less_of_is_not_named_twice() {
     desk.human(set_mode(1, AgentMode::Off, false)).unwrap();
     assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
     assert_eq!(desk.is_forgotten(), []);
+}
+
+/// Until it is gone it can come back, for as long as the keychain asks the human and after a crash.
+#[test]
+fn a_source_that_is_being_removed_is_stored_as_off_before_it_is_gone() {
+    for for_production in [false, true] {
+        let environment = match for_production {
+            true => Environment::Production,
+            false => Environment::Local,
+        };
+        let source = Source {
+            environment,
+            ..source(1)
+        };
+        let mut desk = Desk::with(vec![source.clone()]);
+        desk.human(set_mode(1, AgentMode::Draft, for_production))
+            .unwrap();
+        let on = desk.human(Command::PauseAgents { pause: true }).unwrap();
+        desk.system(Command::AgentsSaved(saved(&on).clone()))
+            .unwrap();
+        let going = desk
+            .human(Command::RemoveSource {
+                source: ONE,
+                leave_password: false,
+            })
+            .unwrap();
+        assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
+        let mut next = started_with(source, saved(&going));
+        assert_eq!(next.agent_mode(ONE), AgentMode::Off);
+        assert!(!next.policy(ONE).for_production);
+        next.human(change(Environment::Local, config())).unwrap();
+        assert_eq!(next.agent_mode(ONE), AgentMode::Off);
+        desk.system(Command::AgentsSaved(saved(&going).clone()))
+            .unwrap();
+        assert_eq!(desk.comes_back(), []);
+    }
+}
+
+/// What the disk never took cannot come from it. So whoever changes their mind is asked about nothing.
+#[test]
+fn what_was_taken_back_before_the_disk_had_it_is_not_named() {
+    let pause = |pause| Command::PauseAgents { pause };
+    let rename = |name: &str| Command::ChangeClient {
+        client: CLIENT,
+        name: name.into(),
+        token: None,
+    };
+    for both in [
+        [pause(true), pause(false)],
+        [rename("another"), rename("an agent")],
+        [
+            set_mode(1, AgentMode::Off, false),
+            set_mode(1, AgentMode::Draft, false),
+        ],
+    ] {
+        let mut desk = Desk::with_agent();
+        let there = Arc::new(agents(AgentMode::Draft));
+        let fails = |desk: &mut Desk, applied: Applied| {
+            let (tried, there) = (saved(&applied).clone(), there.clone());
+            desk.system(Command::AgentsNotSaved { tried, there })
+                .unwrap()
+        };
+        for command in both {
+            let decided = desk.human(command).unwrap();
+            fails(&mut desk, decided);
+            desk.system(full()).unwrap();
+        }
+        assert_eq!(desk.comes_back(), []);
+        assert_eq!(desk.is_forgotten(), []);
+    }
+}
+
+/// Everything is saved in steps, and an error says only that one of them did not work.
+#[test]
+fn after_an_error_what_is_there_decides() {
+    let mut desk = Desk::with_agent();
+    desk.human(Command::ClientRevoked { client: CLIENT })
+        .unwrap();
+    let off = desk.human(set_mode(1, AgentMode::Off, false)).unwrap();
+    let tried = saved(&off).clone();
+    let mut there = agents(AgentMode::Draft);
+    there.clients.clear();
+    let told = desk
+        .system(Command::AgentsNotSaved {
+            tried: tried.clone(),
+            there: there.into(),
+        })
+        .unwrap();
+    assert!(!saves_agents(&told), "the runtime goes on trying by itself");
+    assert_eq!(told.events, [Event::AgentsChanged]);
+    assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
+    desk.system(Command::AgentsSaved(tried)).unwrap();
+    assert_eq!(desk.comes_back(), []);
+}
+
+/// It believes no rules that are about another label or another database.
+#[test]
+fn what_the_next_start_closes_by_itself_is_not_named() {
+    let elsewhere = || postgres(|config| config.database = "elsewhere".into());
+    for changed in [
+        change(Environment::Production, config()),
+        change(Environment::Local, elsewhere()),
+    ] {
+        let mut desk = Desk::with_agent();
+        desk.human(changed).unwrap();
+        desk.system(full()).unwrap();
+        let named = [ComesBack::Source(ONE)];
+        assert_eq!(
+            desk.comes_back(),
+            named,
+            "the disk has the source of before"
+        );
+        let has_answered = |saved| Command::SourceChanged {
+            source: ONE,
+            change: SourceChange::Saved(saved),
+        };
+        desk.system(has_answered(false)).unwrap();
+        assert_eq!(desk.comes_back(), named);
+        let sources = vec![ONE];
+        desk.human(Command::SaveSourcesAgain { sources }).unwrap();
+        assert_eq!(desk.comes_back(), named);
+        desk.system(has_answered(true)).unwrap();
+        assert_eq!(desk.comes_back(), []);
+        let next = started_with(
+            Source::clone(desk.source(ONE).unwrap()),
+            &agents(AgentMode::Draft),
+        );
+        assert_eq!(next.agent_mode(ONE), AgentMode::Off);
+    }
+
+    // The same at the start after that.
+    let mut desk = started_with(production(), &agents(AgentMode::Draft));
+    desk.open("x");
+    desk.system(full()).unwrap();
+    assert_eq!(desk.comes_back(), []);
+    assert_eq!(desk.is_forgotten(), []);
+}
+
+/// It answers in the order in which it was asked.
+#[test]
+fn only_the_last_answer_about_a_source_is_about_the_one_of_now() {
+    let mut desk = Desk::with_agent();
+    let has_answered = |saved| Command::SourceChanged {
+        source: ONE,
+        change: SourceChange::Saved(saved),
+    };
+    let Source { config, .. } = source(1);
+    let renamed = Command::ChangeSource {
+        source: ONE,
+        name: "renamed".into(),
+        environment: Environment::Local,
+        config: config.clone(),
+        password: PasswordChange::Keep,
+    };
+    desk.human(renamed).unwrap();
+    desk.human(change(Environment::Production, config)).unwrap();
+    desk.system(has_answered(true)).unwrap();
+    assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
+    desk.system(has_answered(false)).unwrap();
+    assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
+}
+
+fn full() -> Command {
+    Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull))
 }
 
 /// The next start finds the rules of the source under its old label, and does not trust those that open something.

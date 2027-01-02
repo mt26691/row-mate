@@ -122,6 +122,8 @@ impl Agents {
                     }
                 }
             }
+            // Also if it stays after all.
+            Command::RemoveSource { source, .. } => self.said(*source).draft = false,
             Command::SourceChanged { source, change } => match change {
                 SourceChange::Removed(Ok(())) => drop(self.sources.remove(source)),
                 SourceChange::MaskedColumns {
@@ -234,9 +236,8 @@ impl World {
         for source in workspace.sources() {
             let said = self.agents.sources.get(&source.id).cloned();
             let said = said.unwrap_or_default();
-            let going = workspace.removal(source.id) == Some(Removal::UnderWay);
             let mode = workspace.agent_mode(source.id);
-            assert_eq!(mode == AgentMode::Draft, said.draft && !going);
+            assert_eq!(mode == AgentMode::Draft, said.draft);
             let policy = workspace.policy(source.id);
             assert!(!policy.for_production || source.environment == Environment::Production);
         }

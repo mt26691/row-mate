@@ -1,5 +1,6 @@
 //! The question for a password: when it is asked, what each answer does, and where the focus is.
 
+mod kept;
 mod two_sides;
 
 use crate::{

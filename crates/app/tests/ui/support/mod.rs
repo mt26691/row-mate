@@ -66,6 +66,7 @@ impl Given {
     /// The file says something about agents that this version does not understand.
     pub fn agents_not_readable(mut self) -> Self {
         self.agents = Err(StoreError::NotReadable);
+        self.store.damage_agents();
         self
     }
 

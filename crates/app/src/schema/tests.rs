@@ -368,3 +368,133 @@ fn the_schemas_of_the_path_come_first_and_closed_ones_last() {
         ["public", "billing", "zero", "archive"]
     );
 }
+
+// ------------------------------------------------------------ what PostgreSQL itself has
+
+/// `public`, and the schemas of PostgreSQL as every server lists them.
+pub(super) fn with_system() -> Branch {
+    let mut activity = Relation {
+        columns: table("pg_catalog", "", &[("pid", "int4")]).columns,
+        ..view("pg_stat_activity")
+    };
+    activity.relation.schema = Some("pg_catalog".into());
+    let mut class = table("pg_catalog", "pg_class", &[("relname", "name")]);
+    class.keys = vec![tandem_runtime::Key {
+        name: "pg_class_oid_index".into(),
+        columns: vec!["oid".into()],
+        kind: tandem_runtime::KeyKind::Primary,
+    }];
+    let mut branch = branch(vec![
+        schema("information_schema", vec![]),
+        schema("pg_catalog", vec![class, activity]),
+        schema("pg_toast", vec![]),
+        schema("public", vec![table("public", "orders", &[("id", "int8")])]),
+    ]);
+    change(&mut branch, |view| {
+        let known = view.schemas.known.as_mut().unwrap();
+        let list = Arc::make_mut(&mut known.content);
+        list.path = vec!["pg_catalog".into(), "public".into()];
+        for schema in &mut list.schemas {
+            schema.is_system = schema.name != "public";
+        }
+    });
+    branch
+}
+
+pub(super) fn system_unfolded(things: &[Thing]) -> Turned {
+    let mut turned = unfolded(&[Thing::Relation("orders".into())]);
+    turned.turn(&Key::System(SourceId::new(1)));
+    for thing in [&[Thing::Schema], things].concat() {
+        let key = Key::In(SourceId::new(1), "pg_catalog".into(), thing);
+        turned.turn(&key);
+    }
+    turned
+}
+
+#[test]
+fn the_system_schemas_are_as_any_other_and_one_step_further_in() {
+    let turned = system_unfolded(&[
+        Thing::Relation("pg_class".into()),
+        Thing::Part("pg_class".into(), Part::KeysAndIndexes),
+        Thing::Folder(Folder::Views),
+        Thing::Relation("pg_stat_activity".into()),
+    ]);
+    let rows = rows::all(&[with_system()], 0, &turned);
+    let steps = rows.iter().map(|row| (row.step, row.name().to_string()));
+    let steps: Vec<_> = steps.collect();
+    let steps: Vec<_> = steps.iter().map(|(at, name)| (*at, &**name)).collect();
+    assert_eq!(
+        steps,
+        [
+            (0, "orders-dev"),
+            (1, "public"),
+            (2, "orders"),
+            (3, "id"),
+            (1, "System schemas"),
+            (2, "information_schema"),
+            (2, "pg_catalog"),
+            (3, "pg_class"),
+            (4, "relname"),
+            (4, "Keys and indexes"),
+            (4, "pg_class_oid_index"),
+            (3, "Views"),
+            (4, "pg_stat_activity"),
+            (4, "pid"),
+        ],
+        "from the columns of a view on nothing moves in any further"
+    );
+    let system = rows.iter().find(|row| row.name() == "System schemas");
+    let system = system.unwrap();
+    assert_eq!((system.level, system.place), (2, (2, 2)));
+    assert_told_apart(&rows);
+}
+
+#[test]
+fn a_database_without_tables_has_the_system_schemas_all_the_same() {
+    let mut empty = with_system();
+    change(&mut empty, |view| {
+        let none = known(schema("public", vec![]));
+        view.contents.insert("public".into(), none);
+    });
+    let mut turned = Turned::default();
+    turned.turn(&Key::Source(SourceId::new(1)));
+    assert_eq!(
+        drawn(&rows::all(&[empty], 0, &turned)),
+        [
+            "v orders-dev",
+            "  > public",
+            "  This database has no tables yet",
+            "  > System schemas",
+        ]
+    );
+}
+
+/// An owner can drop `information_schema`, and take away the right to look into the other one.
+#[test]
+fn a_system_schema_that_is_gone_or_closed_is_not_shown_as_open() {
+    let mut bare = with_system();
+    change(&mut bare, |view| {
+        let known = view.schemas.known.as_mut().unwrap();
+        let list = Arc::make_mut(&mut known.content);
+        list.schemas.retain(|one| one.name != "information_schema");
+        list.schemas[0].no_access = Some(NoAccess {
+            role: "tester".into(),
+            owner: "owner".into(),
+            remedy: String::new().into(),
+        });
+    });
+    let rows = rows::all(&[bare.clone()], 0, &system_unfolded(&[]));
+    assert_eq!(
+        drawn(&rows)[4..],
+        ["  v System schemas", "    pg_catalog"],
+        "{:?}",
+        drawn(&rows)
+    );
+    change(&mut bare, |view| {
+        let known = view.schemas.known.as_mut().unwrap();
+        let list = Arc::make_mut(&mut known.content);
+        list.schemas.retain(|one| !one.is_system);
+    });
+    let rows = rows::all(&[bare], 0, &system_unfolded(&[]));
+    assert_eq!(rows.last().unwrap().name(), "id", "no row without anything");
+}

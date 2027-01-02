@@ -522,7 +522,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
 - **Also here:** the sentence "Tandem has read the schema again" under an error for a name that does not exist. `Catalogs::missing` has its words (T205).
 - **Where it is:** `schema/` is the whole sidebar below its heading. `rows.rs` makes the rows out of what is known, `place.rs` knows where they are, `draw.rs` draws one, `says.rs` has its words for a screen reader, the tooltip and `⌘C`. `errors/missing.rs` is the sentence under an error. The example `look` of `app` shows every state without a server; its arguments say which.
-- **Decided on the way:** the schemas of the search path stand first and those without access last, as in every mockup; `DESIGN.md` is silent about it. System schemas are not shown, and no schema is unfolded by itself. If the schema written before a name is gone, the sentence is "There is no schema biling now.", which is not in the design. Enter and the arrows that come before the filter has answered wait for what it finds (`Early` in `filter.rs`), or a fast typist runs the table that was selected before. Nothing is said about a function that exists and takes other types, nor about one without a schema that is nowhere, because the server's own functions are not read and could be meant.
+- **Decided on the way:** the schemas of the search path stand first and those without access last, as in every mockup; `DESIGN.md` is silent about it. No schema is unfolded by itself. If the schema written before a name is gone, the sentence is "There is no schema biling now.", which is not in the design. Enter and the arrows that come before the filter has answered wait for what it finds (`Early` in `filter.rs`), or a fast typist runs the table that was selected before. Nothing is said about a function that exists and takes other types, nor about one without a schema that is nowhere, because the server's own functions are not read and could be meant.
 - **Measured** with 5,000 tables of 20 columns, example `measure` of `app` with `tree`, without the graphics card and without what the thread waited for a core. Release, the worst of three runs, median and longest: the wheel by 37 rows 4.1 and 12.8 ms, folding 3.6 and 6.4 ms, the wheel while everything is read again 3.6 and 6.3 ms, a letter in the filter 4.6 and 11.4 ms. A debug build takes 47 and 122 ms for the wheel, 47 and 76 ms for folding, 37 and 72 ms for a letter.
 - **Not in here, and not shown either:** "Search every source" below a missing name, and Details and Definition in the menu of a table (SCH-2).
 - **For T213:** a group is a row above `List::source` in `rows::all` and `rows::found`, with a `Key` and a `What` of its own. Then the sources are on level 2, and `level` counts from `Below`, while `step` stays as it is because a group does not push its sources in. `place` of a source counts within its group. `place.rs` keeps every parent at the top while you scroll, so leave the group out there. `Turned` is forgotten at the end, and the fold of a group is part of the layout. In a filter, `found` has no groups yet, and `DESIGN.md` wants those with a match, open and without a number. `rebuild` keeps the row under the hand where it was, whatever you add. The menu of a source is `sidebar/menu.rs`, and the foot has room for Undo in `schema/foot.rs`, above all else there.
@@ -625,9 +625,18 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Left for S7, with SRC-3:** "Close 1 idle session" counts a connection that the server has ended while its tab was idle. Nobody hears of that before the next run. `Session` in `connector-api` needs a method that waits for the end, as `closed` in `connector-postgres/src/connect/way.rs` does for a helper program, and `Seat` in `runtime` has to wait for it between two runs and tell `SessionChanged`.
 - **Not tested:** the quotes on a Mac.
 
-**T217 · The system schemas can be opened** · `todo` · **UI**
+**T217 · The system schemas can be opened** · `done` · **UI**
 `app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
 - **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
+- **How:** `schema/system.rs` has the two names and decides what the filter takes from them, for the tree and later for the search in `⌘K` and `⌘P`. The row is `What::System`, its key `Key::System`.
+- **Decided on the way:** if only one of the two was read, the sentence and the button name the other: "information_schema is not read yet, so nothing of it is here." While your own schemas are still being read, nothing of the system stands there as "nothing else", or the first hit would go again under the hand. A source that was never opened does not stop the offer.
+- **The sentence below an error** knows them too, as soon as somebody has read them. `lower(1)` says nothing of `pg_catalog`, where the server looks by itself. A table that somebody here has made is named before one of the same name in `information_schema`.
+- **Checked against the servers:** every table and view of both schemas opens on 15 to 19 and has the columns that the tree shows, without the views about NUMA, which the server refuses on a machine without it. Every function and type is found by the name that `⌘C` copies.
+- **Measured:** nothing of them is read before somebody opens one, and then only that one. With 5,000 tables of a person the row makes no difference that shows: 0.6 to 4 ms for all rows in a debug build, with and without it.
+- **They are not in the way** (found in the review of S2). After a DDL `want_contents` reads them last, because only another version of the server changes them. After "does not exist" they are read only if the name can be written with one of them, also when `pg_catalog` stands in the search path: all of it took 66 to 80 ms each time, and the sentence said that `pg_catalog` has no `order_notes` either.
+- **If the role may not look into one,** the filter says so when the text begins like its names, with the source and without a button. Its row says it too, but that is folded away.
+- **Proof:** `sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree` in `proof/s2.rs`, on 15 to 19. In the proofs a source is found by its words, because the store does not number the first one 1.
+- **Not tested:** both schemas as an ordinary role. By hand, such a role may not read about 20 of their tables and views, and their rows do not say so before the server refuses.
 
 **T218 · The keychain says for whom a password is** · `done`
 `store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.
@@ -640,21 +649,23 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
 - **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
 
-**T219 · A promise about time measures our time** · `todo`
+**T219 · A promise about time measures our time** · `done`
 tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
 - **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
+- **How:** `testkit::Watch` measures the thread that starts it. On a Mac it is the clock, so a promise is checked more strictly there and never less.
 
 **T220 · What the last review of S2 found** · `review` · **UI**
-`app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
+`app`, modules `desk` and `shell`; `runtime`, module `passwords` · TAB-2, SRC-8 · after T215
 - **Done when:**
   - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
   - A password that was entered for a source that the disk refused is stored together with the source when there is room again.
   - Two rules are held by a test that fails without them: `has.group == source.group` in `desk/on_disk.rs`, and the clock of 300 ms in `shell/leaving.rs` that tells the window.
   - `in_any_order_nothing_goes_that_nobody_gave_up` passes with `FROM=5000 SEEDS=80`: its player looks whether the window is still open after each step.
   - Saving a source that hangs does not say "Trying…" for longer than a text does.
-- **How:** `desk/on_disk.rs` compares the sources that this version cannot read too. `Desk::save_sources_again` sends no command any more but gives the runtime the same effects once more, because no command saves a group that stays as it is. `Desk` remembers whose password the keychain never got because the disk had refused the source, and sends `StorePassword` when the disk has taken it. A password that the keychain itself refused is not in there, so nobody gets that question twice.
+- **How:** `desk/on_disk.rs` compares the sources that this version cannot read too. `Desk::save_sources_again` sends no command any more but gives the runtime the same effects once more, because no command saves a group that stays as it is. When the disk has taken a source, `Desk` asks `Runtime::store_refused_password`.
+- **The keychain gets a password only if the last thing that the human said about it was to keep it.** Only `State::refused` in `runtime/src/passwords/login.rs` knows a password that waits for the disk: this one password with its login, and not whatever the source has by then. Forgetting, another password, "until you quit", another server and the wish to remove the source each end the wait, also if the removal fails. So does a keychain that has refused: nobody gets that question twice. At first `Desk` guessed it from the state "only this session", which has other reasons too, and a deleted password came back. `tests/ui/password/kept.rs` says all of this in random orders; `FROM` and `SEEDS` play others.
+- **Where the password is, is written down later too.** If the disk refuses only that note, `save_sources_again` has it in its next round. It is still no reason to ask anybody when quitting.
 - **Not in `runtime`:** patience with a source that hangs is in `shell/storage.rs`. The runtime has one answer for each save. A second one, "late" and later "saved after all", could be taken for the answer to a newer save of the same source, because `SourceChange::Saved` does not say which one it means.
-- **Left:** if somebody saves a source again in the moment between the two messages "refused" and "no password", its password stays only for the session, as before T220.
 
 ## G1 The databases of a Google Cloud project
 
@@ -783,7 +794,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T315:** it also needs `connector-api` and `testkit`. It carries out `Effect::CheckResult`, and the first check inside `StartRun`; `cannot_check` in `effects.rs` stands for both. `CheckResult` can come while the run is still going on.
 - **For T317:** the rows are in `HumanResults`, which stays on the thread of the interface. `AgentView` needs a way of its own to them.
 - **For T318:** rules that could not be read are read again only by a restart. `StartAgentsOver` begins without them, for a human who has seen what that means; it is refused while there is something to lose. `Workspace::strangers` counts wrong tokens, and `in_the_minute_before` says whether ten came in a minute. `Workspace::comes_back` says what the human has closed and the disk has not taken, also while it is being saved. The line about our storage and the question before quitting show it already.
-- **Quitting asks about it too,** since S2 is here: `Leaving` of T215 counts what the disk does not have of a client, a mode or a rule like a text, waits 0.3 s for the disk, tries again every 5 s and lets nothing go without it. `Workspace::comes_back` names what would be open again, `Workspace::is_forgotten` the rest: a new agent, another name, agents that may go on, rules that allow more. `Runtime::save_agents_again` asks the disk; `save_again` is about the tabs alone, because each answer is the state of one of them. What a search has found out by itself is no decision and keeps nobody.
+- **Quitting asks about it too,** since S2 is here: `Leaving` of T215 counts what the disk does not have of a client, a mode or a rule like a text, waits 0.3 s for the disk, tries again every 5 s and lets nothing go without it. `Workspace::comes_back` names what would be open again, `Workspace::is_forgotten` the rest: a new agent, another name, agents that may go on, rules that allow more. Both compare with what the disk can have and with what the next start does by itself, so what somebody took back is not named: `AgentsNotSaved` says what is there after an error, and `SaveSourcesAgain` goes through the workspace, because a saved source can change what the rules are about. `Runtime::save_agents_again` asks the disk; `save_again` is about the tabs alone, because each answer is the state of one of them. What a search has found out by itself is no decision and keeps nobody.
 - **For T401:** pausing, revoking and lowering a mode do not stop runs yet, because agents have none before S5.
 - **Cost of `Snapshot`:** 0.5 ms in a debug build for 60 tabs, one with 1 MB of text, and 1,000 older runs. Without an agent, nothing is copied.
 - **Cost of the masked columns,** optimised: applying a new list takes 0.02 ms for 2,000 columns and 0.2 ms for 20,000. Preparing it takes 1.3 ms and 96 ms on another thread. Masking one more by hand takes 0.2 ms and 2.8 ms on the thread of the interface. Since then, each new list is also compared with what may be on the disk: 0.1 ms and 0.7 ms more in a debug build.
@@ -796,6 +807,8 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T313:** the keys in JSON follow the `NameRule` of the source. `for_agent` takes it, so the connector and the way out must get the same one.
 - **For T315:** `policy` masks each `Output::Unknown`. For a source that masks nothing, say `Clean`. `Output::Json` is for what the server calls JSON, also in an array or a record, and for text that the statement casts. Other text can stay `Clean`: JSON in it is found anyway.
 - **For T317:** mask off the thread of the interface, row by row, and stop when the answer is full.
+- **For T313 and T314:** a column of booleans is never masked because of its name, and only the connector knows the type. Ask `Masks::reason_of_boolean` instead of `Masks::reason`, and `NameRule::word_in` not at all, also for a field of a composite type.
+- **For T310:** the words beside the switch must not promise that every column with `token` in its name is masked: `input_tokens` is open.
 - **Cost,** optimised: a megabyte of log lines, JSON or pictures in base64 takes 0.11 to 0.16 s, and the worst that we could make up 1.3 s (`ﷺ`, which stands for 18 letters). Time grows with the length for each of about 110 hostile patterns, also inside JSON and as bytes.
 
 **T303 · The server's statement tree is fetched and read strictly** · `todo`
@@ -815,17 +828,26 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 **T305 · Clients, audit entries and masking rules are stored** · `review`
 `store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
 - **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
-- **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because it was not decided what of it may be written: `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5. It has to be decided before T508.
+- **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5, and T508 builds what was decided since.
 - **Migration 4.** If T2008 comes first, this one takes the next number.
 - **For T304:** `record` gives back when the call is on the disk. It shares one lock with everything that the human saves; one call takes 0.4 ms of it here, and some more on a disk that really waits. An `AuditEntry` may hold names and numbers only, also in `SchemaSearch`.
 - **For T318:** the port of the server and whether it is on get columns in the table `agents`. A damaged file takes the clients along, and the page that says so names sources and tabs only.
-- **For T508:** see "Not decided" in `SECURITY.md`. `class` is stored already.
+- **For T508:** what of a statement is written is decided, see "Audit" in `SECURITY.md`. `class` is stored already.
 - **For T514 and words of the human's own in S5:** `SourcePolicy` with another `NameRule` than the standard one is refused, because there is no column for it. Left out without a word, more would be open after a restart.
 - **For T1006 and T1010:** two triggers keep entries from being changed and deleted. Deleting up to a date needs a migration that takes one of them away. There is an index by agent and time, and none by source or decision.
 
-**T306 · The port accepts only known clients** · `todo`
+**T306 · The port accepts only known clients** · `review`
 `mcp`, module `http` · AGT-3, AGT-2 · after T301
 - **Done when:** a foreign `Host` or any `Origin` is refused before the token is looked at. Ten wrong tokens a minute do not slow a valid one. A real `rmcp` client gets an answer with 2026-07-28 and with 2025-11-25.
+- **Tried with Claude Code 2.1.358 too:** it connects, and shows our message for a token that we do not know. See `facts/mcp.md`.
+- **Everybody has 5 s† to show a token that we know, and a known client 5 s† for a body of 256 KiB† at most.** 64 connections† are open at once, 48† of agents and 16† of one agent. `http/guests.rs` says who goes when one more comes, and `SECURITY.md` what that prevents.
+- **The port has a thread of its own,** because `rmcp` reads the JSON of a request inside of `handle` and has no way to do it elsewhere. Before, one call of 4 MiB took 270 MB, and a task of somebody else waited up to 1.6 s (debug build, found in the review).
+- **For S4:** a text that an agent writes into a tab can need more than 256 KiB. Raise `MOST_BODY` for that, and measure what the JSON takes.
+- **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `ClientId` in `Parts::extensions` of the request. The token is taken out of the head before, because `rmcp` hands all of it on.
+- **For T307:** a panic in a tool is an error for the client, and no test looks at what it prints yet, because nothing can panic before there is a tool. `nothing_leaks.rs` in `mcp` is the place.
+- **For T308:** the client of `rmcp` obeys `HTTP_PROXY`, also for this machine, so the bridge has to switch that off.
+- **For T309:** the command says `127.0.0.1` and not `localhost`, which can also mean `[::1]`, where another program may listen.
+- **For T318:** `Server::start` takes the `AgentView` and the port, and does not wait. `StartError` says `PortTaken`, `NotAllowed` or another reason. Dropping the server closes every connection, and `stop` returns when the port is free. Nobody starts it yet: `desktop` does that in T318.
 
 **T307 · The agent reads context, schema, tabs and results** · `todo`
 `mcp`, module `tools` · AGT-12, SAFE-2 · after T306, T317
@@ -1075,6 +1097,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T508 · The agent runs, waits and cancels** · `todo`
 `mcp`, module `tools` · AGT-9 · after T507
 - **Done when:** `query_run` without `revision` is an error, and with an old one a `conflict`. A closed connection does not end the run. The same call within 5 s returns the same run. If the role may not read a column, the answer names the columns it may use.
+- **Also:** the audit log gets the statement with a placeholder for each literal and without comments, 4 KB at most, and only the class if not every literal can be found. See "Audit" in `SECURITY.md`.
 
 **T509 · Production is unmistakable** · `todo` · **UI**
 `app` module `sources`, `core` · SRC-4, AGT-4 · after T501

@@ -256,6 +256,45 @@ async fn what_was_revoked_is_named_until_the_disk_has_it() {
     assert!(!*store.misled.lock().unwrap());
 }
 
+/// Nobody is asked about something that the next start would know, or that the disk never had.
+#[tokio::test(start_paused = true)]
+async fn after_an_error_only_what_is_not_there_is_named() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    let (client, _) = app.connect_agent();
+    app.listen_for(Duration::from_secs(1)).await;
+    let pause = |pause| Command::PauseAgents { pause };
+    let stopped = |app: &App| app.workspace.agents_state() != AgentsState::Allowed;
+
+    store.set_disk(Mood::IsFull);
+    for paused in [true, false] {
+        app.press(pause(paused));
+        // It was tried at once, and not with the next try after an error.
+        app.listen_for(Duration::from_secs(1)).await;
+        assert!(stopped(&app));
+        assert_eq!(app.workspace.comes_back().is_empty(), !paused);
+        assert!(app.workspace.is_forgotten().is_empty());
+    }
+
+    // It says no, and has it all the same.
+    store.set_disk(Mood::FailsAfterwards);
+    app.press(Command::ClientRevoked { client });
+    app.listen_for(Duration::from_secs(1)).await;
+    assert!(stopped(&app));
+    assert!(app.workspace.comes_back().is_empty());
+
+    // Nobody can look, so it could be anything.
+    store.set_disk(Mood::Refuses);
+    *store.agents_read.lock().unwrap() = Mood::Refuses;
+    app.press(pause(true));
+    app.listen_for(Duration::from_secs(6)).await;
+    assert_eq!(app.workspace.comes_back(), [ComesBack::AllOfThem]);
+    store.set_disk(Mood::Works);
+    *store.agents_read.lock().unwrap() = Mood::Works;
+    app.until(|app| app.workspace.comes_back().is_empty()).await;
+    assert!(!*store.misled.lock().unwrap());
+}
+
 /// Whoever quits right after it waits for this answer, and asks if it is a bad one or does not come soon.
 #[tokio::test(start_paused = true)]
 async fn what_was_decided_before_somebody_asks_is_saved_if_the_answer_is_good() {

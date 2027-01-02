@@ -285,7 +285,8 @@ fn is_accent(character: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::{collections::HashSet, time::Duration};
+    use tandem_testkit::Watch;
 
     /// Values that a careless grid shows alike. `Nguyễn` in four ways: as one letter, as a letter and two accents, as
     /// `ê` and a tilde, and with the accents the other way round.
@@ -502,12 +503,12 @@ mod tests {
     #[test]
     fn a_long_text_is_cut_before_anybody_looks_at_all_of_it() {
         let (long, spaces) = ("ằ ".repeat(50 << 20), " ".repeat(200 << 20));
-        let started = std::time::Instant::now();
+        let watch = Watch::start();
         let Text { shown, cut, .. } = shown(&long);
         assert_eq!((shown.chars().count(), cut), (200, true));
         assert!(said(&long).ends_with("[cut, 200 MB in all]"));
         assert_eq!(self::shown(&spaces).shown, "·".repeat(200));
-        assert!(started.elapsed() < std::time::Duration::from_millis(50));
+        assert!(watch.worked() < Duration::from_millis(50));
         assert!(!self::shown(&"a".repeat(200)).cut);
         assert!(self::shown(&"a".repeat(201)).cut);
     }

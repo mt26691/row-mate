@@ -388,22 +388,36 @@ fn on_a_full_disk_the_agent_is_named_until_it_is_saved(cx: &mut TestAppContext) 
     assert_says(&opened, STATE, text::STOPPED, cx);
 }
 
-/// Nothing of it was ever saved. So nobody can say that the old token would work.
+/// Nothing of it was ever saved, so the old token would not work either.
 #[gpui_kit::test]
 fn a_new_token_of_an_agent_that_was_never_saved_says_what_is_sure(cx: &mut TestAppContext) {
-    let opened = page(given(), cx);
-    opened.store.fill_disk(true);
-    opened.click(COPY, cx);
-    opened.settle(cx);
-    opened.click(AGAIN, cx);
-    opened.settle(cx);
+    let says = of_a_new_token_on_a_full_disk(given(), cx);
+    let expected = "Claude Code is connected, but this could not be saved. The disk is full. After the next start Tandem \
+                    would not know this agent.";
+    assert_eq!(says, expected);
+}
+
+#[gpui_kit::test]
+fn if_the_disk_cannot_be_read_either_nobody_says_which_token_works(cx: &mut TestAppContext) {
+    let given = given();
+    given.store.damage_agents();
+    let says = of_a_new_token_on_a_full_disk(given, cx);
     let (what, then) = may_not_know("Claude Code");
-    let says = says(&opened, "storage-says", cx).unwrap();
     assert!(says.contains(&what) && says.contains(&then), "{says}");
     assert!(
         !says.contains("more decision"),
         "it is one and the same: {says}"
     );
+}
+
+fn of_a_new_token_on_a_full_disk(given: Given, cx: &mut TestAppContext) -> String {
+    let opened = page(given, cx);
+    opened.store.fill_disk(true);
+    opened.click(COPY, cx);
+    opened.settle(cx);
+    opened.click(AGAIN, cx);
+    opened.settle(cx);
+    says(&opened, "storage-says", cx).unwrap()
 }
 
 #[gpui_kit::test]

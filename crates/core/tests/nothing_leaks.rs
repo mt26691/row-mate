@@ -417,6 +417,9 @@ fn commands() -> Vec<Command> {
             source,
             leave_password: false,
         },
+        Command::SaveSourcesAgain {
+            sources: vec![source],
+        },
         Command::RenameTab {
             tab,
             title: Some(MARKER.into()),
@@ -488,6 +491,10 @@ fn commands() -> Vec<Command> {
             at: Timestamp::from_micros(0),
         }),
         Command::AgentsSaved(Arc::new(agents())),
+        Command::AgentsNotSaved {
+            tried: Arc::new(agents()),
+            there: Arc::new(agents()),
+        },
         Command::StartAgentsOver,
         Command::PauseAgents { pause: true },
         Command::SetAgentMode {
@@ -566,6 +573,7 @@ fn commands() -> Vec<Command> {
             | Command::AnswerPassword { .. }
             | Command::ChangeSource { .. }
             | Command::RemoveSource { .. }
+            | Command::SaveSourcesAgain { .. }
             | Command::RenameTab { .. }
             | Command::MoveTab { .. }
             | Command::DuplicateTab { .. }
@@ -581,6 +589,7 @@ fn commands() -> Vec<Command> {
             | Command::ClientRevoked { .. }
             | Command::ClientSeen(_)
             | Command::AgentsSaved(_)
+            | Command::AgentsNotSaved { .. }
             | Command::StartAgentsOver
             | Command::PauseAgents { .. }
             | Command::SetAgentMode { .. }
