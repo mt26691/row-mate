@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -24,6 +24,7 @@ pub struct MemoryStore {
     pub sources_gate: Gate,
     pub tabs_gate: Gate,
     pub keychain_gate: Gate,
+    tab_saves: Arc<AtomicUsize>,
 }
 
 /// Before a part of the store that can hang.
@@ -141,6 +142,12 @@ impl MemoryStore {
         group.or_else(|| self.saved_source(source)?.group)
     }
 
+    /// How often somebody wanted to save the tabs.
+    #[allow(dead_code, reason = "only the tests about quitting need it")]
+    pub fn tab_saves(&self) -> usize {
+        self.tab_saves.load(Ordering::Relaxed)
+    }
+
     /// The tabs and the layout as they are on the disk now.
     pub fn saved(&self) -> Option<StoredWorkspace> {
         self.kept().workspace.clone()
@@ -254,6 +261,7 @@ impl WorkspaceStore for MemoryStore {
         now: &StoredWorkspace,
         _before: Option<&StoredWorkspace>,
     ) -> Result<(), StoreError> {
+        self.tab_saves.fetch_add(1, Ordering::Relaxed);
         self.tabs_gate.pass();
         if !self.has_room() {
             return Err(StoreError::DiskFull);
