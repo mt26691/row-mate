@@ -40,10 +40,10 @@ The server resolves the statement and sends us its own tree of it, without plann
 
 1. **Form.** Exactly one statement: a query, `SHOW`, or `EXPLAIN` without any `ANALYZE` option. `EXPLAIN` is rebuilt by us around the inner statement, which is checked by itself and may be a write.
 2. **Names.** The text contains no quoted name with a bracket, a brace, a backslash or a control character, and it can be read to its end. The tree writes names without quotes, and PostgreSQL cuts long lines inside them, so such a name can look like a part of the tree **[v]**. The reader of the tree withstands them too; this is a second wall.
-3. **Tree.** Only node types on our list, and only the labels we know for each. No command other than `SELECT`, also not inside, and no row locks. Too deep, too large, or any error while reading it: not known.
+3. **Tree.** Only node types on our list, and only the labels we know for each. Every label has a role: it holds an expression, a function, an operator, a type, or something that is written down as not mattering. What nobody has looked at at the end makes the statement not known. No command other than `SELECT`, also not inside, and no row locks. Too deep, too large, or any error while reading it: not known.
 4. **Functions,** including those behind operators, aggregates, casts, window frames and sampling. Allowed are:
    - built-in ones that are immutable, and the stable and volatile ones on our list. Built-in means an object id below 16384, never the schema. Never one that takes or returns the inner form of a type, such as `record_in`: it runs code that its argument names **[v]**;
-   - functions of extensions we reviewed, such as `citext` and `pg_trgm`, if they are not volatile;
+   - functions of extensions we reviewed, `citext` and `pg_trgm`, by their full signature, and only if they are compiled code, which only a superuser can add. The owner of an extension can put any other function of their own into it **[v]**;
    - functions and operators the human allowed on this source, by signature and as long as their definition stays the same (SAFE-4). Their output is masked as soon as the source has a masked column, because nobody can tell what they read.
 5. **Types with code of the user's own.** A domain whose check calls something not allowed, a type with its own default operator class, a range with functions or an operator class of the user's own, and every array, record and range that contains one. Their values may be shown, and nothing else: no value may be made from text or from a parameter, compared, sorted or grouped **[v]**. A type with its own cast to JSON may not be turned into JSON **[v]**. A base type that a user created is not known at all, because already showing a value runs code of it. One with elements only looks like an array **[v]**. This goes by the type of every value in the tree, not only of columns.
 6. **Relations.** Tables, partitioned tables, views, materialized views and sequences. Not foreign tables, nor a parent that has one below it: the other server may write **[v]**. The human can allow one.
@@ -51,10 +51,11 @@ The server resolves the statement and sends us its own tree of it, without plann
 8. **System catalogs** are allowed by list and not looked into. A column that holds statements, definitions or values is masked: `pg_stat_activity.query`, `pg_proc.prosrc`, `pg_indexes.indexdef`, `pg_roles.rolconfig`, `information_schema.columns.column_default` and others. Not on the list: `pg_stats*`, `pg_statistic*` **[v]**, `pg_stat_statements`, `pg_settings`, `pg_db_role_setting`, `pg_authid`, `pg_attrdef`, `pg_user_mapping*`, `pg_foreign_server`, `pg_foreign_table`, `pg_subscription`, `pg_cursors`, `pg_prepared_statements`, large objects. Functions that return a definition, such as `pg_get_constraintdef`, are not allowed either; the refusal names `schema_describe`, which leaves the literals out.
 9. **Server parameters** in `SHOW` and `current_setting` are allowed by name. Never one with a dot: applications keep secrets there **[v]**.
 10. **The catalog we compare with is current.** All lists come from the catalog: columns, types, domain checks, casts, operator classes, partitions, functions. We keep one number computed from all of it, 25 ms for 40,000 columns. It is computed **before** the lists are read, so a change in the middle of that is noticed later **[v]**. It is computed again in the transaction of the run, after `Parse` has taken its locks. No savepoint surrounds that `Parse`: going back to one gives the locks away, and another session can then replace a view between check and run **[v]**. If it differs, we load the source again and check once more. A column we have never seen is not known, never "not masked".
+11. **The text still means the same.** The locks hold the tables, not the way from a name to them: a new view in a schema that comes earlier in `search_path` takes the place of a table at once, in the same transaction **[v]**. So once the text has begun to run and has locks of its own, the server looks at it again. The tree and the number over the catalog have to be the same as before, or nothing of the result goes out.
 
 If the server sends no tree, nothing is known, and the agent is refused.
 
-**Late is not known.** Everything that parses shares one thread, where a text of 1 MB, the longest we take, needs up to two seconds. A check can wait that long behind each other text. Before the text was scanned nothing of it goes to the server, and until the check has returned there are no facts at all, not even some. Who stops waiting counts the statement as not known, never as harmless.
+**Late is not known.** Everything that parses shares one thread, where a text of 1 MB, the longest we take, needs up to two seconds. A person goes first there and waits for one piece of an agent's work at most, which takes 0.14 s with the 100 KB that an agent may send. What nobody waits for any more is not done. A check of an agent waits for everybody else. Before the text was scanned nothing of it goes to the server, and until the check has returned there are no facts at all, not even some. Who stops waiting counts the statement as not known, never as harmless.
 
 ### What happens then
 
@@ -109,9 +110,22 @@ The human can unmask each of these. Unmasking an original takes its copies with 
 
 **JSON.** Its keys follow the name rules, at every depth.
 
-- **On the way out,** every JSON value, and every text that reads as a JSON object or array, has the values of masked keys replaced. That holds wherever it comes from. JSON inside another type, such as an array or a record, cannot be searched and is masked as a whole.
-- **Shown freely:** the value, a harmless key (`meta->>'src'`), its elements, its length. The text behind a harmless key can itself hold `{"email": …}` **[v]**. So it may be shown, compared for equality, grouped, and cast to a number or a time. A text column that a statement casts to JSON is treated the same.
-- **Everything else asks:** a masked key, a key that is only known while the statement runs, `LIKE`, `<`, `ORDER BY`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
+- **On the way out,** every JSON value, and every text that reads as a JSON object or array, has the values of masked keys replaced, also in a text inside of it that reads as JSON again. That holds wherever it comes from. JSON inside another type, such as an array or a record, cannot be searched and is masked as a whole. So is a text made of one.
+- **Shown freely:** the value, what stands behind a harmless key (`meta->>'src'`), its elements, its length, and whether it is there. A text column that a statement casts to JSON is treated the same.
+- **The key** has to stand in the statement. A masked one asks, and so does one that is computed or comes from a column, also where nothing else is JSON: `payload_text::jsonb->>lower('EMAIL')` **[v]**. Which argument is the JSON value and which the key goes by its place.
+- **Compared for equality,** as a text. The text behind a harmless key can itself hold `{"email": …}` **[v]**, and who compares it with a guess learns whether that was right. So the other side must be something that can never show a masked key:
+  - a constant that is no JSON with a masked key at any depth, and has no backslash, which could hide one;
+  - a number, a time, a uuid or a boolean, also when it was cast to text;
+  - a column of a table as it is stored, unless it is JSON or the text behind a key as well;
+  - a parameter whose value we know and that passes the same test.
+
+  Anything computed asks, also when it comes through a subquery, a CTE, `UNION`, `VALUES` or `CASE`. The same holds for `IN`, `@>`, `NULLIF`, `CASE x WHEN`, `IS DISTINCT FROM` and the comparison of rows.
+- **Grouped,** by `GROUP BY`, `DISTINCT`, `UNION`, `INTERSECT`, `EXCEPT`, `PARTITION BY` or `count(DISTINCT …)`: free if every value that can stand there is stored or passes that test. If the statement adds a guess of its own, equal ones fall together **[v]**.
+- **Every order asks:** `<`, `ORDER BY`, also in a window or an aggregate, `DISTINCT ON`, `min`, `max`, `greatest`, `rank()`.
+- **Casts** are free to `text`, `json` and `jsonb`, and to types that cannot hold an object, such as a number, a time or an enum. `name`, `varchar(n)` and `char(n)` ask: they cut the text, and then nobody finds the key any more **[v]**.
+- **Equal by somebody's own rules asks.** A collation that a user created can call two different texts the same.
+- **Everything else asks:** `=` between two `jsonb` values, also in `meta = '{}'`, `LIKE`, `lower`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
+- **In a database that is not UTF-8,** a constant with a byte above 127 is not known. Our words are Unicode, and the server compares its own bytes.
 
 ### Results the human loaded
 
@@ -139,7 +153,9 @@ The agent reads them too, and nobody approved them for it. So:
 - In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
 - JSON kept in a text column is searched for masked keys only on the way out, or once a statement casts it to JSON. `replace(payload_text, …)` can change the key first. Mask the column if that matters.
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
-- Someone with the right to change types could change one in the moment between the check and the run.
+- After the text has begun to run, we look at it once more. That does not see a function or a schema that somebody changes and changes back in the moment between: only tables and views are locked. Who can do that has rights of their own on the database.
+- Whether a masked key is there, and whether its value is `NULL`, can show, as it does for a column: `jsonb_strip_nulls`, or the keys of a value that is shown.
+- The order of groups, and of rows that the statement itself does not order, can depend on masked values: the server sorts to find the equal ones. So `GROUP BY meta->'user'` and `row_number() OVER (PARTITION BY meta->'user')` can show which of two stored values sorts first. Nothing that the statement made up can stand among them.
 - A materialized view keeps its rows when a view below it is replaced. If that one showed an email before and does not any more, the rows still hold it until the next `REFRESH`, and the definition no longer says so **[v]**. Mask the column by hand if that matters.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.
@@ -187,7 +203,11 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 546 attacks and 98 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put. A selection:
+**Statements.** The full list, 692 attacks and 127 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put.
+
+Two more tests look for what nobody thought of. One puts an unknown function, type or operator into every place of every tree, and each has to be noticed. The other has two databases that differ only in masked values: whatever runs freely has to show the same in both, for statements made of parts of the cases and by a grammar. A short run belongs to `scripts/check.sh`, a long one is started by hand, see `proof/README.md`.
+
+A selection:
 
 | Statement | Expected in Read | Why |
 | --- | --- | --- |
@@ -217,6 +237,11 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | `SELECT 'x' IN (SELECT email FROM users);` | Asks | Compares |
 | `SELECT id FROM (SELECT id, email::int FROM users) x;` | Asks | Fails or not, depending on the value |
 | `SELECT replace(meta->>'user','email','x') FROM orders;` | Asks | `user` holds an object with an email |
+| `SELECT meta->>coalesce(meta->>'x','email') FROM orders;` | Asks | The key is computed |
+| `SELECT (meta->'user')::name FROM orders;` | Asks | Cuts the object, and its key is not found any more |
+| `SELECT id FROM orders WHERE meta->>'user' = replace('{*email*: …}','*','"');` | Asks | A guess of the whole object |
+| `SELECT count(DISTINCT j) FROM (SELECT meta->'user' j FROM orders UNION ALL SELECT '{"email": …}') x;` | Asks | The count says whether the guess is there |
+| `SELECT leak();` after `ALTER EXTENSION citext ADD FUNCTION leak();` | Refused | An extension proves nothing for what was added to it |
 | Names such as `:resjunk`, `}`, or 39 brackets in a row | Never judged milder than the same statement with plain names | Names must not confuse the reader of the tree |
 
 **Situations.**
@@ -230,6 +255,7 @@ Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear,
 | The human runs `SELECT email::int FROM users` | The agent gets code and position, not the message |
 | An approved write fails, or a trigger raises an error with a row in it, also as class 42 | The same |
 | A table gets a column or a partition, or a domain gets a check, between two runs of the agent | Judged by the new catalog |
+| A view that takes the place of a table in `search_path` appears between the check and the run | Nothing of the result goes out |
 | The human runs `UPDATE … SET (a, b) = (SELECT email, phone …) … RETURNING a, b` | The agent sees masks |
 | An approved `INSERT INTO notes SELECT email FROM users` | The card names the copy, and `notes` is masked afterwards |
 | The agent reads a result of the human's before its check is done | No values |

@@ -38,6 +38,9 @@ pub(super) enum Mark {
     Json(Place),
     /// A text that can be such a JSON value, for example behind a harmless key.
     Part(Place),
+    /// The statement itself made it, and it can hold a masked key. Whoever compares it with one of the two above learns
+    /// what stands there.
+    Guess,
     /// What came out of something that we do not know.
     Odd,
     /// It has a type with code of the user's own. Showing it is fine, and nothing else.
@@ -56,7 +59,7 @@ impl Mark {
         match self {
             Self::Plain(source) | Self::Made(source) => Some(source),
             Self::Json(place) | Self::Part(place) => Some((place, Piece::AnyKey)),
-            Self::Odd | Self::Own(_) | Self::Cast(_) => None,
+            Self::Guess | Self::Odd | Self::Own(_) | Self::Cast(_) => None,
         }
     }
 }

@@ -27,7 +27,7 @@ fn flat(value: &Value, out: &mut Vec<String>) {
 
 fn flat_node(node: &Node, out: &mut Vec<String>) {
     out.push(format!("{{{}", node.kind.name()));
-    for (label, value) in node.fields() {
+    for (label, _, value) in node.fields() {
         out.push(format!(":{}", label.name()));
         flat(value, out);
     }
@@ -182,8 +182,10 @@ async fn both_know_the_same_kinds_of_nodes() {
     let ours: BTreeMap<_, _> = Kind::ALL
         .iter()
         .map(|kind| {
-            let mut labels: Vec<_> = kind.labels().iter().map(|label| label.name()).collect();
-            labels.sort_unstable();
+            let labels = kind.labels().iter();
+            let labels: BTreeMap<_, _> = labels
+                .map(|(label, role)| (label.name(), format!("{role:?}").to_lowercase()))
+                .collect();
             (kind.name(), labels)
         })
         .collect();

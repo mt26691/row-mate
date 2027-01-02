@@ -83,6 +83,19 @@ pub(crate) fn from_agents(version: u16) -> Vec<Case> {
     all
 }
 
+/// What an agent could send with parameters, and the values of these as far as somebody has told us.
+pub(crate) fn with_values() -> Vec<(Case, Vec<Option<String>>)> {
+    let cases = cases();
+    let given = list(&cases["given"]).iter();
+    let values = given.clone().map(|case| {
+        let values = list(&case[2]).iter();
+        values
+            .map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    });
+    read_cases(&cases["given"]).zip(values).collect()
+}
+
 /// Every statement there is, also those for a newer server and those that no server accepts.
 pub(crate) fn statements() -> Vec<String> {
     let mut all = from_agents(u16::MAX);

@@ -53,6 +53,20 @@ async fn whatever_an_agent_sends_gets_the_expected_answer() {
     .await;
 }
 
+/// Comparing a JSON text with a parameter is harmless only for some values of it.
+#[tokio::test]
+async fn the_value_of_a_parameter_decides_what_it_finds() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        for (case, values) in proof::with_values() {
+            let facts = desk.look_with(&case.text, &values).await;
+            let got = verdict(facts.as_ref());
+            assert_eq!(case.want, got, "{} {values:?}: {facts:?}", case.text);
+        }
+    })
+    .await;
+}
+
 /// What an agent sees of a result that the human has loaded: `v` its value, and `-` nothing.
 #[tokio::test]
 async fn a_result_of_the_human_shows_only_what_is_not_masked() {

@@ -6,15 +6,17 @@ One JSON for each line of the input, in the same order:
   {"sql": s}     fetches the tree of a statement and reads it
   {"random": n}  the same for a statement with random names, which comes in a line of its own before the answer
   {"broken": n}  changes the tree that was fetched last at random places, and reads that. Its text comes in a line of its own before the answer
-  {"nodes": 1}   the labels of every kind of node
+  {"nodes": 1}   the labels of every kind of node, and what each is
   {"known": [s]} reads the catalog. Of the functions that are not immutable, only those with these signatures count as known. No answer
   {"facts": s}   fetches the tree of a statement and says what it does, with the catalog of the last `known`
+  {"values": [s, v]} the same with the values of its parameters, and null for one that nobody has told us
+  {"planted": 1} the trees that were judged and known, with something unknown in one place after the other, each as [the place, the text]. Ends with null
   {"graft": n}   takes one of the trees that were judged, puts expressions and numbers of others into it, and judges that. Its text comes in a line of its own before the answer
 """
 import json, random, re, sys
 import psycopg
-from statement_tree import NODES, NotUnderstood, analyse, parse
-from statement_tree_cases import MASK, Cat, server
+from statement_tree import LABELS, NotUnderstood, analyse, parse
+from statement_tree_cases import MASK, Cat, planted, server
 from statement_tree_fuzz import PIECES, statement
 
 def flat(v):
@@ -48,8 +50,8 @@ def numbered(cat, c, known):
     cat.funcs = {o: (name if o < 16384 else f'#{o}', ok, steady) for o, (name, ok, steady) in cat.funcs.items()}
     return cat
 
-def facts(trees, cat):
-    f = analyse(trees, cat); unknown = set()
+def facts(trees, cat, given=()):
+    f = analyse(trees, cat, given); unknown = set()
     for what in f.unknown:
         kinds = ('tree', 'function', 'relation', 'a type', 'a setting', 'a column we could not follow')
         unknown.add(what if what.startswith('function') else next((k for k in kinds if what.startswith(k)), 'syntax'))
@@ -58,7 +60,7 @@ def facts(trees, cat):
         at = c.replace('JSON in a text', 'JSON').rsplit('.', 1)
         if at[-1].lower().replace('_', '').isalpha(): at[-1] = next((w for w in at[-1].split('_') if w in MASK), at[-1])
         return '.'.join(at) + ('.*' if k in ('json', 'part') else '')
-    named = lambda marks: sorted({source(c, k) for c, k in marks if k not in ('odd', 'own', 'cast')})
+    named = lambda marks: sorted({source(c, k) for c, k in marks if k not in ('odd', 'own', 'cast', 'guess')})
     kind = lambda marks: next((k for k in ('odd', 'made', 'plain', 'json', 'part') if any(x == k for _, x in marks)), 'clean').replace('part', 'json')
     shown = lambda marks: [kind(marks), [] if kind(marks) == 'odd' else named(marks)]
     def hidden(rel, a):
@@ -114,19 +116,24 @@ def main(port, database, role):
         say = lambda answer: print(json.dumps(answer), flush=True)
         for line in sys.stdin:
             ask = json.loads(line)
-            if 'nodes' in ask: say({kind: sorted(labels) for kind, labels in NODES.items()}); continue
+            if 'nodes' in ask: say(LABELS); continue
             if 'broken' in ask:
                 text = broken(last, random.Random(ask['broken'])); say(text); say(read([text])); continue
             if 'known' in ask:
                 with c.transaction(force_rollback=True): cat = numbered(Cat(c, tree), c, ask['known'])
                 continue
+            if 'planted' in ask:
+                known = [text for text in judged if not analyse([text], cat).unknown]
+                for *place, text in planted(known, str(max(cat.own))): say([str(place), text])
+                say(None); continue
             if 'graft' in ask: text = graft(judged, random.Random(ask['graft'])); say(text); say(facts([text], cat)); continue
             if 'random' in ask: ask['sql'] = statement(random.Random(ask['random']))[1]; say(ask['sql'])
+            text, given = ask.get('values', (ask.get('facts', ask.get('sql')), ()))
             with c.transaction(force_rollback=True):
-                try: trees = tree(ask['facts'] if 'facts' in ask else ask['sql'])
+                try: trees = tree(text)
                 except LookupError as e: say({'refused': str(e)}); continue
             last = trees[0] if trees else last
             if 'facts' in ask: judged += trees
-            say(facts(trees, cat) if 'facts' in ask else read(trees))
+            say(read(trees) if 'sql' in ask else facts(trees, cat, given))
 
 if __name__ == '__main__': main(*sys.argv[1:])

@@ -217,7 +217,7 @@ fn a_name_that_the_server_may_have_cut_is_not_known() {
 fn nothing_of_a_statement_is_in_what_we_print() {
     let text = TREE.replace(r"\{\ a", "marker").replace("-1 255", "109 97");
     let tree = read(&text).unwrap();
-    let values: Vec<_> = tree[0].fields().iter().map(|(_, value)| value).collect();
+    let values: Vec<_> = tree[0].fields().iter().map(|(.., value)| value).collect();
     let fetched = Tree {
         text: text.clone(),
         types: vec![23],

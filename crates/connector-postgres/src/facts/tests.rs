@@ -1,6 +1,7 @@
 mod cases;
 mod catalog;
 mod python;
+mod twins;
 
 use std::collections::BTreeSet;
 
@@ -70,11 +71,13 @@ impl Desk {
         ask(&self.session, "BEGIN READ ONLY").await;
         let mut look = Look {
             session: &self.session,
+            values: Arc::from([]),
             whose: Whose::Agent,
             objects: self.objects.take(),
         };
         let types = vec![0; columns];
-        let facts = look.judge(Tree { text, types }).await.unwrap();
+        let tree = Arc::new(Tree { text, types });
+        let facts = look.judge(&tree).await.unwrap();
         self.objects = look.objects;
         ask(&self.session, "ROLLBACK").await;
         facts
@@ -82,11 +85,17 @@ impl Desk {
 
     /// In a transaction of its own. `None` if the server does not accept the statement.
     async fn look(&mut self, text: &str) -> Option<StatementFacts> {
+        self.look_with(text, &[]).await
+    }
+
+    /// The same with what is known of its parameters.
+    async fn look_with(&mut self, text: &str, values: &[Option<String>]) -> Option<StatementFacts> {
         ask(&self.session, "BEGIN READ ONLY").await;
-        let facts = follow(&self.session, text, Whose::Agent, &mut self.objects).await;
+        let objects = &mut self.objects;
+        let facts = follow(&self.session, text, values, Whose::Agent, objects).await;
         ask(&self.session, "ROLLBACK").await;
         match facts {
-            Ok(facts) => Some(facts),
+            Ok(judged) => Some(judged.facts),
             Err(NoTree::Refused(_)) => None,
             Err(other) => panic!("{other:?}: {text}"),
         }

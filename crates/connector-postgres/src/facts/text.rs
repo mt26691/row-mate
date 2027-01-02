@@ -13,7 +13,7 @@ use crate::language::tokens;
 ///   same no such statement is judged.
 /// - **PostgreSQL's own scanner does not reach the end of it,** or nobody lets it try, see `language/parser.rs`.
 ///
-/// Call it away from the threads that serve connections. It waits for everybody who asked that thread before.
+/// Call it through [`later`](crate::language::later), or a person can wait behind it.
 pub(super) fn doubt(text: &str) -> Option<&'static str> {
     let Some(tokens) = tokens(text) else {
         return Some("a text that is too long, or that PostgreSQL 18 does not read to its end");

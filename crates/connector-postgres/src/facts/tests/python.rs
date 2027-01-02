@@ -148,6 +148,14 @@ async fn python_finds_the_same_in_every_statement() {
                 wrong.push(format!("{text}\n  {ours}\n  {python}"));
             }
         }
+        for (case, values) in proof::with_values() {
+            python.ask("values", json!([case.text, values])).await;
+            let ours = desk.look_with(&case.text, &values).await.unwrap();
+            let (ours, python) = desk.both(&ours, python.answer().await);
+            if ours != python {
+                wrong.push(format!("{} {values:?}\n  {ours}\n  {python}", case.text));
+            }
+        }
         assert!(
             wrong.is_empty(),
             "{}: {}\n{}",
@@ -157,6 +165,42 @@ async fn python_finds_the_same_in_every_statement() {
         );
     })
     .await;
+}
+
+/// A function, a type or an operator that nobody knows, in every label of every kind of node that the cases have. Whoever
+/// adds a label and forgets to look at it, or to say why nobody has to, hears it from here.
+#[tokio::test]
+async fn nothing_is_passed_over_in_silence() {
+    let mut desk = Desk::on(Database::on(19).await).await;
+    let role = ask(&desk.session, "SELECT current_user").await;
+    let mut python = Python::start(&desk.db, &role[0]);
+    python.ask("known", FUNCTIONS.to_vec()).await;
+    for text in proof::statements() {
+        desk.look(&text).await;
+        python.ask("facts", text).await;
+        python.answer().await;
+    }
+    python.ask("planted", 1).await;
+    let (mut all, mut wrong) = (0, Vec::new());
+    loop {
+        let planted = python.answer().await;
+        let Some(text) = planted[1].as_str() else {
+            break;
+        };
+        all += 1;
+        let is_known = look_at(text, &[], &desk.objects)
+            .is_ok_and(|(seen, missing)| seen.unknown.is_empty() && missing.is_empty());
+        if is_known {
+            wrong.push(planted[0].to_string());
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {all}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(all > 1_000, "{all}");
 }
 
 /// Trees that no server has written, with parts of others in them. Most are still trees, and mean something odd.

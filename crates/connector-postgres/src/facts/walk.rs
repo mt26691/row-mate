@@ -8,9 +8,11 @@ mod json;
 mod queries;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ptr;
 
 use tandem_connector_api::UnknownPart;
 
+use self::expressions::nodes_in;
 use super::marks::{Columns, Mark, Marks, Source};
 use super::objects::{Missing, Objects, code_ref};
 use crate::tree::{Doubt, Kind, Label, NOTHING, Node, Value};
@@ -50,22 +52,36 @@ pub(super) struct Parameter {
     pub is_used_otherwise: bool,
 }
 
-/// Looks at all queries of a statement. If something is missing, the rest means nothing.
-pub(super) fn walk(queries: &[Node], objects: &Objects) -> Found<(Seen, Missing)> {
+/// Looks at all queries of a statement. If something is missing, the rest means nothing. `given` has the values of `$1`,
+/// `$2` and so on, and nothing for one that nobody has told us.
+pub(super) fn walk(
+    queries: &[Node],
+    given: &[Option<String>],
+    objects: &Objects,
+) -> Found<(Seen, Missing)> {
     let mut walk = Walk {
         objects,
+        given,
         seen: Seen::default(),
         missing: Missing::default(),
         scopes: Vec::new(),
         in_policy: false,
         in_view: 0,
         compared: HashSet::new(),
-        with_json: HashSet::new(),
+        looked_at: HashSet::new(),
+        stands: None,
+        subquery: None,
         depth: 0,
         work: 0,
     };
     for query in queries {
         walk.statement(query)?;
+    }
+    // Names are the only nodes that nobody has to look at.
+    let mut nodes = queries.iter().flat_map(nodes_in);
+    let is_open = |node: &Node| node.kind != Kind::ALIAS && !walk.has_looked_at(node);
+    if walk.seen.unknown.is_empty() && nodes.any(is_open) {
+        walk.unknown_syntax("something that nobody has looked at");
     }
     Ok((walk.seen, walk.missing))
 }
@@ -93,6 +109,7 @@ struct Scope<'a> {
 
 struct Walk<'a> {
     objects: &'a Objects,
+    given: &'a [Option<String>],
     seen: Seen,
     missing: Missing,
     /// The innermost comes last.
@@ -102,8 +119,12 @@ struct Walk<'a> {
     in_view: usize,
     /// The parameters that were compared with a column where they stand.
     compared: HashSet<*const Node<'a>>,
-    /// The expressions whose value can be JSON with masked keys.
-    with_json: HashSet<*const Node<'a>>,
+    /// Every node that was looked at.
+    looked_at: HashSet<*const Node<'a>>,
+    /// What a `CASETESTEXPR` stands for: the value behind `CASE`, the element of an array, or the JSON value of a function.
+    stands: Option<Marks>,
+    /// The columns of the subquery that is compared with something.
+    subquery: Option<queries::Results>,
     depth: usize,
     work: usize,
 }
@@ -129,6 +150,10 @@ impl<'a> Walk<'a> {
 
     fn unknown(&mut self, part: UnknownPart) {
         self.seen.unknown.insert(part);
+    }
+
+    fn has_looked_at(&self, node: &Node<'a>) -> bool {
+        self.looked_at.contains(&ptr::from_ref(node))
     }
 
     /// In our own words, never in those of the statement.
@@ -241,7 +266,8 @@ impl<'a> Walk<'a> {
                 return Err(Doubt::Shape);
             }
             let of_type = types.get(&at).copied().unwrap_or_default();
-            let marks = json::leaves(marks.1, of_type);
+            let mut marks = json::leaves(marks.1, of_type);
+            marks.remove(&Mark::Guess);
             if marks.contains(&Mark::Odd) {
                 self.unknown(UnknownPart::Column);
             }
@@ -259,9 +285,11 @@ const WRITES: [&str; 4] = ["2", "3", "4", "5"];
 /// An array of something. Python says -1.
 const SOME_ARRAY: u32 = u32::MAX;
 
-/// The type of the value of an expression, and 0 if the node does not say it.
+/// The type of the value of an expression, and 0 if nobody says it.
 fn type_of(node: &Node) -> Found<u32> {
-    const TYPE: [Label; 14] = [
+    const BOOL: u32 = 16;
+    const INT4: u32 = 23;
+    const TYPE: [Label; 16] = [
         Label::vartype,
         Label::consttype,
         Label::paramtype,
@@ -276,6 +304,8 @@ fn type_of(node: &Node) -> Found<u32> {
         Label::array_typeid,
         Label::row_typeid,
         Label::refrestype,
+        Label::typeId,
+        Label::typid,
     ];
     match node.kind {
         Kind::TARGETENTRY => {
@@ -295,8 +325,21 @@ fn type_of(node: &Node) -> Found<u32> {
                 return Ok(0);
             }
             ALL_VALUES => return Ok(SOME_ARRAY),
-            _ => {}
+            SEVERAL_VALUES => return Ok(0),
+            _ => return Ok(BOOL),
         },
+        Kind::BOOLEXPR
+        | Kind::NULLTEST
+        | Kind::BOOLEANTEST
+        | Kind::DISTINCTEXPR
+        | Kind::SCALARARRAYOPEXPR
+        | Kind::ROWCOMPAREEXPR
+        | Kind::JSONISPREDICATE => return Ok(BOOL),
+        Kind::GROUPINGFUNC => return Ok(INT4),
+        Kind::SQLVALUEFUNCTION => return Ok(node.number(Label::r#type)),
+        Kind::JSONCONSTRUCTOREXPR | Kind::JSONEXPR => {
+            return type_of(node.node(Label::returning).ok_or(Doubt::Shape)?);
+        }
         _ => {}
     }
     let mut labels = TYPE.into_iter();
@@ -310,6 +353,12 @@ const EXISTS: &str = "0";
 const ONE_VALUE: &str = "4";
 const SEVERAL_VALUES: &str = "5";
 const ALL_VALUES: &str = "6";
+
+/// How the server writes the kinds of parameters that we meet: one of whoever sends the statement, a column of the
+/// subquery that is compared with something, and a value of `SET (a, b) = (SELECT …)`.
+const OF_THE_SENDER: &str = "0";
+const OF_SUBQUERY: &str = "2";
+const OF_SEVERAL: &str = "3";
 
 /// Whether the server needs this column for itself and does not show it.
 fn is_hidden(entry: &Node) -> Found<bool> {

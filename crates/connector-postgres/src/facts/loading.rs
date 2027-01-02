@@ -7,30 +7,34 @@ use tokio_postgres::{Error, SimpleQueryMessage, SimpleQueryRow};
 
 use super::allowed::{EXTENSIONS, FIRST_OF_USERS, is_function_allowed, masked_in_catalog};
 use super::objects::{
-    Check, Column, Defined, Family, Function, Missing, Objects, Operator, Relation, Type,
+    Check, Column, Defined, Family, Function, Missing, Objects, Operator, Print, Relation, Row,
+    Type,
 };
 use crate::session::PostgresSession;
 
 /// Everything that [`Objects`] are made of, as one number. What is not in here, and matters, is locked by the look at the
 /// statement, or cannot change without one of these.
+///
+/// A row that is changed has a new `xmin` and a new place. Inside of one transaction only the place tells.
 const PRINT: &str = "\
-SELECT coalesce(sum(line), 0) FROM (
-  SELECT hashtextextended(concat('a', a.attrelid, ' ', a.attnum, ' ', a.xmin), 0)
+SELECT coalesce(sum(line), 0), current_setting('server_encoding') = 'UTF8' FROM (
+  SELECT hashtextextended(concat('a', a.attrelid, ' ', a.attnum, ' ', a.xmin, a.ctid), 0)
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
     WHERE a.attrelid >= 16384 AND a.attnum > 0 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c') AND c.relpersistence <> 't'
   UNION ALL SELECT hashtextextended(concat('n', c.oid, ' ', c.relname, ' ', n.nspname), 0)
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.oid >= 16384 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND c.relpersistence <> 't'
-  UNION ALL SELECT hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin), 0)
+  UNION ALL SELECT hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin, ctid), 0)
     FROM pg_inherits WHERE inhrelid >= 16384
-  UNION ALL SELECT hashtextextended(concat('t', oid, ' ', xmin), 0)
+  UNION ALL SELECT hashtextextended(concat('t', oid, ' ', xmin, ctid), 0)
     FROM pg_type WHERE oid >= 16384 AND typtype IN ('b', 'd', 'r', 'm') AND typelem = 0
-  UNION ALL SELECT hashtextextended(concat('k', oid, ' ', xmin), 0)
+  UNION ALL SELECT hashtextextended(concat('k', oid, ' ', xmin, ctid), 0)
     FROM pg_constraint WHERE contypid <> 0 AND oid >= 16384
-  UNION ALL SELECT hashtextextended(concat('c', oid, ' ', xmin), 0) FROM pg_cast WHERE oid >= 16384
-  UNION ALL SELECT hashtextextended(concat('o', oid, ' ', xmin), 0) FROM pg_opclass WHERE oid >= 16384
-  UNION ALL SELECT hashtextextended(concat('f', oid, ' ', xmin), 0) FROM pg_proc WHERE oid >= 16384
-  UNION ALL SELECT hashtextextended(concat('d', oid, ' ', xmin), 0) FROM pg_attrdef WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('c', oid, ' ', xmin, ctid), 0) FROM pg_cast WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('o', oid, ' ', xmin, ctid), 0) FROM pg_opclass WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('f', oid, ' ', xmin, ctid), 0) FROM pg_proc WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('d', oid, ' ', xmin, ctid), 0) FROM pg_attrdef WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('w', oid, ' ', xmin, ctid), 0) FROM pg_rewrite WHERE oid >= 16384
 ) lines(line)";
 
 /// All of it goes into a savepoint that is always taken back, so the settings are again what they were. The locks that
@@ -97,9 +101,9 @@ struct ByHand {
     columns: String,
 }
 
-/// Whether an object belongs to an extension that we know.
+/// Whether an object belongs to an extension that we know. Good enough for what only a superuser can create.
 fn is_reviewed(catalog: &str, object: &str) -> String {
-    let names = EXTENSIONS.map(|name| format!("'{name}'")).join(", ");
+    let names = EXTENSIONS.map(|(name, _)| format!("'{name}'")).join(", ");
     format!(
         "EXISTS (SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
            WHERE d.classid = '{catalog}'::regclass AND d.objid = {object}
@@ -107,18 +111,49 @@ fn is_reviewed(catalog: &str, object: &str) -> String {
     )
 }
 
+/// Whether a function of an extension is on our list, and is what the extension brought along. An aggregate has no code
+/// of its own, so the functions in it have to be.
+fn is_function_reviewed(function: &str) -> String {
+    let named = |(extension, functions): (&str, &[&str])| {
+        let functions = functions.iter();
+        functions
+            .map(|function| format!("'{extension} {function}'"))
+            .collect::<Vec<_>>()
+    };
+    let all = EXTENSIONS.into_iter().flat_map(named).collect::<Vec<_>>();
+    let all = all.join(", ");
+    let is_listed = |function: &str| {
+        format!(
+            "EXISTS (SELECT FROM pg_proc f
+               JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = f.oid AND d.deptype = 'e'
+               JOIN pg_extension e ON d.refclassid = 'pg_extension'::regclass AND e.oid = d.refobjid
+               WHERE f.oid = {function} AND (f.prokind = 'a' OR f.prolang IN (SELECT oid FROM pg_language WHERE lanname IN ('c', 'internal')))
+                 AND concat(e.extname, ' ', f.proname, '(', array_to_string(ARRAY(
+                   SELECT t.typname FROM unnest(f.proargtypes) WITH ORDINALITY argument(number, at)
+                     JOIN pg_type t ON t.oid = argument.number ORDER BY at), ','), ')') IN ({all}))"
+        )
+    };
+    let (this, part) = (is_listed(function), is_listed("part.number"));
+    format!(
+        "({this} AND NOT EXISTS (SELECT FROM pg_aggregate a CROSS JOIN LATERAL unnest(ARRAY[a.aggtransfn, a.aggfinalfn, a.aggcombinefn,
+             a.aggserialfn, a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn]::oid[]) part(number)
+           WHERE a.aggfnoid = {function} AND part.number <> 0 AND NOT {part}))"
+    )
+}
+
 /// The state of the catalog, or `None` if this transaction does not see its changes.
-pub(super) async fn print(session: &PostgresSession) -> Result<Option<String>, Error> {
+pub(super) async fn print(session: &PostgresSession) -> Result<Option<Print>, Error> {
     // In any other transaction, our questions are answered as of its beginning, while the tree is always as of now.
     let isolation =
         "SELECT current_setting('transaction_isolation') IN ('read committed', 'read uncommitted')";
     let answers = ask(session, &format!("{isolation}; {PRINT}")).await?;
     let mut values = answers.iter().flatten();
     let sees_changes = values.next().is_some_and(|row| is_true(row, 0));
-    Ok(values
-        .next()
-        .filter(|_| sees_changes)
-        .map(|row| text(row, 0)))
+    let print = values.next().filter(|_| sees_changes);
+    Ok(print.map(|row| Print {
+        number: text(row, 0),
+        is_utf8: is_true(row, 1),
+    }))
 }
 
 /// A definition that the server still has to explain.
@@ -157,7 +192,8 @@ impl Objects {
         let [parts, types, checks, operators, functions, ..] = &answers[..] else {
             return Ok(questions);
         };
-        self.add_types(&missing.types, parts, types);
+        let rows = self.add_types(&missing.types, parts, types);
+        questions.extend(rows);
         questions.extend(self.add_checks(types, checks));
         self.work_out_traits();
 
@@ -209,12 +245,15 @@ impl Objects {
         }
     }
 
+    /// For the row type of a table or view, a query of all of it says what a column of that type shows: it can have more
+    /// masked columns than their names tell.
     fn add_types(
         &mut self,
         asked: &BTreeSet<u32>,
         parts: &[SimpleQueryRow],
         types: &[SimpleQueryRow],
-    ) {
+    ) -> Vec<Question> {
+        let mut questions = Vec::new();
         let mut made_of: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
         let mut with_masked_field = BTreeSet::new();
         for row in parts {
@@ -229,6 +268,15 @@ impl Objects {
         for row in types {
             let of: u32 = number(row, 0);
             let has_checks = is_true(row, 6);
+            let all_of = row.get(10);
+            if let Some(relation) = all_of
+                && !self.types.contains_key(&of)
+            {
+                questions.push(Question {
+                    of: Defined::Row(of),
+                    text: format!("SELECT * FROM {relation}"),
+                });
+            }
             let found = Type {
                 signature: text(row, 1),
                 parts: made_of.remove(&of).unwrap_or_default(),
@@ -236,6 +284,10 @@ impl Objects {
                 has_own_order: is_true(row, 3),
                 has_own_cast: is_true(row, 4),
                 has_masked_field: with_masked_field.contains(&of),
+                base: number(row, 8),
+                is_enum: row.get(9) == Some("e"),
+                is_row: row.get(9) == Some("c"),
+                row: all_of.map(|_| Row::default()),
                 check: if has_checks {
                     Check::Doubtful
                 } else {
@@ -254,11 +306,16 @@ impl Objects {
                 has_own_order: true,
                 has_own_cast: true,
                 has_masked_field: true,
+                base: 0,
+                is_enum: false,
+                is_row: false,
+                row: None,
                 check: Check::None,
                 is_temporary: false,
             };
             self.types.entry(*number).or_insert_with(absent);
         }
+        questions
     }
 
     /// The domains among the types whose checks nobody has judged yet.
@@ -449,7 +506,7 @@ fn function(row: &SimpleQueryRow) -> Function {
     let (takes_inner_form, is_reviewed) = (is_true(row, 4), is_true(row, 5));
     let is_steady = volatility != "v";
     let is_known = if number >= FIRST_OF_USERS {
-        is_reviewed && is_steady
+        is_reviewed
     } else {
         is_function_allowed(&signature) || volatility == "i" && !takes_inner_form
     };
@@ -462,7 +519,7 @@ fn function(row: &SimpleQueryRow) -> Function {
 }
 
 fn function_list(functions: &str, operators: &str) -> String {
-    let is_reviewed = is_reviewed("pg_proc", "p.oid");
+    let is_reviewed = is_function_reviewed("p.oid");
     // The server leaves its own schema out, also for a function that somebody has put there.
     format!(
         "SELECT p.oid, p.proname,
@@ -516,7 +573,7 @@ LATERAL (
     let type_is_reviewed = is_reviewed("pg_type", "t.oid");
     let order_is_reviewed = is_reviewed("pg_opclass", "o.oid");
     let order_of_range_is_reviewed = is_reviewed("pg_opclass", "r.rngsubopc");
-    let cast_is_reviewed = is_reviewed("pg_proc", "k.castfunc");
+    let cast_is_reviewed = is_function_reviewed("k.castfunc");
     format!(
         "{all},
 masked(member, field) AS (
@@ -537,7 +594,8 @@ SELECT t.oid, format_type(t.oid, NULL),
          AND k.castfunc >= 16384 AND NOT {cast_is_reviewed}),
   t.typnamespace = pg_my_temp_schema(),
   t.oid >= 16384 AND EXISTS (SELECT FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c'),
-  format_type(t.typbasetype, t.typtypmod)
+  format_type(t.typbasetype, t.typtypmod), t.typbasetype, t.typtype,
+  (SELECT c.oid::regclass FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind <> 'c')
 FROM every JOIN pg_type t ON t.oid = every.number;
 {all}
 SELECT k.contypid, pg_get_expr(k.conbin, 0)

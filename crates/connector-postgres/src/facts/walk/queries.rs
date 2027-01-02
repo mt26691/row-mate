@@ -1,17 +1,33 @@
 //! What a query reads, and where its values go.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ptr;
 
 use tandem_connector_api::UnknownPart;
 
-use super::expressions::nodes_in;
+use super::expressions::{is_loose, nodes_in};
 use super::{Entry, Found, SELECT, Scope, WRITES, Walk, is_hidden, json, type_of, unwrapped};
 use crate::facts::allowed::FIRST_OF_USERS;
 use crate::facts::marks::{Columns, Mark, Marks, made};
 use crate::tree::{Doubt, Kind, Label, Node, Value};
 
 /// The columns of a result, by number.
-type Results = BTreeMap<i32, Marks>;
+pub(super) type Results = BTreeMap<i32, Marks>;
+
+/// The entries of a target list whose values are put side by side, by their number there.
+#[derive(Default)]
+struct Compared {
+    /// For equal ones: in groups, `DISTINCT` and the partitions of windows.
+    grouped: BTreeSet<u32>,
+    /// For an order, which shows more than equality. `DISTINCT ON` is one too, because it shows the first of each group.
+    sorted: BTreeSet<u32>,
+}
+
+/// The entries that these clauses name.
+fn references(clauses: &Node, label: Label) -> impl Iterator<Item = u32> {
+    let clauses = clauses.nodes(label);
+    clauses.map(|clause| clause.number(Label::tleSortGroupRef))
+}
 
 impl<'a> Walk<'a> {
     /// Remembers every use that is not a plain output.
@@ -26,7 +42,7 @@ impl<'a> Walk<'a> {
 
     fn in_new_scope(&mut self, node: &'a Node<'a>) -> Found<Results> {
         self.work(1)?;
-        self.code(node);
+        self.code(node)?;
         let command = node.need(Label::commandType)?;
         self.seen.writes |= WRITES.contains(&command);
         if command != SELECT && !WRITES.contains(&command) {
@@ -42,7 +58,7 @@ impl<'a> Walk<'a> {
         if let Some(joins) = node.get(Label::jointree) {
             self.joins(joins)?;
         }
-        let (compared, sorted) = self.orders(node)?;
+        let compared = self.orders(node)?;
         let united = node.node(Label::setOperations);
         let united = united.map(|united| self.union(united)).transpose()?;
 
@@ -54,13 +70,14 @@ impl<'a> Walk<'a> {
             let more = united.as_ref().and_then(|united| united.get(&number));
             let marks: Marks = more.into_iter().flatten().copied().chain(marks).collect();
             let group: u32 = entry.number(Label::ressortgroupref);
-            if group != 0 && compared.contains(&group) {
-                self.use_all(&marks);
-                if sorted.contains(&group) {
-                    // An order shows more than equality.
-                    let looked_into = marks.iter().copied().map(json::looked_into).collect();
-                    self.use_made(&looked_into);
-                }
+            let is_sorted = group != 0 && compared.sorted.contains(&group);
+            if is_sorted || group != 0 && compared.grouped.contains(&group) {
+                let seen = if is_sorted {
+                    json::read(marks.clone())
+                } else {
+                    json::grouped(marks.clone())
+                };
+                self.use_all(&seen);
                 self.unknown_types_in(&marks);
             }
             if is_hidden(entry)? {
@@ -88,8 +105,8 @@ impl<'a> Walk<'a> {
         }
         for part in node.nodes(Label::mergeActionList).chain(conflict) {
             self.work(1)?;
-            self.code(part);
-            for (label, value) in part.fields() {
+            self.code(part)?;
+            for (label, _, value) in part.fields() {
                 // What they fill is a copy, see `fill_from`.
                 if !matches!(label, Label::targetList | Label::onConflictSet) {
                     let marks = self.expression(value)?;
@@ -97,6 +114,7 @@ impl<'a> Walk<'a> {
                 }
             }
         }
+        self.columns_of_joins(node)?;
         if !is_write {
             return Ok(results);
         }
@@ -124,7 +142,7 @@ impl<'a> Walk<'a> {
     fn with(&mut self, node: &'a Node<'a>) -> Found<()> {
         let mut names = BTreeSet::new();
         for entry in node.nodes(Label::cteList) {
-            self.code(entry);
+            self.code(entry)?;
             let name = unwrapped(entry.need(Label::ctename)?);
             if !names.insert(name.clone()) {
                 self.unknown_syntax("two names in WITH that look the same");
@@ -132,6 +150,17 @@ impl<'a> Walk<'a> {
             let query = entry.node(Label::ctequery).ok_or(Doubt::Shape)?;
             let is_recursive = entry.word(Label::cterecursive) == Some("true");
             self.scope()?.with.insert(name.clone(), Results::new());
+            // `SEARCH` and `CYCLE`. The server has put them into the query, and only the values that say "seen" stand here.
+            for label in [Label::search_clause, Label::cycle_clause] {
+                let Some(clause) = entry.node(label) else {
+                    continue;
+                };
+                self.code(clause)?;
+                for label in [Label::cycle_mark_value, Label::cycle_mark_default] {
+                    let marks = self.field(clause, label)?;
+                    self.use_all(&marks);
+                }
+            }
             // A recursive one sees what is known so far, until nothing new turns up.
             loop {
                 let new = self.query(query)?;
@@ -174,6 +203,9 @@ impl<'a> Walk<'a> {
         for entry in node.nodes(Label::rtable) {
             self.field(entry, Label::securityQuals)?;
         }
+        for rights in node.nodes(Label::rteperminfos) {
+            self.code(rights)?;
+        }
         self.in_view -= 1;
         self.in_policy = was_in_policy;
         Ok(())
@@ -188,7 +220,7 @@ impl<'a> Walk<'a> {
             }
             Value::Node(node) => match node.kind {
                 Kind::FROMEXPR | Kind::JOINEXPR => {
-                    self.code(node);
+                    self.code(node)?;
                     let marks = self.field(node, Label::quals)?;
                     self.use_all(&marks);
                     for label in [Label::fromlist, Label::larg, Label::rarg] {
@@ -197,7 +229,9 @@ impl<'a> Walk<'a> {
                         }
                     }
                 }
-                Kind::RANGETBLREF => {}
+                Kind::RANGETBLREF => {
+                    self.code(node)?;
+                }
                 _ => self.unknown_syntax("something in FROM"),
             },
             Value::Word(_) | Value::Bytes(_) => {}
@@ -205,15 +239,20 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// Which entries of the target list are compared with each other, for groups, windows or an order, and which of them
-    /// decide the order of the result.
-    fn orders(&mut self, node: &'a Node<'a>) -> Found<(BTreeSet<u32>, BTreeSet<u32>)> {
-        let references = |label| {
-            let clauses = node.nodes(label);
-            clauses.map(|clause| clause.number(Label::tleSortGroupRef))
+    /// Looks at everything that puts values side by side.
+    fn orders(&mut self, node: &'a Node<'a>) -> Found<Compared> {
+        let mut compared = Compared::default();
+        compared
+            .grouped
+            .extend(references(node, Label::groupClause));
+        compared.sorted.extend(references(node, Label::sortClause));
+        let shows_first = node.word(Label::hasDistinctOn) == Some("true");
+        let distinct = if shows_first {
+            &mut compared.sorted
+        } else {
+            &mut compared.grouped
         };
-        let sorted = references(Label::sortClause).collect();
-        let mut compared = BTreeSet::new();
+        distinct.extend(references(node, Label::distinctClause));
         for label in [
             Label::groupClause,
             Label::distinctClause,
@@ -223,36 +262,58 @@ impl<'a> Walk<'a> {
         ] {
             for clause in node.nodes(label).flat_map(nodes_in) {
                 self.work(1)?;
-                self.code(clause);
-                compared.insert(clause.number(Label::tleSortGroupRef));
-                for label in [Label::startOffset, Label::endOffset] {
-                    let marks = self.field(clause, label)?;
-                    self.use_all(&marks);
-                }
+                self.code(clause)?;
             }
         }
         for window in node.nodes(Label::windowClause) {
-            let lists = [Label::partitionClause, Label::orderClause].into_iter();
-            let by: BTreeSet<u32> = lists
-                .flat_map(|label| window.nodes(label))
-                .map(|clause| clause.number(Label::tleSortGroupRef))
-                .collect();
-            let mut marks = Marks::new();
+            let grouped: BTreeSet<_> = references(window, Label::partitionClause).collect();
+            let sorted: BTreeSet<_> = references(window, Label::orderClause).collect();
+            let mut all = Marks::new();
             for entry in node.nodes(Label::targetList) {
                 self.work(1)?;
-                if by.contains(&entry.number(Label::ressortgroupref)) {
-                    marks.extend(self.field(entry, Label::expr)?);
+                let group: u32 = entry.number(Label::ressortgroupref);
+                if group != 0 && sorted.contains(&group) {
+                    all.extend(json::read(self.field(entry, Label::expr)?));
+                } else if group != 0 && grouped.contains(&group) {
+                    // Which rows belong together may be seen, and then no key is left.
+                    let marks = json::grouped(self.field(entry, Label::expr)?);
+                    all.extend(json::without_json(marks));
                 }
             }
             let name = window.need(Label::winref)?;
-            self.scope()?.windows.insert(name, made(marks));
+            self.scope()?.windows.insert(name, made(all));
+            compared.grouped.extend(grouped);
+            compared.sorted.extend(sorted);
+            for label in [Label::startOffset, Label::endOffset] {
+                let marks = self.field(window, label)?;
+                self.use_all(&marks);
+            }
         }
-        Ok((compared, sorted))
+        Ok(compared)
+    }
+
+    /// The columns of joins and groups that nobody asked for. Nothing may be in them that we have not seen.
+    fn columns_of_joins(&mut self, node: &'a Node<'a>) -> Found<()> {
+        for at in 0..node.list(Label::rtable).len() {
+            let Some(Entry::Waits(columns)) = self.scope()?.from.get(at) else {
+                continue;
+            };
+            for column in columns.iter().filter_map(Value::as_node) {
+                self.work(1)?;
+                // Most are columns of a table, and then naming them does nothing.
+                if column.kind == Kind::VAR {
+                    self.looked_at.insert(ptr::from_ref(column));
+                } else {
+                    self.node(column)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn union(&mut self, node: &'a Node<'a>) -> Found<Results> {
         const UNION: &str = "1";
-        self.code(node);
+        self.code(node)?;
         if node.kind == Kind::RANGETBLREF {
             let at = node.number::<usize>(Label::rtindex).checked_sub(1);
             let scope = self.scope()?;
@@ -270,12 +331,18 @@ impl<'a> Walk<'a> {
             }
         }
         for clause in node.nodes(Label::groupClauses) {
-            self.code(clause);
+            self.code(clause)?;
         }
         // Everything but UNION ALL compares.
         if node.need(Label::op)? != UNION || node.need(Label::all)? != "true" {
+            let is_loose = is_loose(node);
             for marks in results.values() {
-                self.use_all(marks);
+                let seen = if is_loose {
+                    json::read(marks.clone())
+                } else {
+                    json::grouped(marks.clone())
+                };
+                self.use_all(&seen);
                 self.unknown_types_in(marks);
             }
         }
@@ -284,7 +351,7 @@ impl<'a> Walk<'a> {
 
     /// The columns of one entry in `FROM`.
     fn source(&mut self, node: &'a Node<'a>, is_excluded: bool) -> Found<Entry<'a>> {
-        self.code(node);
+        self.code(node)?;
         let relation = node.number(Label::relid);
         let columns = match node.need(Label::rtekind)? {
             RELATION => self.table(node, relation, is_excluded)?,
@@ -335,6 +402,9 @@ impl<'a> Walk<'a> {
         let own = self.relation(view)?;
         if view < FIRST_OF_USERS {
             // Judged by our list, and not by what is in it.
+            let inside = nodes_in(query);
+            self.work(inside.len())?;
+            self.looked_at.extend(inside.into_iter().map(ptr::from_ref));
             return Ok(own);
         }
         self.in_view += 1;
@@ -432,7 +502,7 @@ impl<'a> Walk<'a> {
             let marks = json::leaves(marks, type_of(entry)?);
             let marks: Marks = marks
                 .into_iter()
-                .filter(|mark| !matches!(mark, Mark::Own(_) | Mark::Cast(_)))
+                .filter(|mark| !matches!(mark, Mark::Own(_) | Mark::Cast(_) | Mark::Guess))
                 .collect();
             if marks.is_empty() {
                 continue;

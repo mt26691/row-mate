@@ -40,7 +40,7 @@ use tokio_postgres::error::{DbError, Severity};
 use tokio_postgres::{Error, SimpleQueryMessage};
 
 use crate::session::PostgresSession;
-pub(crate) use nodes::{Kind, Label};
+pub(crate) use nodes::{Kind, Label, Role};
 pub(crate) use notices::Notices;
 pub(crate) use reader::{NOTHING, Node, Value, read};
 

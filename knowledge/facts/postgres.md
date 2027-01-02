@@ -101,7 +101,10 @@ The basis of ADR 3. Proof in `../proof/`.
 - A materialized view keeps its rows when a view below it is replaced with `CREATE OR REPLACE VIEW`, and then its definition no longer says what they are. (tested, all)
 - A base type with `element` is in category `U`, and `pg_type.typelem` is set like that of an array. Only the type that `typarray` of its element names is an array. (tested, all)
 - A query begins with `SELECT`, `VALUES`, `TABLE`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or a parenthesis, and nothing else does. (source, `gram.y` of 18; tested with the cases of the proof)
-- `xmin` of catalog rows works as a change mark: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
+- `debug_print_rewritten` writes each constant as the bytes the server keeps in memory: the length first, a `jsonb` in its binary form, and a text in the encoding of the database, not of the client. (source, `jsonb.h` and `array.h` of 18; tested, all)
+- `CREATE OR REPLACE VIEW` that leaves the columns as they are changes no row of `pg_attribute`, only `pg_class` and `pg_rewrite`. `pg_class` changes with `ANALYZE` too, so `pg_rewrite` is the one to watch. (tested, all)
+- **`xmin` stays the same inside of one transaction**, and only `ctid` tells that a column was renamed right after its table was made. (tested, all)
+- `xmin` of catalog rows works as a change mark between transactions: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
 
 ## Copies of values and code that runs unseen
 
@@ -120,6 +123,8 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 - Volatile: `pg_terminate_backend`, `pg_read_file`, `pg_ls_dir`, `lo_export`, `set_config`, `pg_notify`, `pg_advisory_lock`, `pg_sleep`, `query_to_xml`, `nextval`, `setval`. Also volatile but harmless: `random`, `clock_timestamp`, `pg_relation_size`, `pg_total_relation_size`, `pg_database_size`, `pg_blocking_pids`. (tested, all)
 - Stable, but reads any table by name or shows other sessions' statements: `table_to_xml` and its family, `pg_stat_get_activity`, `pg_stat_get_backend_activity`. (tested, all)
 - Extensions declare functions that run SQL text as stable: `crosstab`, `connectby`, `xpath_table`. (tested)
+- **The owner of a database can install `citext` without being a superuser, and then `ALTER EXTENSION citext ADD FUNCTION` any function of their own.** Only a superuser can create one in C. (tested, all)
+- In `citext`, conversions are `internal`, comparisons are in C, and `regexp_*`, `strpos`, `replace`, `split_part` and `translate` are SQL. Versions 1.6 (15 to 17) and 1.8 (18, 19) have the same signatures, and so has `pg_trgm` on all five. (tested, all)
 - `(999999).pg_terminate_backend` and `u.wipe` call functions, and `pg_query` lists no function for them. (tested, all)
 - Aggregates and operators are not marked volatile when the function behind them is. (tested)
 - Names in `pg_catalog` by declared volatility:
@@ -129,6 +134,13 @@ Declared volatility is a hint, not a guarantee. It is not used to decide what an
 | Immutable | 1,954 | 1,975 | 1,988 | 2,030 | 2,026 |
 | Stable | 499 | 522 | 528 | 540 | 548 |
 | Volatile | 223 | 229 | 235 | 249 | 255 |
+
+## Casts and what they cut
+
+- A cast to `name` cuts at 63 bytes, one to `varchar(n)` or `char(n)` at `n` letters, without an error. An object that is cut is no JSON any more. (tested, all)
+- In the tree, `text` to `varchar` and `bpchar` without a length is a `RELABELTYPE`, and with a length a function of three arguments. `name`, `"char"` and `bool` from or to `text` are functions of one. `json` and `jsonb` turn into each other, and into a text, by `COERCEVIAIO`. (tested, all)
+- A cast of an array, `text[]` to `jsonb[]`, is an `ARRAYCOERCEEXPR`, in which a `CASETESTEXPR` stands for each element. (tested, all)
+- Collations that the server brings along call only identical texts equal. One that a user creates with `deterministic = false` can call different ones equal. (tested, all)
 
 ## Where a column comes from
 

@@ -4,18 +4,14 @@ use std::ptr;
 
 use tandem_connector_api::UnknownPart;
 
+use super::json::Arguments;
 use super::{
-    ALL_VALUES, EXISTS, Entry, Found, ONE_VALUE, Parameter, SEVERAL_VALUES, Walk, is_nothing, json,
-    type_of,
+    ALL_VALUES, EXISTS, Entry, Found, OF_SEVERAL, OF_SUBQUERY, OF_THE_SENDER, ONE_VALUE, Parameter,
+    SEVERAL_VALUES, Walk, is_nothing, json, type_of,
 };
-use crate::facts::allowed::{JSON, is_setting_allowed};
+use crate::facts::allowed::{FIRST_OF_USERS, JSON, is_setting_allowed};
 use crate::facts::marks::{Columns, Mark, Marks, Place, made};
-use crate::tree::{Doubt, Kind, Label, Node, Value};
-
-/// How the server writes the kinds of parameters that we meet: one of whoever sends the statement, and one that stands
-/// for a value of `SET (a, b) = (SELECT …)`.
-const OF_THE_SENDER: &str = "0";
-const OF_SEVERAL: &str = "3";
+use crate::tree::{Doubt, Kind, Label, NOTHING, Node, Role, Value};
 
 /// Hands a value on and does nothing with it.
 fn hands_on(kind: Kind) -> bool {
@@ -109,7 +105,7 @@ impl<'a> Walk<'a> {
 
     pub(super) fn node(&mut self, node: &'a Node<'a>) -> Found<Marks> {
         self.work(1)?;
-        let is_known = self.code(node);
+        let is_known = self.code(node)?;
         let mut marks = self.deeper(|walk| walk.value(node))?;
         let (kind, of_type) = (node.kind, type_of(node)?);
         self.work(marks.len())?;
@@ -141,13 +137,13 @@ impl<'a> Walk<'a> {
             _ => true,
         });
         let traits = self.traits_of(of_type);
+        if traits.is_simple {
+            marks = json::without_json(marks);
+        }
         marks.extend(traits.is_own.then_some(Mark::Own(of_type)));
         marks.extend(traits.has_own_cast.then_some(Mark::Cast(of_type)));
         if !is_known && !self.counts(node) {
             marks.insert(Mark::Odd);
-        }
-        if marks.iter().any(|mark| mark.is_json()) {
-            self.with_json.insert(ptr::from_ref(node));
         }
         Ok(marks)
     }
@@ -159,55 +155,30 @@ impl<'a> Walk<'a> {
     }
 
     /// Looks at the node alone, and not at what is in it. `false` if something in it is not known.
-    pub(super) fn code(&mut self, node: &'a Node<'a>) -> bool {
+    pub(super) fn code(&mut self, node: &'a Node<'a>) -> Found<bool> {
+        self.looked_at.insert(ptr::from_ref(node));
         let mut is_known = true;
         let mut made = Vec::new();
-        for (label, value) in node.fields() {
-            match label {
-                Label::funcid
-                | Label::aggfnoid
-                | Label::winfnoid
-                | Label::startInRangeFunc
-                | Label::endInRangeFunc
-                | Label::tsmhandler => match node.number(*label) {
-                    0 => {}
-                    number => is_known &= self.function(number),
-                },
-                Label::opno | Label::eqop | Label::sortop | Label::cycle_mark_neop => {
-                    match node.number(*label) {
-                        0 => {}
-                        number => is_known &= self.operator(number),
+        for (label, role, value) in node.fields() {
+            match role {
+                Role::Inside if has_word(value) => {
+                    self.unknown_syntax("a word where a part belongs");
+                    is_known = false;
+                }
+                Role::Function => {
+                    for number in numbers(*label, value)? {
+                        is_known &= self.function(number);
                     }
                 }
-                Label::opnos => {
-                    for number in node.numbers(*label) {
+                Role::Operator => {
+                    for number in numbers(*label, value)? {
                         is_known &= self.operator(number);
                     }
                 }
                 // Making a value of a type runs the code of that type.
-                Label::consttype | Label::paramtype | Label::funcresulttype | Label::typid => {
-                    made.push(node.number(*label));
-                }
-                Label::resulttype
-                    if !matches!(node.kind, Kind::RELABELTYPE | Kind::FIELDSELECT) =>
-                {
-                    made.push(node.number(*label));
-                }
-                Label::funccoltypes => made.extend(node.numbers(*label)),
-                // Of XMLTABLE.
-                Label::coltypes if node.kind == Kind::TABLEFUNC => {
-                    made.extend(node.numbers(*label));
-                }
-                Label::utilityStmt if !is_nothing(Some(value)) => {
-                    self.unknown_syntax("a statement that is no query");
-                    is_known = false;
-                }
-                Label::rowMarks if !is_nothing(Some(value)) => {
-                    self.unknown_syntax(LOCK);
-                    is_known = false;
-                }
-                Label::hasForUpdate if node.word(*label) == Some("true") => {
-                    self.unknown_syntax(LOCK);
+                Role::Makes => made.extend(numbers(*label, value)?),
+                Role::Plan if !is_no_plan(value) => {
+                    self.unknown_syntax("a plan");
                     is_known = false;
                 }
                 _ => {}
@@ -231,34 +202,63 @@ impl<'a> Walk<'a> {
                 self.unknown_syntax("the next number of a sequence");
                 is_known = false;
             }
+            Kind::QUERY => {
+                if !is_nothing(node.get(Label::utilityStmt)) {
+                    self.unknown_syntax("a statement that is no query");
+                    is_known = false;
+                }
+                let locks = node.word(Label::hasForUpdate) == Some("true");
+                if locks || !is_nothing(node.get(Label::rowMarks)) {
+                    self.unknown_syntax("a lock on rows");
+                    is_known = false;
+                }
+            }
             _ => {}
         }
-        is_known
+        Ok(is_known)
     }
 
     fn value(&mut self, node: &'a Node<'a>) -> Found<Marks> {
+        let (mut marks, arguments) = self.inside(node)?;
+        if is_loose(node) {
+            marks = json::read(marks);
+        }
+        Ok(match node.kind {
+            Kind::VAR | Kind::PARAM | Kind::CONST | Kind::CASETESTEXPR | Kind::SUBLINK => marks,
+            kind if hands_on(kind) => marks,
+            kind if chooses(kind) || kind == Kind::ARRAYCOERCEEXPR => made(marks),
+            _ => self.out_of_json(node, made(marks), &arguments)?,
+        })
+    }
+
+    /// The marks of everything in a node, and once more those of each argument.
+    fn inside(&mut self, node: &'a Node<'a>) -> Found<(Marks, Arguments<'a>)> {
+        let alone = |marks| Ok((marks, Arguments::new()));
         match node.kind {
-            Kind::VAR => return self.column(node),
-            Kind::PARAM => return self.parameter(node),
-            Kind::CONST | Kind::CASETESTEXPR => return Ok(Marks::new()),
-            Kind::SUBLINK => return self.subquery(node),
+            Kind::VAR => return alone(self.column(node)?),
+            Kind::CONST => return alone(self.constant(node)?),
+            Kind::PARAM => return alone(self.parameter(node)?),
+            Kind::SUBLINK => return alone(self.subquery(node)?),
+            Kind::CASETESTEXPR => {
+                let Some(marks) = self.stands.clone() else {
+                    self.unknown_syntax("a value from nowhere");
+                    return alone(Marks::from([Mark::Odd]));
+                };
+                return alone(marks);
+            }
             kind if is_part_of_a_query(kind) => {
                 self.unknown_syntax("a part of a query where none belongs");
-                return Ok(Marks::from([Mark::Odd]));
+                return alone(Marks::from([Mark::Odd]));
             }
             Kind::OPEXPR | Kind::SCALARARRAYOPEXPR => self.comparison(node)?,
             _ => {}
         }
-        let mut marks = Marks::new();
-        for (_, value) in node.fields() {
-            let more = self.expression(value)?;
-            self.work(more.len())?;
-            marks.extend(more);
-        }
+        let (mut marks, arguments) = self.fields_of(node)?;
         if self.reads_json(node)? && !marks.iter().any(|mark| mark.is_json()) {
             marks.insert(Mark::Json(Place::Text));
         }
         match node.kind {
+            Kind::AGGREF => marks.extend(self.sorted_inside(node, &arguments)?),
             // `rank()` shows the order of what it sorts by.
             Kind::WINDOWFUNC => {
                 let window = node.need(Label::winref)?;
@@ -275,17 +275,86 @@ impl<'a> Walk<'a> {
             }
             _ => {}
         }
-        Ok(match node.kind {
-            kind if hands_on(kind) => marks,
-            kind if chooses(kind) => made(marks),
-            _ => self.out_of_json(node, made(marks))?,
-        })
+        Ok((marks, arguments))
+    }
+
+    /// Looks into every field that holds something. A `CASETESTEXPR` in one of the others stands for what the first holds.
+    fn fields_of(&mut self, node: &'a Node<'a>) -> Found<(Marks, Arguments<'a>)> {
+        let first: &[Label] = match node.kind {
+            // Without a value behind it, this CASE can stand in another.
+            Kind::CASEEXPR if is_nothing(node.get(Label::arg)) => &[],
+            Kind::CASEEXPR | Kind::ARRAYCOERCEEXPR => &[Label::arg],
+            Kind::JSONVALUEEXPR => &[Label::raw_expr],
+            Kind::JSONEXPR => &[Label::formatted_expr],
+            Kind::JSONCONSTRUCTOREXPR => &[Label::args, Label::func],
+            Kind::TABLEFUNC => &[Label::docexpr],
+            _ => &[],
+        };
+        let mut arguments = Arguments::new();
+        let mut marks = Marks::new();
+        let fields = || {
+            let fields = node.fields().iter();
+            fields.filter(|(_, role, _)| *role == Role::Inside)
+        };
+        for (label, _, value) in fields().filter(|(label, ..)| first.contains(label)) {
+            marks.extend(self.one_field(*label, value, &mut arguments)?);
+        }
+        let stands = (!first.is_empty()).then(|| marks.clone());
+        let is_only_compared = matches!(node.kind, Kind::CASEEXPR | Kind::ARRAYCOERCEEXPR);
+        if is_only_compared {
+            // Or goes on through what the others make of it.
+            marks = json::without_json(marks);
+        }
+        let before = stands.map(|stands| self.stands.replace(stands));
+        for (label, _, value) in fields().filter(|(label, ..)| !first.contains(label)) {
+            if *label != Label::orig_query {
+                marks.extend(self.one_field(*label, value, &mut arguments)?);
+            }
+        }
+        if let Some(before) = before {
+            self.stands = before;
+        }
+        // `func` was made from it and does the same.
+        if let Some(query) = node.node(Label::orig_query) {
+            self.query(query)?;
+        }
+        Ok((marks, arguments))
+    }
+
+    fn one_field(
+        &mut self,
+        label: Label,
+        value: &'a Value<'a>,
+        arguments: &mut Arguments<'a>,
+    ) -> Found<Marks> {
+        let Value::List(values) = value else {
+            let marks = self.expression(value)?;
+            self.work(marks.len())?;
+            return Ok(marks);
+        };
+        if label != Label::args {
+            return self.all(values);
+        }
+        let mut all = Marks::new();
+        for node in values.iter().filter_map(Value::as_node) {
+            let marks = self.node(node)?;
+            self.work(marks.len())?;
+            all.extend(marks.iter().copied());
+            arguments.push((node, marks));
+        }
+        Ok(all)
     }
 
     /// Whether it makes a JSON value out of a column. Nobody knew that the text in it was JSON.
     fn reads_json(&mut self, node: &'a Node<'a>) -> Found<bool> {
         let reads = match node.kind {
-            Kind::COERCEVIAIO => self.traits_of(type_of(node)?).has_json,
+            Kind::COERCEVIAIO
+            | Kind::ARRAYCOERCEEXPR
+            | Kind::RELABELTYPE
+            | Kind::COERCETODOMAIN => {
+                let from = type_of(node.node(Label::arg).ok_or(Doubt::Shape)?)?;
+                self.traits_of(type_of(node)?).has_json && !self.traits_of(from).has_json
+            }
             Kind::JSONVALUEEXPR => true,
             Kind::JSONCONSTRUCTOREXPR => {
                 is_nothing(node.get(Label::func)) && node.list(Label::args).len() == 1
@@ -295,24 +364,54 @@ impl<'a> Walk<'a> {
         if !reads {
             return Ok(false);
         }
-        let inside = nodes_in(node);
+        let from = [Label::arg, Label::args, Label::raw_expr].into_iter();
+        let mut inside = Vec::new();
+        for value in from.filter_map(|label| node.get(label)) {
+            collect(value, &mut inside);
+        }
+        let inside: Vec<_> = inside.into_iter().flat_map(nodes_in).collect();
         self.work(inside.len())?;
-        Ok(inside.iter().any(|node| node.kind == Kind::VAR))
+        // A subquery that is compared, and `SET (a, b) = (SELECT …)`, hand their values on in a parameter.
+        Ok(inside.iter().any(|node| {
+            let parameter = node.word(Label::paramkind);
+            node.kind == Kind::VAR || parameter.is_some_and(|kind| kind != OF_THE_SENDER)
+        }))
+    }
+
+    fn constant(&mut self, node: &'a Node<'a>) -> Found<Marks> {
+        let told = self.told(node)?.unwrap_or_default();
+        if told.is_strange {
+            self.unknown_syntax("a letter that this database keeps in another way than UTF-8");
+            return Ok(Marks::from([Mark::Odd]));
+        }
+        Ok(told.is_guess.then_some(Mark::Guess).into_iter().collect())
     }
 
     fn parameter(&mut self, node: &'a Node<'a>) -> Found<Marks> {
-        match node.word(Label::paramkind) {
-            Some(OF_THE_SENDER) if !self.compared.contains(&ptr::from_ref(node)) => {
+        let kind = node.need(Label::paramkind)?;
+        if kind == OF_THE_SENDER {
+            if !self.compared.contains(&ptr::from_ref(node)) {
                 self.parameter_of(node)?.is_used_otherwise = true;
             }
-            Some(OF_SEVERAL) => {
-                let scope = self.scopes.last().ok_or(Doubt::Shape)?;
-                let marks = scope.several.get(&node.number(Label::paramid)).cloned();
-                return Ok(marks.unwrap_or_else(|| Marks::from([Mark::Odd])));
-            }
-            _ => {}
+            let is_harmless = self.told(node)?.is_some_and(|told| !told.is_guess);
+            return Ok((!is_harmless).then_some(Mark::Guess).into_iter().collect());
         }
-        Ok(Marks::new())
+        let marks = match kind {
+            OF_SEVERAL => {
+                let scope = self.scopes.last().ok_or(Doubt::Shape)?;
+                scope.several.get(&node.number(Label::paramid))
+            }
+            OF_SUBQUERY => {
+                let columns = self.subquery.as_ref();
+                columns.and_then(|columns| columns.get(&node.number(Label::paramid)))
+            }
+            _ => None,
+        };
+        let Some(marks) = marks.cloned() else {
+            self.unknown_syntax("a parameter from nowhere");
+            return Ok(Marks::from([Mark::Odd]));
+        };
+        Ok(marks)
     }
 
     fn parameter_of(&mut self, node: &Node) -> Found<&mut Parameter> {
@@ -341,6 +440,9 @@ impl<'a> Walk<'a> {
                 continue;
             };
             let at = column.number(Label::varattno);
+            let Some(value) = value.as_node() else {
+                continue;
+            };
             for value in single_values(value) {
                 if value.kind == Kind::PARAM && value.need(Label::paramkind)? == OF_THE_SENDER {
                     self.compared.insert(ptr::from_ref(value));
@@ -404,8 +506,11 @@ impl<'a> Walk<'a> {
 
     fn subquery(&mut self, node: &'a Node<'a>) -> Found<Marks> {
         let columns = self.query(node.node(Label::subselect).ok_or(Doubt::Shape)?)?;
+        let before = self.subquery.replace(columns);
         let tested = self.field(node, Label::testexpr)?;
+        let columns = std::mem::replace(&mut self.subquery, before).unwrap_or_default();
         let all: Marks = columns.values().flatten().copied().collect();
+        self.work(all.len())?;
         match node.need(Label::subLinkType)? {
             SEVERAL_VALUES => {
                 let first = node.number::<i64>(Label::subLinkId) << 16;
@@ -419,33 +524,76 @@ impl<'a> Walk<'a> {
             EXISTS => Ok(Marks::new()),
             ONE_VALUE | ALL_VALUES => Ok(all),
             _ => {
-                let mut marks = made(&all | &tested);
-                if !self.tests_only_equality(node)? {
-                    marks = marks.into_iter().map(json::looked_into).collect();
-                }
+                // What a text or a JSON value is compared with stands in the test.
+                let all = all.into_iter().filter(|mark| !mark.is_json());
+                let marks = made(all.chain(tested).collect());
                 self.use_all(&marks);
                 self.unknown_types_in(&marks);
                 Ok(marks)
             }
         }
     }
+}
 
-    /// `= ANY (…)` does, and `< ANY (…)` does not.
-    fn tests_only_equality(&mut self, node: &'a Node<'a>) -> Found<bool> {
-        let mut tests = vec![node.node(Label::testexpr).ok_or(Doubt::Shape)?];
-        while let Some(test) = tests.pop() {
-            self.work(1)?;
-            match test.kind {
-                Kind::BOOLEXPR => tests.extend(test.nodes(Label::args)),
-                Kind::OPEXPR if self.compares_texts(test) => {}
-                _ => return Ok(false),
-            }
-        }
-        Ok(true)
+/// Whether there is a word where only nodes may be.
+fn has_word(value: &Value) -> bool {
+    match value {
+        Value::Node(_) => false,
+        Value::List(values) => values.iter().any(has_word),
+        Value::Word(word) => *word != NOTHING,
+        Value::Bytes(_) => true,
     }
 }
 
-const LOCK: &str = "a lock on rows";
+/// How the server writes that it has not planned anything yet.
+fn is_no_plan(value: &Value) -> bool {
+    match value {
+        Value::Word(word) => ["0", "-1", "false", NOTHING].contains(word),
+        Value::List(values) => matches!(&values[..], [Value::Word("b")]),
+        _ => false,
+    }
+}
+
+/// The numbers of objects behind a label. What can be missing is left out.
+fn numbers(label: Label, value: &Value) -> Found<Vec<u32>> {
+    let can_be_missing = matches!(
+        label,
+        Label::startInRangeFunc
+            | Label::endInRangeFunc
+            | Label::sortop
+            | Label::opfuncid
+            | Label::cycle_mark_neop
+    );
+    let words = match value {
+        // The first word says that these are numbers of objects.
+        Value::List(values) => values.get(1..).unwrap_or_default(),
+        value => std::slice::from_ref(value),
+    };
+    let mut numbers = Vec::new();
+    for word in words {
+        let number = match word {
+            Value::Word(word) if *word != NOTHING => word.parse().map_err(|_| Doubt::Shape)?,
+            _ => 0,
+        };
+        if number != 0 || !can_be_missing {
+            numbers.push(number);
+        }
+    }
+    Ok(numbers)
+}
+
+/// Whether somebody's own collation decides what is equal here. It can call two different texts the same, and then a
+/// harmless one finds a masked one. Those of the server never do.
+pub(super) fn is_loose(node: &Node) -> bool {
+    let mut collations = node
+        .fields()
+        .iter()
+        .filter(|(_, role, _)| *role == Role::Collation);
+    collations.any(|(label, ..)| {
+        let number: u32 = node.number(*label);
+        number >= FIRST_OF_USERS || node.numbers(*label).any(|number| number >= FIRST_OF_USERS)
+    })
+}
 
 /// Without the nodes that only give a value another type.
 fn unlabelled<'n, 'a>(mut node: &'n Node<'a>) -> &'n Node<'a> {
@@ -458,13 +606,13 @@ fn unlabelled<'n, 'a>(mut node: &'n Node<'a>) -> &'n Node<'a> {
 }
 
 /// A value, or the values of an array that the statement writes out.
-pub(super) fn single_values<'n, 'a>(value: &'n Value<'a>) -> Vec<&'n Node<'a>> {
-    let Some(node) = value.as_node().map(unlabelled) else {
-        return Vec::new();
-    };
+pub(super) fn single_values<'n, 'a>(node: &'n Node<'a>) -> Vec<&'n Node<'a>> {
+    let node = unlabelled(node);
     if node.kind == Kind::ARRAYEXPR {
-        let elements = node.list(Label::elements).iter();
-        return elements.flat_map(single_values).collect();
+        return node
+            .nodes(Label::elements)
+            .flat_map(single_values)
+            .collect();
     }
     vec![node]
 }
@@ -474,7 +622,7 @@ pub(super) fn nodes_in<'n, 'a>(node: &'n Node<'a>) -> Vec<&'n Node<'a>> {
     let mut all = vec![node];
     let mut at = 0;
     while let Some(node) = all.get(at).copied() {
-        for (_, value) in node.fields() {
+        for (.., value) in node.fields() {
             collect(value, &mut all);
         }
         at += 1;

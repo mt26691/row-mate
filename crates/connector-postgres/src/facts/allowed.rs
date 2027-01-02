@@ -6,15 +6,88 @@ pub(super) const FIRST_OF_USERS: u32 = 16384;
 
 /// `json` and `jsonb`.
 pub(super) const JSON: [u32; 2] = [114, 3802];
+pub(super) const NAME: u32 = 19;
+const BPCHAR: u32 = 1042;
 /// `name`, `text`, `bpchar`, `varchar`.
-pub(super) const TEXT: [u32; 4] = [19, 25, 1042, 1043];
-/// Truth, numbers, times and `uuid`: a piece of JSON that is one of these holds no key.
-pub(super) const SIMPLE: [u32; 14] = [
-    16, 20, 21, 23, 700, 701, 1700, 1082, 1083, 1114, 1184, 1186, 1266, 2950,
+pub(super) const TEXT: [u32; 4] = [NAME, 25, BPCHAR, 1043];
+/// Truth, numbers, times, `uuid` and the addresses of networks: none of them can hold an object.
+pub(super) const SIMPLE: [u32; 20] = [
+    16, 20, 21, 23, 26, 700, 701, 790, 1700, 1082, 1083, 1114, 1184, 1186, 1266, 2950, 650, 774,
+    829, 869,
 ];
 
-/// Extensions that somebody has read. Their functions count as known unless they are volatile.
-pub(super) const EXTENSIONS: [&str; 2] = ["citext", "pg_trgm"];
+/// A cast to one of these leaves the keys in a JSON value where they can be found again. `name` cuts them, and an array or
+/// a row writes them in another way.
+pub(super) fn keeps_keys(of_type: u32) -> bool {
+    JSON.contains(&of_type) || TEXT.contains(&of_type) && ![NAME, BPCHAR].contains(&of_type)
+}
+
+/// The same for where the value comes from. Every `bpchar` was made by a cast that has read its keys already.
+pub(super) fn writes_keys(of_type: u32) -> bool {
+    keeps_keys(of_type) || of_type == BPCHAR
+}
+
+/// The functions of extensions that somebody has read, as `name(type,type)`. Volatile ones are left out.
+///
+/// The extension alone proves nothing: whoever owns the database can add a function of his own to it. But only a superuser
+/// can create one in C, or one that is a part of the server. The same holds for base types and for the order of a type,
+/// so for these it is enough that they belong to one of these extensions.
+pub(super) const EXTENSIONS: [(&str, &[&str]); 2] = [
+    (
+        "citext",
+        &[
+            "citext(bool)",
+            "citext(bpchar)",
+            "citext(inet)",
+            "citext_cmp(citext,citext)",
+            "citext_eq(citext,citext)",
+            "citext_ge(citext,citext)",
+            "citext_gt(citext,citext)",
+            "citext_hash(citext)",
+            "citext_hash_extended(citext,int8)",
+            "citext_larger(citext,citext)",
+            "citext_le(citext,citext)",
+            "citext_lt(citext,citext)",
+            "citext_ne(citext,citext)",
+            "citext_pattern_cmp(citext,citext)",
+            "citext_pattern_ge(citext,citext)",
+            "citext_pattern_gt(citext,citext)",
+            "citext_pattern_le(citext,citext)",
+            "citext_pattern_lt(citext,citext)",
+            "citext_smaller(citext,citext)",
+            "max(citext)",
+            "min(citext)",
+            "texticlike(citext,citext)",
+            "texticlike(citext,text)",
+            "texticnlike(citext,citext)",
+            "texticnlike(citext,text)",
+            "texticregexeq(citext,citext)",
+            "texticregexeq(citext,text)",
+            "texticregexne(citext,citext)",
+            "texticregexne(citext,text)",
+        ],
+    ),
+    (
+        "pg_trgm",
+        &[
+            "show_limit()",
+            "show_trgm(text)",
+            "similarity(text,text)",
+            "similarity_dist(text,text)",
+            "similarity_op(text,text)",
+            "strict_word_similarity(text,text)",
+            "strict_word_similarity_commutator_op(text,text)",
+            "strict_word_similarity_dist_commutator_op(text,text)",
+            "strict_word_similarity_dist_op(text,text)",
+            "strict_word_similarity_op(text,text)",
+            "word_similarity(text,text)",
+            "word_similarity_commutator_op(text,text)",
+            "word_similarity_dist_commutator_op(text,text)",
+            "word_similarity_dist_op(text,text)",
+            "word_similarity_op(text,text)",
+        ],
+    ),
+];
 
 /// The stable and volatile functions that only read, as `regprocedure` writes them. An immutable one of PostgreSQL itself
 /// needs no entry, as long as it does not take the inner form of a type, which makes it run code that an argument names.
@@ -202,10 +275,12 @@ pub(super) enum OfJson {
     /// Looks at the keys that it is given.
     ByKey,
     /// Hands on the value, or a part of it, and looks at no key.
+    Piece,
+    /// Puts values together, and looks at no key.
     Whole,
     /// Says nothing about the values.
     Nothing,
-    /// Whether two texts are the same. Whoever asks has to know the value already.
+    /// Whether two texts are the same.
     Equal,
     /// Turns a text into something simple.
     Simple,
@@ -227,19 +302,16 @@ pub(super) fn of_json(function: &str) -> Option<OfJson> {
         "object_field",
         "object_field_text",
     ];
-    let whole = [
-        "agg",
+    let piece = [
         "array_element",
         "array_element_text",
         "array_elements",
         "array_elements_text",
-        "build_array",
-        "build_object",
         "concat",
-        "object_agg",
         "pretty",
         "strip_nulls",
     ];
+    let whole = ["agg", "build_array", "build_object", "object_agg"];
     let nothing = ["array_length", "object_keys", "typeof"];
     match function {
         "texteq" | "textne" => Some(OfJson::Equal),
@@ -252,6 +324,8 @@ pub(super) fn of_json(function: &str) -> Option<OfJson> {
             let function = of_both?;
             if by_key.contains(&function) {
                 Some(OfJson::ByKey)
+            } else if piece.contains(&function) {
+                Some(OfJson::Piece)
             } else if whole.contains(&function) {
                 Some(OfJson::Whole)
             } else if nothing.contains(&function) {

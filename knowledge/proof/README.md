@@ -5,7 +5,7 @@ Shows that PostgreSQL's own statement tree is enough to decide whether an agent'
 | File | Holds |
 | --- | --- |
 | `statement_tree.py` | The walker: what is not known, where output columns come from, which masked columns are used otherwise, what a write copies, what a value is compared with |
-| `cases.json` | A small schema, 546 attacks, 98 everyday statements, and the expected answers. The tests of `connector-postgres` read it too. |
+| `cases.json` | A small schema, 692 attacks, 127 everyday statements, and the expected answers. The tests of `connector-postgres` read it too. |
 | `statement_tree_cases.py` | The lists of allowed functions and catalogs. Runs the cases. |
 | `statement_tree_fuzz.py` | Random names. None may make a statement look safer than it does with plain names. |
 | `statement_tree_compare.py` | Reads and judges trees for the tests of `connector-postgres`, which compare that with what they find |
@@ -20,6 +20,8 @@ Needs the servers from `scripts/dev-env.sh pg`, and the Python with `psycopg` th
 ~/.cache/tandem-dev/python/bin/python knowledge/proof/statement_tree_fuzz.py 30 5515 5516 5517 5518 5519
 ```
 
+Besides the cases it puts something unknown into every label of every tree that is known, and each has to be noticed.
+
 `refuse` means not a read. `ask` means a masked column is used in another way than plain output. `masked` means it runs and values are replaced. `run` means it runs and nothing is masked.
 
 The Rust version in `connector-postgres` must give the same answer for every case. A new way to attack it goes into `cases.json` first. `{n}` in a shape stands for each of the names of its group.
@@ -30,9 +32,15 @@ Every test run compares how both read and judge the trees of all cases, of a few
 TANDEM_TREE_SECONDS=60 cargo test-one tandem-connector-postgres python:: -- --nocapture
 ```
 
+Whether a statement gives something away is asked of the server itself: two databases are alike except for what is masked, and everything that runs freely has to look the same in both. This goes on for half an hour with new statements, and prints each one that does not:
+
+```bash
+TANDEM_PG=15,19 TANDEM_TREE_SECONDS=1800 cargo test-one tandem-connector-postgres twins:: -- --nocapture
+```
+
 ## What it does not show
 
-- The list of allowed functions goes by name. The product keeps signatures, for each version (T503).
+- The list of allowed functions of the server goes by name. The product keeps signatures, for each version (T503). Those of extensions have theirs already.
 - `SHOW`, `EXPLAIN` and session statements have no tree. They only appear here as refused (T504).
 - Functions the human allowed (SAFE-4) are not in it.
 - A mask that stays after a column was renamed (T314) is not in it: the proof reads masks by name.

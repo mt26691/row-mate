@@ -1,5 +1,5 @@
 //! Every kind of node that a tree may hold, with every label that it may have, from PostgreSQL 15 to 19. A kind or a label
-//! that is not here means that the server knows something that we do not.
+//! that is not here means that the server knows something that we do not. Behind each label stands its [`Role`].
 //!
 //! A new version of PostgreSQL can add a line here only after somebody has looked at what the new part does, and with
 //! it in `knowledge/proof/statement_tree.py`. A test compares the two.
@@ -25,8 +25,57 @@ macro_rules! labels {
     };
 }
 
+/// What the value of a label is, and who looks at it.
+///
+/// Nothing is skipped in silence. The walk of `facts` looks at every node, and what it has not seen at the end makes the
+/// statement not known, also if it stands behind a label that should have none. A word where a node belongs does the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// It holds an expression or a part of a query, which the walk looks into. So does every label without a role.
+    Inside,
+    /// The number of a function, which has to be known.
+    Function,
+    /// The same for the function behind an operator.
+    Operator,
+    /// A type of which a value is made here. That runs code of the type.
+    Makes,
+    /// The type of a value that was made before. It sticks to the value.
+    Type,
+    /// What counts as equal.
+    Collation,
+    /// The walk reads it by its name.
+    Value,
+
+    // The rest says nothing that matters for what a statement reads and shows:
+    /// Where it stands in the text.
+    Place,
+    /// A name. Nothing goes by those that a statement can choose.
+    Name,
+    /// One of several forms that all count alike.
+    Form,
+    /// The same once more: another label says it, or the values in the node do.
+    Twin,
+    /// What cuts a value to a length is a function of its own, or a cast that counts as reading all of it.
+    Length,
+    /// The server checks it by itself.
+    Rights,
+    /// Empty, because nothing is planned yet. The walk checks that.
+    Plan,
+    /// Only a write has it, and that asks in any case.
+    Write,
+}
+
+macro_rules! role {
+    () => {
+        Role::Inside
+    };
+    ($role:ident) => {
+        Role::$role
+    };
+}
+
 macro_rules! kinds {
-    ($($kind:ident: $($label:ident)*;)*) => {
+    ($($kind:ident: $($label:ident $(/$role:ident)?)*;)*) => {
         /// Named as the server names them.
         #[allow(clippy::upper_case_acronyms)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,9 +102,9 @@ macro_rules! kinds {
             }
 
             /// What a node of this kind may have.
-            pub fn labels(self) -> &'static [Label] {
+            pub fn labels(self) -> &'static [(Label, Role)] {
                 match self {
-                    $(Self::$kind => &[$(Label::$label,)*],)*
+                    $(Self::$kind => &[$((Label::$label, role!($($role)?)),)*],)*
                 }
             }
         }
@@ -101,90 +150,112 @@ labels! {
 }
 
 kinds! {
-    AGGREF: aggargtypes aggcollid aggdirectargs aggdistinct aggfilter aggfnoid aggkind agglevelsup aggno aggorder
-        aggpresorted aggsplit aggstar aggtransno aggtranstype aggtype aggvariadic args inputcollid location;
-    ALIAS: aliasname colnames;
-    ARRAYCOERCEEXPR: arg coerceformat elemexpr location resultcollid resulttype resulttypmod;
-    ARRAYEXPR: array_collid array_typeid element_typeid elements list_end list_start location multidims;
-    BOOLEANTEST: arg booltesttype location;
-    BOOLEXPR: args boolop location;
-    CASEEXPR: arg args casecollid casetype defresult location;
-    CASETESTEXPR: collation typeId typeMod;
-    CASEWHEN: expr location result;
-    COALESCEEXPR: args coalescecollid coalescetype location;
-    COERCETODOMAIN: arg coercionformat location resultcollid resulttype resulttypmod;
-    COERCEVIAIO: arg coerceformat location resultcollid resulttype;
-    COLLATEEXPR: arg collOid location;
-    COMMONTABLEEXPR: aliascolnames ctecolcollations ctecolnames ctecoltypes ctecoltypmods ctematerialized ctename
-        ctequery cterecursive cterefcount cycle_clause location search_clause;
-    CONST: constbyval constcollid constisnull constlen consttype consttypmod constvalue location;
-    CONVERTROWTYPEEXPR: arg convertformat location resulttype;
-    CTECYCLECLAUSE: cycle_col_list cycle_mark_collation cycle_mark_column cycle_mark_default cycle_mark_neop
-        cycle_mark_type cycle_mark_typmod cycle_mark_value cycle_path_column location;
-    CTESEARCHCLAUSE: location search_breadth_first search_col_list search_seq_column;
-    DISTINCTEXPR: args inputcollid location opcollid opfuncid opno opresulttype opretset;
-    FIELDSELECT: arg fieldnum resultcollid resulttype resulttypmod;
+    AGGREF: aggargtypes/Twin aggcollid/Collation aggdirectargs aggdistinct aggfilter aggfnoid/Function aggkind/Form
+        agglevelsup/Form aggno/Plan aggorder aggpresorted/Plan aggsplit/Plan aggstar/Form aggtransno/Plan
+        aggtranstype/Plan aggtype/Type aggvariadic/Form args inputcollid/Collation location/Place;
+    ALIAS: aliasname/Name colnames/Name;
+    ARRAYCOERCEEXPR: arg coerceformat/Form elemexpr location/Place resultcollid/Collation resulttype/Makes
+        resulttypmod/Length;
+    ARRAYEXPR: array_collid/Collation array_typeid/Type element_typeid/Twin elements list_end/Place list_start/Place
+        location/Place multidims/Form;
+    BOOLEANTEST: arg booltesttype/Form location/Place;
+    BOOLEXPR: args boolop/Form location/Place;
+    CASEEXPR: arg args casecollid/Collation casetype/Type defresult location/Place;
+    CASETESTEXPR: collation/Collation typeId/Type typeMod/Length;
+    CASEWHEN: expr location/Place result;
+    COALESCEEXPR: args coalescecollid/Collation coalescetype/Type location/Place;
+    COERCETODOMAIN: arg coercionformat/Form location/Place resultcollid/Collation resulttype/Makes resulttypmod/Length;
+    COERCEVIAIO: arg coerceformat/Form location/Place resultcollid/Collation resulttype/Makes;
+    COLLATEEXPR: arg collOid/Collation location/Place;
+    COMMONTABLEEXPR: aliascolnames/Name ctecolcollations/Twin ctecolnames/Name ctecoltypes/Twin ctecoltypmods/Length
+        ctematerialized/Form ctename/Value ctequery cterecursive/Value cterefcount/Twin cycle_clause location/Place
+        search_clause;
+    CONST: constbyval/Form constcollid/Collation constisnull/Twin constlen/Value consttype/Makes consttypmod/Length
+        constvalue/Value location/Place;
+    CONVERTROWTYPEEXPR: arg convertformat/Form location/Place resulttype/Makes;
+    CTECYCLECLAUSE: cycle_col_list/Name cycle_mark_collation/Twin cycle_mark_column/Name cycle_mark_default
+        cycle_mark_neop/Operator cycle_mark_type/Twin cycle_mark_typmod/Length cycle_mark_value cycle_path_column/Name
+        location/Place;
+    CTESEARCHCLAUSE: location/Place search_breadth_first/Form search_col_list/Name search_seq_column/Name;
+    DISTINCTEXPR: args inputcollid/Collation location/Place opcollid/Collation opfuncid/Function opno/Operator
+        opresulttype/Type opretset/Form;
+    FIELDSELECT: arg fieldnum/Form resultcollid/Collation resulttype/Type resulttypmod/Length;
     FROMEXPR: fromlist quals;
-    FUNCEXPR: args funccollid funcformat funcid funcresulttype funcretset funcvariadic inputcollid location;
-    GROUPINGFUNC: agglevelsup args cols location refs;
-    GROUPINGSET: content kind location;
-    INFERENCEELEM: expr infercollid inferopclass;
-    JOINEXPR: alias isNatural join_using_alias jointype larg quals rarg rtindex usingClause;
-    JSONBEHAVIOR: btype coerce expr location;
-    JSONCONSTRUCTOREXPR: absent_on_null args coercion format func location orig_query returning r#type unique;
-    JSONEXPR: collation column_name format formatted_expr location omit_quotes on_empty on_error op passing_names
-        passing_values path_spec returning use_io_coercion use_json_coercion wrapper;
-    JSONFORMAT: encoding format_type location;
-    JSONISPREDICATE: expr exprBaseType format item_type location unique_keys;
-    JSONRETURNING: format typid typmod;
-    JSONTABLEPATH: name value;
-    JSONTABLEPATHSCAN: child colMax colMin errorOnError path;
+    FUNCEXPR: args funccollid/Collation funcformat/Form funcid/Function funcresulttype/Makes funcretset/Form
+        funcvariadic/Form inputcollid/Collation location/Place;
+    GROUPINGFUNC: agglevelsup/Form args cols/Plan location/Place refs/Twin;
+    GROUPINGSET: content/Value kind/Form location/Place;
+    INFERENCEELEM: expr infercollid/Write inferopclass/Write;
+    JOINEXPR: alias/Name isNatural/Twin join_using_alias/Name jointype/Form larg quals rarg rtindex/Twin
+        usingClause/Twin;
+    JSONBEHAVIOR: btype/Form coerce/Form expr location/Place;
+    JSONCONSTRUCTOREXPR: absent_on_null/Form args coercion format func location/Place orig_query returning r#type/Form
+        unique/Form;
+    JSONEXPR: collation/Collation column_name/Name format formatted_expr location/Place omit_quotes/Form on_empty
+        on_error op/Form passing_names/Name passing_values path_spec returning use_io_coercion/Form
+        use_json_coercion/Form wrapper/Form;
+    JSONFORMAT: encoding/Form format_type/Form location/Place;
+    JSONISPREDICATE: expr exprBaseType/Twin format item_type/Form location/Place unique_keys/Form;
+    JSONRETURNING: format typid/Makes typmod/Length;
+    JSONTABLEPATH: name/Name value;
+    JSONTABLEPATHSCAN: child colMax/Form colMin/Form errorOnError/Form path;
     JSONTABLESIBLINGJOIN: lplan rplan;
     JSONVALUEEXPR: format formatted_expr raw_expr;
-    MERGEACTION: commandType matchKind matched r#override qual targetList updateColnos;
-    MINMAXEXPR: args inputcollid location minmaxcollid minmaxtype op;
-    NAMEDARGEXPR: arg argnumber location name;
-    NEXTVALUEEXPR: seqid typeId;
-    NULLIFEXPR: args inputcollid location opcollid opfuncid opno opresulttype opretset;
-    NULLTEST: arg argisrow location nulltesttype;
-    ONCONFLICTEXPR: action arbiterElems arbiterWhere constraint exclRelIndex exclRelTlist lockStrength onConflictSet
-        onConflictWhere;
-    OPEXPR: args inputcollid location opcollid opfuncid opno opresulttype opretset;
-    PARAM: location paramcollid paramid paramkind paramtype paramtypmod;
-    QUERY: canSetTag commandType constraintDeps cteList distinctClause groupClause groupDistinct groupingSets hasAggs
-        hasDistinctOn hasForUpdate hasGroupRTE hasModifyingCTE hasRecursive hasRowSecurity hasSubLinks hasTargetSRFs
-        hasWindowFuncs havingQual isReturn jointree limitCount limitOffset limitOption mergeActionList
-        mergeJoinCondition mergeTargetRelation mergeUseOuterJoin onConflict r#override querySource resultRelation
-        returningList returningNewAlias returningOldAlias rowMarks rtable rteperminfos setOperations sortClause stmt_len
-        stmt_location targetList utilityStmt windowClause withCheckOptions;
-    RANGETBLENTRY: alias checkAsUser colcollations coltypes coltypmods ctelevelsup ctename eref extraUpdatedCols
-        funcordinality functions groupexprs inFromCl inh insertedCols join_using_alias joinaliasvars joinleftcols
-        joinmergedcols joinrightcols jointype lateral perminfoindex relid relkind rellockmode requiredPerms rtekind
-        securityQuals security_barrier selectedCols self_reference subquery tablefunc tablesample updatedCols
-        values_lists;
-    RANGETBLFUNCTION: funccolcollations funccolcount funccolnames funccoltypes funccoltypmods funcexpr funcparams;
-    RANGETBLREF: rtindex;
-    RELABELTYPE: arg location relabelformat resultcollid resulttype resulttypmod;
-    ROWCOMPAREEXPR: cmptype inputcollids largs opfamilies opnos rargs rctype;
-    ROWMARKCLAUSE: pushedDown rti strength waitPolicy;
-    ROWEXPR: args colnames location row_format row_typeid;
-    RTEPERMISSIONINFO: checkAsUser inh insertedCols relid requiredPerms selectedCols updatedCols;
-    SCALARARRAYOPEXPR: args hashfuncid inputcollid location negfuncid opfuncid opno useOr;
-    SETOPERATIONSTMT: all colCollations colTypes colTypmods groupClauses larg op rarg;
-    SORTGROUPCLAUSE: eqop hashable nulls_first reverse_sort sortop tleSortGroupRef;
-    SQLVALUEFUNCTION: location op r#type typmod;
-    SUBLINK: location operName subLinkId subLinkType subselect testexpr;
-    SUBSCRIPTINGREF: refassgnexpr refcollid refcontainertype refelemtype refexpr reflowerindexpr refrestype reftypmod
-        refupperindexpr;
-    TABLEFUNC: colcollations coldefexprs colexprs colnames coltypes coltypmods colvalexprs docexpr functype location
-        notnulls ns_names ns_uris ordinalitycol passingvalexprs plan rowexpr;
-    TABLESAMPLECLAUSE: args repeatable tsmhandler;
-    TARGETENTRY: expr resjunk resname resno resorigcol resorigtbl ressortgroupref;
-    VAR: location varattno varattnosyn varcollid varlevelsup varno varnosyn varnullingrels varreturningtype vartype
-        vartypmod;
-    WINDOWCLAUSE: copiedOrder endInRangeFunc endOffset frameOptions inRangeAsc inRangeColl inRangeNullsFirst name
-        orderClause partitionClause refname runCondition startInRangeFunc startOffset winref;
-    WINDOWFUNC: aggfilter args ignore_nulls inputcollid location runCondition winagg wincollid winfnoid winref winstar
-        wintype;
-    WITHCHECKOPTION: cascaded kind polname qual relname;
+    MERGEACTION: commandType/Write matchKind/Write matched/Write r#override/Write qual targetList updateColnos/Write;
+    MINMAXEXPR: args inputcollid/Collation location/Place minmaxcollid/Collation minmaxtype/Type op/Form;
+    NAMEDARGEXPR: arg argnumber/Form location/Place name/Name;
+    NEXTVALUEEXPR: seqid/Form typeId/Type;
+    NULLIFEXPR: args inputcollid/Collation location/Place opcollid/Collation opfuncid/Function opno/Operator
+        opresulttype/Type opretset/Form;
+    NULLTEST: arg argisrow/Form location/Place nulltesttype/Form;
+    ONCONFLICTEXPR: action/Write arbiterElems arbiterWhere constraint/Write exclRelIndex/Value exclRelTlist
+        lockStrength/Write onConflictSet onConflictWhere;
+    OPEXPR: args inputcollid/Collation location/Place opcollid/Collation opfuncid/Function opno/Operator
+        opresulttype/Type opretset/Form;
+    PARAM: location/Place paramcollid/Collation paramid/Value paramkind/Value paramtype/Makes paramtypmod/Length;
+    QUERY: canSetTag/Value commandType/Value constraintDeps/Form cteList distinctClause groupClause groupDistinct/Form
+        groupingSets hasAggs/Twin hasDistinctOn/Value hasForUpdate/Value hasGroupRTE/Twin hasModifyingCTE/Twin
+        hasRecursive/Twin hasRowSecurity/Twin hasSubLinks/Twin hasTargetSRFs/Twin hasWindowFuncs/Twin havingQual
+        isReturn/Form jointree limitCount limitOffset limitOption/Form mergeActionList mergeJoinCondition
+        mergeTargetRelation/Write mergeUseOuterJoin/Write onConflict r#override/Write querySource/Form
+        resultRelation/Value returningList returningNewAlias/Name returningOldAlias/Name rowMarks rtable rteperminfos
+        setOperations sortClause stmt_len/Place stmt_location/Place targetList utilityStmt windowClause
+        withCheckOptions;
+    RANGETBLENTRY: alias/Name checkAsUser/Rights colcollations/Twin coltypes/Twin coltypmods/Length ctelevelsup/Value
+        ctename/Value eref/Name extraUpdatedCols/Write funcordinality/Form functions groupexprs inFromCl/Value inh/Form
+        insertedCols/Rights join_using_alias/Name joinaliasvars joinleftcols/Twin joinmergedcols/Twin
+        joinrightcols/Twin jointype/Form lateral/Form perminfoindex/Rights relid/Value relkind/Value rellockmode/Form
+        requiredPerms/Rights rtekind/Value securityQuals security_barrier/Form selectedCols/Rights self_reference/Twin
+        subquery tablefunc tablesample updatedCols/Rights values_lists;
+    RANGETBLFUNCTION: funccolcollations/Twin funccolcount/Twin funccolnames/Name funccoltypes/Makes
+        funccoltypmods/Length funcexpr funcparams/Plan;
+    RANGETBLREF: rtindex/Value;
+    RELABELTYPE: arg location/Place relabelformat/Form resultcollid/Collation resulttype/Type resulttypmod/Length;
+    ROWCOMPAREEXPR: cmptype/Form inputcollids/Collation largs opfamilies/Twin opnos/Operator rargs rctype/Form;
+    ROWMARKCLAUSE: pushedDown/Form rti/Form strength/Form waitPolicy/Form;
+    ROWEXPR: args colnames/Name location/Place row_format/Form row_typeid/Type;
+    RTEPERMISSIONINFO: checkAsUser/Rights inh/Rights insertedCols/Rights relid/Rights requiredPerms/Rights
+        selectedCols/Rights updatedCols/Rights;
+    SCALARARRAYOPEXPR: args hashfuncid/Plan inputcollid/Collation location/Place negfuncid/Plan opfuncid/Function
+        opno/Operator useOr/Form;
+    SETOPERATIONSTMT: all/Value colCollations/Collation colTypes/Twin colTypmods/Length groupClauses larg op/Value rarg;
+    SORTGROUPCLAUSE: eqop/Operator hashable/Form nulls_first/Form reverse_sort/Form sortop/Operator
+        tleSortGroupRef/Value;
+    SQLVALUEFUNCTION: location/Place op/Form r#type/Type typmod/Length;
+    SUBLINK: location/Place operName/Name subLinkId/Value subLinkType/Value subselect testexpr;
+    SUBSCRIPTINGREF: refassgnexpr refcollid/Collation refcontainertype/Twin refelemtype/Twin refexpr reflowerindexpr
+        refrestype/Type reftypmod/Length refupperindexpr;
+    TABLEFUNC: colcollations/Twin coldefexprs colexprs colnames/Name coltypes/Makes coltypmods/Length colvalexprs
+        docexpr functype/Form location/Place notnulls/Form ns_names/Name ns_uris ordinalitycol/Form passingvalexprs
+        plan rowexpr;
+    TABLESAMPLECLAUSE: args repeatable tsmhandler/Function;
+    TARGETENTRY: expr resjunk/Value resname/Name resno/Value resorigcol/Twin resorigtbl/Twin ressortgroupref/Value;
+    VAR: location/Place varattno/Value varattnosyn/Name varcollid/Collation varlevelsup/Value varno/Value varnosyn/Name
+        varnullingrels/Form varreturningtype/Form vartype/Type vartypmod/Length;
+    WINDOWCLAUSE: copiedOrder/Twin endInRangeFunc/Function endOffset frameOptions/Form inRangeAsc/Form inRangeColl/Form
+        inRangeNullsFirst/Form name/Name orderClause partitionClause refname/Name runCondition/Plan
+        startInRangeFunc/Function startOffset winref/Value;
+    WINDOWFUNC: aggfilter args ignore_nulls/Form inputcollid/Collation location/Place runCondition/Plan winagg/Form
+        wincollid/Collation winfnoid/Function winref/Value winstar/Form wintype/Type;
+    WITHCHECKOPTION: cascaded/Write kind/Write polname/Name qual relname/Name;
 }

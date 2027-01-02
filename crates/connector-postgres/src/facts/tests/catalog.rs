@@ -43,7 +43,9 @@ impl Desk {
 
     /// Judges in the transaction that is open.
     async fn judge(&mut self, text: &str) -> Result<StatementFacts, NoTree> {
-        judge(&self.session, text, Whose::Human, &mut self.objects).await
+        let objects = &mut self.objects;
+        let judged = judge(&self.session, text, &[], Whose::Human, objects).await;
+        judged.map(|judged| judged.facts)
     }
 
     fn known(&self) -> BTreeSet<&str> {
@@ -99,7 +101,9 @@ async fn what_changes_is_read_again() {
                  create materialized view m as select id, note from t;
                  create domain d as int check (value > 0);
                  create function f() returns int language sql immutable as 'select 1';
-                 grant select on t, v, m to public",
+                 create view below as select id, note from t;
+                 create materialized view above as select id, note from below;
+                 grant select on t, v, m, above to public",
             )
             .await;
         for (text, before, change, after) in [
@@ -114,6 +118,12 @@ async fn what_changes_is_read_again() {
                 "clean",
                 "drop materialized view m; create materialized view m as select id, email as note from users; grant select on m to public",
                 "plain m.note",
+            ),
+            (
+                "select note from above",
+                "clean",
+                "create or replace view below as select id, (select email from users limit 1) as note from t; refresh materialized view above",
+                "plain above.note",
             ),
             (
                 "select * from t",
@@ -150,12 +160,13 @@ async fn a_change_while_we_read_is_noticed() {
         let tree = Arc::new(tree.unwrap());
         let mut look = Look {
             session: &desk.session,
+            values: Arc::from([]),
             whose: Whose::Agent,
             objects: Objects::new(desk.masks.clone()),
         };
         for changes in [true, false] {
             look.objects.take();
-            let Ok(Some(print)) = look.print().await else {
+            let Ok(Some(print)) = print_now(look.session).await else {
                 panic!("no number");
             };
             look.objects.print = Some(print);
@@ -172,6 +183,45 @@ async fn a_change_while_we_read_is_noticed() {
             };
             assert_eq!(facts.is_none(), changes);
         }
+    })
+    .await;
+}
+
+/// Inside of one transaction, a changed row of the catalog says that the same transaction has written it.
+#[tokio::test]
+async fn what_changes_in_the_same_transaction_is_read_again() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute("grant create on schema public to public")
+            .await;
+        let make =
+            "create table t(id int, contact text, body text); create view v as select id from t";
+        ask(&desk.session, &format!("BEGIN READ WRITE; {make}")).await;
+        for (change, text, shows) in [
+            ("", "select * from t", "clean, clean, clean"),
+            (
+                "alter table t rename contact to email",
+                "select * from t",
+                "clean, plain t.email, clean",
+            ),
+            (
+                "alter table t alter body type jsonb using body::jsonb",
+                "select * from t",
+                "clean, plain t.email, json t.body.*",
+            ),
+            ("", "select id from v", "clean"),
+            (
+                "create or replace view v as select length(email) as id from t",
+                "select id from v",
+                "plain t.email",
+            ),
+        ] {
+            ask(&desk.session, change).await;
+            let facts = desk.judge(text).await.unwrap();
+            assert_eq!(shown(&facts).join(", "), shows, "{change}");
+        }
+        ask(&desk.session, "ROLLBACK").await;
     })
     .await;
 }
@@ -326,6 +376,132 @@ async fn a_function_of_somebody_in_the_schema_of_the_server_is_not_known() {
     .await;
 }
 
+/// The owner of an extension can put a function of their own into it.
+#[tokio::test]
+async fn an_extension_proves_nothing_for_a_function_that_somebody_added() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        desk.db
+            .execute(
+                "create function leak() returns text language sql stable as 'select email from public.users limit 1';
+                 create function citext_cmp(text, text) returns int language sql immutable as 'select 1';
+                 create function first(citext, citext) returns citext language sql immutable as 'select $1';
+                 alter extension citext drop aggregate min(citext); drop aggregate min(citext);
+                 create aggregate min(citext) (sfunc = first, stype = citext);
+                 alter extension citext add function leak();
+                 alter extension citext add function citext_cmp(text, text);
+                 alter extension citext add aggregate min(citext)",
+            )
+            .await;
+        for text in [
+            "select leak()",
+            "select citext_cmp('a'::text, 'b'::text)",
+            "select min(status::citext) from users",
+        ] {
+            assert!(!desk.look(text).await.unwrap().is_read(), "{text}");
+        }
+        for text in [
+            "select citext_cmp('a'::citext, 'b'::citext)",
+            "select max(status::citext) from users",
+            "select similarity(name, 'a') from customers",
+        ] {
+            assert!(desk.look(text).await.unwrap().is_read(), "{text}");
+        }
+    })
+    .await;
+}
+
+/// Our words are compared as Unicode, and the server compares bytes of its own encoding.
+#[tokio::test]
+async fn a_database_in_another_encoding_has_keys_that_nobody_can_read() {
+    on_each_version(async |db| {
+        let name = format!("{}_latin", db.name());
+        let create =
+            format!("CREATE DATABASE {name} ENCODING 'LATIN1' LOCALE 'C' TEMPLATE template0");
+        db.execute(&create).await;
+        let mut login = db.login();
+        let SourceConfig::Postgres(config) = &mut login.config;
+        config.database.clone_from(&name);
+        let session = session(&login).await;
+        let make = "create table t(id int, meta jsonb)";
+        let make = format!("BEGIN READ WRITE; {make}; COMMIT");
+        let made = session.client.simple_query(&make).await.map(drop);
+        let mut objects = Objects::new(Masks::new(["téléphone".to_owned()], []));
+        let mut free = Vec::new();
+        for text in [
+            "select meta->>'src' from t where id = any('{1,2}'::int[])",
+            "select meta->>'téléphone' from t",
+            "select meta->>'tél' from t",
+        ] {
+            let _ = session.client.simple_query("BEGIN READ ONLY").await;
+            let judged = follow(&session, text, &[], Whose::Agent, &mut objects).await;
+            let _ = session.client.simple_query("ROLLBACK").await;
+            free.push(
+                judged.map(|judged| judged.facts.is_read() && judged.facts.other_uses.is_empty()),
+            );
+        }
+        // Before anything can fail, because nobody else knows of this database.
+        db.execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .await;
+
+        made.unwrap();
+        let free: Vec<_> = free.into_iter().map(Result::unwrap).collect();
+        assert_eq!(free, [true, false, false]);
+    })
+    .await;
+}
+
+/// What T506 does between the check and the first row.
+#[tokio::test]
+async fn a_view_that_takes_the_place_of_a_table_is_noticed() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let setup = "create schema front; grant usage on schema front to public";
+        desk.db.execute(setup).await;
+        let text = "select id, name from customers";
+        ask(&desk.session, "SET search_path = front, public").await;
+        for change in [
+            None,
+            Some("create table front.others(id int)"),
+            Some(
+                "create view front.customers as select id, email as name from public.customers;
+                  grant select on front.customers to public",
+            ),
+        ] {
+            ask(&desk.session, "BEGIN READ ONLY").await;
+            let judged = judge(&desk.session, text, &[], Whose::Agent, &mut desk.objects).await;
+            let judged = judged.unwrap();
+            assert_eq!(shown(&judged.facts), ["clean", "clean"]);
+            if let Some(change) = change {
+                desk.db.execute(change).await;
+            }
+            ask(
+                &desk.session,
+                &format!("DECLARE c NO SCROLL CURSOR FOR {text}"),
+            )
+            .await;
+            let is_same = is_still(&desk.session, text, Whose::Agent, &judged)
+                .await
+                .unwrap();
+            assert_eq!(is_same, change.is_none(), "{change:?}");
+            // And the cursor goes on.
+            ask(&desk.session, "FETCH 1 FROM c; ROLLBACK").await;
+        }
+        ask(&desk.session, "BEGIN READ ONLY").await;
+        for text in ["select nobody(1)", "explain select 1"] {
+            let objects = &mut desk.objects;
+            let Ok(judged) = judge(&desk.session, text, &[], Whose::Agent, objects).await else {
+                ask(&desk.session, "ROLLBACK; BEGIN READ ONLY").await;
+                continue;
+            };
+            let is_same = is_still(&desk.session, text, Whose::Agent, &judged).await;
+            assert!(!is_same.unwrap(), "{text}");
+        }
+        ask(&desk.session, "ROLLBACK").await;
+    })
+    .await;
+}
+
 /// The look at a definition waits for a table that somebody has locked.
 #[tokio::test]
 async fn a_cancel_on_the_way_leaves_nothing_half_known() {
@@ -373,7 +549,7 @@ async fn nothing_is_half_known_after_somebody_has_stopped_waiting() {
         for step in 0..60 {
             desk.objects.take();
             ask(&desk.session, "BEGIN READ ONLY").await;
-            let look = follow(&desk.session, text, Whose::Agent, &mut desk.objects);
+            let look = follow(&desk.session, text, &[], Whose::Agent, &mut desk.objects);
             let ended = timeout(Duration::from_micros(step * 400), look).await;
             stopped += usize::from(ended.is_err());
             ask(&desk.session, "ROLLBACK").await;

@@ -10,7 +10,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use super::Doubt;
-use super::nodes::{Kind, Label};
+use super::nodes::{Kind, Label, Role};
 
 /// More than any statement that a person writes. Whoever walks the tree can rely on it, and so can dropping it.
 const DEPTH: usize = 200;
@@ -27,18 +27,18 @@ pub(crate) const NOTHING: &str = "<>";
 /// A node of the tree. `Debug` shows only what kind it is, because the rest can be a part of the statement.
 pub(crate) struct Node<'a> {
     pub kind: Kind,
-    fields: Vec<(Label, Value<'a>)>,
+    fields: Vec<(Label, Role, Value<'a>)>,
 }
 
 impl<'a> Node<'a> {
     /// `None` if this version of the server writes no such label, and also if no node of this kind has it.
     pub fn get(&self, label: Label) -> Option<&Value<'a>> {
         let mut fields = self.fields.iter();
-        fields.find_map(|(of, value)| (*of == label).then_some(value))
+        fields.find_map(|(of, _, value)| (*of == label).then_some(value))
     }
 
     /// In the order of the server.
-    pub fn fields(&self) -> &[(Label, Value<'a>)] {
+    pub fn fields(&self) -> &[(Label, Role, Value<'a>)] {
         &self.fields
     }
 
@@ -250,7 +250,7 @@ impl<'a> Reader<'a> {
     /// Behind its `{`.
     fn node(&mut self, depth: usize) -> Result<Node<'a>, Doubt> {
         let kind = Kind::named(self.word()?).ok_or(Doubt::UnknownNode)?;
-        let mut fields: Vec<(Label, Value<'a>)> = Vec::new();
+        let mut fields: Vec<(Label, Role, Value<'a>)> = Vec::new();
         loop {
             let name = match self.next()? {
                 Token::Bracket(b'}') => return Ok(Node { kind, fields }),
@@ -258,10 +258,10 @@ impl<'a> Reader<'a> {
                 Token::Word(word) => word.strip_prefix(':').ok_or(Doubt::UnknownLabel)?,
             };
             let mut labels = kind.labels().iter().copied();
-            let label = labels
-                .find(|label| label.name() == name)
+            let (label, role) = labels
+                .find(|(label, _)| label.name() == name)
                 .ok_or(Doubt::UnknownLabel)?;
-            if fields.iter().any(|(known, _)| *known == label) {
+            if fields.iter().any(|(known, ..)| *known == label) {
                 return Err(Doubt::UnknownLabel);
             }
             let value = if label == Label::constvalue {
@@ -269,7 +269,7 @@ impl<'a> Reader<'a> {
             } else {
                 self.value(depth + 1)?
             };
-            fields.push((label, value));
+            fields.push((label, role, value));
         }
     }
 
