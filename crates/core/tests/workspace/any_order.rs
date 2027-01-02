@@ -229,6 +229,9 @@ impl World {
                 sources: sources.iter().map(|pick| self.source(pick)).collect(),
                 group: group.map(name),
             },
+            What::SaveAgain { sources } => Command::SaveSourcesAgain {
+                sources: sources.iter().map(|pick| self.source(pick)).collect(),
+            },
             What::RenameGroup { from, to } => Command::RenameGroup {
                 from: name(from),
                 to: name(to),
@@ -340,6 +343,10 @@ impl World {
                 Command::ClientSeen(Caller::Client { id, token, at })
             }
             What::AgentsSaved => Command::AgentsSaved(self.slow.saved.clone()),
+            What::AgentsNotSaved => {
+                let (tried, there) = self.slow.refused.clone().unwrap_or_default();
+                Command::AgentsNotSaved { tried, there }
+            }
             What::StartOver => Command::StartAgentsOver,
             What::Pause(pause) => Command::PauseAgents { pause: *pause },
             What::AgentStorage(state) => Command::AgentStorageChanged(*state),
@@ -821,9 +828,7 @@ impl World {
                 continue;
             }
             assert_eq!(now.policy(source), loaded.policy(source));
-            let mode = now.agent_mode(source);
-            let gone = now.removal(source) == Some(Removal::UnderWay);
-            assert!(gone || mode == loaded.agent_mode(source));
+            assert_eq!(now.agent_mode(source), loaded.agent_mode(source));
         }
     }
 
@@ -949,13 +954,50 @@ impl World {
             assert!(comes_back.contains(&ComesBack::AllOfThem));
         }
         for source in now.sources().map(|source| source.id) {
-            let is_going = now.removal(source) == Some(Removal::UnderWay);
-            if !is_going && next.agent_mode(source) > now.agent_mode(source) {
+            if next.agent_mode(source) > now.agent_mode(source) {
                 let named = ComesBack::Source(source);
                 assert!(comes_back.contains(&named), "{named:?} in {comes_back:?}");
             }
         }
         self.check_what_is_forgotten(&next);
+        if self.slow.is_known() {
+            self.check_that_it_is_true(&next);
+            self.seen.insert("exactly what is not saved".into());
+        }
+    }
+
+    /// Nobody is asked about something that the next start would know, or would do by itself.
+    fn check_that_it_is_true(&self, next: &Workspace) {
+        let now = &self.workspace;
+        let differs = |id: SourceId| {
+            let (next, now) = (next.policy(id), now.policy(id));
+            !knows_all(&next, &now) || !knows_all(&now, &next)
+        };
+        let names = |one: &Workspace, name| one.clients().any(|client| client.name == name);
+        for one in now.comes_back() {
+            let is_true = match one {
+                ComesBack::WhatWasThere => false,
+                ComesBack::Client(name) => names(next, name.clone()),
+                ComesBack::OldToken(name) => now.clients().any(|now| {
+                    let then = next.client(now.id);
+                    now.name == *name && then.is_some_and(|then| then.token != now.token)
+                }),
+                ComesBack::AllOfThem => !next.are_agents_paused(),
+                ComesBack::Source(id) => differs(*id),
+            };
+            assert!(is_true, "{one:?} does not come back");
+        }
+        for one in now.is_forgotten() {
+            let is_true = match one {
+                Forgotten::Client(name) | Forgotten::Name(name) => now.clients().any(|now| {
+                    let then = next.client(now.id);
+                    now.name == *name && then.is_none_or(|then| then.name != now.name)
+                }),
+                Forgotten::Resume => next.are_agents_paused(),
+                Forgotten::Source(id) => differs(*id),
+            };
+            assert!(is_true, "{one:?} is not forgotten");
+        }
     }
 
     fn check_what_is_forgotten(&self, next: &Workspace) {
@@ -974,13 +1016,12 @@ impl World {
         }
         for source in now.sources() {
             let id = source.id;
-            let is_going = now.removal(id) == Some(Removal::UnderWay);
             // If the disk does not have the source of now, or nobody has heard that it does, that is what the human is
             // asked about.
             let about = |one: &Source| (one.environment, one.config.clone());
             let is_known = next.source(id).map(|one| about(one)) == Some(about(source))
                 && !self.not_stored.contains(&id);
-            if !is_going && is_known && !knows_all(&next.policy(id), &now.policy(id)) {
+            if is_known && !knows_all(&next.policy(id), &now.policy(id)) {
                 let is_named = forgotten.contains(&Forgotten::Source(id))
                     || now.comes_back().contains(&ComesBack::Source(id));
                 assert!(is_named, "{id} in {forgotten:?}");
@@ -1206,6 +1247,7 @@ fn the_steps_get_everywhere() {
         "Name is forgotten",
         "Resume is forgotten",
         "Source is forgotten",
+        "exactly what is not saved",
     ];
     let works = senders::ALL
         .iter()

@@ -2,6 +2,9 @@
 //! itself, then texts, sources and decisions about agents that the disk does not have. Each is a question of its own.
 //! Nothing is given up before the last one is answered, and the safe answer to any of them ends the quitting.
 //!
+//! A source that is being removed is there again after the next start, until its removal has ended. So it is waited for
+//! and named like all of these.
+//!
 //! The window goes only if the disk has everything at that moment. That a save worked says nothing about what was typed
 //! after it began.
 
@@ -23,10 +26,11 @@ use gpui_kit::{
     base::actions::Cancel, component::button::ButtonVariants, div,
 };
 use std::{
+    collections::BTreeSet,
     sync::Arc,
     time::{Duration, Instant},
 };
-use tandem_core::Tab;
+use tandem_core::{Removal, SourceId, Tab};
 
 /// What the kit calls every menu.
 const MENU: &str = "PopupMenu";
@@ -51,6 +55,9 @@ pub struct Leaving {
     /// When patience with the disk ends.
     until: Instant,
     _clock: Task<()>,
+    /// Those that were being removed since somebody wanted to quit. One that stays after all is no reason to go: who sees
+    /// the window go believes that the source did too.
+    removed: BTreeSet<SourceId>,
     /// The same for the keychain, which can be asking the human, from the moment in which nothing else was missing.
     keychain: Option<(Instant, Task<()>)>,
     again: Option<Task<()>>,
@@ -65,6 +72,8 @@ enum About {
     Forms,
     /// What the disk does not have.
     Disk,
+    /// Sources that are not removed, and nothing else.
+    Removal,
 }
 
 /// What is to be done about somebody who wants to quit.
@@ -112,7 +121,8 @@ impl Leaving {
     ) -> Option<Self> {
         let forms = tabs.read(cx).unsaved_forms(cx);
         let on_disk = desk.read(cx);
-        if forms.is_empty() && is_all_saved(on_disk) && !on_disk.is_storing_passwords() {
+        let is_over = !on_disk.is_storing_passwords() && on_disk.sources_that_go().is_empty();
+        if forms.is_empty() && is_all_saved(on_disk) && is_over {
             return None;
         }
         let (until, clock) = patience(storage, cx);
@@ -126,6 +136,7 @@ impl Leaving {
             has_tried: false,
             until,
             _clock: clock,
+            removed: BTreeSet::new(),
             keychain: None,
             again: None,
             asks: None,
@@ -156,13 +167,24 @@ impl Leaving {
         self.keychain = Some(patience(&self.storage, cx));
     }
 
-    pub fn next(&self, cx: &App) -> Next {
+    pub fn next(&mut self, cx: &App) -> Next {
+        let desk = self.desk.read(cx);
+        let going = desk.sources_that_go();
+        self.removed.extend(&going);
         if !self.forms.is_empty() && !self.forms_may_go {
             return Next::Ask;
         }
-        let desk = self.desk.read(cx);
         let now = cx.background_executor().now();
         if is_all_saved(desk) {
+            if self.stays_after_all(desk).next().is_some() {
+                return Next::Ask;
+            }
+            if !going.is_empty() {
+                return match now >= self.until {
+                    true => Next::Ask,
+                    false => Next::Wait,
+                };
+            }
             return match &self.keychain {
                 _ if !desk.is_storing_passwords() => Next::Go,
                 None => Next::WaitForKeychain,
@@ -179,7 +201,9 @@ impl Leaving {
         }
         // It worked, and an agent has gone on writing.
         let is_behind = || {
-            let works = storage.trouble().is_none() && !storage.do_sources_hang();
+            let works = storage.trouble_with_tabs().is_none()
+                && storage.trouble_with_agents().is_none()
+                && !storage.do_sources_hang();
             let is_behind = !desk.unsaved_tabs().is_empty() || desk.is_saving_sources();
             works && (is_behind || !is_all_decided(desk))
         };
@@ -189,6 +213,15 @@ impl Leaving {
         }
     }
 
+    /// Their removal has failed since somebody wanted to quit.
+    fn stays_after_all<'a>(&'a self, desk: &'a Desk) -> impl Iterator<Item = SourceId> + 'a {
+        let removed = self.removed.iter().copied();
+        removed.filter(|source| {
+            let removal = desk.workspace().removal(*source);
+            matches!(removal, Some(Removal::Failed(_)))
+        })
+    }
+
     pub fn asks(&self) -> bool {
         self.asks.is_some()
     }
@@ -196,6 +229,7 @@ impl Leaving {
     /// Puts the question there that is next, and the focus into it.
     pub fn ask(&mut self, window: &mut Window, cx: &mut App) {
         let about = match self.forms.is_empty() || self.forms_may_go {
+            true if is_all_saved(self.desk.read(cx)) => About::Removal,
             true => About::Disk,
             false => About::Forms,
         };
@@ -217,7 +251,7 @@ impl Leaving {
                 About::Forms => self
                     .tabs
                     .update(cx, |tabs, cx| tabs.show_unsaved_form(window, cx)),
-                About::Disk => self.before = window.focused(cx),
+                About::Disk | About::Removal => self.before = window.focused(cx),
             }
             // Quitting works from the menu too, while the window is behind another one or minimised.
             if !window.is_window_active() {
@@ -265,7 +299,53 @@ impl Leaving {
         match self.asks? {
             About::Forms => Some(self.about_forms(shell, palette)),
             About::Disk => self.about_disk(shell, palette, cx),
+            About::Removal => self.about_removal(shell, palette, cx),
         }
+    }
+
+    /// The sources that are not removed, in quotes. First those of which nobody waits for anything any more.
+    fn not_removed(&self, desk: &Desk) -> (Vec<String>, Vec<String>) {
+        let workspace = desk.workspace();
+        let name = |source| tabs::source_in_words(source, workspace);
+        let stay = self.stays_after_all(desk).filter_map(name).collect();
+        let going = desk.sources_that_go().into_iter().filter_map(name);
+        (stay, going.collect())
+    }
+
+    /// There is no second try before this one has ended.
+    fn about_removal(
+        &self,
+        shell: &WeakEntity<Shell>,
+        palette: &Palette,
+        cx: &App,
+    ) -> Option<Question> {
+        let (stay, going) = self.not_removed(self.desk.read(cx));
+        let more = (stay.len() + going.len()).checked_sub(1)?;
+        let (title, why, then) = match stay.first() {
+            Some(name) => (
+                text::stays_after_all(name, more),
+                text::STAYS_AFTER_ALL,
+                None,
+            ),
+            None => (
+                text::not_removed_yet(going.first()?, more),
+                text::NOT_REMOVED_YET,
+                Some(text::GOES_WHEN_REMOVED),
+            ),
+        };
+        let says = [Some(why), then].into_iter().flatten();
+        let says = says.collect::<Vec<_>>().join(" ");
+        let question = self
+            .question(title, says, shell)
+            .child(quiet("quit-why", why, palette).text_color(palette.text))
+            .children(then.map(|then| quiet("quit-then", then, palette)))
+            .answer(
+                parts::big_button("quit-all-the-same", text::QUIT_ALL_THE_SAME)
+                    .outline()
+                    .on_click(|_, window, _| window.remove_window()),
+            )
+            .answer(self.stays(text::STAY, shell));
+        Some(question)
     }
 
     /// Nothing saves a form by itself, so here is nothing to wait for.
@@ -317,7 +397,11 @@ impl Leaving {
             true => decision?,
             false => typed_first.clone()?,
         };
-        let more = (typed + decided.len()).saturating_sub(1);
+        let (stay, going) = self.not_removed(desk);
+        let stay = stay.iter().map(|name| text::stays(name));
+        let removals = stay.chain(going.iter().map(|name| text::goes(name)));
+        let removals: Vec<_> = removals.collect();
+        let more = (typed + decided.len() + removals.len()).saturating_sub(1);
         let lost = typed_first.map(|first| match is_about_agents {
             true => text::is_lost_too(&first, typed - 1),
             false => text::WHAT_IS_LOST.to_owned(),
@@ -328,7 +412,13 @@ impl Leaving {
         let refused = sources.iter().any(|one| !workspace.is_saved(*one));
         let refused = refused.then_some(text::SOURCE_REFUSED);
         let hangs = storage.do_sources_hang().then_some(text::DISK_IS_SLOW);
-        let why = storage.trouble().map(text::why_only).or(refused).or(hangs);
+        // For what the title is about. What is not known of it is not said of it.
+        let why = match is_about_agents {
+            true => storage.trouble_with_agents(),
+            false => storage.trouble_with_tabs(),
+        };
+        let why = why.map(text::why_only);
+        let why = why.or(refused.filter(|_| !is_about_agents)).or(hangs);
         let (title, why) = match why {
             Some(why) => {
                 let still = storage.is_still_not_saved();
@@ -340,7 +430,8 @@ impl Leaving {
         let why = why.into_iter().flatten().collect::<Vec<_>>().join(" ");
         let left = decided.len().saturating_sub(IN_FULL);
         let left = (left > 0).then(|| text::more_decisions(left));
-        let decided = || decided.iter().take(IN_FULL).map(|decision| &decision.says);
+        let decided = decided.iter().take(IN_FULL).map(|decision| &decision.says);
+        let decided = || decided.clone().chain(&removals);
         let says = [why.clone()]
             .into_iter()
             .chain(decided().map(|(what, then)| format!("{what}. {then}")))

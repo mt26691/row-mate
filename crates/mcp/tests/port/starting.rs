@@ -1,12 +1,12 @@
 //! Where the server listens, and when it stops.
 
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::thread;
 use std::time::Duration;
 
 use tandem_mcp::{Server, StartError};
 use tokio::net::TcpStream;
-use tokio::runtime::Handle;
 use tokio::time::sleep;
 
 use crate::support::{Line, Tandem, ask, good, open, start};
@@ -41,7 +41,7 @@ async fn it_listens_on_the_loopback_address_only() {
 async fn a_port_that_is_taken_is_named() {
     let (tandem, server, token) = open();
     let taken = server.port();
-    let again = Server::start(&Handle::current(), tandem.view(), taken);
+    let again = Server::start(tandem.view(), taken);
     let error = again.unwrap_err();
     assert_eq!(error, StartError::PortTaken(taken));
     assert!(error.to_string().contains(&taken.to_string()));
@@ -49,7 +49,7 @@ async fn a_port_that_is_taken_is_named() {
 
     let another = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let taken = another.local_addr().unwrap().port();
-    let refused = Server::start(&Handle::current(), tandem.view(), taken);
+    let refused = Server::start(tandem.view(), taken);
     assert_eq!(refused.unwrap_err(), StartError::PortTaken(taken));
 }
 
@@ -71,7 +71,7 @@ async fn the_port_is_free_as_soon_as_it_has_stopped() {
             assert!(line.is_closed().await);
         }
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
-        server = Server::start(&Handle::current(), tandem.view(), port).unwrap();
+        server = Server::start(tandem.view(), port).unwrap();
     }
 }
 
@@ -92,8 +92,8 @@ async fn it_ends_when_it_is_dropped() {
 async fn it_starts_from_any_thread() {
     let mut tandem = Tandem::new();
     let (_, token) = tandem.connect_agent();
-    let (on, view) = (Handle::current(), tandem.view());
-    let started = thread::spawn(move || Server::start(&on, view, 0).unwrap());
+    let view = tandem.view();
+    let started = thread::spawn(move || Server::start(view, 0).unwrap());
     let server = started.join().unwrap();
     let port = server.port();
     assert_eq!(ask(port, &good(port, &token)).await.status, 200);
@@ -106,4 +106,17 @@ async fn it_starts_from_any_thread() {
             .status,
         200
     );
+}
+
+/// What an agent sends is read beside everything that the human waits for.
+#[tokio::test]
+async fn it_answers_while_the_threads_of_the_human_are_busy() {
+    let (_tandem, server, token) = open();
+    let port = server.port();
+    let mut line = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    line.write_all(good(port, &token).as_bytes()).unwrap();
+    // The test has one thread for all its tasks, and waits here without giving it back.
+    let mut first = [0; 12];
+    line.read_exact(&mut first).unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
 }

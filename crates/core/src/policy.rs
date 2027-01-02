@@ -69,10 +69,6 @@ impl GivenFor {
         }
     }
 
-    fn is_still(&self, source: &Source) -> bool {
-        self.environment == source.environment && self.config.is_same_database(&source.config)
-    }
-
     fn is_about_the_same_as(&self, other: &Self) -> bool {
         self.environment == other.environment && self.config.is_same_database(&other.config)
     }
@@ -131,11 +127,11 @@ impl SourcePolicy {
 
     /// When the app starts. The mode itself goes down and not only what comes of it, or the next change of the label could
     /// bring it back.
-    pub(crate) fn meet(&mut self, source: &Source) {
-        let is_still = |given: &GivenFor| given.is_still(source);
+    pub(crate) fn meet(&mut self, source: &GivenFor) {
+        let is_still = |given: &GivenFor| given.is_about_the_same_as(source);
         if !self.given_for.as_ref().is_some_and(is_still) {
             self.close();
-            self.given_for = Some(GivenFor::of(source));
+            self.given_for = Some(source.clone());
         }
         self.for_production &= source.environment == Environment::Production;
         if source.environment == Environment::Production && !self.for_production {
@@ -152,17 +148,9 @@ impl SourcePolicy {
                     && self.masks.hide_more_than(&other.masks))
     }
 
-    /// Whether all that the human has decided here would hold after the next start, if that finds `stored` and the source of
-    /// now. What Tandem has found out by itself, it finds out again.
+    /// Whether all that the human has decided here would hold if the next start made `stored` of it. What Tandem has found
+    /// out by itself, it finds out again.
     pub(crate) fn is_decided_in(&self, stored: &Self) -> bool {
-        let given = (&self.given_for, &stored.given_for);
-        let closes = matches!(given, (Some(now), Some(then)) if !now.is_about_the_same_as(then));
-        let closed = closes.then(|| {
-            let mut closed = stored.clone();
-            closed.close();
-            closed
-        });
-        let stored = closed.as_ref().unwrap_or(stored);
         self.mode == stored.mode
             && self.for_production == stored.for_production
             && self.shares_work == stored.shares_work

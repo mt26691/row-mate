@@ -311,7 +311,7 @@ pub enum Mood {
     Refuses,
     IsFull,
     Panics,
-    /// It has written everything when it says that it has not. Only for tabs and layout.
+    /// It has written everything when it says that it has not. Only for tabs and layout, and for agents.
     FailsAfterwards,
     /// Does not answer before somebody opens it, and then it works.
     WaitsFor(Arc<Lock>),
@@ -528,7 +528,10 @@ impl AgentStore for FakeStore {
             return Err(StoreError::NotWritable);
         }
         self.agents.lock().unwrap().push(now.clone());
-        Ok(())
+        match *self.disk.lock().unwrap() {
+            Mood::FailsAfterwards => Err(StoreError::NotWritable),
+            _ => Ok(()),
+        }
     }
 }
 

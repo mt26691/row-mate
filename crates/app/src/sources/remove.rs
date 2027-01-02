@@ -46,6 +46,8 @@ pub(crate) struct Remove {
 pub(crate) struct Failed {
     pub why: StoreError,
     pub password: Gone,
+    /// Agents saw it before, and do not any more.
+    pub is_closed: bool,
 }
 
 pub(crate) enum RemoveEvent {
@@ -147,6 +149,13 @@ impl Remove {
             }
             Some(_) => Vec::new(),
         }
+        .into_iter()
+        .chain(
+            self.failed
+                .is_some_and(|failed| failed.is_closed)
+                .then(text::closed),
+        )
+        .collect()
     }
 
     fn answer(

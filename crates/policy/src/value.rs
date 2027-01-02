@@ -4,8 +4,9 @@ use tandem_core::{ColumnMask, NameRule, Origin, Origins, Tab};
 
 use crate::contents::{MASKED, cleaned, is_broken_json, mask};
 
-/// A value that may leave for an agent: masked, or looked at and found harmless. Nobody can make one from a text without
-/// that, so a value in full does not fit where one of these is wanted:
+/// A value that may leave for an agent: masked, or looked at and found harmless. A value in full does not fit where one of
+/// these is wanted, so nobody forgets to ask. That stops a mistake and no intent: [`Self::of_tab`] takes what a tab says as
+/// it is, and somebody could make up a tab.
 ///
 /// ```
 /// # use tandem_core::{ColumnMask, NameRule};

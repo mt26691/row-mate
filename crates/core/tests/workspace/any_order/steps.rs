@@ -82,6 +82,9 @@ pub enum What {
         sources: Vec<Pick>,
         group: Option<&'static str>,
     },
+    SaveAgain {
+        sources: Vec<Pick>,
+    },
     RenameGroup {
         from: &'static str,
         to: &'static str,
@@ -179,6 +182,7 @@ pub enum What {
         old: bool,
     },
     AgentsSaved,
+    AgentsNotSaved,
     StartOver,
     Pause(bool),
     AgentStorage(StorageState),
@@ -366,6 +370,7 @@ fn about_a_source() -> impl Strategy<Value = What> {
         8 => Just(What::IsSaved),
         3 => (prop::collection::vec(pick(), 0..3), prop::option::of(group()))
             .prop_map(|(sources, group)| What::SetGroup { sources, group }),
+        1 => prop::collection::vec(pick(), 1..3).prop_map(|sources| What::SaveAgain { sources }),
         2 => (group(), group()).prop_map(|(from, to)| What::RenameGroup { from, to }),
         1 => (pick(), any::<bool>())
             .prop_map(|(source, leave_password)| What::Remove { source, leave_password }),
@@ -403,6 +408,7 @@ fn about_agents() -> impl Strategy<Value = What> {
         2 => (prop::option::of(pick()), any::<bool>())
             .prop_map(|(client, old)| What::Seen { client, old }),
         2 => Just(What::AgentsSaved),
+        3 => Just(What::AgentsNotSaved),
         3 => Just(What::StartOver),
         2 => prop::bool::weighted(0.3).prop_map(What::Pause),
         1 => storage.prop_map(What::AgentStorage),

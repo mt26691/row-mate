@@ -20,14 +20,15 @@ use tandem_runtime::{AgentError, AgentView};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::PATIENCE;
-use super::guests::{Guest, Is};
+use super::guests::Guest;
 use super::strangers::WrongTokens;
 use crate::tools::Tools;
 
 const PATH: &str = "/mcp";
 
-/// For a whole text in a call. The default of `rmcp` too.†
-const MOST_BODY: usize = 4 * 1024 * 1024;
+/// Names and numbers, and later a statement. Nothing is larger before S4, where an agent writes a text into a tab.† JSON
+/// that is made for it takes 70 times as much memory as it is long.
+const MOST_BODY: usize = 256 * 1024;
 
 /// How long a wrong token waits for its answer after there were too many.†
 const HELD_BACK: Duration = Duration::from_secs(1);
@@ -79,16 +80,19 @@ impl Door {
         let client = match self.admit(&head) {
             Ok(client) => client,
             Err(refusal) => {
-                guest.now(Is::Stranger);
+                guest.is_a_stranger();
                 if self.has_to_wait(&refusal) {
                     sleep(HELD_BACK).await;
                 }
                 return Ok(refusal.reply());
             }
         };
-        guest.now(Is::Waiting);
-        let reply = self.serve(client, head, body).await;
-        guest.now(Is::Silent);
+        if !guest.is(client) {
+            let words = "Too many requests of this agent wait for their answers.";
+            return Ok(last(plain(StatusCode::TOO_MANY_REQUESTS, words)));
+        }
+        let reply = self.serve(client, head, body, guest).await;
+        guest.is_answered(client);
         Ok(reply)
     }
 
@@ -126,7 +130,7 @@ impl Door {
         wrong.one_more(Instant::now())
     }
 
-    async fn serve(&self, client: ClientId, head: Parts, body: Incoming) -> Reply {
+    async fn serve(&self, client: ClientId, head: Parts, body: Incoming, guest: &Guest) -> Reply {
         if head.uri.path() != PATH {
             return plain(StatusCode::NOT_FOUND, "Tandem answers at /mcp only.");
         }
@@ -134,7 +138,7 @@ impl Door {
         let body = match timeout(PATIENCE, body).await {
             Ok(Ok(body)) => body.to_bytes(),
             Ok(Err(why)) if why.is::<LengthLimitError>() => {
-                let words = "The request is larger than 4 MiB.";
+                let words = "The request is larger than 256 KiB.";
                 return last(plain(StatusCode::PAYLOAD_TOO_LARGE, words));
             }
             Ok(Err(_)) => {
@@ -146,6 +150,7 @@ impl Door {
                 return last(plain(StatusCode::REQUEST_TIMEOUT, words));
             }
         };
+        guest.waits(client);
         let head = for_the_tools(head, client);
         self.mcp
             .handle(Request::from_parts(head, Full::new(body)))

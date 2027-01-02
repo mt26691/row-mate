@@ -193,6 +193,44 @@ pub fn more_decisions(more: usize) -> String {
 
 pub const GOES_BY_ITSELF: &str = "As soon as everything is saved, Tandem quits by itself.";
 
+/// `name` is in quotes. The keychain or the disk has not answered yet.
+pub fn goes(name: &str) -> Words {
+    (
+        format!("{name} is not removed yet"),
+        "After the next start it would still be there.".into(),
+    )
+}
+
+/// It was being removed when somebody wanted to quit, and that did not work.
+pub fn stays(name: &str) -> Words {
+    (
+        format!("{name} was not removed"),
+        "It is still there.".into(),
+    )
+}
+
+/// The same for the title, if nothing else is missing. `more` is how many others there are.
+pub fn not_removed_yet(name: &str, more: usize) -> String {
+    match more {
+        0 => format!("{name} is not removed yet"),
+        more => format!("{name} and {more} more are not removed yet"),
+    }
+}
+
+pub fn stays_after_all(name: &str, more: usize) -> String {
+    match more {
+        0 => format!("{name} was not removed"),
+        more => format!("{name} and {more} more were not removed"),
+    }
+}
+
+pub const NOT_REMOVED_YET: &str = "The keychain may be waiting for an answer from you. If you quit now, the source is \
+                                   still there after the next start.";
+pub const GOES_WHEN_REMOVED: &str = "As soon as it is removed, Tandem quits by itself.";
+pub const STAYS_AFTER_ALL: &str =
+    "It is still there. Stay in Tandem to see why and to try it again.";
+pub const QUIT_ALL_THE_SAME: &str = "Quit all the same";
+
 pub const QUIT_WITHOUT_SAVING: &str = "Quit without saving";
 pub const STAY: &str = "Stay in Tandem";
 

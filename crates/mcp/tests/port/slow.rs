@@ -81,11 +81,17 @@ async fn whoever_stops_in_the_middle_is_let_go_at_once() {
 /// It hears why, although it is still sending when the answer is ready.
 #[tokio::test]
 async fn a_body_that_is_too_large_is_refused_with_the_limit() {
+    const MOST: usize = 256 * 1024;
     let (_tandem, server, token) = open();
     let port = server.port();
     let request = good(port, &token);
     let (head, _) = request.split_once("Content-Length").unwrap();
-    let body = " ".repeat(5_000_000);
+    let (_, usual) = request.split_once("\r\n\r\n").unwrap();
+    let most = format!("{usual}{}", " ".repeat(MOST - usual.len()));
+    let most = format!("{head}Content-Length: {MOST}\r\n\r\n{most}");
+    assert_eq!(ask(port, &most).await.status, 200);
+
+    let body = " ".repeat(MOST + 1);
     let announced = format!("Content-Length: {}\r\n\r\n{body}", body.len());
     let chunked = format!(
         "Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
@@ -94,7 +100,7 @@ async fn a_body_that_is_too_large_is_refused_with_the_limit() {
     for rest in [announced, chunked] {
         let heard = ask(port, &format!("{head}{rest}")).await;
         assert_eq!(heard.status, 413);
-        assert!(heard.body.contains("4 MiB"), "{}", heard.body);
+        assert!(heard.body.contains("256 KiB"), "{}", heard.body);
     }
 }
 

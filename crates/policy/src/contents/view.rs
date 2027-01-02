@@ -31,10 +31,11 @@ impl<'t> View<'t> {
         Self::read(text, pieces, false)
     }
 
-    /// The same once more for a text that holds signs in another writing: `%40` and `\u0040` are `@`, and a backslash in
-    /// front of a quote is nothing. Both are needed, because what looks like such a writing need not be one.
+    /// The same once more for a text that holds signs in another writing: `%40` and `\u0040` are `@`, a backslash in front
+    /// of a quote is nothing, and neither is a comment between `/*` and `*/`. Both are needed, because what looks like such
+    /// a writing need not be one.
     pub fn unwritten(text: &'t str, pieces: &[Range<usize>]) -> Option<Self> {
-        let has_some = text.contains(['%', '\\']);
+        let has_some = text.contains(['%', '\\']) || text.contains("/*");
         has_some.then(|| Self::read(text, pieces, true))
     }
 
@@ -45,6 +46,8 @@ impl<'t> View<'t> {
             at: Vec::with_capacity(text.len()),
         };
         let mut pieces = pieces.iter().peekable();
+        // Without an end, no comment behind it has one either.
+        let mut has_comments = unwrite;
         let mut next = 0;
         while let Some(character) = text.get(next..).and_then(|rest| rest.chars().next()) {
             let at = next;
@@ -54,6 +57,15 @@ impl<'t> View<'t> {
                 continue;
             }
             next += character.len_utf8();
+            if has_comments && character == '/' && text.as_bytes().get(next) == Some(&b'*') {
+                let end = text.get(next + 1..).and_then(|rest| rest.find("*/"));
+                if let Some(end) = end.map(|end| next + 1 + end + 2) {
+                    while pieces.next_if(|piece| piece.start < end).is_some() {}
+                    next = end;
+                    continue;
+                }
+                has_comments = false;
+            }
             if unwrite && let Some((written, end)) = written(text.as_bytes(), at) {
                 next = end;
                 if let Some(character) = written {

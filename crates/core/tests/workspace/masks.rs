@@ -135,7 +135,7 @@ fn everyday_names_with_keys_and_access_and_passes_stay() {
         ("aws_access_key_id", "accesskey"),
         ("PRIVATE_KEYS", "privatekey"),
         ("door_passcode", "passcode"),
-        ("pwd_changed_at", "pwd"),
+        ("old_pwd", "pwd"),
         ("dbPwd", "pwd"),
         // Nothing to hide in these, perhaps, and nobody can tell from the name. `SECURITY.md` says so.
         ("bus_pass_code", "passcode"),
@@ -169,6 +169,165 @@ fn everyday_names_with_keys_and_access_and_passes_stay() {
     ] {
         assert_eq!(rule.word_in(name), None, "{name}");
     }
+}
+
+/// PostgreSQL makes this of every name that was written without quotes.
+#[test]
+fn a_name_in_one_word_is_taken_apart_if_nothing_is_left_over() {
+    let rule = NameRule::default();
+    for (name, word) in [
+        ("emailaddress", "email"),
+        ("phonenumber", "phone"),
+        ("accesstoken", "token"),
+        ("refreshtoken", "token"),
+        ("passwordhash", "password"),
+        ("userpassword", "password"),
+        ("clientsecret", "secret"),
+        ("mobilephone", "mobile"),
+        ("creditcardnumber", "cardnumber"),
+        ("passportnumber", "passport"),
+        ("otpcode", "otp"),
+        ("sodienthoai", "dienthoai"),
+        ("socccd", "cccd"),
+        ("date_of_birth", "dateofbirth"),
+        ("dateofbirth", "dateofbirth"),
+        ("dateOfBirth", "dateofbirth"),
+        ("telephone", "telephone"),
+        ("cellphone", "cellphone"),
+        ("cell_phone", "cellphone"),
+        ("national_id", "nationalid"),
+        ("passphrase", "passphrase"),
+        ("pass_phrase", "passphrase"),
+        ("PGPASSWORD", "password"),
+        ("user_phonenumbers", "phone"),
+        ("EMAILADDRESSES", "email"),
+        ("accesstokens2", "token"),
+        ("usersecretkey", "secret"),
+        ("sốđiệnthoại", "dienthoai"),
+    ] {
+        assert_eq!(rule.word_in(name), Some(word), "{name}");
+    }
+    for name in [
+        "phonetic",
+        "spinner",
+        "microphone",
+        "phonebook_entries",
+        "passwordless",
+        "secretary",
+        "pinned",
+        "opinion",
+        "shipping",
+        "emailing",
+        "automobile",
+        "tokenizer",
+        "tokenized",
+        "mobility",
+        "address",
+        "accountnumber",
+        "clientcode",
+        "userid",
+        "sokhong",
+        "international_id",
+        "date_of_order",
+    ] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
+    let long = format!("{}token", "key".repeat(1_000_000));
+    assert_eq!(rule.word_in(&long), None, "that is no name");
+}
+
+/// Agents that cannot see these make people switch the masks off.
+#[test]
+fn a_name_that_only_says_something_about_a_secret_is_open() {
+    let rule = NameRule::default();
+    for name in [
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "max_tokens",
+        "maxTokens",
+        "min_tokens",
+        "token_count",
+        "tokens_total",
+        "total_input_tokens",
+        "max_output_tokens",
+        "email_verified",
+        "emailVerified",
+        "email_verified_at",
+        "is_email_verified",
+        "phone_number_verified",
+        "password_changed_at",
+        "passwordChangedAt",
+        "password_updated_at",
+        "token_expires_at",
+        "access_token_expires_at",
+        "password_version",
+        "phone_model",
+        "phone_type",
+        "card_number_type",
+        "API_KEY_TYPE",
+        "passwordhash_version",
+    ] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
+    for (name, word) in [
+        // The email that somebody has verified, and a token that was put in.
+        ("verified_email", "email"),
+        ("input_token", "token"),
+        ("output_token", "token"),
+        ("type_of_token", "token"),
+        // These count tokens and nothing else.
+        ("email_count_input", "email"),
+        ("max_password", "password"),
+        ("input_email", "email"),
+        // Something else follows.
+        ("token_type_secret", "secret"),
+        ("email_verified_token", "email"),
+        ("email_verified_by_phone", "email"),
+        ("password_version_old", "password"),
+        ("password_changed", "password"),
+        ("email_type_email", "email"),
+    ] {
+        assert_eq!(rule.word_in(name), Some(word), "{name}");
+    }
+}
+
+/// A key in JSON has every length, and one of a megabyte must not stop anything.
+#[test]
+fn a_long_name_takes_no_longer_than_its_length() {
+    let rule = NameRule::default();
+    for piece in [
+        "access_key_",
+        "a_",
+        "token_id_",
+        "eMail",
+        "pass",
+        "s_",
+        "d.o.b",
+    ] {
+        let start = Instant::now();
+        rule.word_in(&piece.repeat(30_000));
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(10), "{piece}: {took:?}");
+    }
+}
+
+/// `has_phone` is no phone number. What the human has masked stays so.
+#[test]
+fn a_boolean_is_not_masked_because_of_its_name() {
+    let masks = masks([(column(1, 3, "has_phone"), by_hand())]);
+    let masked = Some(MaskReason::ByHand { since: now() });
+    assert_eq!(masks.reason_of_boolean(&column(1, 3, "has_phone")), masked);
+    let other = column(1, 4, "wants_email");
+    assert!(masks.reason(&other).is_some());
+    assert_eq!(masks.reason_of_boolean(&other), None);
+    // Its name was the better reason when the human masked it.
+    let had = MaskRule::HadName {
+        name: other.name.clone(),
+        until: None,
+    };
+    let masks = self::masks([(other.clone(), had)]);
+    assert!(masks.reason_of_boolean(&other).is_some());
 }
 
 #[test]

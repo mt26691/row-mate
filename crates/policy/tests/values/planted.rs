@@ -190,6 +190,37 @@ fn a_secret_that_is_packed_once_or_twice_is_found() {
     }
 }
 
+/// A mail and PostgreSQL's `encode` begin a new line every 76 signs, whatever is cut in two there.
+#[test]
+fn a_secret_in_base64_is_found_wherever_the_line_ends() {
+    for (secret, text) in SECRETS {
+        for before in 0..60 {
+            let text = format!("{} {text} {}", "a".repeat(before), "b ".repeat(40));
+            let whole = base64(text.as_bytes());
+            for (width, line) in [(76, "\n"), (76, "\r\n"), (64, "\n  ")] {
+                let lines: Vec<&str> = (0..whole.len())
+                    .step_by(width)
+                    .map(|at| &whole[at..whole.len().min(at + width)])
+                    .collect();
+                let value = format!("encoding: base64\n{}\n\nbye", lines.join(line));
+                let left = open(&value);
+                let joined: String = left.split_whitespace().collect();
+                assert!(!shows(&joined, secret), "{secret} at {before}:\n{left}");
+                assert!(left.starts_with("encoding: base64"), "{left}");
+                assert!(left.ends_with("\n\nbye"), "{left}");
+            }
+        }
+    }
+    // In JSON the line breaks are written.
+    let lines = "d3JpdGUgdG8gYW5uYUBl\neGFtcGxlLmNvbQ==";
+    let json = serde_json::json!({ "body": lines }).to_string();
+    assert_eq!(open(&json), r#"{"body":"[masked]"}"#);
+    assert_eq!(open(&json.replace('}', "")), r#"{"body":"[masked]""#);
+    // A list of them, each for itself.
+    let list = "Mzc4MjgyMjQ2MzEwMDA1\nMzc4MjgyMjQ2MzEwMDA1\nMzc4MjgyMjQ2MzEwMDA1";
+    assert_eq!(open(list), "[masked]\n[masked]\n[masked]");
+}
+
 proptest! {
     #[test]
     fn a_secret_that_is_packed_more_often_is_found(

@@ -13,8 +13,14 @@ use serde::{Deserialize, Serialize};
 use crate::{CheckOrder, ColumnRef, RelationRef, RunError, Timestamp, read_as};
 
 /// Words that make a name sensitive. One of them has to be a whole word of it, however the words are put together:
-/// `work_email`, `workEmail`, `phone2` and `Phone (home)` are meant, and `emailing` is not. Two words that follow each other
-/// count as one too, for `api_key` and `e_mail`, and so does the plural of each: `emails`, `access_tokens`, `api_keys`.
+/// `work_email`, `workEmail`, `phone2` and `Phone (home)` are meant, and `emailing` is not. Words that follow each other
+/// count as one too, for `api_key` and `date_of_birth`, and so does the plural of each: `emails`, `access_tokens`.
+///
+/// PostgreSQL makes `phonenumber` of a `phoneNumber` without quotes. So a word is also taken apart, and counts if it is
+/// made of one of ours and of words that often stand beside it, with nothing left over: `phonetic` is not.
+///
+/// A name that says something about the secret and is not the secret itself is open: `input_tokens`, `email_verified`,
+/// `password_changed_at`.
 ///
 /// Names are compared [as they read](read_as), so accents, the form in which Unicode stores a letter and letters that only
 /// look like the usual ones make no difference: `Mật khẩu` is `mat khau`, and the `İ` of `EMAİL` is an `i`. Keys in JSON
@@ -25,17 +31,19 @@ pub struct NameRule(Arc<[String]>);
 impl NameRule {
     /// What every source starts with. Until S5 nobody can change it. Names of people and addresses are left out on
     /// purpose, see `SECURITY.md`.
-    const WORDS: [&str; 33] = [
+    const WORDS: [&str; 38] = [
         "accesskey",
         "apikey",
         "birthdate",
         "birthday",
         "cardnumber",
         "cccd",
+        "cellphone",
         "cmnd",
         "credential",
         "cvc",
         "cvv",
+        "dateofbirth",
         "dienthoai",
         "dob",
         "email",
@@ -44,8 +52,10 @@ impl NameRule {
         "matkhau",
         "medicare",
         "mobile",
+        "nationalid",
         "otp",
         "passcode",
+        "passphrase",
         "passport",
         "passwd",
         "password",
@@ -57,9 +67,81 @@ impl NameRule {
         "secret",
         "ssn",
         "taxid",
+        "telephone",
         "tfn",
         "token",
     ];
+
+    /// What stands beside one of them in a name that is written as one word.
+    const COMPANIONS: [&str; 51] = [
+        "access",
+        "account",
+        "address",
+        "admin",
+        "api",
+        "app",
+        "auth",
+        "backup",
+        "billing",
+        "card",
+        "client",
+        "code",
+        "contact",
+        "credit",
+        "customer",
+        "db",
+        "debit",
+        "default",
+        "encrypted",
+        "hash",
+        "hashed",
+        "home",
+        "id",
+        "key",
+        "login",
+        "my",
+        "new",
+        "no",
+        "num",
+        "number",
+        "old",
+        "owner",
+        "personal",
+        "pg",
+        "plain",
+        "primary",
+        "recovery",
+        "refresh",
+        "reset",
+        "rol",
+        "root",
+        "salt",
+        "secondary",
+        "session",
+        "so",
+        "temp",
+        "user",
+        "value",
+        "verification",
+        "web",
+        "work",
+    ];
+
+    /// What follows one of them, up to the end of the name, in a name that only says something about it.
+    const ABOUT: [&[&str]; 8] = [
+        &["changed", "at"],
+        &["expires", "at"],
+        &["model"],
+        &["type"],
+        &["updated", "at"],
+        &["verified"],
+        &["verified", "at"],
+        &["version"],
+    ];
+
+    /// Beside `token`, these say that tokens are counted. An `input_token` in the singular can be one.
+    const COUNTS: [&str; 4] = ["count", "max", "min", "total"];
+    const COUNTS_MANY: [&str; 2] = ["input", "output"];
 
     /// For tests and for a list of the human's own.
     pub fn new(words: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
@@ -70,17 +152,86 @@ impl NameRule {
         Self(words.into_iter().collect())
     }
 
-    /// The word that makes this name a sensitive one.
+    /// The word that makes this name a sensitive one. The name of something that is either so or not so is no reason to
+    /// hide it, and whoever knows that it holds a boolean must not ask, see [`Masks::reason_of_boolean`].
     pub fn word_in(&self, name: &str) -> Option<&str> {
         let name = as_read(name);
-        // A word of the list can have a digit in it, or be written as `eMail`.
-        let mut parts: Vec<_> = name.split('_').map(folded).collect();
         let words = words_of(&name);
-        parts.extend(words.windows(2).map(<[String]>::concat));
-        parts.extend(words);
-        let mut words = self.0.iter();
-        let word = words.find(|word| parts.iter().any(|part| is_one_or_many(part, word)));
-        word.map(String::as_str)
+        let mut first: Option<&str> = None;
+        let mut add = |word| first = Some(first.map_or(word, |first| first.min(word)));
+        for start in 0..words.len() {
+            let mut run = String::new();
+            for (end, next) in (start + 1..).zip(words.iter().skip(start)) {
+                run.push_str(next);
+                let alone = || self.in_one_word(&run).filter(|_| end == start + 1);
+                if let Some(word) = self.one_or_many(&run).or_else(alone)
+                    && !is_about(&words, start, end, word)
+                {
+                    add(word);
+                }
+                if !self.begins_with(&run) {
+                    break;
+                }
+            }
+        }
+        // A word of the list can have a digit in it.
+        let parts = name.split('_');
+        let parts = parts.filter(|part| !part.chars().all(char::is_alphabetic));
+        parts
+            .filter_map(|part| self.one_or_many(&folded(part)))
+            .for_each(add);
+        first
+    }
+
+    /// The word of the list that this is, or that this is the plural of.
+    fn one_or_many(&self, part: &str) -> Option<&str> {
+        let is_one = |stem: &str| {
+            let at = self.0.binary_search_by(|word| word.as_str().cmp(stem));
+            self.0.get(at.ok()?).map(String::as_str)
+        };
+        let one = || is_one(part.strip_suffix('s')?);
+        let hissing = || {
+            let word = is_one(part.strip_suffix("es")?)?;
+            word.ends_with(['s', 'x', 'z', 'h']).then_some(word)
+        };
+        let with_y = || is_one(&format!("{}y", part.strip_suffix("ies")?));
+        is_one(part).or_else(one).or_else(hissing).or_else(with_y)
+    }
+
+    /// Whether more letters could still make it one of the list.
+    fn begins_with(&self, part: &str) -> bool {
+        let at = self.0.partition_point(|word| word.as_str() < part);
+        self.0.get(at).is_some_and(|word| word.starts_with(part))
+    }
+
+    /// The word of the list in a name that is made of it and of its companions, without anything between them.
+    fn in_one_word(&self, name: &str) -> Option<&str> {
+        // Longer than any name in PostgreSQL. Whoever writes the key in a JSON object can make it as long as they like.
+        if !(5..=63).contains(&name.len()) {
+            return None;
+        }
+        let ours = self.0.iter().map(|word| (word.as_str(), true));
+        let others = Self::COMPANIONS.iter().map(|word| (*word, false));
+        let pieces = ours.chain(others);
+        // For each place that all in front of it leads to: the word that was on the way, if there was one.
+        let mut ways: Vec<Option<Option<&str>>> = vec![None; name.len() + 1];
+        *ways.first_mut()? = Some(None);
+        for at in 0..name.len() {
+            let (Some(Some(before)), Some(rest)) = (ways.get(at).copied(), name.get(at..)) else {
+                continue;
+            };
+            for (piece, is_ours) in pieces.clone() {
+                let word = before.or(is_ours.then_some(piece));
+                for length in lengths(rest, piece).into_iter().flatten() {
+                    if let Some(way) = ways.get_mut(at + length)
+                        && way.is_none_or(|way| way.is_none())
+                    {
+                        *way = Some(word);
+                    }
+                }
+            }
+        }
+        ways.pop()??
     }
 
     /// In the order of the alphabet, none twice, and each as it is compared.
@@ -112,16 +263,39 @@ fn folded(read: &str) -> String {
         .collect()
 }
 
-/// The word itself or its plural.
-fn is_one_or_many(part: &str, word: &str) -> bool {
-    match part.strip_prefix(word) {
-        Some("" | "s") => true,
-        Some("es") => word.ends_with(['s', 'x', 'z', 'h']),
-        _ => {
-            let stem = word.strip_suffix('y');
-            stem.is_some_and(|stem| part.strip_prefix(stem) == Some("ies"))
-        }
+/// How long the word is, and its plural, if the text begins with them.
+fn lengths(text: &str, word: &str) -> [Option<usize>; 2] {
+    let Some(behind) = text.strip_prefix(word) else {
+        return [None; 2];
+    };
+    let ending = match behind {
+        behind if behind.starts_with('s') => Some(1),
+        behind if behind.starts_with("es") && word.ends_with(['s', 'x', 'z', 'h']) => Some(2),
+        _ => None,
+    };
+    [Some(word.len()), ending.map(|ending| word.len() + ending)]
+}
+
+/// Whether the words around it say that this is not the secret but something about it.
+fn is_about(words: &[String], start: usize, end: usize, word: &str) -> bool {
+    let behind = words.get(end..).unwrap_or_default();
+    let is_companion = |word: &&String| NameRule::COMPANIONS.contains(&word.as_str());
+    // More of them are in no name, but a key in JSON can go on as long as somebody likes.
+    let more = behind.iter().take(3).take_while(is_companion).count();
+    let is_end = |about: &&[&str]| {
+        (0..=more).any(|from| behind.get(from..).is_some_and(|rest| *rest == **about))
+    };
+    if NameRule::ABOUT.iter().any(is_end) {
+        return true;
     }
+    let before = start.checked_sub(1).and_then(|before| words.get(before));
+    let are_many = words.get(end - 1).is_some_and(|last| last.ends_with('s'));
+    let mut beside = before.into_iter().chain(behind.first());
+    word == "token"
+        && beside.any(|beside| {
+            NameRule::COUNTS.contains(&beside.as_str())
+                || are_many && NameRule::COUNTS_MANY.contains(&beside.as_str())
+        })
 }
 
 /// Cuts at everything that is no letter, and where a small letter is followed by a large one. In `APIToken` the last
@@ -278,7 +452,16 @@ impl Masks {
     /// copy of a masked one, so ask [`Self::is_shown`] too.
     pub fn reason(&self, column: &ColumnRef) -> Option<MaskReason> {
         let word = self.names.word_in(&column.name);
-        let by_name = word.map(|word| MaskReason::Name(word.to_owned()));
+        self.reason_beside(column, word.map(|word| MaskReason::Name(word.to_owned())))
+    }
+
+    /// The same for a column of booleans, which is never masked because of its name. Whether somebody has an email or wants
+    /// none is what such a column says, and if that is a secret the human can mask it.
+    pub fn reason_of_boolean(&self, column: &ColumnRef) -> Option<MaskReason> {
+        self.reason_beside(column, None)
+    }
+
+    fn reason_beside(&self, column: &ColumnRef, by_name: Option<MaskReason>) -> Option<MaskReason> {
         match self.rule(column) {
             Some(MaskRule::Shown { .. }) => None,
             Some(MaskRule::Masked { since }) => Some(MaskReason::ByHand { since: *since }),

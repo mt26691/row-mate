@@ -288,6 +288,9 @@ impl Files {
             // Otherwise a token that was revoked, or a tab that was deleted, stays in the file until something else needs
             // the room.
             ("secure_delete", "ON"),
+            // Otherwise `INSERT OR REPLACE` takes a row away without asking its trigger, also one that agents must not
+            // lose from their log.
+            ("recursive_triggers", "ON"),
         ] {
             connection
                 .pragma_update(None, setting, value)

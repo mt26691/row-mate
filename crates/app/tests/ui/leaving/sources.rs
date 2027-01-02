@@ -281,7 +281,9 @@ fn password_is(opened: &Opened, cx: &mut TestAppContext) -> PasswordState {
 
 /// What "Try saving again" does for the sources.
 fn save_again(opened: &Opened, cx: &mut TestAppContext) {
-    opened.desk.update(cx, |desk, _| desk.save_sources_again());
+    opened
+        .desk
+        .update(cx, |desk, cx| desk.save_sources_again(cx));
     opened.settle(cx);
 }
 
