@@ -30,6 +30,7 @@ fn login(password: &str) -> Login {
             schema: None,
             tls: TlsMode::VerifyFull,
             authority: None,
+            instance: None,
         }),
         password: Some(Secret::new(password)),
     }

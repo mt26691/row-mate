@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Capabilities, ConnectError, Connector, FoundSources, Language, PostgresConfig,
-    Secret, Session, SourceConfig, SourceDraft, SourceReport,
+    AddressError, Capabilities, ConnectCause, ConnectError, Connector, FoundSources, Language,
+    PostgresConfig, Secret, Session, SourceConfig, SourceDraft, SourceReport,
 };
 
 use crate::connect::{Deadline, LIMIT, look_around, open};
@@ -78,7 +78,7 @@ impl Connector for PostgresConnector {
         to: &SourceConfig,
         password: Option<&Secret>,
     ) -> Result<SourceReport, ConnectError> {
-        let SourceConfig::Postgres(to) = to;
+        let to = postgres(to)?;
         let (mut session, took) = self.open(to, password).await?;
         let report = Deadline::after(self.limit)
             .keep(
@@ -103,8 +103,20 @@ impl Connector for PostgresConnector {
         to: &SourceConfig,
         password: Option<&Secret>,
     ) -> Result<Arc<dyn Session>, ConnectError> {
-        let SourceConfig::Postgres(to) = to;
+        let to = postgres(to)?;
         let (session, _) = self.open(to, password).await?;
         Ok(Arc::new(session))
+    }
+}
+
+/// The runtime asks the connector of each kind, so the error is a fault of ours.
+fn postgres(to: &SourceConfig) -> Result<&PostgresConfig, ConnectError> {
+    match to {
+        SourceConfig::Postgres(to) => Ok(to),
+        SourceConfig::BigQuery(_) => Err(ConnectError {
+            cause: ConnectCause::Other,
+            code: None,
+            message: "This source is not a PostgreSQL server.".to_owned(),
+        }),
     }
 }

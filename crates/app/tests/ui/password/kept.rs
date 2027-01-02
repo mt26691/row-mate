@@ -337,6 +337,7 @@ impl Round {
         });
         let host = match now {
             Some(SourceConfig::Postgres(now)) => now.host,
+            Some(SourceConfig::BigQuery(_)) => panic!("not PostgreSQL"),
             None => "localhost".into(),
         };
         // What is refused was not heard, so it is no word.

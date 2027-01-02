@@ -538,6 +538,7 @@ fn postgres(host: &str, database: &str, role: &str) -> SourceConfig {
         schema: None,
         tls: TlsMode::at_first(host),
         authority: None,
+        instance: None,
     })
 }
 

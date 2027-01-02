@@ -27,7 +27,9 @@ impl Wire {
     async fn to(mut login: Login, way: Duration) -> Self {
         let texts = Arc::new(AtomicUsize::new(0));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let SourceConfig::Postgres(config) = &mut login.config;
+        let SourceConfig::Postgres(config) = &mut login.config else {
+            panic!("not PostgreSQL")
+        };
         let server = (config.host.clone(), config.port);
         config.port = listener.local_addr().unwrap().port();
         let counter = texts.clone();

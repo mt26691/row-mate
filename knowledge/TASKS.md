@@ -658,7 +658,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **An entry without a login,** as Tandem wrote it until now, belongs to nobody. Whoever tried a version before this one types each password once more.
 - **Two copies of one data folder** share their entries. If they lead to different hosts, each asks again after the other one has stored its password.
 - **For T2012 and T2013:** an instance that got another address keeps its password only if somebody takes it along. How is in [ADR 9](adr/0009-instance-by-name.md). It is work in `runtime/src/passwords/`, which neither of the two names yet.
-- **For a fake keychain in a test:** keep the login beside the password and ask `is_same_login`. Otherwise the test shows something that the real one does not do.
+- **For a fake keychain in a test:** keep the login beside the password and compare `password_login()` (since T2002, because `is_same_login` also knows instances). Otherwise the test shows something that the real one does not do.
 - **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
 - **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
 
@@ -727,11 +727,17 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **`core`:** `InstanceName`, `InstanceLink`, `Way`, `GoogleCertificate`, `CloudRefusal`. **`connector-api`:** `Cloud` and what it returns: besides addresses, kind and state also labels, which regions were silent or that this cannot be known, how many instances Tandem cannot open, and why one needs a proxy.
 - **Careful:** nothing that exists changes here. `Debug` leaves out every name, address and account.
 
-**T2002 · A source is not always an address of PostgreSQL** · `todo`
+**T2002 · A source is not always an address of PostgreSQL** · `review`
 `core`, and every place that no longer compiles · GCP-3, GCP-5, BQ-1, BQ-11 · after T2001, T301, T213
 - **Brings:** `PostgresConfig::instance`, `SourceConfig::BigQuery`, `PasswordState::NotNeeded`, `ConnectCause::{Cloud, NoAnswer}`, the command `FollowInstances`, and the questions same login, same database, same place.
 - **Done when:** a table in the test has every pair of ADR 9: a new address from Google keeps password, mode and masks; one typed by hand, another role, the same name with another id and a missing id do not. A `ChangeSource` that claims Google's word for another host is stored as typed by hand. `FollowInstances` changes all its sources or none. Sources stored by today's version read as before. No command and no file gives a BigQuery source another mode than Off, and a tab that changes to one is not in the next `Snapshot`.
 - **Careful:** decide each place with a `match` that names both kinds, never with `_`, so that the next kind is an error again. Nobody can make a BigQuery source before B1. One that a newer version stored says "This version cannot open it".
+- **Three questions, and each place asks the one it means:** `is_same_login` (may the password stay), `is_same_database` (may what agents are allowed stay), `is_same_place` (do sessions and catalog still hold). `password_login` is what an entry of the keychain says: host, port and role, never the instance, and `None` for BigQuery.
+- **For every form (T2011, T2013):** what a human typed goes through `SourceConfig::typed_over` before it is compared, tested or sent. It keeps the instance and turns its way to `ByHand` if host or port differ. `core` and `Runtime::test_change` do it again, so a form that forgets it shows the wrong words and leaks nothing.
+- **A source never changes its kind.** `ChangeSource` to another one is `Rejection::OtherKind`, and a password for BigQuery `NeedsNoPassword`. `FollowInstances` for another instance, or with an address typed by hand, is `OtherInstance`.
+- **Until T2012 takes the password along,** a followed source says "in the keychain", the keychain hands out nothing for the new address, and Tandem asks once. What is held in memory goes to the new address at once. The test that changes then is `what_only_the_keychain_has_is_asked_for_once` in `runtime/tests/runtime/instances.rs`, and `moved_from` in the random orders of `core`. The random orders in `runtime/tests/runtime/restarts.rs` do not know `FollowInstances` yet, and T2012 adds it.
+- **For T2112:** two places are for the time without a connector, and both go: `can_be_opened` in `store/src/sources.rs`, which shows such a source as one that this version cannot use, and `runtime/src/connectors/not_built.rs`, in case one gets further.
+- **`ConnectCause::NoAnswer` and `Cloud`** have the words of "Tandem could not connect" with what was said below. Nothing reports them yet: T2007 is the first, and T2010 and T2115 give them their own.
 
 **T2003 · The contract fits a server without sessions** · `todo`
 `connector-api`, and every place that no longer compiles · GCP-3, BQ-2, BQ-6 · after T2001, T301, T213, beside T2002
@@ -762,6 +768,8 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 **T2008 · A look at a project is remembered** · `todo`
 `core`, `store` · GCP-1, GCP-5 · after T2002
 - **Done when:** the chosen program, the last five projects and the look of each project are there after a restart. An answer with a silent region, or from one service only, takes nothing out of a look. If the table cannot be read, looks are empty and every source works. A file of today's version is taken over.
+- **Careful:** `instance` is a new field inside `given_for` of the table of policies, so the migration counts for that too (architecture 11). Nobody can find an instance before T2011. `BigQuery` never stands in there, because nothing can be decided about agents for such a source.
+- **Until then** an older version that changes the settings of a linked source loses the link without a word (ran). With the migration it refuses the file.
 
 **T2016 · The runtime lists accounts and projects** · `todo`
 `runtime`, module `cloud`; `Parts` and its one line in `desktop` · GCP-1, GCP-6 · after T2003
@@ -789,6 +797,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 **T2013 · Look again** · `todo` · **UI**
 `app`, module `google`, and `sidebar/menu.rs` · GCP-5 · after T2011, T2012
 - **Done when:** the fake adds one, drops one, moves one, promotes one and changes one authority: five lines, and no source differs until Apply. The moved one then runs without asking for the password. A source that is gone has its mark and its reason, and can still be used. `↩` from habit applies nothing.
+- **Also, found in the review of T2002:** a form that is open while its source follows keeps the old host in its field, Save becomes active though nobody typed anything, and two presses of Save take the source back to the old address and forget the password. Test says "Login refused" and not that the address has moved. The form has to take the new address, or say what happened.
 
 **T2014 · Proof of G1** · `todo` · **UI**
 - **Also:** `scripts/prove.sh` takes G, L and B with a number; today it knows only S. Real servers play the instances, one of them at an address that stays silent. The time until the window comes is the same as before, with and without a `gcloud`.

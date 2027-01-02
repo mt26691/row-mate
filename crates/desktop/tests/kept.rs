@@ -386,6 +386,7 @@ fn an_agent_is_known_after_a_restart_by_a_token_that_no_file_has_until_it_is_rev
             schema: None,
             tls: TlsMode::Off,
             authority: None,
+            instance: None,
         }),
         password: None,
         group: None,

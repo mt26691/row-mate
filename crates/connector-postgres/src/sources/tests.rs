@@ -71,7 +71,9 @@ impl Drop for Home {
 }
 
 pub(super) fn config(draft: &SourceDraft) -> &PostgresConfig {
-    let SourceConfig::Postgres(config) = &draft.config;
+    let SourceConfig::Postgres(config) = &draft.config else {
+        panic!("not PostgreSQL")
+    };
     config
 }
 
@@ -84,6 +86,7 @@ fn remote(host: &str, database: &str, role: &str) -> PostgresConfig {
         schema: None,
         tls: TlsMode::VerifyFull,
         authority: None,
+        instance: None,
     }
 }
 

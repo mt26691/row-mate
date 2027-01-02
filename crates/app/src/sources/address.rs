@@ -18,6 +18,8 @@ pub fn of(config: &PostgresConfig, hides: bool) -> String {
         schema,
         tls,
         authority,
+        // No address can say it.
+        instance: _,
     } = config;
     let mut address = "postgres://".to_owned();
     if !role.is_empty() || hides {
@@ -155,6 +157,7 @@ mod tests {
             schema: None,
             tls: TlsMode::VerifyFull,
             authority: None,
+            instance: None,
         };
         change(&mut config);
         config

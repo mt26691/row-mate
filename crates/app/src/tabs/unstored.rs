@@ -48,9 +48,12 @@ impl Tabs {
                 Some(PasswordState::Saving) => true,
                 // The server's answer comes before the one of the keychain.
                 Some(PasswordState::NotGiven) => !one.refused,
-                Some(PasswordState::InKeychain | PasswordState::OnlyThisSessionByChoice) | None => {
-                    false
-                }
+                Some(
+                    PasswordState::InKeychain
+                    | PasswordState::OnlyThisSessionByChoice
+                    | PasswordState::NotNeeded,
+                )
+                | None => false,
             };
             lost |= !stays && one.has_focus(window);
             stays

@@ -31,6 +31,7 @@ fn anywhere() -> SourceConfig {
         schema: None,
         tls: TlsMode::VerifyFull,
         authority: None,
+        instance: None,
     })
 }
 
