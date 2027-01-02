@@ -220,12 +220,14 @@ Statements go in through standard input and parameter values through a file with
 
 ## Audit
 
-One line per agent call, reads included: time, client, tool, source, statement, class, decision and who made it, duration, rows loaded, rows sent, columns masked. Statement text can contain literals, so export warns about it. If the log cannot be written, agents stop.
+One line per agent call, reads included: time, client, tool, source, statement without its values, class, decision and who made it, duration, rows loaded, rows sent, columns masked. If the log cannot be written, agents stop.
 
 - **A call is on the disk before its answer leaves.** If it cannot be written or read, that is an error and not a warning.
 - **No value of a row has a place in it.** What is there: the name of the client at that time, what it searched for, names of tabs, tables and columns, our own reasons, and numbers. What an agent searches for is its own text, so it can be a value that the human has typed into a tab.
 - **Entries are added and read.** Nothing outside `store` can change one or take one away, and the file refuses it too. They stay when the client is revoked or the source is removed. Deleting up to a date comes with SAFE-3.
-- **Not decided: what of a statement is written.** With its literals, the log has values of customers in it that no mask has seen, and it is kept until the human deletes it. So `store` refuses an entry with a statement, and agents cannot run one before this is decided. Until S5 none of them can anyway.
+- **Of a statement, everything but its values is written.** With them, the log would have values of customers in it that no mask has seen, and it is kept until the human deletes it. So a placeholder stands for each literal, and comments are left out. Names stay, also those that the agent made up, such as aliases: they are its words and not rows. The tab keeps the full text.
+- **If not every literal can be found, only the class is written:** for a statement that cannot be read, and for one with a part that we do not take apart, such as the body of `DO` or of a function, or the data of `COPY`.
+- **An entry has 4 KB at most,** and says so if its statement was cut. T508 builds this. Until then `store` refuses an entry with a statement, and no agent can run one.
 
 ## Hostile cases
 

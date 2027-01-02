@@ -815,11 +815,11 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 **T305 · Clients, audit entries and masking rules are stored** · `review`
 `store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
 - **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
-- **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because it was not decided what of it may be written: `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5. It has to be decided before T508.
+- **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5, and T508 builds what was decided since.
 - **Migration 4.** If T2008 comes first, this one takes the next number.
 - **For T304:** `record` gives back when the call is on the disk. It shares one lock with everything that the human saves; one call takes 0.4 ms of it here, and some more on a disk that really waits. An `AuditEntry` may hold names and numbers only, also in `SchemaSearch`.
 - **For T318:** the port of the server and whether it is on get columns in the table `agents`. A damaged file takes the clients along, and the page that says so names sources and tabs only.
-- **For T508:** see "Not decided" in `SECURITY.md`. `class` is stored already.
+- **For T508:** what of a statement is written is decided, see "Audit" in `SECURITY.md`. `class` is stored already.
 - **For T514 and words of the human's own in S5:** `SourcePolicy` with another `NameRule` than the standard one is refused, because there is no column for it. Left out without a word, more would be open after a restart.
 - **For T1006 and T1010:** two triggers keep entries from being changed and deleted. Deleting up to a date needs a migration that takes one of them away. There is an index by agent and time, and none by source or decision.
 
@@ -1058,6 +1058,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T508 · The agent runs, waits and cancels** · `todo`
 `mcp`, module `tools` · AGT-9 · after T507
 - **Done when:** `query_run` without `revision` is an error, and with an old one a `conflict`. A closed connection does not end the run. The same call within 5 s returns the same run. If the role may not read a column, the answer names the columns it may use.
+- **Also:** the audit log gets the statement with a placeholder for each literal and without comments, 4 KB at most, and only the class if not every literal can be found. See "Audit" in `SECURITY.md`.
 
 **T509 · Production is unmistakable** · `todo` · **UI**
 `app` module `sources`, `core` · SRC-4, AGT-4 · after T501
