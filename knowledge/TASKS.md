@@ -648,9 +648,10 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
 - **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
 
-**T219 · A promise about time measures our time** · `todo`
+**T219 · A promise about time measures our time** · `done`
 tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
 - **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
+- **How:** `testkit::Watch` measures the thread that starts it. On a Mac it is the clock, so a promise is checked more strictly there and never less.
 
 **T220 · What the last review of S2 found** · `done` · **UI**
 `app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
