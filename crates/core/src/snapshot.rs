@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::{
     Actor, AgentMode, AgentsState, CancelReason, Checked, Client, ClientId, Environment, Extent,
     Hidden, Look, MaskList, Masks, Reason, Revision, Run, RunEnd, RunError, RunId, RunState,
-    Source, SourceId, SourcePolicy, Tab, TabId, TabText, Tally, TextRange, Timestamp, TokenHash,
+    Source, SourceConfig, SourceId, SourcePolicy, Tab, TabId, TabText, Tally, TextRange, Timestamp,
+    TokenHash,
 };
 
 /// An agent is answered from here, on any thread, and never waits for the interface. After each command the interface
@@ -68,6 +69,31 @@ impl SharedSource {
 
     pub fn environment(&self) -> Environment {
         self.source.environment
+    }
+
+    /// Whether it is the database behind this address, in the same role. Whoever asks knows the address already, and nobody
+    /// else gets it from here: it must not get into an answer.
+    pub fn leads_to(&self, config: &SourceConfig) -> bool {
+        self.source.config.is_same_place(config)
+    }
+
+    /// Whether an answer that was made for the one can leave for the other: nobody has changed the source or what agents
+    /// may see of it. Every change makes a new one, also one that changes nothing.
+    pub fn is_unchanged_in(&self, other: &Self) -> bool {
+        let same_list = match (&self.masked, &other.masked) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        let same_policy = Arc::ptr_eq(&self.policy, &other.policy);
+        Arc::ptr_eq(&self.source, &other.source) && same_policy && same_list
+    }
+
+    /// What speaks at its address, in the words of the protocol.
+    pub fn kind(&self) -> &'static str {
+        match self.source.config {
+            SourceConfig::Postgres(_) => "postgres",
+            SourceConfig::BigQuery(_) => "bigquery",
+        }
     }
 
     pub fn mode(&self) -> AgentMode {

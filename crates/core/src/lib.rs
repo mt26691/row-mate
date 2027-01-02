@@ -32,7 +32,9 @@ mod tab;
 mod time;
 mod workspace;
 
-pub use audit::{AuditEntry, AuditLog, DecidedBy, Decision, Request, Sent};
+pub use audit::{
+    AuditEntry, AuditLog, Conclusion, DecidedBy, Decision, Masked, Noted, Request, Sent,
+};
 pub use characters::{is_hidden, read_as};
 pub use client::{
     AgentStore, AgentsState, Caller, Client, ComesBack, Forgotten, StoredAgents, Strangers,
@@ -53,7 +55,7 @@ pub use facts::{
 };
 pub use group::{BadGroupName, GroupName};
 pub use hidden::{Hidden, Secret};
-pub use ids::{ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
+pub use ids::{CallId, ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
 pub use layout::{Fills, Layout, Panel, Side, WindowPlace, Within};
 pub use look::{Cells, Look, Selection, VisibleRows};
 pub use masks::{

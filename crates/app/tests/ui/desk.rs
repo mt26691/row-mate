@@ -79,7 +79,7 @@ fn agents_see_each_change_at_once(cx: &mut TestAppContext) {
     let Ok(Reply::ClientAdded(client)) = opened.send(cx, add) else {
         panic!("it was not added");
     };
-    assert_eq!(view.identify(&token), Ok(client));
+    assert_eq!(view.identify(&token).unwrap().client(), client);
     opened.send(cx, Command::ClientRevoked { client }).unwrap();
     assert_eq!(view.identify(&token), stranger);
 }

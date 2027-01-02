@@ -20,6 +20,7 @@ pub const ALL: &[&str] = &[
     include_str!("migrations/2_workspaces.sql"),
     include_str!("migrations/3_opened_by.sql"),
     include_str!("migrations/4_agents.sql"),
+    include_str!("migrations/5_answers.sql"),
 ];
 
 /// The version after all of them.

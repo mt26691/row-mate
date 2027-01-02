@@ -17,9 +17,9 @@ use std::time::Duration;
 use odd::{Odd, Way};
 use support::{App, FakeStore, MARKER, Mood};
 use tandem_core::{
-    AgentMode, ClosedTab, Command, ConnectCause, ConnectError, DatabaseError, Effect, Environment,
-    GroupName, KeepPassword, PasswordAnswer, PasswordChange, PasswordState, PostgresConfig, Secret,
-    Source, SourceConfig, SourceId, StoredWorkspace, Tab, TabId, Timestamp, TlsMode,
+    ClosedTab, Command, ConnectCause, ConnectError, DatabaseError, Effect, Environment, GroupName,
+    KeepPassword, PasswordAnswer, PasswordChange, PasswordState, PostgresConfig, Secret, Source,
+    SourceConfig, SourceId, StoredWorkspace, Tab, TabId, Timestamp, TlsMode,
 };
 use tandem_runtime::{Call, CatalogScope, Reading, new_token};
 use tandem_testkit::connector_api::Schema;
@@ -151,6 +151,7 @@ async fn use_the_catalog(app: &mut App) {
 
 /// Runs the statement twice, cancels it if it takes too long, saves things, and uses all the forms.
 async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
+    let works = matches!(mood, Mood::Works);
     let store = Arc::new(FakeStore::holding(source()));
     *store.disk.lock().unwrap() = mood.clone();
     store.set_keychain(mood);
@@ -182,7 +183,7 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
     });
     let tabs = Effect::SaveWorkspace(tabs(&app).into());
     let several = Effect::SaveSources(vec![source()].into());
-    use_agents(&mut app, tab).await;
+    use_agents(&mut app, tab, works).await;
     let runtime = app.runtime.as_mut().unwrap();
     runtime.carry_out(vec![tabs, several]);
     let _ = runtime.save_again().await;
@@ -197,24 +198,27 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
 }
 
 /// Connects one, lets it see the source and the result of a run, and lets it ask for everything.
-async fn use_agents(app: &mut App, tab: TabId) {
+async fn use_agents(app: &mut App, tab: TabId, works: bool) {
     let (token, hash) = new_token().unwrap();
     app.press(Command::AddClient {
         name: MARKER.into(),
         token: hash,
     });
-    app.press(Command::SetAgentMode {
-        source: source().id,
-        mode: AgentMode::Draft,
-        for_production: false,
-    });
+    app.show(source().id);
     let run = app.run(tab);
     let view = app.runtime().agent_view();
-    let client = view.identify(&token).unwrap();
+    let visitor = view.identify(&token).unwrap();
     for call in [
+        Call::SourcesList,
+        Call::WorkspaceContext,
+        Call::TabRead { tab, from: 0 },
         Call::SchemaSearch {
             source: source().id,
             text: MARKER.into(),
+        },
+        Call::SchemaDescribe {
+            source: source().id,
+            names: vec![MARKER.into()],
         },
         Call::ResultRead {
             run,
@@ -224,7 +228,10 @@ async fn use_agents(app: &mut App, tab: TabId) {
         },
     ] {
         tracing::trace!(?token, ?hash, ?call, "what a careless log would hold");
-        let answer = view.call(client, call).await;
+        // T317 builds these.
+        let is_built = !matches!(call, Call::SchemaDescribe { .. } | Call::ResultRead { .. });
+        let answer = view.call(&visitor, call).await;
+        assert_eq!(answer.is_ok(), works && is_built, "{answer:?}");
         tracing::trace!(?answer, "and what came of it");
     }
     let bytes = format!("{:?}", hash.bytes());

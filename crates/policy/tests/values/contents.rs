@@ -72,6 +72,66 @@ fn card_numbers() {
     ]);
 }
 
+/// What follows is for the reader, as far as anybody can say where the number ends.
+#[test]
+fn numbers_in_groups_behind_their_name() {
+    each(&[
+        ("phone=(555) 123-4567 x=5", "phone=[masked:phone] x=5"),
+        ("phone=0412 345 678, 5 more", "phone=[masked:phone], 5 more"),
+        ("(phone=0412 345 678).", "(phone=[masked:phone])."),
+        ("phone=- 5", "phone=[masked:phone]"),
+        (
+            "phone=0412345678\n2027-01-01 10:20:30 next",
+            "phone=[masked:phone]\n2027-01-01 10:20:30 next",
+        ),
+        ("phone=none 5", "phone=[masked:phone] 5"),
+        ("phone=\"0412\" 5", "phone=[masked:phone] 5"),
+        ("pin=1234 5", "pin=[masked:pin] 5"),
+        ("phone 0412 345 678", "phone 0412 345 678"),
+    ]);
+}
+
+/// The brackets that close belong to the value, and nothing behind them does.
+#[test]
+fn texts_in_a_word_with_brackets() {
+    each(&[
+        (
+            r#"User { id: 5, password: Some("zz"), at: 7 }"#,
+            "User { id: 5, password: [masked:password], at: 7 }",
+        ),
+        (
+            r#"{password=Some("zz")} ok"#,
+            "{password=[masked:password]} ok",
+        ),
+        ("token=f(g('a', 'b'), 'c').d ok", "token=[masked:token] ok"),
+        ("token=f('a') ('b')", "token=[masked:token] ('b')"),
+        // Without a text in quotes it was always one.
+        ("token=f(a) ok", "token=[masked:token]) ok"),
+        (r#"a["id"] = "zz""#, r#"a["id"] = "zz""#),
+        (r#"["token"] is "zz""#, r#"["token"] is "zz""#),
+        // These only speak about a field.
+        (
+            r#"no such fields ["email"]: 3 errors"#,
+            r#"no such fields ["email"]: 3 errors"#,
+        ),
+        (
+            "no such fields ['email']: 3 errors",
+            "no such fields ['email']: 3 errors",
+        ),
+        (
+            r#"no such fields ["id","email"]: "none" ok"#,
+            r#"no such fields ["id","email"]: "none" ok"#,
+        ),
+        (
+            r#"token: see what they say ("zz") ok"#,
+            r#"token: see what they say ("zz") ok"#,
+        ),
+    ]);
+    // Nobody counts on for ever.
+    let many = format!("token=f({}) ok", ["'a'"; 65].join(","));
+    assert_eq!(open(&many), "token=[masked:token]");
+}
+
 #[test]
 fn login_tokens() {
     let whole = format!("{HEAD}.{BODY}.c2lnbmF0dXJl");

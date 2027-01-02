@@ -1,19 +1,31 @@
 //! The door that agents go through.
 
 mod answer;
+mod door;
 mod error;
+mod ground;
+mod journal;
+mod limits;
+mod seen;
 mod token;
+mod work;
 
+use std::fmt;
 use std::sync::Arc;
 
-use tandem_core::{
-    AgentsState, ClientId, Hidden, Reason, RunId, Secret, Snapshot, SourceId, TabId,
-};
+use tandem_core::{ClientId, Hidden, Reason, RunId, Secret, Snapshot, SourceId, TabId, TokenHash};
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 pub use answer::{Answer, Content, Count, Flag, Words};
 pub use error::{AgentError, Retry};
+pub(crate) use journal::Journal;
+pub(crate) use seen::Seen;
 pub use token::new_token;
+
+use self::door::Door;
+use crate::Catalogs;
+use crate::guard::{Broke, guard};
 
 /// What agents can see of the workspace now. `None` while there is no interface.
 pub(crate) type Shared = Option<Arc<Snapshot>>;
@@ -21,57 +33,65 @@ pub(crate) type Shared = Option<Arc<Snapshot>>;
 /// Everything that whoever answers agents has of Tandem, and the only way to it. Clones are the same door.
 ///
 /// It reads the newest [`Snapshot`], so no call waits for the interface.
-///
-/// T304 builds the way through. Until then every call is refused, also the one of a client that is known.
 #[derive(Clone)]
-pub struct AgentView(watch::Receiver<Shared>);
+pub struct AgentView(Arc<Door>);
+
+/// Somebody with a token that we know. Only [`AgentView::identify`] makes one, and it opens nothing any more when the token
+/// is revoked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Visitor {
+    client: ClientId,
+    token: TokenHash,
+}
+
+impl Visitor {
+    pub fn client(&self) -> ClientId {
+        self.client
+    }
+}
+
+impl fmt::Debug for Visitor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Visitor({})", self.client)
+    }
+}
 
 impl AgentView {
-    pub(crate) fn new(snapshots: &watch::Sender<Shared>) -> Self {
-        Self(snapshots.subscribe())
+    pub(crate) fn new(
+        on: &Handle,
+        shared: watch::Receiver<Shared>,
+        catalogs: Catalogs,
+        journal: Journal,
+        seen: Seen,
+    ) -> Self {
+        let work = move |ground: &_, visitor: &_, call: &_, until| {
+            work::answer(&catalogs, ground, visitor, call, until)
+        };
+        let door = Door::new(on.clone(), shared, journal, seen, Box::new(work));
+        Self(Arc::new(door))
     }
 
     /// Whose token this is. Ask for every request, because a token can be revoked between two of them.
     ///
     /// The error is the same for every token that nobody has. While nobody can say whose tokens there are, it is
     /// [`Code::SourceUnavailable`](tandem_core::Code::SourceUnavailable) and no reason to doubt the token.
-    pub fn identify(&self, token: &Secret) -> Result<ClientId, AgentError> {
-        let snapshot = self.snapshot()?;
-        let client = snapshot.client_with(&token::hash(token));
-        client.ok_or_else(|| nobody(&snapshot).into())
+    pub fn identify(&self, token: &Secret) -> Result<Visitor, AgentError> {
+        Ok(self.0.identify(token)?)
     }
 
-    /// Checks, masks, limits and records the call, and answers it. Dropping it does not take back what was recorded.
-    pub async fn call(&self, client: ClientId, call: Call) -> Result<Answer, AgentError> {
-        let snapshot = self.snapshot()?;
-        admit(&snapshot, client)?;
-        // Nothing masks an answer yet, and nothing records it.
-        drop(call);
-        Err(Reason::NotBuilt.into())
-    }
-
-    fn snapshot(&self) -> Result<Arc<Snapshot>, Reason> {
-        self.0.borrow().clone().ok_or(Reason::Stopped)
-    }
-}
-
-/// The first two things that `SECURITY.md` asks of a call.
-fn admit(snapshot: &Snapshot, client: ClientId) -> Result<(), Reason> {
-    if snapshot.client(client).is_none() {
-        return Err(nobody(snapshot));
-    }
-    match snapshot.state() {
-        AgentsState::Allowed => Ok(()),
-        AgentsState::Paused => Err(Reason::Paused),
-        AgentsState::Stopped(_) => Err(Reason::Stopped),
-    }
-}
-
-/// Why this is no client. If the clients could not be read, it may well be one.
-fn nobody(snapshot: &Snapshot) -> Reason {
-    match snapshot.state() {
-        AgentsState::Stopped(_) => Reason::Stopped,
-        AgentsState::Allowed | AgentsState::Paused => Reason::UnknownClient,
+    /// Checks, records, works, masks and measures, in this order, and what comes back may leave. Needs no executor of a
+    /// certain kind.
+    ///
+    /// Dropping it does not stop what has begun, and nothing of it is taken back from the log. So nobody can have more done
+    /// at once by hanging up.
+    pub async fn call(&self, visitor: &Visitor, call: Call) -> Result<Answer, AgentError> {
+        let pass = guard(self.0.clone().pass(*visitor, call));
+        match self.0.on.spawn(pass).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(Broke)) => Err(Reason::Broken.into()),
+            // The end of tokio.
+            Err(_) => Err(Reason::Stopped.into()),
+        }
     }
 }
 
@@ -79,6 +99,8 @@ fn nobody(snapshot: &Snapshot) -> Reason {
 ///
 /// Whatever does not exist, and whatever is on a source that is off, gets the same answer:
 /// [`Code::NotFound`](tandem_core::Code::NotFound).
+///
+/// `SchemaDescribe` and `ResultRead` go through the whole door and get [`Reason::NotBuilt`] until T317.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
     WorkspaceContext,
@@ -94,6 +116,8 @@ pub enum Call {
     },
     TabRead {
         tab: TabId,
+        /// The first character that it wants, from 0. A long text comes in parts, and each says where the next one begins.
+        from: usize,
     },
     ResultRead {
         run: RunId,

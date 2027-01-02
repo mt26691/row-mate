@@ -14,7 +14,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
-use crate::agent::{AgentView, Shared};
+use crate::agent::{AgentView, Journal, Seen, Shared};
 use crate::catalog::Catalogs;
 use crate::connectors::{Connectors, Kind, NotBuilt};
 use crate::effects::{Effects, Work};
@@ -51,6 +51,8 @@ pub struct Runtime {
     results: HumanResults,
     catalogs: Catalogs,
     shared: watch::Sender<Shared>,
+    agents: AgentView,
+    journal: Journal,
     /// For what somebody wants to read once. Everything that is written goes through the effects, and they hold the store
     /// until the end. If this did too, it would stay locked after that.
     store: Weak<dyn DataStore>,
@@ -85,8 +87,16 @@ impl Runtime {
         let catalogs = Catalogs::new(on, work.clone());
         let for_effects = catalogs.clone();
         let (saved, on_disk) = watch::channel(None);
+        let log: Weak<dyn DataStore> = to_read.clone();
+        let (journal, seen) = (Journal::new(log), Seen::default());
+        let closing = || closer.closing.subscribe();
+        on.spawn(journal.clone().keep_trying(closing()));
+        on.spawn(seen.clone().report(reply.clone(), closing()));
+        let (shared, for_agents) = watch::channel(None);
+        let agents = AgentView::new(on, for_agents, catalogs.clone(), journal.clone(), seen);
+        let recorded = journal.clone();
         on.spawn(async move {
-            let effects = Effects::new(reply, all, store, memory, for_effects, saved);
+            let effects = Effects::new(reply, all, store, memory, for_effects, saved, recorded);
             effects.carry_out(waiting, end.closing.subscribe()).await;
             end.closed.send_replace(true);
         });
@@ -96,7 +106,9 @@ impl Runtime {
             work,
             results,
             catalogs,
-            shared: watch::Sender::new(None),
+            shared,
+            agents,
+            journal,
             store: to_read,
             on_disk,
             splitting: Arc::new(Semaphore::new(1)),
@@ -147,10 +159,17 @@ impl Runtime {
         self.ask_disk(Work::SaveAgain)
     }
 
-    /// The same for what the human has decided about agents, which arrives as
+    /// The same for what the human has decided about agents and for what agents do, which arrives as
     /// [`AgentStorageChanged`](tandem_core::Command::AgentStorageChanged).
     pub fn save_agents_again(&self) -> Pending<StorageState> {
-        self.ask_disk(Work::SaveAgentsAgain)
+        let (decided, journal) = (self.ask_disk(Work::SaveAgentsAgain), self.journal.clone());
+        let broken = || StorageState::NotSaved(StoreError::NotWritable);
+        Pending::start(&self.on, broken, async move {
+            match tokio::join!(decided, journal.try_again()) {
+                (StorageState::Works, journal) => journal,
+                (trouble, _) => trouble,
+            }
+        })
     }
 
     fn ask_disk(&self, work: fn(oneshot::Sender<StorageState>) -> Work) -> Pending<StorageState> {
@@ -224,7 +243,7 @@ impl Runtime {
 
     /// For whoever answers agents. It gets nothing else.
     pub fn agent_view(&self) -> AgentView {
-        AgentView::new(&self.shared)
+        self.agents.clone()
     }
 
     /// What the sources contain.

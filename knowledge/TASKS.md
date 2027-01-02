@@ -826,7 +826,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **`policy`:** `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
 - **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
 - **Differs from the plan:** `MaskRule` and `MaskReason` are in `core`, because `store` knows nothing else. `Concern`, `Code` and `Reason` were planned for T501 and are there now. `ClientRevoked` comes from the human. New commands, because nothing else could do it: `AddClient`, `ChangeClient`, `SetSharing`, `SetMasks`, `FindMasked`, `CheckResult`, `AgentStorageChanged`, `AgentsSaved`, `StartAgentsOver`. `AgentView` has one function for all tools, so a step cannot be left out for one of them.
-- **Closed until it is built:** `AgentView::call` refuses every call. The tests that say so go with the task that builds the thing.
+- **Closed until it is built:** a call for which there is no work yet passes the whole door and is refused at the end with `NotBuilt`. The tests that say so go with the task that builds the thing.
 - **For T304:** `AgentView::call` has the first two steps. Recording comes before answering, also if whoever asked has gone. Look at the snapshot again after recording and before answering: an agent can be revoked and a mode lowered while the disk works. `Answer` and the text of an `AgentError` take our own words, ids, `Count`, `Flag` and `AgentValue`. No `String`, number or `bool` fits, because a value of a row can be each of them. So the names of sources, tables and columns and the text of a tab go through `policy` too. `Snapshot::tab` and `Snapshot::run` want to know who asks, and say why there is nothing. `Saving` already tells `AgentStorageChanged` for the rules, so an audit log that fails needs the same place, or "works" of one hides the trouble of the other. Nobody reports `ClientSeen` yet: collect it, and callers with a wrong token, and send it once a second at most, because 256 places lead to the interface. It says which token came and when, not when it was reported. Ids leave as text such as `tab_7`: they are larger than what JSON numbers can hold in many clients. `Catalogs::search` does not find columns, and the brief wants them.
 - **For T306:** `AgentView::identify` for every request. Its error `source_unavailable` is no wrong token and must not count as one. `AgentError` is the JSON of the protocol, and `Answer::as_json` is sent as it is.
 - **For T304 and T317:** if another number has to leave, such as an estimate of the rows, the place to go on from or the length of a value that was cut, give `Count` a function that takes what it is counted from, and not the number.
@@ -855,6 +855,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T310:** the words beside the switch must not promise that every column with `token` in its name is masked: `input_tokens` is open.
 - **Cost,** optimised, on a busy machine: a megabyte of log lines, JSON or pictures in base64 takes 0.02 to 0.08 s, a log with addresses, comments and backslashes in every line 0.6 s, because it is read in up to 18 ways, and the worst that we could make up about 2 s (a text that is packed again and again so that each way to read it shows another one, and that is masked as a whole in the end). Time grows with the length for each of about 140 hostile patterns, also inside JSON and as bytes.
 - **After the third review:** a text is read in every way that somebody could mean, and everything that any of them finds is masked. Whoever adds a way to read, or ends a value elsewhere, adds the cases to `policy/tests/values/reviewed.rs`; no line leaves it without a word about who decided that.
+- **After the fourth review (T302b):** numbers in groups behind `phone`, `iban` with the name of its bank, and their like, `}}` in a setting of ODBC, `Some("…")`, `ARRAY['…']` and `config["password"] = …` are masked whole. What is too far away to be found is named in `SECURITY.md`.
 - **For T317 and S6:** the numbers of tokens that some services send are still masked where the name is singular, as `promptTokenCount` of Gemini and `input_token_count`, because only `token_count` itself was decided. A rule by hand opens them.
 
 **T303 · The server's statement tree is fetched and read strictly** · `done`
@@ -879,16 +880,28 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T507:** everything that parses shares one thread. A person goes first there, see `later` in `language/parser.rs`, and what nobody waits for any more is skipped. So ten agents delay a person by the one text that is being parsed: up to two seconds with 1 MB, and 0.14 s with the limit of 100 KB.
 - **For T803:** `side_effects` is empty, and `undo` is "cannot tell" for every write. Triggers and cascades are not in the tree.
 
-**T304 · Everything an agent does passes one door** · `todo`
+**T304 · Everything an agent does passes one door** · `review`
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
 - **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
+- **Where things are:** `agent/door.rs` has the order, `ground.rs` what a call may look at, `journal.rs` the log, `limits.rs` the numbers of calls, `answer.rs` what fits into an answer, `work.rs` what each tool gives, `seen.rs` who has called. `SECURITY.md` has the order with its reasons, `MCP.md` the form of the answers.
+- **Differs from the plan:** the log is not the last step. A call is written down before anything is done and again before the answer leaves, and then everything is asked once more. `AuditLog` has `record` and `conclude` for that, and migration 5 a table for the second step.
+- **Works already:** `sources_list`, `workspace_context`, `tab_read` and `schema_search`. They read the snapshot and the catalog, and no database. `schema_describe` and `result_read` say `NotBuilt` until T317.
+- **After the review:** every text in the log is masked first, `workspace_context` is made anew if a tab is gone, and one agent has one thread. A search finds only what the agent can read of a name. Work for an agent gets the moment when nobody waits for it any more, and has to end then.
+- **For T317:** put the work into `agent/work.rs` and what it may look at into `Ground::of`. The door does the rest: limits, log, size, asking again. `workspace_context` has no selected cells, no visible rows and no error yet. `Sent` has places for rows and masked columns, and `SchemaSearch` shows how a source is refused whose columns nobody has looked through.
+- **For T307:** give `AgentView::call` the `Visitor` of the request, and hand `Answer::as_json` on as it is. `tab_read` takes `from`; its first character has the number 0. The 16 KB are measured once, and a client gets the answer twice.
+- **For T314:** until something answers `FindMasked`, `schema_search` says for every source that its masked columns are not known. That is right, and looks like an error in a proof.
+- **Before S5:** a limit of entries for each agent and day. At worst one leaves 125 MB in the log in a day.
+- **For T318:** the human reads nowhere that the log cannot be written. The workspace hears of it once, as `AgentStorageChanged`, and that line is yours. What an agent wrote, the names of tabs and the masked columns are a `Noted` in an entry: `texts()` are masked and may be cut, `all()` and `characters()` say how much there was.
+- **For T318 and T1010:** an entry with `TooManyCalls` stands for as many calls as its number says. `NotAnswered` is a call that is at work, or one whose end nobody knows.
+- **For T507:** nothing of an agent runs on a server before S5, so that a statement is cancelled there when its agent is revoked is not shown yet. The door notices it at once, in `Door::changed`, and lets go of the work; `agent_runs` has to cancel then.
+- **Not there, and said nowhere in an answer:** who has changed a tab last, what a source can do, and how far a replica is behind. Nobody knows them yet.
 
 **T305 · Clients, audit entries and masking rules are stored** · `done`
 `store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
 - **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
 - **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5, and T508 builds what was decided since.
-- **Migration 4.** If T2008 comes first, this one takes the next number.
-- **For T304:** `record` gives back when the call is on the disk. It shares one lock with everything that the human saves; one call takes 0.4 ms of it here, and some more on a disk that really waits. An `AuditEntry` may hold names and numbers only, also in `SchemaSearch`.
+- **Migration 4,** and 5 for what became of a call (T304).
+- **For T304:** `record` gives back when the call is on the disk. It shares one lock with everything that the human saves; one call takes 0.4 ms of it here, and some more on a disk that really waits. An `AuditEntry` may hold names and numbers only, and a text only as `Noted`, which takes what `policy` has masked and keeps 200 bytes of it.
 - **For T318:** the port of the server and whether it is on get columns in the table `agents`. A damaged file takes the clients along, and the page that says so names sources and tabs only.
 - **For T508:** what of a statement is written is decided, see "Audit" in `SECURITY.md`. `class` is stored already.
 - **For T514 and words of the human's own in S5:** `SourcePolicy` with another `NameRule` than the standard one is refused, because there is no column for it. Left out without a word, more would be open after a restart.
@@ -901,7 +914,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **Everybody has 5 s† to show a token that we know, and a known client 5 s† for a body of 256 KiB† at most.** 64 connections† are open at once, 48† of agents and 16† of one agent. `http/guests.rs` says who goes when one more comes, and `SECURITY.md` what that prevents.
 - **The port has a thread of its own,** because `rmcp` reads the JSON of a request inside of `handle` and has no way to do it elsewhere. Before, one call of 4 MiB took 270 MB, and a task of somebody else waited up to 1.6 s (debug build, found in the review).
 - **For S4:** a text that an agent writes into a tab can need more than 256 KiB. Raise `MOST_BODY` for that, and measure what the JSON takes.
-- **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `ClientId` in `Parts::extensions` of the request. The token is taken out of the head before, because `rmcp` hands all of it on.
+- **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `Visitor` in `Parts::extensions` of the request and gives it to `AgentView::call`. The token is taken out of the head before, because `rmcp` hands all of it on.
 - **For T307:** a panic in a tool is an error for the client, and no test looks at what it prints yet, because nothing can panic before there is a tool. `nothing_leaks.rs` in `mcp` is the place.
 - **For T308:** the client of `rmcp` obeys `HTTP_PROXY`, also for this machine, so the bridge has to switch that off.
 - **For T309:** the command says `127.0.0.1` and not `localhost`, which can also mean `[::1]`, where another program may listen.
@@ -1691,7 +1704,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1010 · The agent's day is reviewed in a minute** · `todo` · **UI**
 `app`, module `audit` · SAFE-3 · after T1006
-- **Done when:** writes and refusals come first. The export warns about literals. "Agents are stopped" appears with its reason.
+- **Done when:** writes and refusals come first. The export warns about the names and words in it, and not about values, because the log has none of a statement. "Agents are stopped" appears with its reason.
 
 ## S11 Know the database
 

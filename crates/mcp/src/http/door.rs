@@ -15,8 +15,8 @@ use hyper::{Request, Response, StatusCode};
 use rmcp::model::{ErrorCode, ErrorData, JsonRpcError};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
-use tandem_core::{ClientId, Code, Secret};
-use tandem_runtime::{AgentError, AgentView};
+use tandem_core::{Code, Secret};
+use tandem_runtime::{AgentError, AgentView, Visitor};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::PATIENCE;
@@ -77,8 +77,8 @@ impl Door {
         guest: &Guest,
     ) -> Result<Reply, Infallible> {
         let (head, body) = request.into_parts();
-        let client = match self.admit(&head) {
-            Ok(client) => client,
+        let visitor = match self.admit(&head) {
+            Ok(visitor) => visitor,
             Err(refusal) => {
                 guest.is_a_stranger();
                 if self.has_to_wait(&refusal) {
@@ -87,17 +87,18 @@ impl Door {
                 return Ok(refusal.reply());
             }
         };
+        let client = visitor.client();
         if !guest.is(client) {
             let words = "Too many requests of this agent wait for their answers.";
             return Ok(last(plain(StatusCode::TOO_MANY_REQUESTS, words)));
         }
-        let reply = self.serve(client, head, body, guest).await;
+        let reply = self.serve(visitor, head, body, guest).await;
         guest.is_answered(client);
         Ok(reply)
     }
 
     /// Reads only the head, and says the same about every path, method and length.
-    fn admit(&self, head: &Parts) -> Result<ClientId, Refusal> {
+    fn admit(&self, head: &Parts) -> Result<Visitor, Refusal> {
         if !self.is_for_us(head) || head.headers.contains_key(ORIGIN) {
             return Err(Refusal::Foreign);
         }
@@ -130,7 +131,7 @@ impl Door {
         wrong.one_more(Instant::now())
     }
 
-    async fn serve(&self, client: ClientId, head: Parts, body: Incoming, guest: &Guest) -> Reply {
+    async fn serve(&self, visitor: Visitor, head: Parts, body: Incoming, guest: &Guest) -> Reply {
         if head.uri.path() != PATH {
             return plain(StatusCode::NOT_FOUND, "Tandem answers at /mcp only.");
         }
@@ -150,18 +151,19 @@ impl Door {
                 return last(plain(StatusCode::REQUEST_TIMEOUT, words));
             }
         };
-        guest.waits(client);
-        let head = for_the_tools(head, client);
+        guest.waits(visitor.client());
+        let mut head = without_token(head);
+        head.extensions.insert(visitor);
         self.mcp
             .handle(Request::from_parts(head, Full::new(body)))
             .await
     }
 }
 
-/// `rmcp` hands the whole head on, and a tool that logs or returns it would say the token. Who called is all they need.
-fn for_the_tools(mut head: Parts, client: ClientId) -> Parts {
+/// `rmcp` hands the whole head on to the tools, and one that logs or returns it would say the token. Who called is all they
+/// need.
+fn without_token(mut head: Parts) -> Parts {
     head.headers.remove(AUTHORIZATION);
-    head.extensions.insert(client);
     head
 }
 
@@ -230,15 +232,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tools_learn_who_calls_and_not_with_which_token() {
+    fn the_tools_do_not_learn_with_which_token_somebody_calls() {
         let (head, ()) = Request::post(PATH)
             .header(HOST, "127.0.0.1")
             .header(AUTHORIZATION, "Bearer abc")
             .body(())
             .unwrap()
             .into_parts();
-        let head = for_the_tools(head, ClientId::new(3));
-        assert_eq!(head.extensions.get(), Some(&ClientId::new(3)));
+        let head = without_token(head);
         assert!(head.headers.contains_key(HOST));
         assert!(!format!("{head:?}").contains("abc"));
     }

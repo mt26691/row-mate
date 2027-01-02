@@ -8,9 +8,9 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    AgentStore, AuditEntry, AuditLog, ClientId, GroupName, Secret, Source, SourceConfig, SourceId,
-    SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace, Timestamp, WorkspaceId,
-    WorkspaceStore,
+    AgentStore, AuditEntry, AuditLog, CallId, ClientId, Conclusion, GroupName, Secret, Source,
+    SourceConfig, SourceId, SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace,
+    Timestamp, WorkspaceId, WorkspaceStore,
 };
 
 /// Keeps what it gets as long as the test runs. Clones are the same store.
@@ -323,11 +323,23 @@ impl AgentStore for MemoryStore {
 }
 
 impl AuditLog for MemoryStore {
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError> {
         if self.disk_is_full.load(Ordering::Relaxed) {
             return Err(StoreError::DiskFull);
         }
-        self.kept().calls.push(entry.clone());
+        let calls = &mut self.kept().calls;
+        calls.push(entry.clone());
+        Ok(CallId::new(calls.len() as u64 - 1))
+    }
+
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError> {
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::DiskFull);
+        }
+        let call = &mut self.kept().calls[call.number() as usize];
+        call.class = conclusion.class;
+        call.decision = conclusion.decision.clone();
+        call.took = conclusion.took;
         Ok(())
     }
 

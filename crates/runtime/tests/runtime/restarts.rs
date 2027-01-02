@@ -9,10 +9,10 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use tandem_core::{
-    AgentStore, AuditEntry, AuditLog, ClientId, Command, Environment, GroupName, KeepPassword,
-    PasswordAnswer, PasswordChange, PasswordState, Removal, Secret, Source, SourceConfig, SourceId,
-    SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace, Timestamp, WorkspaceId,
-    WorkspaceStore,
+    AgentStore, AuditEntry, AuditLog, CallId, ClientId, Command, Conclusion, Environment,
+    GroupName, KeepPassword, PasswordAnswer, PasswordChange, PasswordState, Removal, Secret,
+    Source, SourceConfig, SourceId, SourceStore, StoreError, StoredAgents, StoredSources,
+    StoredWorkspace, Timestamp, WorkspaceId, WorkspaceStore,
 };
 use tandem_policy::Gate;
 use tandem_testkit::script;
@@ -136,7 +136,11 @@ impl AgentStore for Life {
 
 /// No agent calls in these tests.
 impl AuditLog for Life {
-    fn record(&self, _: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, _: &AuditEntry) -> Result<CallId, StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
+    fn conclude(&self, _: CallId, _: &Conclusion) -> Result<(), StoreError> {
         Err(StoreError::NotBuilt)
     }
 

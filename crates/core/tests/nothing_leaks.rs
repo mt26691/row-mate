@@ -379,6 +379,19 @@ fn agent() -> Actor {
     }
 }
 
+/// As if `policy` had looked at it.
+struct Looked;
+
+impl Masked for Looked {
+    fn masked(&self) -> &str {
+        MARKER
+    }
+}
+
+fn noted() -> Noted {
+    Noted::of(&[Looked])
+}
+
 fn call(asked: Request) -> AuditEntry {
     AuditEntry {
         at: Timestamp::from_micros(0),
@@ -391,7 +404,7 @@ fn call(asked: Request) -> AuditEntry {
         decision: Decision::Allowed {
             by: DecidedBy::Rules,
             sent: Sent {
-                masked: vec![MARKER.into()],
+                masked: noted(),
                 ..Sent::default()
             },
         },
@@ -879,19 +892,15 @@ fn the_record_of_a_call_hides_what_was_asked_and_what_was_masked() {
     let all = vec![
         Request::WorkspaceContext,
         Request::SourcesList,
-        Request::SchemaSearch {
-            text: MARKER.into(),
-        },
-        Request::SchemaDescribe {
-            names: vec![MARKER.into()],
-        },
+        Request::SchemaSearch { text: noted() },
+        Request::SchemaDescribe { names: noted() },
         Request::TabRead {
             tab: TabId::new(2),
-            name: Some(MARKER.into()),
+            name: Some(noted()),
         },
         Request::ResultRead {
             run: RunId::new(3),
-            name: Some(MARKER.into()),
+            name: Some(noted()),
         },
     ];
     for asked in all {

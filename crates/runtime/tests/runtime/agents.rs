@@ -5,18 +5,19 @@ use std::thread;
 use std::time::Duration;
 
 use tandem_core::{
-    AgentMode, AgentsState, AuditEntry, AuditLog, ClientId, Code, ComesBack, Command, Decision,
-    Reason, Reply, Request, ResultCheck, Revision, RunError, RunId, Secret, SourceChange, SourceId,
+    AgentMode, AgentsState, AuditEntry, AuditLog, Caller, ClientId, Code, ComesBack, Command,
+    Decision, Reason, Reply, Request, ResultCheck, RunError, RunId, Secret, SourceChange, SourceId,
     StorageState, StoreError, TabId, Timestamp,
 };
-use tandem_runtime::{
-    AgentError, AgentView, Answer, Answers, Call, Content, Count, Flag, Retry, Words, new_token,
-};
+use tandem_runtime::{AgentError, AgentView, Answers, Call, Retry, Visitor, new_token};
 use tandem_testkit::{FakeConnector, script};
 use tokio::runtime::Handle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::support::{App, FakeStore, Mood};
+
+mod answers;
+mod beside_the_human;
 
 fn app(store: &Arc<FakeStore>) -> App {
     let fake = FakeConnector::new();
@@ -37,7 +38,10 @@ fn every_call() -> Vec<Call> {
             source,
             names: vec!["orders".into()],
         },
-        Call::TabRead { tab: TabId::new(2) },
+        Call::TabRead {
+            tab: TabId::new(2),
+            from: 0,
+        },
         Call::ResultRead {
             run: RunId::new(3),
             offset: 0,
@@ -47,11 +51,15 @@ fn every_call() -> Vec<Call> {
     ]
 }
 
-async fn refused(view: &AgentView, client: ClientId, why: Reason) {
+async fn refused(view: &AgentView, visitor: &Visitor, why: Reason) {
     let expected = AgentError::from(why);
     for call in every_call() {
-        assert_eq!(view.call(client, call).await, Err(expected.clone()));
+        assert_eq!(view.call(visitor, call).await, Err(expected.clone()));
     }
+}
+
+fn whose(view: &AgentView, token: &Secret) -> Result<ClientId, AgentError> {
+    view.identify(token).map(|visitor| visitor.client())
 }
 
 impl App {
@@ -65,6 +73,11 @@ impl App {
             Reply::ClientAdded(client) => (client, token),
             other => panic!("{other:?}"),
         }
+    }
+
+    fn visitor(&mut self) -> Visitor {
+        let (_, token) = self.connect_agent();
+        self.runtime().agent_view().identify(&token).unwrap()
     }
 
     fn let_agents_see(&mut self, source: SourceId) {
@@ -81,7 +94,8 @@ async fn a_token_is_known_from_the_moment_on_in_which_it_is_made_until_it_is_rev
     let mut app = app(&Arc::default());
     let view = app.runtime().agent_view();
     let (client, token) = app.connect_agent();
-    assert_eq!(view.identify(&token), Ok(client));
+    let before = view.identify(&token).unwrap();
+    assert_eq!(before.client(), client);
 
     let (stranger, _) = new_token().unwrap();
     let unknown: AgentError = Reason::UnknownClient.into();
@@ -95,21 +109,14 @@ async fn a_token_is_known_from_the_moment_on_in_which_it_is_made_until_it_is_rev
         token: Some(hash),
     });
     assert_eq!(view.identify(&token), Err(unknown.clone()));
-    assert_eq!(view.identify(&new), Ok(client));
+    // Whoever came through with the old one does not get anything for it any more.
+    refused(&view, &before, Reason::UnknownClient).await;
+    let now = view.identify(&new).unwrap();
+    assert_eq!(now.client(), client);
 
     app.press(Command::ClientRevoked { client });
     assert_eq!(view.identify(&new), Err(unknown));
-    refused(&view, client, Reason::UnknownClient).await;
-}
-
-/// It must not look as if it worked.
-#[tokio::test(start_paused = true)]
-async fn nothing_is_answered_before_it_is_built() {
-    let mut app = app(&Arc::default());
-    let (client, _) = app.connect_agent();
-    app.let_agents_see(SourceId::new(1));
-    let view = app.runtime().agent_view();
-    refused(&view, client, Reason::NotBuilt).await;
+    refused(&view, &now, Reason::UnknownClient).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -118,27 +125,27 @@ async fn while_agents_are_paused_they_hear_that_and_nothing_else() {
     let (client, token) = app.connect_agent();
     let view = app.runtime().agent_view();
     app.press(Command::PauseAgents { pause: true });
-    assert_eq!(view.identify(&token), Ok(client));
-    refused(&view, client, Reason::Paused).await;
+    let visitor = view.identify(&token).unwrap();
+    assert_eq!(visitor.client(), client);
+    refused(&view, &visitor, Reason::Paused).await;
     // That agents are paused is nothing for somebody who is none.
     let (stranger, _) = new_token().unwrap();
-    let unknown = Reason::UnknownClient;
-    assert_eq!(view.identify(&stranger), Err(unknown.clone().into()));
-    refused(&view, ClientId::new(77), unknown).await;
+    assert_eq!(view.identify(&stranger), Err(Reason::UnknownClient.into()));
     app.press(Command::PauseAgents { pause: false });
-    refused(&view, client, Reason::NotBuilt).await;
+    assert!(view.call(&visitor, Call::SourcesList).await.is_ok());
 }
 
 /// Somebody with a good token must not hear that it is a wrong one.
 #[tokio::test(start_paused = true)]
 async fn without_an_interface_nobody_is_called_a_stranger() {
     let mut app = app(&Arc::default());
-    let (client, token) = app.connect_agent();
+    let (_, token) = app.connect_agent();
     let view = app.runtime().agent_view();
+    let visitor = view.identify(&token).unwrap();
     drop(app.runtime.take());
     let error = view.identify(&token).unwrap_err();
     assert_eq!(error.code, Code::SourceUnavailable);
-    refused(&view, client, Reason::Stopped).await;
+    refused(&view, &visitor, Reason::Stopped).await;
 
     let parts = tandem_runtime::Parts {
         postgres: Arc::new(FakeConnector::new()),
@@ -154,14 +161,13 @@ async fn without_an_interface_nobody_is_called_a_stranger() {
 async fn while_the_clients_cannot_be_read_nobody_is_called_a_stranger_either() {
     let store = Arc::new(FakeStore::default());
     let mut first = app(&store);
-    let (client, token) = first.connect_agent();
+    let (_, token) = first.connect_agent();
     first.runtime().closer().close().await;
     *store.agents_read.lock().unwrap() = Mood::Refuses;
 
     let next = app(&store);
     let view = next.runtime().agent_view();
     assert_eq!(view.identify(&token), Err(Reason::Stopped.into()));
-    refused(&view, client, Reason::Stopped).await;
 }
 
 /// The thread of the interface does nothing here but wait for the other one.
@@ -174,10 +180,90 @@ fn an_agent_is_answered_while_the_interface_is_busy() {
     let view = app.runtime().agent_view();
     let handle = tokio.handle().clone();
     let other = thread::spawn(move || {
-        assert_eq!(view.identify(&token), Ok(client));
-        handle.block_on(view.call(client, Call::WorkspaceContext))
+        let visitor = view.identify(&token).unwrap();
+        assert_eq!(visitor.client(), client);
+        handle.block_on(view.call(&visitor, Call::WorkspaceContext))
     });
-    assert_eq!(other.join().unwrap(), Err(Reason::NotBuilt.into()));
+    assert!(other.join().unwrap().is_ok());
+}
+
+/// The interface is told who has called, and takes nothing here. Nobody waits for that.
+#[tokio::test(start_paused = true)]
+async fn an_agent_is_answered_while_nobody_hears_that_it_has_called() {
+    let mut app = app(&Arc::default());
+    let (_, token) = app.connect_agent();
+    let view = app.runtime().agent_view();
+    for _ in 0..1_000 {
+        let visitor = view.identify(&token).unwrap();
+        let _ = new_token().map(|(stranger, _)| view.identify(&stranger));
+        sleep(Duration::from_secs(1)).await;
+        assert!(view.call(&visitor, Call::SourcesList).await.is_ok());
+    }
+}
+
+/// Each call would be work for the thread of the human, and there can be thousands.
+#[tokio::test(start_paused = true)]
+async fn the_interface_hears_of_a_first_call_at_once_and_of_all_others_once_a_second() {
+    let mut app = app(&Arc::default());
+    let agents = [(); 3].map(|()| app.connect_agent());
+    let view = app.runtime().agent_view();
+    app.listen_for(Duration::from_secs(5)).await;
+    let start = Instant::now();
+    let told = |app: &App| -> Vec<_> {
+        let told = app.heard.iter().filter_map(|(at, command)| match command {
+            Command::ClientSeen(caller) => Some((at.duration_since(start).as_millis(), *caller)),
+            _ => None,
+        });
+        told.collect()
+    };
+    // The others call for the first time while the second of the first one is not over.
+    for (_, token) in &agents {
+        view.identify(token).unwrap();
+        app.listen_for(Duration::from_millis(200)).await;
+    }
+    let firsts: Vec<_> = told(&app)
+        .into_iter()
+        .filter_map(|(at, caller)| match caller {
+            Caller::Client { id, .. } => Some((at, id)),
+            Caller::Strangers { .. } => None,
+        })
+        .collect();
+    let expected: Vec<_> = [0, 200, 400]
+        .into_iter()
+        .zip(agents.iter().map(|(id, _)| *id))
+        .collect();
+    assert_eq!(firsts, expected);
+
+    app.heard.clear();
+    let (stranger, _) = new_token().unwrap();
+    for _ in 0..100 {
+        view.identify(&agents[0].1).unwrap();
+        view.identify(&stranger).unwrap_err();
+        app.listen_for(Duration::from_millis(30)).await;
+    }
+    app.listen_for(Duration::from_secs(5)).await;
+    let told = told(&app);
+    let strangers = told.iter().filter_map(|(_, caller)| match caller {
+        Caller::Strangers { times, .. } => Some(*times),
+        Caller::Client { .. } => None,
+    });
+    assert_eq!(strangers.sum::<u32>(), 100, "each of them is counted");
+    assert!(told.len() <= 2 * 4, "{told:?}");
+
+    // Somebody has just connected this one again, and waits for it.
+    app.heard.clear();
+    let (new, hash) = new_token().unwrap();
+    app.press(Command::ChangeClient {
+        client: agents[0].0,
+        name: "an agent".into(),
+        token: Some(hash),
+    });
+    view.identify(&agents[1].1).unwrap();
+    app.listen_for(Duration::from_millis(10)).await;
+    view.identify(&new).unwrap();
+    app.listen_for(Duration::from_millis(10)).await;
+    let is_new = |(_, command): &(Instant, Command)| matches!(command, Command::ClientSeen(Caller::Client { token, .. }) if *token == hash);
+    assert!(app.heard.iter().any(is_new));
 }
 
 /// Half a second of pause, as for a text, would be half a second in which a crash brings a revoked agent back.
@@ -209,8 +295,9 @@ async fn agents_are_stopped_while_their_rules_cannot_be_saved_and_go_on_by_thems
     let full = StoreError::DiskFull;
     assert_eq!(app.workspace.agents_state(), AgentsState::Stopped(full));
     let view = app.runtime().agent_view();
-    assert_eq!(view.identify(&token), Ok(client));
-    refused(&view, client, Reason::Stopped).await;
+    let visitor = view.identify(&token).unwrap();
+    assert_eq!(visitor.client(), client);
+    refused(&view, &visitor, Reason::Stopped).await;
 
     store.set_disk(Mood::Works);
     app.until(|app| app.workspace.agents_state() == AgentsState::Allowed)
@@ -414,7 +501,7 @@ async fn the_last_decision_is_saved_when_the_app_ends() {
     first.runtime().closer().close().await;
 
     let next = app(&store);
-    assert_eq!(next.runtime().agent_view().identify(&token), Ok(client));
+    assert_eq!(whose(&next.runtime().agent_view(), &token), Ok(client));
     assert_eq!(next.workspace.clients().count(), 1);
 }
 
@@ -465,38 +552,6 @@ async fn what_nobody_can_check_yet_is_said_to_have_failed() {
         )
     });
     assert_eq!(asked.count(), 1);
-}
-
-/// Whatever a value has in it, it stays one text.
-#[test]
-fn an_answer_is_json_in_the_order_in_which_it_was_written() {
-    let odd: &'static str = "\"}],\n\u{0}\u{2028}\\ é";
-    let answer = Answer::new([
-        ("status", "ready".into()),
-        ("run", RunId::new(u64::MAX).into()),
-        ("rows", vec![vec![odd, ""], vec![]].into()),
-        ("count", Count::from(Revision::new(u64::MAX)).into()),
-        ("note", None::<Words>.into()),
-        (
-            "more",
-            Content::object([("a", Flag::Yes.into()), (odd, Count::of(&[()]).into())]),
-        ),
-        ("none", Content::object([])),
-    ]);
-    let json: serde_json::Value = serde_json::from_str(answer.as_json()).unwrap();
-    let expected = serde_json::json!({
-        "status": "ready",
-        "run": format!("run_{}", u64::MAX),
-        "rows": [[odd, ""], []],
-        "count": u64::MAX,
-        "note": null,
-        "more": { "a": true, odd: 1 },
-        "none": {},
-    });
-    assert_eq!(json, expected);
-    let place = |key: &str| answer.as_json().find(key).unwrap();
-    assert!(place("status") < place("rows") && place("rows") < place("note"));
-    assert!(!format!("{answer:?}").contains("ready"));
 }
 
 #[test]

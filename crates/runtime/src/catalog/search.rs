@@ -7,7 +7,9 @@ use std::sync::Arc;
 use tandem_connector_api::{
     Cached, CatalogView, Partitions, Reading, RelationKind, Schema, TextRange, Timestamp,
 };
-use tandem_core::{RunError, SourceId};
+use tandem_core::{NameRule, RunError, SourceId};
+use tandem_policy::text_for_agent;
+use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
@@ -81,7 +83,32 @@ pub enum WhyNot {
 }
 
 /// What somebody typed. Every word has to be in the name, in any order, and it does not matter how it is written.
-pub(super) struct Wanted(Vec<Word>);
+pub(super) struct Wanted<'a> {
+    words: Vec<Word>,
+    by: By<'a>,
+}
+
+/// Who searches.
+#[derive(Clone, Copy)]
+enum By<'a> {
+    Human,
+    /// Finds a name by what it can read of it. Otherwise it could ask for what is masked, one letter after the other.
+    Agent {
+        names: &'a NameRule,
+        /// From then on nobody waits, and nothing is found any more.
+        until: Instant,
+    },
+}
+
+impl By<'_> {
+    fn reads(self, name: &str) -> Letters {
+        match self {
+            Self::Human => Letters::of(name),
+            Self::Agent { until, .. } if Instant::now() >= until => Letters::of(""),
+            Self::Agent { names, .. } => Letters::of(text_for_agent(name, names).as_str()),
+        }
+    }
+}
 
 struct Word {
     whole: Letters,
@@ -89,39 +116,72 @@ struct Word {
     with_schema: Option<(Letters, Letters)>,
 }
 
-impl Wanted {
-    /// Quotes are left out, because a name that was copied from a statement can have some.
-    pub fn new(text: &str) -> Self {
-        let text = text.replace('"', "");
-        let words = text.split_whitespace().map(|word| Word {
-            whole: Letters::of(word),
-            with_schema: word
-                .split_once('.')
-                .map(|(schema, name)| (Letters::of(schema), Letters::of(name))),
-        });
-        Self(words.collect())
+/// Words of an agent that count.† Each of them costs a look at every name.
+const MOST_WORDS: usize = 10;
+
+impl<'a> Wanted<'a> {
+    pub fn by_human(text: &str) -> Self {
+        Self {
+            words: words(text).map(|word| Word::of(&word)).collect(),
+            by: By::Human,
+        }
+    }
+
+    /// Also how many of its words were left out.
+    pub fn by_agent(text: &str, names: &'a NameRule, until: Instant) -> (Self, usize) {
+        let mut all = words(text);
+        let words = all.by_ref().take(MOST_WORDS);
+        let wanted = Self {
+            words: words.map(|word| Word::of(&word)).collect(),
+            by: By::Agent { names, until },
+        };
+        (wanted, all.count())
     }
 
     /// Nothing is found if nothing is wanted.
-    fn in_schema<'a>(&'a self, schema: &str) -> Option<InSchema<'a>> {
-        let schema = Letters::of(schema);
-        let words = self.0.iter().map(|word| {
+    fn in_schema<'w>(&'w self, schema: &str) -> Option<InSchema<'w>> {
+        let schema = self.by.reads(schema);
+        let words = self.words.iter().map(|word| {
             let fits = |(before, _): &&(Letters, Letters)| schema.find(before).is_some();
             let behind = word.with_schema.as_ref().filter(fits);
             (&word.whole, behind.map(|(_, name)| name))
         });
         let words: Vec<_> = words.collect();
-        (!words.is_empty()).then_some(InSchema(words))
+        let by = self.by;
+        (!words.is_empty()).then_some(InSchema { words, by })
     }
 }
 
-/// The words, and what is left of each if the schema has the rest of it.
-struct InSchema<'a>(Vec<(&'a Letters, Option<&'a Letters>)>);
+/// Each of them once. Quotes are left out, because a name that was copied from a statement can have some.
+fn words(text: &str) -> impl Iterator<Item = String> {
+    let text = text.replace('"', "");
+    let words: Vec<_> = text.split_whitespace().map(str::to_owned).collect();
+    let mut seen = BTreeSet::new();
+    words
+        .into_iter()
+        .filter(move |word| seen.insert(word.to_lowercase()))
+}
+
+impl Word {
+    fn of(word: &str) -> Self {
+        let parts = word.split_once('.');
+        Self {
+            whole: Letters::of(word),
+            with_schema: parts.map(|(schema, name)| (Letters::of(schema), Letters::of(name))),
+        }
+    }
+}
+
+struct InSchema<'a> {
+    /// And what is left of each if the schema has the rest of it.
+    words: Vec<(&'a Letters, Option<&'a Letters>)>,
+    by: By<'a>,
+}
 
 impl InSchema<'_> {
     fn find(&self, name: &str) -> Option<Vec<TextRange>> {
-        let name = Letters::of(name);
-        let places = self.0.iter().map(|(whole, behind)| {
+        let name = self.by.reads(name);
+        let places = self.words.iter().map(|(whole, behind)| {
             let place = name.find(whole);
             place.or_else(|| name.find((*behind)?))
         });
@@ -241,7 +301,7 @@ fn marks(mut places: Vec<Range<usize>>) -> Vec<TextRange> {
         .collect()
 }
 
-pub(super) fn search(source: SourceId, view: &CatalogView, wanted: &Wanted) -> Found {
+pub(super) fn search(source: SourceId, view: &CatalogView, wanted: &Wanted<'_>) -> Found {
     let list = view.schemas.known.as_ref().map(|known| &known.content);
     let listed = list.iter().flat_map(|list| &list.schemas);
     let infos: BTreeMap<_, _> = listed.map(|info| (info.name.as_str(), info)).collect();
@@ -277,6 +337,33 @@ pub(super) fn search(source: SourceId, view: &CatalogView, wanted: &Wanted) -> F
         }
     }
     found
+}
+
+/// A column with the name, by the places in [`Found::schemas`], in the schema and in the table.
+pub(crate) struct FoundColumn {
+    pub schema: usize,
+    pub relation: usize,
+    pub column: usize,
+}
+
+/// In everything that was searched. `orders.em` finds `email` in `orders`, as `sales.ord` finds `orders` in `sales`.
+pub(super) fn columns(found: &Found, wanted: &Wanted<'_>) -> Vec<FoundColumn> {
+    let mut columns = Vec::new();
+    for (schema, one) in found.schemas.iter().enumerate() {
+        for (relation, table) in one.schema.relations.iter().enumerate() {
+            let Some(words) = wanted.in_schema(&table.relation.name) else {
+                return columns;
+            };
+            let all = table.columns.iter().enumerate();
+            let have_it = all.filter(|(_, column)| words.find(&column.name).is_some());
+            columns.extend(have_it.map(|(column, _)| FoundColumn {
+                schema,
+                relation,
+                column,
+            }));
+        }
+    }
+    columns
 }
 
 /// While a schema is read for the first time, what has arrived can be searched already.
@@ -316,7 +403,7 @@ fn look_into(
     schema: &Arc<Schema>,
     at: Option<Timestamp>,
     is_system: bool,
-    wanted: &Wanted,
+    wanted: &Wanted<'_>,
 ) -> FoundIn {
     let mut hits = Hits::default();
     if let Some(wanted) = wanted.in_schema(&schema.name) {
@@ -424,7 +511,7 @@ mod tests {
     }
 
     fn look(view: &CatalogView, text: &str) -> Found {
-        search(SourceId::new(1), view, &Wanted::new(text))
+        search(SourceId::new(1), view, &Wanted::by_human(text))
     }
 
     /// Each name with `[` and `]` around what was searched for.
@@ -537,6 +624,26 @@ mod tests {
         ] {
             assert_eq!(found_in(&view, text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn an_agent_finds_what_it_can_read_as_long_as_somebody_waits_for_it() {
+        let view = tables(&["anna@example.com", "orders"]);
+        let names = NameRule::default();
+        let find = |text: &str, until| {
+            let (wanted, left_out) = Wanted::by_agent(text, &names, until);
+            let found = search(SourceId::new(1), &view, &wanted);
+            let columns = columns(&found, &wanted).len();
+            (found.schemas[0].count(), columns, left_out)
+        };
+        let later = Instant::now() + std::time::Duration::from_secs(3_600);
+        assert_eq!(look(&view, "anna").schemas[0].count(), 1, "the human does");
+        assert_eq!(find("anna", later), (0, 0, 0));
+        assert_eq!(find("o", later), (1, 0, 0));
+        assert_eq!(find("PAY pay \"Pay\"", later), (0, 2, 0));
+        assert_eq!(find("a b c d e f g h i j j k l", later), (0, 0, 2));
+        assert_eq!(find("o", Instant::now()), (0, 0, 0));
+        assert_eq!(find("pay", Instant::now()), (0, 0, 0));
     }
 
     /// EDIT-6: `doi soat` finds `Đối soát`. A mark that was typed is meant.

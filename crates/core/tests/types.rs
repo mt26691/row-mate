@@ -242,3 +242,53 @@ fn a_source_starts_without_tls_only_on_this_machine() {
         );
     }
 }
+
+struct Looked<'a>(&'a str);
+
+impl Masked for Looked<'_> {
+    fn masked(&self) -> &str {
+        self.0
+    }
+}
+
+/// Agents can write as fast as they like, and nobody deletes it.
+#[test]
+fn the_log_keeps_the_beginning_of_a_text_and_says_how_long_it_was() {
+    let shown = |noted: &Noted| {
+        let texts = noted.texts().iter();
+        texts.map(|text| text.to_string()).collect::<Vec<_>>()
+    };
+    for odd in ["a", "ế", "🐘", "\"", "\n", "\u{1}"] {
+        let long = odd.repeat(100_000);
+        for texts in [
+            vec![&*long],
+            vec!["orders", &long, "never seen"],
+            vec![odd; 5_000],
+        ] {
+            let all: Vec<_> = texts.iter().copied().map(Looked).collect();
+            let noted = Noted::of(&all);
+            let length: usize = texts.iter().map(|text| text.chars().count()).sum();
+            assert_eq!((noted.all(), noted.characters()), (texts.len(), length));
+            assert!(!noted.is_whole());
+            let begins = shown(&noted).into_iter().zip(&texts);
+            assert!({ begins }.all(|(shown, text)| text.starts_with(&shown)));
+            let json = serde_json::to_string(noted.texts()).unwrap();
+            assert!((190..=202).contains(&json.len()), "{}: {json}", json.len());
+            let read: Noted =
+                serde_json::from_str(&serde_json::to_string(&noted).unwrap()).unwrap();
+            assert_eq!(read, noted);
+        }
+    }
+    let noted = Noted::of(&[Looked("sales.orders"), Looked("")]);
+    assert_eq!(shown(&noted), ["sales.orders", ""]);
+    assert!(noted.is_whole());
+    assert!(Noted::of(&[] as &[Looked<'_>]).is_whole());
+}
+
+/// Whoever reads the number believes that there was something, and that it is not shown.
+#[test]
+fn a_text_that_nobody_has_looked_into_leaves_its_length_only() {
+    let noted = Noted::lengths(["password=hunter2zq", "ế"].into_iter());
+    assert_eq!((noted.all(), noted.characters()), (2, 19));
+    assert_eq!((noted.texts().len(), noted.is_whole()), (0, false));
+}

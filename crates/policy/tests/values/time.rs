@@ -120,6 +120,21 @@ const PATTERNS: &[&str] = &[
     "%2F\\/*token%3D\\u003d*/",
     "token=(",
     "token=()",
+    "token=f(",
+    "token=f('",
+    "token=f('a'",
+    "token=f('a',",
+    "token=f('a')",
+    "token=f(\"token=f(\",",
+    "token=f((((((((('a')",
+    "token=[]",
+    "token={}}",
+    "token={a}}",
+    "phone=(1) ",
+    "phone=1 ",
+    "phone=( ",
+    "[\"token\"] = ",
+    "[\"token\"] ",
     "token=[a] ",
     "token=<a",
     "token=token",
@@ -231,6 +246,8 @@ fn nobody_can_make_the_ways_to_read_multiply() {
         value = format!("{half}/*x*/%41%41%41%41\\n{half}");
     }
     let plain = "nothing to see here at all, and no end of it".repeat(value.len() / 44);
+    // What nobody has read by then does not leave. The second half comes last.
+    assert!(!open(&value).contains(&value[value.len() - 100..]));
     // Measured by what a text takes that is read once. Tried again if that looks bad, because this machine has other work too.
     let is_bounded = (0..5).any(|_| took(&value) < took(&plain) * 130);
     assert!(is_bounded);
