@@ -39,35 +39,14 @@ function histogram(b, { from, mins, ticks, unloaded = 0, brush = '', keys = 1 })
   <div class="ticks">${ticks.map(x => `<span>${x}</span>`).join('')}</div></div>`;
 }
 const foldedHist = (rows, span) => { const c = ['E', 'W', 'I'].map(s => rows.filter(r => r[1] === s).length); return `<div class="hist l-folded">${fold()}<b class="sm">${rows.length} loaded entries</b><span class="mid sm">${span}</span><span class="dim sm">not the full count in Cloud Logging</span><span class="grow"></span>${key(0, c)}</div>`; };
-const logPane = ({ tabRow, from = '', tools, ed, body, bar = '' }) => `<section class="pane">${tabRow}<div class="work production">${tools}${from}${ed}${body}${bar}</div></section>`;
+// The bar stands above the entries: below them it would be 1,000 rows away.
+const entriesBar = (text, more = '', acts = '') => `<div class="rtabs l-bar" role="status"><span class="cut">${text}</span>${more ? `<span class="dim">${more}</span>` : ''}<span class="grow"></span>${acts}</div>`;
+const logPane = ({ tabRow, from = '', tools, ed, hist = '', bar = '', list }) => `<section class="pane">${tabRow}<div class="work production">${tools}${from}${ed}${hist}${bar}${list}</div></section>`;
 const from = (a, b, end = '') => `<div class="from"><span class="dim">Opened from</span><a href="#logs">${a}</a><span class="${/ /.test(b) ? '' : 'mono '}dim">${b}</span><span class="grow"></span>${end}</div>`;
 const field2 = (k, v, { on, acts = '', pad: p = 22 } = {}) => `<div class="${on ? 'on' : ''}" style="padding-left:${p + (on ? 8 : 0)}px"><span class="dim">${k}:</span> ${v}${acts ? `<span class="acts">${acts}</span>` : ''}</div>`;
 const str = s => `<span class="s">"${esc(s)}"</span>`;
 
-/* ---- 1. add a Google Cloud source ---- */
-const gcForm = (state) => { const no = state === 'missing'; return `<section class="pane">${tabs(tab('h', 'checkout-api errors', { icon: 'logs' }), tab('h', 'New source', { on: 1, icon: 'logs' }))}
-  <div class="work production"><div class="form"><section><div class="r"><h2 class="grow">Google Cloud logs</h2><span class="seg"><span>PostgreSQL</span><span class="on">Google Cloud logs</span></span></div>
-  ${no ? `<div class="rowf l-top"><span>gcloud</span><div class="l-stack">${note('gcloud not found', 'Tandem reads logs through the Google Cloud CLI. Choose the file, or install it and look again.', 'e')}
-    <table class="l-places"><tbody>${[['Settings', 'nothing chosen'], ['PATH of your login shell', 'not in 9 folders'], ['/opt/homebrew/bin', 'no gcloud'], ['/usr/local/bin', 'no gcloud'], ['~/google-cloud-sdk/bin', 'no such folder']].map(([a, b], i) => `<tr><td class="${i > 1 ? 'mono' : ''}">${a}</td><td class="dim">${b}</td></tr>`).join('')}</tbody></table>
-    ${row(btn('Choose file…', { c: 'main' }), btn('Look again'))}</div></div>`
-    : `<div class="rowf l-top"><span>gcloud</span><div class="l-stack"><div class="r"><span class="mono cut grow">/opt/homebrew/bin/gcloud</span>${btn('Choose file…')}</div><span class="dim">Version 594.0.0, found through the PATH of your login shell</span></div></div>`}
-  ${field('Label', 'billing-logs', 'g-l', '')}<div class="rowf"><span>Environment</span><span><span class="seg"><span>Local</span><span>Development</span><span>Staging</span><span class="on">Production</span></span></span></div>
-  ${field('Project', 'billing-prod', 'g-p')}
-  <div class="rowf"><span>Account</span>${no ? '<span class="dim">Accounts appear here once gcloud is found</span>' : `<span class="r"><button class="btn mono">linh@example.com ${ic('down')}</button><span class="dim cut">2 accounts known to gcloud</span></span>`}</div>
-  <div class="l-sub"><h2>Central log bucket</h2><p class="mid">Only if this project’s logs are collected somewhere else. Leave empty to read from the project itself.</p></div>
-  ${[['Location', 'asia-southeast1', 'g-lo'], ['Bucket', 'central-prod', 'g-b'], ['View', '_AllLogs', 'g-v']].map(([a, b, c]) => field(a, '', c).replace('value=""', `placeholder="${b}"`)).join('')}
-  <div class="r" style="margin-top:4px">${btn('Save source', { c: no ? 'big' : 'main big' })}${btn('Read one entry', { c: 'big' }).replace('<button', no ? '<button disabled' : '<button')}</div>
-  ${no ? '<p class="mid sm">You can save now and choose gcloud later. Until then this source cannot run.</p>' : `<ul class="checks"><li>${ic('ok')}<span>Read 1 entry in 1.4 s, from 11:02:40 today.</span></li><li>${ic('ok')}<span>${mono('linh@example.com')} may read logs in ${mono('billing-prod')}.</span></li><li>${ic('ok')}<span>Your gcloud settings are as they were. Tandem names project and account in every call.</span></li></ul>`}</section>
-  <section><h2>What agents can do here</h2><ul class="modes">${[modes[0], ['Draft', 'Writes filters in tabs. You press Run.'], ['Read', 'Also runs filters on its own']].map(([n, d], i) => `<li class="${i === 2 ? 'on' : ''}"><span class="radio"></span><b>${n}</b><span class="mid">${d}</span></li>`).join('')}</ul>
-  <p class="mid">Logs cannot be changed, so there is no write mode.</p>
-  <div><h2 style="margin-bottom:6px">Requests to Google</h2><p class="mid">Google allows 60 reads a minute for a project, shared by everyone who uses it. Tandem keeps to 40 a minute, and agents to at most 20 of them.</p></div>
-  <div><h2 style="margin-bottom:6px">Masked for agents</h2><p class="mid">Email addresses, tokens, API keys and card numbers are masked anywhere in a log entry. These fields are masked by name as well. You always see full values.</p><ul class="checks mono" style="margin-top:8px">${['jsonPayload.email', 'jsonPayload.phone', 'httpRequest.remoteIp'].map(c => `<li><span>${ic('ok')}</span>${c}</li>`).join('')}</ul></div></section></div></div></section>`; };
-const logSourceScreen = { id: 'log-source', name: 'Log source', states: {
-  'Tested': win({ side: sidebar(''), main: gcForm(), status: stat('Not saved yet') + budget }),
-  'gcloud not found': win({ side: sidebar(''), main: gcForm('missing'), status: stat('Not saved yet', 'gcloud not found') + budget }),
-} };
-
-/* ---- 2. a log tab on its own ---- */
+/* ---- 1. a log tab on its own ---- */
 const logTabs = (name, ...more) => tabs(tab('h', name, { on: 1, icon: 'logs' }), ...more, tab('h', 'orders by status'), tab('a', 'attempts for 8841'));
 const id8841 = m => /8841|capture failed/.test(m) ? '8841' : (m.match(/\/orders\/(\d{4})/) || [])[1] || '';
 const partRows = [
@@ -121,20 +100,20 @@ const logStatus = (...a) => stat('checkout-logs', ...a);
 const logTab = { id: 'log-tab', name: 'Log tab', states: {
   'Partly loaded': win({ side: sidebar('checkout-logs'), status: logStatus('2,000 entries loaded', 'Back to 10:11:57.204', 'Last request 2.3 s') + budget, main: logPane({ tabRow: logTabs('checkout, all services'), tools: logTools(),
     ed: filter('resource.type="cloud_run_revision"', ['resource.labels.project_id="checkout-prod"', { by: 'h' }]),
-    body: histogram(partB, { from: 600, mins: 60, ticks: ['10:00', '10:15', '10:30', '10:45', '11:00'], unloaded: 717.2 / 36 }) + logList('x', `${btn(ic('close'), { c: 'bare' }).replace('<button', '<button title="Hide column jsonPayload.order_id" aria-label="Hide column order_id"')}order_id`, partRows),
-    bar: `<div class="bar"><span>Loaded back to <b>10:11:57.204</b>. Nothing before that is loaded yet.</span><span class="grow"></span><span class="dim">Asks for up to 1,000 more</span>${btn('Load older', { c: 'main' })}</div>` }) }),
+    hist: histogram(partB, { from: 600, mins: 60, ticks: ['10:00', '10:15', '10:30', '10:45', '11:00'], unloaded: 717.2 / 36 }), list: logList('x', `${btn(ic('close'), { c: 'bare' }).replace('<button', '<button title="Hide column jsonPayload.order_id" aria-label="Hide column order_id"')}order_id`, partRows),
+    bar: entriesBar('Loaded back to <b>10:11:57.204</b>. Nothing before that is loaded yet.', 'Asks for up to 1,000 more', btn('Load older')) }) }),
   'Following while scrolled': win({ doing: 'waiting for log requests', side: '', status: logStatus(`${num(sums(followB).reduce((a, b) => a + b))} entries loaded`, 'Following, last request 3 s ago') + requests(7, 0), main: logPane({ tabRow: logTabs('captures after the fix'), tools: logTools({ range: 'Last 1 hour, UTC+7', follow: 1 }),
-    ed: filter('resource.labels.service_name=("checkout-api" OR "payment-worker")'), body: histogram(followB, { from: 604, mins: 60, ticks: ['10:04', '10:19', '10:34', '10:49', '11:04'] }) + logList('plain', '', followRows, btn('12 new entries', { c: 'main', i: 'asc' })) }),
+    ed: filter('resource.labels.service_name=("checkout-api" OR "payment-worker")'), hist: histogram(followB, { from: 604, mins: 60, ticks: ['10:04', '10:19', '10:34', '10:49', '11:04'] }), list: logList('plain', '', followRows, btn('12 new entries', { c: 'main', i: 'asc' })) }),
     right: panel('Activity', `<ul class="feed">${[['live', A, 'Run on <b>checkout-logs</b> refused, no requests left for agents', '11:03', '<span class="more">Told to wait 24 s. Your own runs still work.</span>'], ['', A, 'Ran a filter on <b>checkout-logs</b>, 1,000 entries', '11:03', '<span class="more">Received 50 of 1,000 entries, email masked</span>'],
       ['', H, 'You started following <b>captures after the fix</b>', '10:58', ''], ['', A, 'Opened <b>504s since the fix</b>', '10:57', '<span class="more q">“Checking whether the 504s are a separate problem.”</span>'], ['', H, 'You opened <b>payments by order</b> from a log entry', '10:44', '']].map(([c, ...r]) => feedItem(...r, c)).join('')}</ul>`) }),
   'Trace': win({ side: sidebar('checkout-logs'), status: logStatus('13 entries, all loaded', '1.9 s') + budget, main: logPane({ tabRow: tabs(tab('h', 'checkout-api errors', { icon: 'logs' }), tab('h', 'trace 4bf92f35', { on: 1, icon: 'logs' }), tab('h', 'orders by status')), tools: logTools({ range: '09:42 to 10:42, UTC+7' }),
-    from: from('log entry 10:12:07.412', 'trace', '<span class="dim">30 minutes before and after</span>'), ed: filter('trace="projects/checkout-prod/traces/4bf92f3577b34da6"'), body: foldedHist(traceRows, '10:12:03.640 to 10:12:10.031') + logList('off', 'From entry', away(traceRows, { '10:12:07.398': { open: captureJson } })),
-    bar: '<div class="bar"><span class="mid">Every entry with this trace in the range is loaded. Three services took part.</span></div>' }) }),
+    from: from('log entry 10:12:07.412', 'trace', '<span class="dim">30 minutes before and after</span>'), ed: filter('trace="projects/checkout-prod/traces/4bf92f3577b34da6"'), hist: foldedHist(traceRows, '10:12:03.640 to 10:12:10.031'), list: logList('off', 'From entry', away(traceRows, { '10:12:07.398': { open: captureJson } })),
+    bar: entriesBar('Every entry with this trace in the range is loaded. Three services took part.') }) }),
   'Around one entry': win({ side: sidebar('checkout-logs'), status: logStatus('22 entries, all loaded', '1.6 s') + budget, main: logPane({ tabRow: tabs(tab('h', 'checkout-api errors', { icon: 'logs' }), tab('h', 'around 10:12:07', { on: 1, icon: 'logs' }), tab('h', 'orders by status')), tools: logTools({ range: '10:11:37 to 10:12:37, UTC+7' }),
-    from: from('log entry 10:12:07.412', 'same resource, no other condition', `<span class="dim">30 s before and after</span>${btn('Wider, 60 s each side')}`), ed: filter('resource.type="cloud_run_revision"', 'resource.labels.service_name="checkout-api"'), body: foldedHist(aroundRows, '10:11:42.590 to 10:12:33.902') + logList('off', 'From entry', away(aroundRows)) }) }),
+    from: from('log entry 10:12:07.412', 'same resource, no other condition', `<span class="dim">30 s before and after</span>${btn('Wider, 60 s each side')}`), ed: filter('resource.type="cloud_run_revision"', 'resource.labels.service_name="checkout-api"'), hist: foldedHist(aroundRows, '10:11:42.590 to 10:12:33.902'), list: logList('off', 'From entry', away(aroundRows)) }) }),
 } };
 
-/* ---- 3. log states ---- */
+/* ---- 2. log states ---- */
 const pop = (items, style = '', cls = '') => `<ul class="pop l-pop ${cls}" style="${style}">${items.join('')}</ul>`;
 const li = (a, end = '', cls = '') => `<li class="${cls}">${a}${end ? `<span class="end">${end}</span>` : ''}</li>`;
 const smallTools = (...x) => `<div class="tools">${x.join('')}</div>`;
@@ -142,32 +121,16 @@ const timeBtn = (x, off) => `<button class="btn"${off ? ' disabled' : ''}>${ic('
 const runBtn = btn('Run', { c: 'main', k: '⌘↩' });
 const shortLogs = (rows, kind = 'plain') => `<div class="logs l-short">${rows.map(logRow(kind)).join('')}</div>`;
 const follower = on => `<span class="toggle ${on ? 'on' : ''}"><i></i>Follow new entries</span>`;
-const logStates = { id: 'log-states', name: 'Log states', sheet: 1, states: { Default: `<div><h1>States of a log tab</h1><p class="mid">First use, empty, loading and streaming look as on the States screen, which also has “Login has expired”.</p></div>
-  ${group('Filter and time range', [
-    t('LOG-3', 'Time picker', smallTools(timeBtn('Last 1 hour, UTC+7'), `<button class="btn">Severity ${ic('down')}</button>`, runBtn) + `<div class="pop l-pop l-time" style="top:34px;left:12px"><ul>${['Last 15 minutes', 'Last 1 hour', 'Last 6 hours', 'Last 24 hours', 'Last 7 days'].map((x, i) => li(`<span class="l-tick">${i === 1 ? ic('ok') : ''}</span>${x}`, i === 1 ? '10:04 to 11:04 at the last run' : '', i === 1 ? 'on' : '')).join('')}</ul>
-      <div class="l-range"><label class="rowf" for="t-f"><span>From</span><input id="t-f" class="field mono" value="2027-01-01 10:00"></label><label class="rowf" for="t-t"><span>To</span><input id="t-t" class="field mono" value="2027-01-01 11:00"></label>
-      <p class="dim sm">UTC+7, as in Settings. Sent as ${mono('03:00Z')} to ${mono('04:00Z')}.</p><div>${btn('Use this range', { c: 'main' })}</div></div></div>`, 'l-h350'),
-    t('LOG-2', 'Severity menu', smallTools(timeBtn('10:00 to 11:00, UTC+7'), `<button class="btn">Severity ${ic('down')}</button>`, runBtn) + `<div class="l-push">${filter('resource.type="cloud_run_revision"', ['severity>=ERROR', { by: 'h' }])}</div>` + pop([li(`<span class="l-tick"></span>Any severity`, 'removes the line'), ...[['Info', 'INFO'], ['Warning', 'WARNING'], ['Error', 'ERROR'], ['Critical', 'CRITICAL']].map(([a, b]) => li(`<span class="l-tick">${b === 'ERROR' ? ic('ok') : ''}</span>${a} and above`, mono(`severity&gt;=${b}`), b === 'ERROR' ? 'on' : ''))], 'top:34px;left:40px;width:326px') + `<div class="bar"><span class="mid">Writes ${mono('severity&gt;=ERROR')} into line 2. The text is what runs.</span></div>`),
-    t('LOG-3', 'Range set in the filter', smallTools(timeBtn('Range set in filter', 1), `<button class="btn">Severity ${ic('down')}</button>`, runBtn) + filter('resource.type="cloud_run_revision"', 'timestamp&gt;="2027-01-01T03:10:00Z"'.replace('&gt;', '>'), ['timestamp<"2027-01-01T03:15:00Z"', { by: 'h' }]) + inner('<p>Your filter sets <span class="mono">timestamp</span>, so the time picker is off. Remove lines 2 and 3 to use it again.</p>', '<p class="mid">Reads 10:10:00 to 10:15:00, UTC+7.</p>')),
+const logStates = { id: 'log-states', name: 'Logs, one by one, later', sheet: 1, states: { Default: `<div><h1>Logs, after the first version</h1><p class="mid">What a log tab can say today is on “Logs, one by one”. This sheet adds what comes with the histogram, with following, with export and with agents.</p></div>
+  ${group('The histogram and an entry change the filter', [
     t('LOG-4', 'Range set by dragging', smallTools(timeBtn('10:10 to 10:18, UTC+7'), btn('Back to 10:00 to 11:00')) + histogram(hourB, { from: 600, mins: 60, ticks: ['10:00', '10:15', '10:30', '10:45', '11:00'], keys: 0, brush: `<div class="brush" style="left:${5 / 30 * 100}%;width:${4 / 30 * 100}%"></div>` }) + `<div class="bar"><span class="grow mid">Run to load only the 8 minutes you marked.</span>${runBtn}</div>`),
-    t('LOG-2', 'Filter error', filter('resource.type="cloud_run_revision"', ['severity>=ERROR ⟪ANDD⟫ textPayload:504', { by: 'h' }]) + inner(note('Google rejected the filter', 'Unparseable filter: syntax error at line 2, column 17, token ‘ANDD’', 'e'), '<p class="mid">Nothing was loaded. The entries from your last run were kept.</p>', row(btn('Go to the error', { c: 'main' }), btn('Send to agent', { k: '⌘⇧A' })))),
     t('LOG-6', 'Added from a field, not run yet', filter('resource.type="cloud_run_revision"', 'severity>=ERROR', ['textPayload="lock \\"payments\\"\\nheld"‸', { by: 'h', cur: 1 }]) + inner('<p>Line 3 was added from a log entry. Quotes and line breaks in the value are escaped.</p>') + `<div class="bar"><span class="grow mid">The entries below are from the filter before this.</span>${runBtn}</div>`),
-  ])}
-  ${group('Google Cloud does not answer as hoped', [
-    t('LOG-10', 'No permission', mid('linh@example.com may not read logs in checkout-prod', 'Ask whoever manages the project for the role Logs Viewer, then try again.<br><br><code>roles/logging.viewer</code>', btn('Copy role name', { c: 'main' }) + btn('Try again'))),
-    t('LOG-10', 'Unknown project', mid('Google does not know the project “checkout-prd”', 'It does not exist, or linh@example.com cannot see it. Check the project id in the source.', btn('Edit source', { c: 'main' }) + btn('Try again'))),
-    t('LOG-10', 'API is off', mid('The Logging API is off in checkout-staging', 'Someone who manages the project can turn it on. It takes a few minutes to work.<br><br><code>gcloud services enable logging.googleapis.com \\<br>--project=checkout-staging</code>', btn('Copy command', { c: 'main' }) + btn('Try again')), 'l-wide'),
-    t('LOG-10', 'gcloud is silent', mid('gcloud gave no answer for 60 s', 'Tandem ended it, and nothing was loaded. If it happens again, run the same command in your terminal to see what it waits for.', btn('Run again', { c: 'main' }) + btn('Copy gcloud command'))),
-    t('LOG-2', 'Empty answer, but failed', mid('gcloud failed', 'It sent an empty list and then ended with code 1, so this does not mean there are no entries.<br><br><code>503 The service is currently unavailable.</code>', btn('Run again', { c: 'main' }) + btn('Show what gcloud said'))),
-    t('LOG-5', 'Entry without a message, entry that cannot be read', shortLogs([['10:12:10.440', 'I', 'provider-gateway', { html: '<span class="dim">capture_id</span> cap_3QkV8841c' }, {}], ['', '', '', '', { raw: '{"insertId":"1k9x2c4f8a1d2","jsonPayl' }], ...logRows.slice(0, 2).map(r => r.slice(0, 4))]) + '<div class="bar"><span class="mid">1 of 916 entries could not be read. The others are complete.</span></div>'),
   ])}
   ${group('Following, and the request budget', [
     t('LOG-8', 'Stopped after 30 minutes', smallTools(timeBtn('Last 1 hour, UTC+7'), '<span class="grow"></span>', follower(0)) + shortLogs(followRows.slice(0, 4)) + `<div class="bar l-two"><span class="grow"><b>Following stopped at 11:33.</b> No input for 30 minutes.</span>${btn('Follow again', { c: 'main' })}</div>`),
     t('LOG-8', 'Two tabs follow already', smallTools(timeBtn('Last 1 hour, UTC+7'), '<span class="grow"></span>', follower(0)) + inner('<p><b>Two tabs already follow checkout-prod</b></p><p class="mid">More would use up the requests for everything else. Stop one to follow here.</p>', `<ul class="l-list2">${['captures after the fix', 'payment-worker'].map(n => `<li>${H}<span class="grow cut">${n}</span>${btn('Stop it and follow here')}</li>`).join('')}</ul>`)),
     t('LOG-8, LOG-9', 'Following, no requests left', smallTools(timeBtn('Last 1 hour, UTC+7'), '<span class="grow"></span>', follower(1)) + shortLogs(followRows.slice(0, 4)) + `<div class="bar l-two"><span class="grow"><b>No requests left until 11:04:12.</b> Then it catches up, without a gap.</span></div>`),
-    t('LOG-9', 'No requests left for your run', mid('Your run starts in 0:18', 'This minute’s 40 requests to checkout-prod are used. It starts by itself, so you can go on working.', btn('Cancel', { k: '⌘.' }))),
     t('LOG-9', 'No requests left for the agent', `<ul class="feed">${feedItem(A, 'Run on <b>checkout-logs</b> refused, no requests left for agents', '11:03', '<span class="more">Told to wait 24 s. It has used its 20 for this minute. Your own runs still work.</span>', 'live')}${feedItem(A, 'Ran a filter on <b>checkout-logs</b>, 1,000 entries', '11:03', '<span class="more">Received 50 of 1,000 entries, email masked</span>')}</ul><footer class="status l-foot">${requests(11, 0)}</footer>`),
-    t('LOG-9', 'Google says the limit is reached', mid('Google’s limit for checkout-prod is reached', 'Others read from this project too, and everyone shares 60 requests a minute. Your run starts again by itself in 0:41.', btn('Cancel', { k: '⌘.' }))),
   ])}
   ${group('Take logs elsewhere', [
     t('LOG-11', 'Copy or export', smallTools('<span class="grow"></span>', follower(0), `<button class="btn">Copy or export ${ic('down')}</button>`) + pop(['<li class="l-g">Entry 10:12:07.412</li>', li('Copy as JSON', '', 'on'), '<li class="l-g">This filter and range</li>', li('Copy gcloud command', 'quoted for the shell'), li('Copy Logs Explorer link'), '<li class="l-g">916 loaded entries</li>', li('Export…', '<kbd>⌘⇧S</kbd>')], 'top:34px;right:10px;width:306px'), 'l-h250'),
@@ -434,4 +397,5 @@ const lateStates = { id: 'connect-extras', name: 'SSH, edits, updates', sheet: 1
     t('APP-9', 'In Settings', inner('<p><span class="toggle on"><i></i>Look for updates once a day</span></p>', '<p class="mid">Sends only the version you have, 1.4.0. Last looked today at 09:12.</p>', row(btn('Look now')))),
   ])}` } };
 
-export const screens = [logSourceScreen, logTab, logStates, pivotRules, pivotStates, incident, chartScreen, rowEdit, planScreen, lateStates];
+export { lq, filter, row, inner, mono as code, field2, str, logRow, entriesBar, pop, li as popLi, smallTools, timeBtn, group as fitGroup, t as fitTile };
+export const screens = [logTab, logStates, pivotRules, pivotStates, incident, chartScreen, rowEdit, planScreen, lateStates];

@@ -3,7 +3,8 @@
 use std::fs;
 
 use tandem_core::{
-    PasswordState, PostgresConfig, Secret, Source, SourceConfig, SourceId, SourceStore, TlsMode,
+    BigQueryConfig, CostLimits, InstanceLink, InstanceName, PasswordState, PostgresConfig, Secret,
+    Source, SourceConfig, SourceId, SourceStore, StoreError, TlsMode, Way,
 };
 
 use super::{LONG, Place, StandIn, login, source};
@@ -14,7 +15,9 @@ use crate::migrations::ALL;
 const ID: SourceId = SourceId::new(7);
 
 fn with(change: impl Fn(&mut PostgresConfig)) -> SourceConfig {
-    let SourceConfig::Postgres(mut config) = login();
+    let SourceConfig::Postgres(mut config) = login() else {
+        panic!("not PostgreSQL")
+    };
     change(&mut config);
     SourceConfig::Postgres(config)
 }
@@ -74,6 +77,60 @@ fn a_password_is_handed_out_for_its_login_and_for_no_other() {
     for login in [login(), same] {
         assert_eq!(store.password(ID, &login), Ok(Some(Secret::new("x"))));
     }
+}
+
+/// The entry names the address. Nobody can tell from it whether that was of the same instance, and the old address can be
+/// somebody else's by now. So the one who follows an instance takes the password along (T2012).
+#[test]
+fn a_new_address_of_the_same_instance_does_not_get_it_from_here() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    let link = || InstanceLink {
+        name: InstanceName::CloudSql {
+            project: "shop-dev".into(),
+            region: "asia-southeast1".into(),
+            instance: "billing-db".into(),
+        },
+        id: Some("2026-11-03T09:00:00Z".into()),
+        way: Way::Private,
+        certificate: None,
+    };
+    let old = with(|one| one.instance = Some(link().into()));
+    let new = with(|one| {
+        one.host = "10.20.0.9".to_owned();
+        one.instance = Some(link().into());
+    });
+    assert!(old.is_same_login(&new));
+    store.save_password(ID, &old, &Secret::new("x")).unwrap();
+    assert_eq!(store.password(ID, &new), Ok(None));
+    // And it was given for that address, whoever has named it.
+    assert_eq!(store.password(ID, &login()), Ok(Some(Secret::new("x"))));
+}
+
+#[test]
+fn a_source_without_a_login_has_no_entry() {
+    let place = Place::new();
+    let keychain = StandIn::default();
+    let store = place.open_with(keychain.clone()).unwrap();
+    let big_query = SourceConfig::BigQuery(BigQueryConfig {
+        account: "linh@example.com".into(),
+        project: "shop-events".into(),
+        shown: vec![],
+        dataset: None,
+        limits: CostLimits {
+            ask_above: 1,
+            refuse_above: 2,
+            cents_per_tib: None,
+        },
+    });
+    let saved = store.save_password(ID, &big_query, &Secret::new("x"));
+    assert_eq!(saved, Err(StoreError::KeychainRefused));
+    assert_eq!(entry(&keychain, &store), None);
+    // Nor does it get one that is there.
+    store
+        .save_password(ID, &login(), &Secret::new("x"))
+        .unwrap();
+    assert_eq!(store.password(ID, &big_query), Ok(None));
 }
 
 /// A backup, a copied folder, or a human who takes back what he did in a file manager.

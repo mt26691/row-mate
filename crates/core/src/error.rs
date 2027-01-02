@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::CloudRefusal;
+
 /// Why there is no connection. `Debug` and `Display` leave out the message, because servers repeat names in it.
 #[derive(Clone, PartialEq, Eq, Error)]
 #[error("no connection: {cause:?}")]
@@ -26,17 +28,22 @@ impl fmt::Debug for ConnectError {
 /// In the order in which a connection passes them, so each one says that the earlier ones were fine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectCause {
+    /// Google did not let us get as far as a server, or the source is Google's own.
+    Cloud(CloudRefusal),
     UnknownHost,
+    /// Nobody said a word at this address for as long as we waited. Not for a server that answers slowly.
+    NoAnswer,
     ClosedPort,
     /// Nobody that we trust vouches for it. The right certificate file in the source helps. The password was not sent.
     UntrustedCertificate,
     /// For another host, out of date, or not the server's own. No certificate file helps. The password was not sent.
     BadCertificate,
-    /// Or an unknown role: servers do not say which of the two.
+    /// Or an unknown role: servers do not say which of the two. The human is then asked for another one, so a source
+    /// without a password never ends like this.
     WrongPassword,
     UnknownDatabase,
     NoFreeSlot,
-    /// None of these, such as no answer in time. Only the message tells.
+    /// None of these, such as a server that began to answer and did not get done in time. Only the message tells.
     Other,
 }
 

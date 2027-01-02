@@ -118,6 +118,7 @@ fn main() -> Outcome<()> {
         ids,
         gate: Box::new(Gate),
         account: Box::new(|source| format!("3f00c9/{source}")),
+        for_agents: None,
     };
     let failure: Rc<RefCell<Option<Box<dyn Error>>>> = Rc::default();
     gpui_kit::application().run({
@@ -740,6 +741,7 @@ fn source() -> Source {
             schema: None,
             tls: TlsMode::at_first("localhost"),
             authority: None,
+            instance: None,
         }),
         password: PasswordState::NotGiven,
         group: None,

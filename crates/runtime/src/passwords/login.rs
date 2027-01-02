@@ -126,6 +126,9 @@ pub(super) struct State {
     pub forgets: usize,
     /// Counts what makes an older order to save a password worthless.
     saves: u64,
+    /// The newest order that was there when the human typed another password. It is worthless too, but nothing follows it
+    /// before a server has taken that one.
+    given_up: u64,
     /// Grows whenever the next try can end in another way than the last one.
     version: u64,
     /// The server has let somebody in with this version. Until then only one tries at a time: ten runs with a wrong
@@ -218,6 +221,7 @@ impl State {
             PasswordAnswer::Use { password, keep } => {
                 question.answered = true;
                 self.refused = None;
+                self.given_up = self.saves;
                 self.typed = Some((password, keep));
                 self.is_new();
             }
@@ -324,9 +328,14 @@ impl State {
             return Some(NotConnected::Ended(CancelReason::NoPassword));
         }
         let waiting = self.waiting.get_mut(&number)?;
-        let place = self.place.as_ref();
-        if place.is_some_and(|place| !place.is_same_login(&waiting.source.config)) {
-            // Its password is forgotten, and the human would be asked about a server that the source does not name.
+        // Also if the password is still right there, because Google has named another address for the same instance.
+        let to = waiting.source.config.password_login();
+        if self
+            .place
+            .as_ref()
+            .is_some_and(|place| place.password_login() != to)
+        {
+            // Its password is forgotten, or the human would be asked about a server that the source does not name.
             return Some(NotConnected::Ended(CancelReason::SourceChanged));
         }
         waiting.end.take()
@@ -439,24 +448,41 @@ impl State {
         }
     }
 
-    pub fn is_newest(&self, save: u64) -> bool {
+    fn is_newest(&self, save: u64) -> bool {
         self.saves == save
     }
 
-    /// Nobody asks about an older one any more, and its answer would be taken for that of the newer one.
-    pub fn saved(&mut self, save: u64, state: PasswordState) {
-        self.may_be_stored |= state == PasswordState::InKeychain;
-        if self.is_newest(save) {
-            self.password_is(state);
+    /// Whether this is still the password that the human wants to keep. Says what the source has now if it is not, and if
+    /// no newer order will say it.
+    pub fn is_wanted(&mut self, save: u64) -> bool {
+        let is_given_up = self.given_up == save;
+        if is_given_up && self.is_newest(save) {
+            // The server had refused it, or nobody would have been asked for another one.
+            self.held = None;
+            self.password_is(PasswordState::NotGiven);
         }
+        self.is_newest(save) && !is_given_up
+    }
+
+    /// Returns whether the keychain has to let go of it again, because the human has said something else while it went in.
+    /// Not only if nothing newer was ordered: the disk or the keychain can refuse that.
+    ///
+    /// Nobody asks about an older one any more, and its answer would be taken for that of the newer one.
+    pub fn saved(&mut self, save: u64, state: PasswordState) -> bool {
+        let is_stored = state == PasswordState::InKeychain;
+        self.may_be_stored |= is_stored;
+        if self.is_wanted(save) {
+            self.password_is(state);
+            return false;
+        }
+        self.forgets += usize::from(is_stored);
+        is_stored
     }
 
     /// The disk does not have the source, so the keychain was not asked.
     pub fn waits_for_the_disk(&mut self, save: u64, given_for: SourceConfig, password: Secret) {
-        if self.is_newest(save) {
-            // An answer that no server has seen yet was given after it.
-            let is_last_word = self.typed.is_none();
-            self.refused = is_last_word.then_some((given_for, password));
+        if self.is_wanted(save) {
+            self.refused = Some((given_for, password));
             self.password_is(PasswordState::OnlyThisSession);
         }
     }
@@ -494,8 +520,9 @@ impl State {
 
     /// For a test of the source as it will be: a password only goes where it has been before.
     pub fn for_another_try(&self, of: &Source, to: &SourceConfig) -> Using {
-        let place = self.place.as_ref();
-        if !of.config.is_same_login(to) || place.is_some_and(|place| !place.is_same_login(to)) {
+        // What is held can be for the address that Google names now, while `of` and `to` still have the one before.
+        let is_left = |place: &SourceConfig| place.password_login() != to.password_login();
+        if !of.config.is_same_login(to) || self.place.as_ref().is_some_and(is_left) {
             return Using::Nothing;
         }
         match &self.held {

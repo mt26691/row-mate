@@ -326,7 +326,9 @@ async fn nothing_of_the_old_database_is_found_at_a_new_address() {
     let (mut app, fake) = house();
     let me = app.visitor();
     read_catalog(&mut app, &fake, vec![shop("")]).await;
-    let SourceConfig::Postgres(before) = config();
+    let SourceConfig::Postgres(before) = config() else {
+        panic!("not PostgreSQL")
+    };
     let _not_yet = app.decide(Command::ChangeSource {
         source: ONE,
         name: "stored".into(),

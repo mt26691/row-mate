@@ -114,12 +114,9 @@ impl Workspace {
             unreadable,
         } = sources;
         let sources = readable.into_iter().map(|mut source| {
-            source.password = match source.password {
-                PasswordState::InKeychain => PasswordState::InKeychain,
-                PasswordState::NotGiven
-                | PasswordState::Saving
-                | PasswordState::OnlyThisSession
-                | PasswordState::OnlyThisSessionByChoice => PasswordState::NotGiven,
+            source.password = match (PasswordState::without(&source.config), source.password) {
+                (PasswordState::NotGiven, PasswordState::InKeychain) => PasswordState::InKeychain,
+                (without, _) => without,
             };
             (source.id, source.into())
         });
@@ -259,6 +256,9 @@ impl Workspace {
                 password,
                 group,
             } => {
+                let without = PasswordState::without(&config);
+                // Nobody would ever use it, so nobody keeps it.
+                let password = password.filter(|_| without != PasswordState::NotNeeded);
                 let source = Source {
                     id: self.unused(id)?.into(),
                     name,
@@ -266,7 +266,7 @@ impl Workspace {
                     config,
                     password: match password {
                         Some(_) => PasswordState::Saving,
-                        None => PasswordState::NotGiven,
+                        None => without,
                     },
                     group: group.map(|group| self.as_spelled(group, &[])),
                 };
@@ -282,6 +282,7 @@ impl Workspace {
                 config,
                 password,
             } => self.change_source(source, name, environment, config, password),
+            Command::FollowInstances(to) => self.follow_instances(&to),
             Command::SaveSourcesAgain { sources } => Ok(self.save_sources_again(&sources)),
             Command::SetGroup { sources, group } => self.set_group(&sources, group),
             Command::RenameGroup { from, to } => self.rename_group(&from, to),

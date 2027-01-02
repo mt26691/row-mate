@@ -198,7 +198,9 @@ fn a_source_is_added_with_the_keyboard_alone_and_without_a_test(cx: &mut TestApp
     assert_eq!(sources.len(), 1);
     assert_eq!(**sources[0].name, *"orders-dev");
     assert_eq!(sources[0].environment, Environment::Development);
-    let SourceConfig::Postgres(stored) = &sources[0].config;
+    let SourceConfig::Postgres(stored) = &sources[0].config else {
+        panic!("not PostgreSQL")
+    };
     assert_eq!(*stored, config("db.example.com"));
     opened.look(cx, |window, cx| {
         assert!(
@@ -433,7 +435,9 @@ fn vietnamese_survives_in_every_field(cx: &mut TestAppContext) {
     opened.look(cx, |window, cx| window.click("form-save", cx));
     let stored = sources(&opened, cx).remove(0);
     assert_eq!(**stored.name, *TEXT);
-    let SourceConfig::Postgres(stored) = &stored.config;
+    let SourceConfig::Postgres(stored) = &stored.config else {
+        panic!("not PostgreSQL")
+    };
     assert_eq!(stored.host, TEXT);
     assert_eq!(stored.database, TEXT);
     assert_eq!(stored.schema.as_deref(), Some(TEXT));

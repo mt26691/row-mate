@@ -6,6 +6,7 @@ import { screens as tabs } from './src/tabs.mjs';
 import { screens as agents } from './src/agents.mjs';
 import { screens as firstAgent } from './src/first-agent.mjs';
 import { screens as logs } from './src/logs.mjs';
+import { screens as firstLogs } from './src/first-logs.mjs';
 import { screens as cloud } from './src/cloud.mjs';
 import { screens as bigquery } from './src/bigquery.mjs';
 const at = p => new URL(p, import.meta.url), T = JSON.parse(readFileSync(at('tokens.json')));
@@ -34,11 +35,11 @@ const css = `:root{--ui:${T.type.ui};--mono:${T.type.mono};--row:${T.row.regular
 :root[data-theme=dark]{color-scheme:dark;${vars('dark')}}
 ${Object.entries(T.row).map(([k, v]) => `:root[data-density=${k}]{--row:${v}px}`).join('')}
 ${['app', 'data', 'tabs', 'agents', 'logs', 'cloud'].map(f => readFileSync(at(`src/${f}.css`), 'utf8')).join('\n')}`;
-const list = [...screens, ...data, ...tabs, ...agents, ...firstAgent, ...logs, ...cloud, ...bigquery, foundations(T, ratio)];
+const list = [...screens, ...data, ...tabs, ...agents, ...firstAgent, ...logs, ...firstLogs, ...cloud, ...bigquery, foundations(T, ratio)];
 const ids = list.map(s => s.id); if (new Set(ids).size !== ids.length) throw new Error('two screens share an id');
 // The phase in which a screen is built first. States that come later are marked in DESIGN.md.
 const phases = {
-  'Phase 1': 'solo tabs split first-use source-form object own-transaction run-all export history settings states tab-states schema-states source-states google-cloud google-again google-states bigquery bigquery-form bigquery-states editor-states run-states grid-tools foundations',
+  'Phase 1': 'solo tabs split first-use source-form object own-transaction run-all export history settings states tab-states schema-states source-states google-cloud google-again google-states first-logs first-logs-source first-logs-states bigquery bigquery-form bigquery-states editor-states run-states grid-tools foundations',
   'Phase 2': 'first-agent first-agent-states workspace agent-edit approval masked-read requests approval-cards write-endings agents agent-setup masking allow-function audit-log versions run-changed working-together activity-notes',
   'Phase 3': 'logs log-source log-tab log-states pivot-rules pivot-states incident',
   'Phase 4': 'chart row-edit plan-tree connect-extras',

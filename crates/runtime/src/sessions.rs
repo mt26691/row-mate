@@ -103,7 +103,8 @@ impl Taken {
     ) -> Result<InUse, NotConnected> {
         let source = ticket.source();
         let to = (source.id, source.config.clone());
-        let fits = |open: &Open| open.to == to && open.since >= since;
+        let leads_there = |open: &Open| open.to.0 == to.0 && open.to.1.is_same_place(&to.1);
+        let fits = |open: &Open| leads_there(open) && open.since >= since;
         if !self.place.open.as_ref().is_some_and(fits) {
             self.close();
             let link = Link::open(ticket, connector).await?;

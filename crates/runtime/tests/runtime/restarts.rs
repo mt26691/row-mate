@@ -181,7 +181,9 @@ fn world() -> (Door, Arc<FakeStore>) {
 }
 
 fn to(host: &str, password: PasswordChange) -> Command {
-    let SourceConfig::Postgres(mut config) = config();
+    let SourceConfig::Postgres(mut config) = config() else {
+        panic!("not PostgreSQL")
+    };
     config.host = host.into();
     Command::ChangeSource {
         source: ID,
@@ -498,7 +500,9 @@ impl World {
     }
 
     fn host(&self) -> String {
-        let SourceConfig::Postgres(config) = &self.app.workspace.source(ID).unwrap().config;
+        let SourceConfig::Postgres(config) = &self.app.workspace.source(ID).unwrap().config else {
+            panic!("not PostgreSQL")
+        };
         config.host.clone()
     }
 
@@ -564,7 +568,9 @@ impl World {
             }),
             Step::Test(host) => {
                 let of = self.app.workspace.source(ID).unwrap().clone();
-                let SourceConfig::Postgres(mut config) = of.config.clone();
+                let SourceConfig::Postgres(mut config) = of.config.clone() else {
+                    panic!("not PostgreSQL")
+                };
                 config.host = (*host).into();
                 let to = SourceConfig::Postgres(config);
                 // It goes on without anybody who waits for it.

@@ -16,7 +16,7 @@ use tokio::time::timeout;
 
 use crate::agent::{AgentView, Journal, Seen, Shared};
 use crate::catalog::Catalogs;
-use crate::connectors::{Connectors, Kind};
+use crate::connectors::{Connectors, Kind, NotBuilt};
 use crate::effects::{Effects, Work};
 use crate::guard::{Broke, blocking, guard};
 use crate::results::{MEMORY_CAP, Memory, sweep};
@@ -77,6 +77,7 @@ impl Runtime {
         };
         let connectors = Arc::new(Connectors {
             postgres: Kind::of(parts.postgres),
+            big_query: Kind::of(Arc::new(NotBuilt)),
         });
         let (memory, garbage) = Memory::new(MEMORY_CAP);
         on.spawn(sweep(garbage));
@@ -136,6 +137,12 @@ impl Runtime {
                 }
                 Effect::SaveSource(source) => {
                     self.catalogs.source_is(source);
+                    None
+                }
+                Effect::SaveSources(sources) => {
+                    for source in &sources.readable {
+                        self.catalogs.source_is(&Arc::new(source.clone()));
+                    }
                     None
                 }
                 _ => None,
@@ -330,7 +337,8 @@ impl Runtime {
 
     /// The same for a source that is being changed, as long as nobody has typed another password. It uses the one that
     /// the source has, but only for [the same login](SourceConfig::is_same_login): to another host it is never sent, and
-    /// then this is a test without a password.
+    /// then this is a test without a password. What `to` says about an instance of Google counts as little as when it is
+    /// saved, see [`SourceConfig::typed_over`].
     ///
     /// The keychain may ask the human first, so this can take a minute longer.
     pub fn test_change(
@@ -338,6 +346,7 @@ impl Runtime {
         of: Arc<Source>,
         to: SourceConfig,
     ) -> Pending<Result<SourceReport, ConnectError>> {
+        let to = of.config.typed_over(to);
         let connector = self.connectors.of(&to).connector.clone();
         let (answer, found) = oneshot::channel();
         let _ = self.work.send(Work::FindPassword {
