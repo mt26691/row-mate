@@ -354,7 +354,9 @@ pub(super) fn columns(found: &Found, wanted: &Wanted<'_>) -> Vec<FoundColumn> {
             let Some(words) = wanted.in_schema(&table.relation.name) else {
                 return columns;
             };
-            let all = table.columns.iter().enumerate();
+            // Those of a table whose columns are not read yet are not found. So far only BigQuery has such tables, and agents
+            // get nothing of it. Before they do, the answer has to say what was not searched.
+            let all = table.known_columns().iter().enumerate();
             let have_it = all.filter(|(_, column)| words.find(&column.name).is_some());
             columns.extend(have_it.map(|(column, _)| FoundColumn {
                 schema,

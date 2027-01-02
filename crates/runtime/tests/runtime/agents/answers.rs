@@ -229,7 +229,7 @@ async fn a_source_that_is_off_shows_in_nothing() {
 fn shop(comment: &str) -> Schema {
     let mut orders = table("public", "orders", &[("id", "bigint"), ("email", "text")]);
     orders.comment = Some(comment.into());
-    orders.columns[1].comment = Some(comment.into());
+    orders.columns.as_mut().unwrap()[1].comment = Some(comment.into());
     let mut schema = Schema::new("public");
     schema.relations = vec![Arc::new(orders)];
     schema

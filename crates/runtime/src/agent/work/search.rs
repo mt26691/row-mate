@@ -103,7 +103,7 @@ fn in_order<'a>(
                 is_in_masked: (in_schema, table.1),
                 ..found(
                     one.is_system,
-                    What::Column(relation, &relation.columns[at.column]),
+                    What::Column(relation, &relation.known_columns()[at.column]),
                 )
             });
         }
