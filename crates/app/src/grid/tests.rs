@@ -594,6 +594,30 @@ fn the_workspace_knows_the_rows_on_the_screen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_workspace_knows_the_columns_on_the_screen(cx: &mut TestAppContext) {
+    const WIDE: &str = "SELECT * FROM wide";
+    let names: [String; 40] = std::array::from_fn(|at| format!("a_long_name_{at}"));
+    let given = given();
+    let row = [[Some("x"); 40]];
+    let script = script().text(names.each_ref().map(String::as_str), &row);
+    given.connector.on(WIDE, script);
+    let opened = open_with(given, WIDE, cx);
+    run(&opened, cx);
+    let tab = tab(&opened, cx);
+    let columns = |cx: &mut TestAppContext| {
+        let look = look(&opened, tab, cx).visible.unwrap();
+        look.cells.columns().to_vec()
+    };
+    let first = columns(cx);
+    assert!(first[0] == 0 && first.len() < 20, "{first:?}");
+    opened.click(cell(0, 1), cx);
+    opened.press("end", cx);
+    let last = columns(cx);
+    assert_eq!(last.last(), Some(&39));
+    assert!(last[0] > 20, "{last:?}");
+}
+
+#[gpui_kit::test]
 fn the_workspace_knows_the_cells_that_somebody_chose(cx: &mut TestAppContext) {
     let opened = open_with(given(), STATEMENT, cx);
     let id = run(&opened, cx);

@@ -120,6 +120,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 
 ## Fields, buttons and menus
 
+- **The table says which cells can be seen, with two traps.** `TableDelegate::visible_rows_changed` is called while the window is drawn, so whatever asks for the next frame there needs `cx.defer`. `visible_range().cols` leaves out the fixed columns and has one more at the end than can be seen; the offset and the width of `horizontal_scroll_handle` are exact. (source and tested)
 - `resize_handle` can be grabbed on 9 px, whatever is drawn. `.inside(HandleEdge::Leading)` puts all of them on one side of the line, for example so that they do not cover a scrollbar on the other. (source, tested)
 - What is drawn `deferred`, such as a menu, is not cut by `overflow_hidden` of what it stands in. A shadow is, if it is not deferred. (tested)
 - **A mouse press on a kit `Button` does not focus it,** so the focus stays in the last field and that field never hears that it was left. Look at what a button needs when it is pressed. (source and tested)
@@ -129,6 +130,8 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - Every way of pasting into a field goes through `Input::on_paste`, before the text is in the field. A masked field can be neither copied nor cut from. A pasted line break becomes a space. (source and tested)
 - `Radio::on_change` is not called for the one that is already chosen. (source and tested)
 - A menu gives the focus back to what had it before, which after a click is the last field and not the button. With a checked item the arrow keys start there, otherwise the first `down` takes the first item. (tested)
+- **A menu with an item `.checked(true)` opens with that item highlighted,** as if somebody had gone there, and it moves every other item to the right. Where more than one thing in a menu can be on, draw the sign in front of the words yourself, as `sidebar/agents.rs` does. (source and seen)
+- A click on a button in a row reaches the `on_click` of the row as well, unless the button calls `cx.stop_propagation()`. (tested)
 - `base::Button` and `base::Tab` have a line height of 1, which cuts the marks of `ỵ` and `Ấ`. Set `.line_height(relative(1.5))`. (tested)
 - **`shift-f10` is bound by the kit without a context,** as `ShowContextMenu` from `component::menu`. Such a binding counts as the deepest one, so none of ours in `Root` comes before it. Use that action for a menu of our own. A text field takes it for its menu, unless something around it has `capture_action`. (source and tested)
 - `PopupMenu::build` opens a menu from anywhere, if its owner draws it in `deferred(anchored())`, focuses it and drops it on `DismissEvent`. It runs what was chosen first and then gives the focus back to `action_context`, unless that has moved it. `app/src/parts/menu.rs` does this. (source and tested)

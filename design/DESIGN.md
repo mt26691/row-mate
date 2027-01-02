@@ -510,7 +510,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown function | Tandem does not know what price_with_tax(numeric) does, so it cannot tell that this is only a read. | Run it yourself / Allow on staging-primary… |
 | Allowing it | Allow price_with_tax(numeric) for agents? Claude Code can then use it in reads without asking you. | Allow price_with_tax(numeric) / Do not allow |
 | Allowed functions | Ended on 30 December, its definition changed | Take back · Allow again… |
-| Unmasking | Show the real values of customers.email_verified to agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
+| Unmasking | Unmask customers.email_verified for agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
 | Mode, S3 | Off: They do not know this source · Draft: See your tabs and results, run nothing · Hide my tabs and results | |
 | Draft on production | **Let agents see prod-replica?** Every agent, from now on. They run nothing. They see: | Let agents see it / Masked columns… / Keep it off |
 | Off again | **Agents no longer see prod-replica.** What they have received cannot be taken back. | |
@@ -882,8 +882,10 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 - A result from before the mode was set is not shared until you run it again.
 - What Tandem cannot follow is masked. If that is a part, only the columns made from it.
 - The card lists at most 8 columns, masked ones first.
+- Under it stands what is replaced in every column, whatever its name is, because "as you see them" alone is not so.
+- Rows that stay from an earlier run, below the error of the newest one, are not shared either.
 
-**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. A copy stays masked and is not in that list if it also has a reason of its own, such as its name or a mask set by hand, or if it is made from another masked column too. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
+**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. The question does not promise real values: an email address in an unmasked column still leaves as `[masked:email]`. A copy stays masked and is not in that list if it also has a reason of its own, such as its name or a mask set by hand, or if it is made from another masked column too. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
 
 **Connecting.**
 

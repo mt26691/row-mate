@@ -183,7 +183,7 @@ fn a_source_that_becomes_one_of_production_is_off_again_and_somebody_is_told(
     opened.send(cx, change).unwrap();
     opened.settle(cx);
     assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
-    assert_eq!(says(&opened, "agents-off", cx), Some(off_again()));
+    assert_eq!(says(&opened, "line-says", cx), Some(off_again()));
     assert_eq!(
         says(&opened, FIRST, cx).as_deref(),
         Some("orders-dev, Production")
@@ -205,7 +205,7 @@ fn off_says_what_cannot_be_taken_back_until_somebody_has_read_it(cx: &mut TestAp
     assert_eq!(says(&opened, "agents-off", cx), None);
     choose_in(&opened, FIRST, TURN_OFF, cx);
     assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
-    assert_eq!(says(&opened, "agents-off", cx), Some(off_again()));
+    assert_eq!(says(&opened, "line-says", cx), Some(off_again()));
     opened.click("agents-off-hide", cx);
     assert_eq!(says(&opened, "agents-off", cx), None);
 }

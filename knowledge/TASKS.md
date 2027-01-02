@@ -849,10 +849,17 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T318:** fill `Wiring.for_agents` with the port. If the server starts behind the window, `Desk` needs a way to change it that emits `AgentsChanged`. Renaming, revoking, pausing, the list of agents and another port are not on this page.
 - **For T312:** the first call of a real `claude`, and the page on macOS.
 
-**T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
+**T310 · The source menu sets the mode and the masked columns** · `review` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
 - **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own or is also made from another masked column. One word above the rows says what agents get of this result, and its card says why.
 - **Careful:** unmasking a column never shows an email, and no token, key or card number either, because every value is looked into and nothing switches that off. So the question before unmasking must not promise it. What opens is the rest: an unmasked `email_verified` shows `true`, and an unmasked `email` still reads `[masked:email]`.
+- **Nothing finds the columns yet.** Until T314 and T315, the runtime answers every order with an error. So with Draft the app says "not shared" everywhere, which is true, and the page says that the list could not be read. `examples/look` with `reads` plays lists and checks.
+- **Where it is:** `app/src/masks` is the page, `grid/gets.rs` the word and its card, `sidebar/agents.rs` the part of the menu, `looks.rs` tells the workspace what somebody looks at, once it has not changed for 100 to 200 ms.
+- **Differs from the mockup:** the header says "masked for agents", as in `DESIGN.md`. There is no column for what an agent gets instead, neither on the page nor in the card, because only `policy` knows whether it is `[masked]` or `[masked:email]`. The page shows masked columns first and has segments for "Unmasked by you" and "All columns" in the place of a second table, each row has two lines, and times are relative. The source cannot be changed on the page. The status bar does not count masks. The question before unmasking has another title and says what stays masked.
+- **For T314:** `strings/masks.rs` has a sentence for each `MaskReason`. A key in JSON as the reason of a column has no value of its own there.
+- **For T315:** the card of a check that failed says "Tandem got no answer from the server", because `ResultCheck::Failed` has no reason.
+- **For T317:** the word and its card ask in the order in which an agent is refused: stopped, paused, hidden, no list, not the newest run, and then `Run::for_agents`. If that order changes, `Now::of` in `grid/gets.rs` has to change too.
+- **For S4:** an agent's own tabs stay readable when the human hides theirs. The menu and the card say so as soon as there is such a tab.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
