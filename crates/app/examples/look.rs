@@ -15,7 +15,12 @@
 //! - `split`: two of them stand on the right side. `set-aside`: the file of that session was damaged.
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
+//! - `asks`: the servers want the password `secret`. `remembers`: Tandem has an old one for each of the `sources`.
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
+//! - `slow-keychain`: it takes ten seconds to delete a password, as if somebody was asked.
+//! - `not-understood`: two of the `sources` are from a newer version.
+//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`: what the schemas contain and how they
+//!   come, see `look/catalog.rs`.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -55,6 +60,9 @@
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
+#[path = "look/catalog.rs"]
+mod catalog;
+
 use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
 use std::{
     env,
@@ -68,7 +76,8 @@ use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
     ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, NoRun,
     PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source, SourceConfig,
-    SourceId, Stored, StoredWorkspace, Tab, TabId, TlsMode,
+    SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
+    UnreadableSource,
 };
 use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
@@ -81,7 +90,7 @@ use tandem_testkit::{
 fn main() -> Result<(), Box<dyn Error>> {
     let asked: Vec<_> = env::args().skip(1).collect();
     let asked = |what: &str| asked.iter().any(|asked| asked == what);
-    let sources = match asked("sources") {
+    let mut sources = match asked("sources") {
         true => vec![
             source(1, "orders-replica", Environment::Production),
             source(2, "orders-primary", Environment::Production),
@@ -90,7 +99,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         ],
         false => Vec::new(),
     };
+    let store = MemoryStore::default();
+    if asked("remembers") {
+        for source in &mut sources {
+            source.password = PasswordState::InKeychain;
+            store.keep_password(source.id, "the one of last year");
+        }
+    }
     let connector = FakeConnector::new();
+    if asked("asks") {
+        connector.demand_password("secret");
+    }
     connector.on_any(|statement| {
         let pause = Duration::from_millis(500);
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
@@ -134,6 +153,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             password: Some(Secret::new("secret")),
         },
     );
+    catalog::give(&connector, &asked);
     connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,
@@ -149,8 +169,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     if asked("found") {
         connector.set_found(found());
     }
-    let store = MemoryStore::default();
     store.lock_keychain(asked("no-keychain"));
+    if asked("slow-keychain") {
+        store.take_time(Duration::from_secs(10));
+    }
+    let mut sources = StoredSources::from(sources);
+    if asked("not-understood") {
+        let newer = sources.readable.split_off(2).into_iter();
+        let newer = newer.map(|source| UnreadableSource {
+            id: source.id,
+            name: source.name,
+            environment: Some(source.environment),
+            group: None,
+            why: Unreadable::Config,
+        });
+        sources.unreadable = newer.collect();
+    }
     store.fill_disk(asked("no-disk"));
 
     let workers = Workers::start()?;
@@ -167,7 +201,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let closer = runtime.closer();
     let wiring = Wiring {
         stored: Stored {
-            sources: sources.into(),
+            sources,
             workspace: earlier(&asked),
             set_aside: asked("set-aside").then(|| SetAside {
                 path: "/home/user/.local/share/tandem/tandem-damaged-1.db".into(),
@@ -179,6 +213,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         answers,
         ids,
         gate: Box::new(Gate),
+        account: Box::new(|source| format!("3f00c9/{source}")),
     };
     let (slow, trouble) = (asked("slow"), trouble(&asked));
     let opening = async move {

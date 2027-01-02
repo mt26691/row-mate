@@ -86,7 +86,8 @@ impl Keychain {
 
     /// The password first. Otherwise one can be left whose source nobody knows any more.
     async fn remove_source(&self, leave_password: bool) -> Result<(), StoreError> {
-        let is_out = self.take_out().await;
+        // Who leaves it has just refused the keychain's question, and would get it once more.
+        let is_out = !leave_password && self.take_out().await;
         if is_out {
             self.login.change(|login| login.may_be_stored = false);
         } else if !leave_password {
@@ -101,6 +102,10 @@ impl Keychain {
             Err(_) if is_out => login.only_the_password_is_gone(),
             Err(_) => {}
         });
+        if removed.is_ok() && leave_password {
+            self.news
+                .about(self.login.id, SourceChange::PasswordLeftBehind);
+        }
         removed
     }
 

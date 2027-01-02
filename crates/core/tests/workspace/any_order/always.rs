@@ -294,7 +294,8 @@ impl Done<'_> {
             Command::ChangeSource {
                 source, password, ..
             } => {
-                work.extend(differs(*source).then(|| save(*source)));
+                let again = differs(*source) || !before.is_saved(*source);
+                work.extend(again.then(|| save(*source)));
                 work.extend(self.ended_question(*source));
                 let old = before.source(*source).unwrap();
                 let new = after.source(*source).unwrap();

@@ -204,6 +204,8 @@ fn two_data_folders_do_not_see_each_others_passwords() {
     for account in keychain.entries.lock().unwrap().keys() {
         let (database, source) = account.split_once('/').unwrap();
         assert!(database.len() == 32 && source == "source_7", "{account}");
+        // And a person can be told which one it is.
+        assert!([first.account(ID), second.account(ID)].contains(account));
     }
 }
 

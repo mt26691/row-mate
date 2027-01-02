@@ -10,6 +10,8 @@ mod errors;
 mod grid;
 mod opening;
 mod panels;
+mod password;
+mod schema;
 mod sidebar;
 mod sources;
 mod start;

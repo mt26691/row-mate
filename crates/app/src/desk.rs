@@ -21,8 +21,8 @@
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Envelope, Event, Layout, PolicyGate, Rejection, Reply, Stored,
-    Workspace,
+    Actor, Applied, Command, Envelope, Event, Layout, PolicyGate, Rejection, Reply, Side, SourceId,
+    Stored, TabId, Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -41,7 +41,11 @@ pub struct Wiring {
     pub ids: Ids,
     /// What `policy` says about agents, which this crate does not know.
     pub gate: Box<dyn PolicyGate>,
+    /// Under which account the keychain has the password of a source. For the screen alone, and never for a log.
+    pub account: Account,
 }
+
+type Account = Box<dyn Fn(SourceId) -> String + Send>;
 
 /// Why there is nothing to work with, although the program runs. The window says so, and `strings::trouble` has the words.
 ///
@@ -78,6 +82,7 @@ pub struct Desk {
     runtime: Runtime,
     ids: Ids,
     gate: Box<dyn PolicyGate>,
+    account: Account,
     _listening: Task<()>,
 }
 
@@ -92,6 +97,7 @@ impl Desk {
             answers,
             ids,
             gate,
+            account,
         } = wiring;
         let workspace = Workspace::new(stored);
         runtime.publish(workspace.snapshot());
@@ -100,6 +106,7 @@ impl Desk {
             runtime,
             ids,
             gate,
+            account,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -120,6 +127,23 @@ impl Desk {
         }
     }
 
+    /// Brings a tab to the top of its side, and the person is there from now on.
+    pub fn show_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(side) = self.workspace.tab(tab).map(|tab| tab.side) else {
+            return;
+        };
+        self.change_layout(
+            |layout| {
+                layout.focused = side;
+                match side {
+                    Side::Left => layout.left = Some(tab),
+                    Side::Right => layout.right = Some(tab),
+                }
+            },
+            cx,
+        );
+    }
+
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
     }
@@ -127,6 +151,21 @@ impl Desk {
     /// For rows, and for everything that changes no state and so needs no command.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
+    pub fn account(&self, source: SourceId) -> String {
+        (self.account)(source)
+    }
+
+    /// As if the runtime had said it.
+    #[cfg(test)]
+    pub(crate) fn hear(
+        &mut self,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Result<Reply, Rejection> {
+        self.apply(self.ids.envelope(Actor::System, command), cx)
     }
 
     fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {

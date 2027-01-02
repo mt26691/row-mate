@@ -69,9 +69,13 @@ impl Workspace {
         });
         let before = old.password;
         let mut applied = done(None, None);
-        if source != old {
+        let is_different = source != old;
+        if is_different {
             self.sources.insert(id, source.clone());
             applied.events.push(Event::SourceChanged(id));
+        }
+        // What the disk refused can be tried again as it is.
+        if is_different || !self.is_saved(id) {
             applied.effects.push(Effect::SaveSource(source));
         }
         if goes_elsewhere {
@@ -248,6 +252,7 @@ impl Workspace {
         if self.removal(id) != Some(Removal::UnderWay) {
             return Err(Rejection::TooLate);
         }
+        let goes_without = self.going_without.remove(&id);
         if let Err(error) = removed {
             self.removals.insert(id, Removal::Failed(error));
             // It stays, and what changed meanwhile was not saved.
@@ -264,7 +269,9 @@ impl Workspace {
         self.unsaved.remove(&id);
         self.not_stored.remove(&id);
         self.forgetting.remove(&id);
-        self.left_passwords.remove(&id);
+        if !goes_without {
+            self.left_passwords.remove(&id);
+        }
         self.sources.remove(&id);
         self.forget_policy(id);
         self.unreadable.retain(|source| source.id != id);
@@ -292,6 +299,9 @@ impl Workspace {
             SourceChange::Password(state) => self.password_is(id, state),
             SourceChange::Forgotten => self.password_is_forgotten(id),
             SourceChange::PasswordLeftBehind => {
+                if self.removal(id) == Some(Removal::UnderWay) {
+                    self.going_without.insert(id);
+                }
                 let news = self.left_passwords.insert(id);
                 Ok(done(news.then_some(Event::SourceChanged(id)), None))
             }

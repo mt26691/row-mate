@@ -1,13 +1,24 @@
-use crate::support::{Given, config, has_focus};
+pub mod menu;
+
+use crate::support::{Given, Opened, config, has_focus, is_on};
 use gpui_kit::{
-    Role, TestAppContext,
+    ElementId, Role, TestAppContext,
     test::{TestQueryExt, TestWindowExt},
 };
 use tandem_core::{Command, Environment, SourceConfig};
 
-const FIRST: (&str, u64) = ("source", 1);
-const SECOND: (&str, u64) = ("source", 2);
-const THIRD: (&str, u64) = ("source", 3);
+pub const FIRST: (&str, u64) = ("source", 1);
+pub const SECOND: (&str, u64) = ("source", 2);
+pub const THIRD: (&str, u64) = ("source", 3);
+
+/// The tree has the focus, and the next key is for this source.
+#[track_caller]
+pub fn assert_on(opened: &Opened, row: impl Into<ElementId>, cx: &mut TestAppContext) {
+    let row = row.into();
+    opened.look(cx, |window, _| {
+        assert!(is_on(window, row.clone()), "{row:?}");
+    });
+}
 
 #[gpui_kit::test]
 fn without_a_source_it_says_what_will_be_there(cx: &mut TestAppContext) {
@@ -30,8 +41,8 @@ fn production_is_marked_with_a_word_that_is_also_read_out(cx: &mut TestAppContex
         .source_of("orders-primary", Environment::Production)
         .open(cx);
     opened.look(cx, |window, _| {
-        assert_eq!(window.find("sources").role(), Some(Role::ListBox));
-        assert_eq!(window.find(FIRST).role(), Some(Role::ListBoxOption));
+        assert_eq!(window.find("sources").role(), Some(Role::Tree));
+        assert_eq!(window.find(FIRST).role(), Some(Role::TreeItem));
         assert_eq!(window.find(FIRST).label(), Some("orders-dev"));
         assert_eq!(
             window.find(SECOND).label(),
@@ -85,19 +96,20 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
         .source("billing-dev")
         .source("logs-dev")
         .open(cx);
-    opened.look(cx, |window, cx| {
-        window.press("tab", cx);
-        assert!(has_focus(window, "sidebar-add"));
-        window.press("tab", cx);
-        assert!(has_focus(window, FIRST), "the list is one stop");
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("down", cx);
-        assert!(has_focus(window, THIRD), "the end is the end");
-        window.press("up", cx);
-        assert!(has_focus(window, SECOND));
-        window.press("enter", cx);
-    });
+    for id in ["sidebar-filter", "sidebar-add"] {
+        opened.press("tab", cx);
+        opened.look(cx, |window, _| assert!(has_focus(window, id), "{id}"));
+    }
+    let on = |id: (&'static str, u64), why: &str, cx: &mut TestAppContext| {
+        opened.look(cx, |window, _| assert!(is_on(window, id), "{why}"));
+    };
+    opened.press("tab", cx);
+    on(FIRST, "the tree is one stop", cx);
+    opened.press("down down down", cx);
+    on(THIRD, "the end is the end", cx);
+    opened.press("up", cx);
+    on(SECOND, "and back", cx);
+    opened.press("enter", cx);
     opened.look(cx, |window, _| {
         assert_eq!(
             window.find("editor-source").label(),
@@ -109,11 +121,8 @@ fn the_keyboard_alone_goes_through_the_list_and_chooses(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppContext) {
     let opened = Given::new().source("orders-dev").open(cx);
-    opened.look(cx, |window, cx| {
-        window.press("tab", cx);
-        window.press("tab", cx);
-        assert!(has_focus(window, FIRST));
-    });
+    opened.press("tab tab tab", cx);
+    opened.look(cx, |window, _| assert!(is_on(window, FIRST)));
     opened
         .send(
             cx,
@@ -127,8 +136,8 @@ fn a_source_that_was_added_appears_without_moving_the_focus(cx: &mut TestAppCont
         )
         .unwrap();
     opened.look(cx, |window, _| {
-        assert_eq!(window.find_all_by_role(Role::ListBoxOption).len(), 2);
-        assert!(has_focus(window, FIRST));
+        assert_eq!(window.find_all_by_role(Role::TreeItem).len(), 2);
+        assert!(is_on(window, FIRST));
     });
 }
 
@@ -139,14 +148,11 @@ fn a_long_list_follows_the_keyboard(cx: &mut TestAppContext) {
         given = given.source(&format!("orders-{at}"));
     }
     let opened = given.open(cx);
-    opened.look(cx, |window, cx| {
-        window.press("tab", cx);
-        window.press("tab", cx);
-    });
+    opened.press("tab tab tab", cx);
     for (key, id) in [("end", 80u64), ("up", 79), ("home", 1), ("down", 2)] {
         opened.look(cx, |window, cx| window.press(key, cx));
         opened.look(cx, |window, _| {
-            assert!(has_focus(window, ("source", id)), "{key}");
+            assert!(is_on(window, ("source", id)), "{key}");
             let (list, row) = (window.find("sources"), window.find(("source", id)));
             let (list, row) = (list.bounds(), row.bounds());
             assert!(

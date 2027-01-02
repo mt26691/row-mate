@@ -127,9 +127,23 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - **A filter that only hears `Change` stands still while Unikey composes,** and that is the whole last word. Use `cx.observe` on the field and compare its value. (tested with Unikey, Telex)
 - A drag that ends outside of every `on_drop` tells nobody. Ask `cx.has_active_drag()` from time to time. `on_drag_move` is called wherever the mouse is. What is drawn at the mouse does not get the font of the window and needs its own `.font_family`. (source and tested)
 - A row of a `uniform_list` is as wide as its content, unless it has `.w_full()`. (seen)
+- **A tooltip comes over a menu of ours that opens with the right button,** if the button was pressed before the tooltip had come: GPUI takes back only one that can be seen. Give the element no tooltip while the menu is open. `schema/draw.rs` does, `tabs/bar.rs` does not yet. (source, seen and tested)
+- **Something that gives way "first" still takes the rest along.** With `flex_shrink(1000.)` on one of two texts, the other loses a thousandth of what is missing, which is less than a pixel and enough for dots in a name that nearly fits. `1e8` leaves it whole. (seen in a picture at 200 px, gone after the change)
+- **`cx.notify()` in an `on_focus_in` or `on_blur` listener is lost,** because these run while the window is being drawn, and nothing asks for the next frame. `cx.defer` and change the view there. (source, seen in the app; tests draw again at every look and do not show it)
+- An element with `.track_focus(&handle)` takes its place in the order of Tab from the handle: `cx.focus_handle().tab_stop(true)`. (source and tested)
 - **The focus stays in a view that is no longer drawn,** and the keys are lost. So whoever changes what is on top has to move it, also when another way than a click did it. (tested)
 - `Svg::with_transformation` can turn by time, and then the view is not drawn again for each step. With reduced motion GPUI leaves such a turn out. (source, the first half seen)
 - `StyledText::with_font_family_overrides` changes only whole runs and does nothing otherwise, **without a word**. Give the same range to `with_highlights` too, even with an empty style. (tested)
+- **A question over a part of the window:** `FocusTrapElement::focus_trap(id, &handle)` of `gpui_kit::base` keeps Tab inside an element. There is no `aria_modal`, and what lies under the question stays in the order of Tab and can take the focus: send it back with `cx.on_focus_in`. The colour of the veil is `cx.theme().overlay`. (source and tested)
+- **An element with a focus handle of its own takes the focus on the press, before its parents hear of it.** `window.prevent_default()` in an `on_mouse_down` stops that only on the same element or deeper. (source and tested)
+- `Escape` in a field first ends a composition, and the next one goes on to what is around the field. So one handler around a form is enough. (source and tested)
+- The kit's `Button` that becomes disabled while it has the focus keeps it, and no key does anything then. Move the focus yourself. (tested)
+- `FocusHandle::is_rendered(window)` says whether what has the handle was in the last frame. Ask it before the focus goes back to where it was. (source and tested)
+- The `Blur` of a field comes only with the next frame. Something that is changed in the same moment, such as a question that opens, comes first. (tested)
+- The ring around the focus is drawn only if the last input was a key. After a click it is not there, and nothing is wrong. (source, seen)
+- `role` and `aria_label` need an `id` on the element, or it is not in the tree for screen readers. The value of a masked field is never in there. (source and tested)
+- An action can carry data: `#[derive(Clone, Debug, PartialEq, Action)] #[action(namespace = …, no_json)]`, sent with `window.dispatch_action`. So a button deep in a view needs no way back to whoever acts. (source and tested)
+- An icon that is not among the kit's default ones has to be listed in `app/src/assets.rs`. Without that the place stays empty, and nothing says why. (tested)
 
 ## Testing the interface
 
@@ -143,6 +157,9 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
 - It finds the kit's controls. An element of our own needs an id and `.test_support()`, which does nothing in a normal build. Its `windows` shows no title on Linux. (tested)
 - `focused()` of a snapshot **panics** for a `base::Tab`, because the kit watches it before our focus handle is there. Test what the focus does instead. (tested)
+- `value()` of a masked field is `None`, `disabled()` of a button that works is `None` and not `Some(false)`, and `simulate_keystrokes("enter")` writes a line break in a text and sends no key-up. (tested)
+- `window.press` and `click` of the kit draw a frame before the app has carried out what the press caused. `Opened::press` and `click` in our tests wait for that. (source and tested)
+- `debug_a11y_tree_json` has the role at the node, and label, level and place in the set under its `aria`. (tested)
 - It enables `test-support`, which slows drawing. Do not measure speed with it. (source)
 
 ## Running on Linux without a screen
@@ -157,6 +174,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - **Linux, X11:** with Unikey through IBus, letters after ế, ệ, ấ, ờ and similar were lost: `Tiếng Việt có dấu` became `TiếViệcó dấ`, at any typing speed. The cause is `zed-xim-ctext` 0.3.0, function `compound_text_to_utf8`: text after the end mark of a UTF-8 section is dropped. Adding that text in the branch `(0x25, 0x40)` made the sentence exact. macOS and Wayland do not use this code. (tested)
 - **Linux, X11:** a click while Unikey composes writes the syllable twice, `một` becomes `mộtmột`, also in a window with nothing but the kit's editor. GPUI resets the input method there, and IBus answers that by sending what it has. Seen with the corrected copy below. (tested)
 - `scripts/dev-env.sh ui` keeps a corrected copy outside this repository, for our own tests. Build with `--config 'paths=["/opt/tandem-dev/xim-ctext"]'`, which goes with `--locked` and leaves `Cargo.lock` alone, unlike `patch`. `scripts/prove.sh` does it for a slice that types. Shipping the fix needs the user's decision, see question 8 in `../README.md`.
+- **A letter typed where no field is can begin a composition.** Who opens a field at that letter and moves the focus there tears the syllable apart. An `EntityInputHandler` of our own takes the first letters, passes each call on to the `InputState` of the field, and gives up the keyboard when nothing is being composed any more. `app/src/schema/typing.rs` does it. (tested with Unikey, Telex and VNI, and the corrected copy below: `proof/s2.rs`)
 - The kit's tests call the input handler directly and do not run a system input method, as its own test guide says. (source)
 - On macOS, tools such as OpenKey, EVKey and Unikey are believed to send backspaces and characters instead of composing. `is_composing()` would then stay false and only the 1.5 second rule protects the human. Test both kinds. (unverified)
 - GPUI builds an AccessKit tree, used by VoiceOver, Narrator and Orca. Not tried here. (source)

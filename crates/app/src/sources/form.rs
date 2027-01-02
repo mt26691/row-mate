@@ -1,11 +1,14 @@
-//! The form in which a source is filled in, tested and added. How it looks is in `view`.
+//! The form in which a source is filled in, tested and added, and changed after that. How it looks is in `view`, and
+//! what is special about a source that is there already is in `existing`.
 
+mod existing;
 mod view;
 
 use super::{
     address,
-    field::{Field, Problem, blame},
+    field::{Field, Problem, Tried, blame},
     found::Found,
+    rows::paste_password,
 };
 use crate::{desk::Desk, strings::form as text};
 use gpui_kit::{
@@ -19,14 +22,16 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    Command, ConnectError, Environment, Event, PasswordState, PostgresConfig, Reply, Secret,
-    SourceConfig, SourceId, TlsMode,
+    Command, ConnectError, Environment, Event, GroupName, PasswordChange, PasswordState,
+    PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
 };
 use tandem_runtime::{AddressError, FoundSource, SourceDraft, SourceReport};
 
 /// How long a test may take before it counts as failed. A connector gives up earlier by itself. This is for one that
 /// does not, and for a worker that broke, which never answers.
 pub const TEST_ENDS_AFTER: Duration = Duration::from_secs(30);
+/// The keychain may ask the human whether Tandem may have the password, and a person needs time to read that.
+const KEYCHAIN_ASKS_FOR: Duration = Duration::from_secs(60);
 /// An address can name a file, and the disk of that file can be away.
 pub const READING_ENDS_AFTER: Duration = Duration::from_secs(5);
 
@@ -34,7 +39,7 @@ pub const READING_ENDS_AFTER: Duration = Duration::from_secs(5);
 pub enum FormEvent {
     /// The source is there, and its name is the name of the tab now.
     Added,
-    /// The human wants to work with the source, and is done here.
+    /// The human wants to work with the source. The form is done if nothing in it is left to save.
     OpenTab(SourceId),
     Close,
 }
@@ -54,7 +59,24 @@ pub struct SourceForm {
     problems: BTreeMap<Field, Problem>,
     address: Address,
     test: Test,
-    saved: Option<SourceId>,
+    /// The one that this form changes. `None` until it is added.
+    source: Option<SourceId>,
+    /// It was added with this form, so the next thing is to use it.
+    was_added: bool,
+    /// Changes were saved with this form.
+    was_saved: bool,
+    /// Not added yet, and filled from another source.
+    is_copy: bool,
+    /// Of the source that is copied.
+    group: Option<GroupName>,
+    /// The human has been told that the password is for another login than the one in the form.
+    elsewhere: bool,
+    /// Saving forgets the password.
+    forgets: bool,
+    /// The last save forgot a password.
+    has_forgotten: bool,
+    /// The human has hidden what was told after the last save.
+    was_read: bool,
     /// The mouse is down on the form. What is said then would move the button away from under it.
     pressed: bool,
     left: Vec<Field>,
@@ -73,6 +95,13 @@ struct Buttons {
     test: FocusHandle,
     /// The blue one.
     main: FocusHandle,
+    /// Opens a tab on the source.
+    open: FocusHandle,
+    store: FocusHandle,
+    forget: FocusHandle,
+    account: FocusHandle,
+    connections: FocusHandle,
+    hide: FocusHandle,
 }
 
 enum Address {
@@ -95,7 +124,7 @@ enum Test {
 /// What a test was about, and where the focus was when it began.
 struct Asked {
     config: PostgresConfig,
-    with_password: bool,
+    tried: Tried,
     focus: Option<FocusHandle>,
 }
 
@@ -116,9 +145,17 @@ impl SourceForm {
     ) -> Self {
         let mut subscriptions = vec![
             cx.observe(&found, |_, _, cx| cx.notify()),
-            cx.subscribe(&desk, |form: &mut Self, _, event, cx| match event {
-                Event::SourceChanged(id) if form.saved == Some(*id) => cx.notify(),
-                _ => {}
+            cx.subscribe_in(&desk, window, |form, _, event, window, cx| {
+                let about = match event {
+                    Event::SourceChanged(id) => form.source == Some(*id),
+                    // Their connections are counted.
+                    Event::TabChanged(_) | Event::TabClosed(_) => form.was_saved,
+                    _ => false,
+                };
+                if about {
+                    form.keep_focus(window, cx);
+                    cx.notify();
+                }
             }),
         ];
         let inputs: BTreeMap<_, _> = Field::TYPED
@@ -164,7 +201,15 @@ impl SourceForm {
             problems: BTreeMap::new(),
             address: Address::Quiet,
             test: Test::None,
-            saved: None,
+            source: None,
+            was_added: false,
+            was_saved: false,
+            is_copy: false,
+            group: None,
+            elsewhere: false,
+            forgets: false,
+            has_forgotten: false,
+            was_read: false,
             pressed: false,
             left: Vec::new(),
             picking: None,
@@ -173,14 +218,20 @@ impl SourceForm {
                 tls: cx.focus_handle(),
                 test: cx.focus_handle(),
                 main: cx.focus_handle(),
+                open: cx.focus_handle(),
+                store: cx.focus_handle(),
+                forget: cx.focus_handle(),
+                account: cx.focus_handle(),
+                connections: cx.focus_handle(),
+                hide: cx.focus_handle(),
             },
             _subscriptions: subscriptions,
         }
     }
 
-    /// The source that came of it. `None` while the form is not saved.
-    pub fn saved(&self) -> Option<SourceId> {
-        self.saved
+    /// The source that this form changes. `None` until it is added.
+    pub fn source(&self) -> Option<SourceId> {
+        self.source
     }
 
     /// Fills the form with a source that another program knows.
@@ -208,6 +259,20 @@ impl SourceForm {
             .unwrap_or_default()
     }
 
+    /// As it was before, if only the letters are larger or smaller: for a server that is the same name.
+    fn host(&self, cx: &App) -> String {
+        let host = self.value(Field::Host, cx);
+        let SourceConfig::Postgres(before) = match self.old(cx) {
+            Some(old) => &old.config,
+            None => return host,
+        };
+        let is_folder = host.starts_with('/');
+        match !is_folder && before.host.eq_ignore_ascii_case(&host) {
+            true => before.host.clone(),
+            false => host,
+        }
+    }
+
     fn password(&self, cx: &App) -> Option<Secret> {
         let password = self.inputs[&Field::Password].read(cx).value();
         (!password.is_empty()).then(|| Secret::new(password.as_str()))
@@ -216,7 +281,7 @@ impl SourceForm {
     fn config(&self, cx: &App) -> Option<PostgresConfig> {
         let schema = self.value(Field::Schema, cx);
         Some(PostgresConfig {
-            host: self.value(Field::Host, cx),
+            host: self.host(cx),
             port: port(&self.value(Field::Port, cx))?,
             database: self.value(Field::Database, cx),
             role: self.value(Field::Role, cx),
@@ -228,7 +293,7 @@ impl SourceForm {
 
     fn tls_mode(&self, cx: &App) -> TlsMode {
         self.tls
-            .unwrap_or_else(|| TlsMode::at_first(&self.value(Field::Host, cx)))
+            .unwrap_or_else(|| TlsMode::at_first(&self.host(cx)))
     }
 
     /// The environment, and which field says so if nobody has chosen it.
@@ -314,6 +379,7 @@ impl SourceForm {
         }
         self.propose_label(name, window, cx);
         self.changed(cx);
+        self.look_at_login(cx);
     }
 
     /// A label is needed, and most people take the first one. So there is one until they type their own.
@@ -348,7 +414,7 @@ impl SourceForm {
         let label = label.to_lowercase();
         let mut sources = self.desk.read(cx).workspace().sources();
         sources.any(|source| {
-            Some(source.id) != self.saved && source.name.trim().to_lowercase() == label
+            Some(source.id) != self.source && source.name.trim().to_lowercase() == label
         })
     }
 
@@ -374,6 +440,8 @@ impl SourceForm {
         if self.chosen_environment(cx).0.is_some() {
             self.problems.remove(&Field::Environment);
         }
+        // Who has changed it back is told at once.
+        self.elsewhere &= self.other_login(cx).is_some();
         cx.notify();
     }
 
@@ -392,7 +460,7 @@ impl SourceForm {
     fn left(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         // Somebody who looks something up in another program has not left the field, and it keeps the focus.
         let still_there = self.inputs[&field].focus_handle(cx).is_focused(window);
-        if still_there || self.saved.is_some() {
+        if still_there {
             return;
         }
         if self.pressed {
@@ -411,6 +479,9 @@ impl SourceForm {
 
     /// Says what is wrong with a field that the human is done with.
     fn tell(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if [Field::Host, Field::Port, Field::Role].contains(&field) {
+            self.look_at_login(cx);
+        }
         if field == Field::Address {
             self.read_typed(window, cx);
         } else if let Some(words) = self.wrong(field, cx) {
@@ -478,23 +549,17 @@ impl SourceForm {
         true
     }
 
-    /// Passwords are often copied together with the end of their line, which would become a space.
     fn paste_password(
         &mut self,
         pasted: &ClipboardItem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pasted) = pasted.text() else {
-            return false;
-        };
-        let password = pasted.trim_end_matches(['\n', '\r']).to_owned();
-        if password.len() == pasted.len() {
-            return false;
+        let dealt_with = paste_password(&self.inputs[&Field::Password], pasted, window, cx);
+        if dealt_with {
+            self.typed(Field::Password, window, cx);
         }
-        self.inputs[&Field::Password].update(cx, |input, cx| input.replace(password, window, cx));
-        self.typed(Field::Password, window, cx);
-        true
+        dealt_with
     }
 
     fn read_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -654,14 +719,33 @@ impl SourceForm {
         let Some(config) = self.config(cx) else {
             return;
         };
+        self.look_at_login(cx);
         let password = self.password(cx);
         let to = SourceConfig::Postgres(config.clone());
+        let runtime = self.desk.read(cx).runtime();
+        let (answer, tried, patience) = match (password, self.kept(cx), self.old(cx)) {
+            (None, Some(kept), Some(old)) => {
+                let more = match kept {
+                    PasswordState::InKeychain => KEYCHAIN_ASKS_FOR,
+                    _ => Duration::ZERO,
+                };
+                let answer = runtime.test_change(old.clone(), to);
+                (answer, Tried::Kept, TEST_ENDS_AFTER + more)
+            }
+            (password, _, _) => {
+                let tried = match (&password, self.other_login(cx)) {
+                    (Some(_), _) => Tried::Typed,
+                    (None, Some(other)) => Tried::NotSent(other.was, other.only_role),
+                    (None, None) => Tried::Nothing,
+                };
+                (runtime.test_source(to, password), tried, TEST_ENDS_AFTER)
+            }
+        };
         let asked = Asked {
             config,
-            with_password: password.is_some(),
+            tried,
             focus: window.focused(cx),
         };
-        let answer = self.desk.read(cx).runtime().test_source(to, password);
         let testing = cx.spawn_in(window, async move |form, cx| {
             let answer = answer.await;
             let _ = form.update_in(cx, |form, window, cx| {
@@ -669,7 +753,7 @@ impl SourceForm {
             });
         });
         let clock = cx.spawn(async move |form, cx| {
-            for passed in 1..=TEST_ENDS_AFTER.as_secs() {
+            for passed in 1..=patience.as_secs() {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let _ = form.update(cx, |form, cx| {
                     if let Test::Running { seconds, .. } = &mut form.test {
@@ -679,7 +763,7 @@ impl SourceForm {
                 });
             }
             let _ = form.update(cx, |form, cx| {
-                form.test = Test::Failed(None, text::no_answer(TEST_ENDS_AFTER).into());
+                form.test = Test::Failed(None, text::no_answer(patience).into());
                 cx.notify();
             });
         });
@@ -699,9 +783,9 @@ impl SourceForm {
         self.test = match answer {
             Ok(report) => Test::Passed(report),
             Err(error) => {
-                let (field, problem) = blame(&error, &asked.config, asked.with_password);
+                let (field, problem) = blame(&error, &asked.config, &asked.tried);
                 // Who has gone somewhere else in the meantime would write into the wrong field.
-                let waited = self.saved.is_none() && window.focused(cx) == asked.focus;
+                let waited = window.focused(cx) == asked.focus;
                 if let Some(field) = field.filter(|_| waited) {
                     self.focus_on(field, window, cx);
                 }
@@ -722,58 +806,96 @@ impl SourceForm {
             Field::Database,
             Field::Role,
         ];
-        if self.saved.is_some()
+        if !self.can_save(cx)
             || !self.has_read_address(window, cx)
             || !self.are_fine(&needed, window, cx)
         {
+            return;
+        }
+        let knew = self.elsewhere || self.password(cx).is_some();
+        self.look_at_login(cx);
+        if self.elsewhere && !knew {
+            // Saving forgets the password, and that is said before it happens. The next Save does it.
+            self.focus_on(Field::Password, window, cx);
             return;
         }
         let (Some(config), (Some(environment), _)) = (self.config(cx), self.chosen_environment(cx))
         else {
             return;
         };
-        let command = Command::AddSource {
-            name: self.value(Field::Label, cx).into(),
-            environment,
-            config: SourceConfig::Postgres(config),
-            password: self.password(cx),
-            group: None,
+        let name = self.value(Field::Label, cx).into();
+        let saved = config.clone();
+        let config = SourceConfig::Postgres(config);
+        let password = self.password_change(cx);
+        let had = self.old(cx).map(|old| old.password);
+        let had = had.is_some_and(|password| password != PasswordState::NotGiven);
+        let forgets = had && self.kept(cx).is_none() && !matches!(password, PasswordChange::New(_));
+        let command = match self.source {
+            Some(source) => Command::ChangeSource {
+                source,
+                name,
+                environment,
+                config,
+                password,
+            },
+            None => Command::AddSource {
+                name,
+                environment,
+                config,
+                password: self.password(cx),
+                group: self.group.clone(),
+            },
         };
-        let reply = self.desk.update(cx, |desk, cx| desk.send(command, cx));
-        match reply {
-            Ok(Reply::SourceAdded(id)) => {
-                self.saved = Some(id);
-                self.left.clear();
-                self.problems.clear();
-                self.address = Address::Quiet;
-                self.picking = None;
-                // What was pressed or typed into is gone or can no longer be changed.
-                self.buttons.main.focus(window, cx);
-                cx.emit(FormEvent::Added);
+        match self.desk.update(cx, |desk, cx| desk.send(command, cx)) {
+            Ok(reply) => {
+                if let Reply::SourceAdded(id) = reply {
+                    self.source = Some(id);
+                    self.was_added = true;
+                    self.buttons.open.focus(window, cx);
+                    cx.emit(FormEvent::Added);
+                } else {
+                    self.was_saved = true;
+                    self.has_forgotten = forgets;
+                    self.was_read = false;
+                    if self.buttons.main.is_focused(window) {
+                        // It is off now, and a disabled button hears no key.
+                        self.buttons.test.focus(window, cx);
+                    }
+                }
+                self.is_saved_as_it_is(environment, &saved, window, cx);
             }
-            _ => {
-                self.test = Test::Failed(None, text::not_added().into());
+            Err(_) => {
+                let words = match self.source {
+                    Some(_) => text::not_changed(),
+                    None => text::not_added(),
+                };
+                self.test = Test::Failed(None, words.into());
             }
         }
         cx.notify();
     }
 
-    /// Where the password of the added source is.
-    fn password_state(&self, cx: &App) -> Option<PasswordState> {
-        let source = self.desk.read(cx).workspace().source(self.saved?)?;
-        Some(source.password)
-    }
-
-    fn store_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(source), Some(password)) = (self.saved, self.password(cx)) else {
-            self.focus_on(Field::Password, window, cx);
-            return;
-        };
-        let command = Command::SetPassword { source, password };
-        // The only refusal is that the source is gone, and then there is nothing to store.
-        let _ = self.desk.update(cx, |desk, cx| desk.send(command, cx));
-        self.buttons.main.focus(window, cx);
-        cx.notify();
+    fn is_saved_as_it_is(
+        &mut self,
+        environment: Environment,
+        config: &PostgresConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The field never holds a password that the source has.
+        for field in [Field::Password, Field::Address] {
+            self.set(field, "", window, cx);
+        }
+        self.is_all_chosen(environment, config);
+        (self.is_copy, self.group) = (false, None);
+        (self.elsewhere, self.forgets) = (false, false);
+        self.left.clear();
+        self.problems.clear();
+        self.address = Address::Quiet;
+        self.picking = None;
+        if matches!(self.test, Test::Failed(..)) {
+            self.test = Test::None;
+        }
     }
 
     /// The problem that stands at this field now.
@@ -787,10 +909,15 @@ impl SourceForm {
 
 impl Focusable for SourceForm {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match self.saved {
-            Some(_) => self.buttons.main.clone(),
-            None => self.inputs[&Field::Address].focus_handle(cx),
+        if self.was_added && !self.is_changed(cx) {
+            return self.buttons.open.clone();
         }
+        // Everybody who changes or copies a source begins with the label. A new one begins with an address.
+        let first = match self.source.is_some() || self.is_copy {
+            true => Field::Label,
+            false => Field::Address,
+        };
+        self.inputs[&first].focus_handle(cx)
     }
 }
 

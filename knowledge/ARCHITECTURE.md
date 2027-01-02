@@ -19,26 +19,32 @@ flowchart TD
   policy["policy: gate, masking rules"]
   capi["connector-api: Connector trait"]
   pg["connector-postgres"]
+  bq["connector-bigquery (new)"]
   gc["connector-gcloud"]
+  google["google (new): starts gcloud and bq, finds databases"]
   core["core: Workspace, commands, events"]
   testkit["testkit"]
-  desktop --> app & mcp & runtime & store & policy & pg & gc
+  desktop --> app & mcp & runtime & store & policy & pg & bq & gc & google
   app --> runtime & core
   mcp --> runtime & core
   runtime --> capi & policy & core
   store --> core
   policy --> core
   pg --> capi
-  gc --> capi
+  bq --> capi & google
+  gc --> capi & google
+  google --> capi
   capi --> core
   testkit --> runtime & policy & capi & core
 ```
 
-Three changes to the brief's layout:
+Five changes to the brief's layout:
 
 - **`desktop` is new.** `app` and `mcp` may not know each other or a concrete connector, yet something has to join them. Only `desktop` may depend on everything. It holds no logic.
 - **Packages are called `tandem-core` and so on.** A package named `core` hides Rust's own, and crates that use `serde` or `thiserror` stop compiling (tested). Folders keep the short names. The app's binary is `tandem-desktop`: on a Mac, a file called `Tandem` would overwrite the `tandem` of `cli`. The bundle and the window still say Tandem.
 - **`cli` stands alone.** It forwards messages and must start fast, so it links neither GPUI nor the connectors.
+- **`google` is new,** and the only crate that starts a program of Google (section 9). Finding databases, BigQuery and the logs all need the same login, the same cleaned environment and the same refusals. It is no connector: what it finds reaches `runtime` through the trait `Cloud` of `connector-api`, so `app` can use it without knowing it.
+- **`connector-bigquery` is new** beside `connector-gcloud`, which reads logs. They share `google` and nothing else.
 
 A check over `cargo metadata` fails on any edge not in this picture. It runs locally before every merge, since there is no CI yet. Any crate may use `testkit` in its tests.
 
@@ -115,6 +121,7 @@ Rules:
 | tokio, 2 to 4 workers | MCP server, PostgreSQL, gcloud, timers | bounded channel of envelopes, 256 |
 | Blocking pool | decoding to Arrow, sort and filter, parsing | tasks with cancellation |
 | One SQLite thread | all writes and history search | queue |
+| Processes of Google, each with a group of its own | `gcloud` and `bq`, started and ended by `google` alone (section 9) | pipes, read on tokio |
 
 After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged tabs are shared, not copied: with 60 tabs, one of them with 1 MB of text, it costs 12 µs in a debug build, and nothing while no agent is connected. What agents may not know is not in it, such as a source that is off and its tabs. Neither are hosts, roles and passwords. Agent reads use the snapshot, through `AgentView` (section 10), and never wait for the UI thread. Rows go from the connector straight to the result store; the UI only receives progress, at most 30 times a second.
 
@@ -242,6 +249,29 @@ An approval stores a hash of text, parameter values, source and facts. `apply` c
 
 `FinishTransaction` and the 120 second timer race for the same state, and the UI thread settles it: whichever arrives first moves the transaction out of `open`, and the other is refused. The server also gets `idle_in_transaction_session_timeout` of 130 seconds for agent writes in case the app hangs. After a laptop sleeps longer than that, the transaction is shown as rolled back. The human's own transactions have no time limit.
 
+### A BigQuery run is a job
+
+The server finishes it without us, and it costs money. So a run on a source with `Capabilities::rows_later` differs in four ways; everything else is as above.
+
+**First the number, then `core` decides.** `Connector::estimate` is free and creates no job. Its answer belongs to one tab, one revision and one statement, and goes with the next key, in the same `apply`. Run without one that fits is `checking` until it is there. Then `core` compares it with the two limits of the source (the table in BQ-5): the run is queued, or it is `awaiting_approval` until the human answers the question of the costs, or it ends as refused. `RunLimits::most_bytes` is what was agreed to. A run without it is never sent, neither by `core` nor by the connector.
+
+**Written down first.** `runtime` makes the id of the job, 128 random bits, and waits until SQLite has it beside the run. If that fails, nothing is sent and the human is told. Random and not counted, because a copied data folder would count the same numbers again and could then be shown the rows of another job.
+
+**Never sent twice.** From then on the connector stays in `run` until it knows how that job ended. After every doubt, such as a killed `bq`, a lost network or "Already Exists", it asks for the state of the id. Meanwhile the run says that it is out of reach.
+
+**Nothing is held open at the limit.** The run ends with `Extent::Limit`. "Load more", rows that had to leave the memory and rows after a restart are all the same call: `Session::read` from row N of the finished job. The run stays finished meanwhile, and that it is being read is said beside its end. So there is still exactly one `RunFinished` for each run.
+
+**A preview is no run.** It has an id in the result store and its own place in the tab, so it can never pass for the result of the statement, and it is in no history.
+
+| What happened | The run | The job |
+| --- | --- | --- |
+| The human cancels, or closes the tab | `cancelled`, with what was billed | is asked to stop, also when the tab is gone already |
+| No answer to the cancel for 30 seconds | `abandoned`, with the id to copy | may go on |
+| The network is lost | goes on, out of reach | goes on |
+| The id is unknown to BigQuery after a doubtful start | `failed`: it never arrived, nothing was charged | there is none |
+| More than was agreed to | `failed`, nothing was charged | refused by BigQuery |
+| The app quits or crashes | there is none after the start | goes on. The tab offers its rows, as long as BigQuery has them. |
+
 ### An agent write, end to end
 
 ```mermaid
@@ -328,6 +358,61 @@ pub struct StatementFacts {                                     // lives in `cor
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
 - The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.
 
+### What Google's databases change in it
+
+Decided here, built by T2001 to T2003 (G1) and T2101 (B1). What changes existing fields is in G1, so nobody meets it twice. T2101 only adds.
+
+```rust
+// core
+pub enum SourceConfig { Postgres(PostgresConfig), BigQuery(BigQueryConfig) }
+pub struct InstanceLink {                     // PostgresConfig::instance: Option<InstanceLink>, see ADR 9
+    pub name: InstanceName,                   // AlloyDb { project, region, cluster, instance } or CloudSql { project, region, instance }
+    pub id: Option<String>,                   // None is never the same instance as another
+    pub way: Way,                             // Private, Public, ByHand
+    pub certificate: Option<GoogleCertificate>,   // the authority as text, and the DNS name if others share that authority
+}
+pub struct BigQueryConfig {                   // no password, and agents are always Off
+    pub account: String, pub project: String, pub shown: Vec<String>, pub dataset: Option<String>,
+    pub limits: CostLimits,                   // ask above, refuse above, price per TiB if the human typed one
+}
+pub struct Estimate { pub kind: StatementKind, pub bytes: Bytes, pub cached: bool, pub billed_apart: bool, pub tables: Vec<TableRead> }
+pub enum Bytes { Exactly(u64), AtMost(u64), AtLeast(u64), Unknown }
+
+// connector-api
+trait Connector {
+    /// The databases that this login may open. Gives up on a silent address after `reach`.
+    async fn databases(&self, to: &SourceConfig, password: Option<&Secret>, reach: Duration) -> Result<Vec<String>, ConnectError>;
+    /// What a statement would read, or the error that it would give. Runs nothing. Needs no session, so it can go beside a run.
+    async fn estimate(&self, to: &SourceConfig, statement: &Statement) -> Result<Estimate, RunError>;
+}
+trait Session {
+    /// From row `from` on, what the server keeps anyway. Runs nothing.
+    async fn read(&self, what: &Kept, from: u64, limits: RunLimits, rows: &mut dyn RowSink) -> Result<RunSummary, RunError>;
+}
+pub enum Kept { Job(JobRef), Table(RelationRef) }
+pub struct Statement { pub text: Hidden<String>, pub job: Option<JobId> }
+pub struct RunSummary { pub extent: Extent, pub billed: Option<u64> }
+trait RowSink { fn stage(&mut self, stage: Stage); }      // Waiting, Running, OutOfReach
+
+pub trait Cloud {                             // `google` implements it, `runtime` has one
+    async fn program(&self, chosen: Option<&Path>) -> Result<CloudProgram, CloudRefusal>;
+    async fn accounts(&self) -> Result<Vec<CloudAccount>, CloudRefusal>;
+    async fn projects(&self, account: &str) -> Result<Vec<CloudProject>, CloudRefusal>;
+    async fn instances(&self, of: &CloudPlace, service: CloudService) -> Result<FoundInstances, CloudRefusal>;
+    async fn is_there(&self, account: &str, name: &InstanceName) -> Result<bool, CloudRefusal>;
+}
+```
+
+- **`Capabilities`** says what `app` shows: new are `password`, `estimate` and `rows_later`. `cancel` becomes `Option<Duration>`, the time that a server has to answer one: 5 seconds for PostgreSQL, 30 for BigQuery. `databases`, `estimate` and `read` have a default body that reports a fault of ours: nobody calls the last two without their capability, and the first only for an instance that Google named.
+- **A cancel is recognised by its cause,** `DatabaseCause::Cancelled`, and no longer by the code `57014`.
+- **`CloudRefusal`** is in `core`, one case for each text of GCP-6, and is also a cause of `ConnectError`. So an expired login reads the same in a list, in a test and in a run. `ConnectCause::NoAnswer` is new too: today silence is among the others.
+- **The password** of a source without one is `PasswordState::NotNeeded`. The runtime then asks neither the keychain nor the human.
+- **Two configs lead to the same place** if they differ only in `CostLimits`. Sessions, catalog and estimates compare the place, or a new price would throw the catalog away.
+- **The catalog has a third scope,** one relation. `Relation::columns` is `None` while nobody has read them, and `SchemaInfo::tables` is `None` while nobody knows. Search and completion find such a table by its name only. Nested fields are columns inside `Column::fields`. Tables with a date at the end of their names are one relation with `days`.
+- **`RelationRef::schema` is `project.dataset`** for BigQuery. `Language::build` takes it apart to quote it.
+- **`SourceReport`** says either what a database has (role, TLS, tables) or what BigQuery allows: see datasets, run queries, each with its own refusal.
+- **No mode but Off for BigQuery** is a rule of `core`: `SetAgentMode` is refused, and `Workspace::agent_mode` answers Off whatever the disk says (BQ-11). So a tab that changes to such a source leaves the agents' view in the same `apply`.
+
 ## 8. PostgreSQL connector
 
 **Sessions.** One for each of the human's SQL tabs, opened on first run, so `SET` and temporary tables behave as they do in DataGrip. For the agent, up to two read sessions and one write session. One for the catalog. All set `application_name`. A write waiting for commit would otherwise block the agent's reads for two minutes. See [ADR 6](adr/0006-sessions.md).
@@ -362,9 +447,38 @@ What differs is who decides. An agent write always waits for approval and then f
 
 **Catalog.** Loaded by schema when somebody opens it, kept in memory for search, and read again after a DDL statement: the list and every schema that was read before, because only the server knows what the statement touched. Masks are worked out here, copies included: views, partitions, generated columns. So is the list of types with code of the user's own. Inside an agent run's transaction, the connector compares one number over all of this with the server's (`SECURITY.md`, rule 10).
 
-## 9. Google Cloud connector
+## 9. Google Cloud
 
-- Each read is one `gcloud` process with an argument array, a cleaned environment and its own process group, so cancel ends its children too.
+### The one place that starts Google's programs
+
+`google` starts every `gcloud` and every `bq`, and with G2 the proxies. Nobody else may use `tokio::process` for them. A call says what it wants, and never which environment it gets.
+
+- **Found** in this order: the file that the human chose, the `PATH` of the login shell, the usual folders. A file that was chosen and does not work is an error, and no other is taken in its place. `bq` is the one beside that `gcloud`. Asking the login shell has a limit of 3 seconds and happens once.
+- **Each call** has an array of arguments, account and project always among them, the environment of `facts/gcp-databases.md` and `facts/bigquery.md`, `/dev/null` or the statement as its input, and a time limit: 60 seconds for a list, 30 for the state of a job. None of Google's programs has one that helps.
+- **Ended** as a whole group, when the limit is reached, when nobody waits for the answer any more, and when Tandem quits. `rustix` does that without `unsafe`, and is in `Cargo.lock` already. If Tandem is killed, a call goes on to its end and only reads; the shell of `bq` ends, because its input closes.
+- **Read strictly:** first the exit code, then the output. Exit code 0 with something that is not the JSON we expect is an error and never an empty list.
+- **Logged** is which command it was, how long it took and which refusal came of it. Not the arguments, and nothing that the program wrote: both name projects, and can hold statements and rows.
+
+### Finding databases
+
+`runtime`, module `cloud`, leads it, and each answer is a `Pending` as for the form of a source. AlloyDB and Cloud SQL are two calls with two answers. Signing in is the connector's `databases`, at most 8 instances at once: first the private address with 3 seconds, then the public one. Whatever fails before the password is sent, silence or a wrong certificate, leads on to the next. A refused password ends that instance, so it costs one failed login.
+
+What was seen in a project is kept as a **look**: account, time, and name, id, kind and "gone" of each instance. `core` compares a new one with it. That comparison is a plain function, and a source is only changed by `FollowInstances`, one command for all ticked lines.
+
+### BigQuery connector
+
+See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The connector keeps the shells, one for each pair of account and paying project, so a `Session` is only a handle and opens at once. `connect` starts the shell in the background. Its module `raw` reads the answers of the API, `values` makes rows of them, `jobs` checks, starts, watches and cancels, `catalog` and `language` are what they are in `connector-postgres`.
+
+**Rules for `google` and `connector-bigquery`,** until `CRATES.md` has them:
+
+- No shell string, no token, no change of the configuration, and nothing that switches on an API. `--quiet` and `--bigqueryrc=/dev/null` are in every call.
+- A statement goes in through the input of the process. A limit of 0 is never passed on, because `bq` drops it in silence.
+- No job without an id that is on the disk, and no second job for one run.
+- Tests use the fakes of `testkit`. Nothing here ever speaks to Google's real servers.
+
+### Logs
+
+- Each read is one call through `google`, so cancel ends its children too.
 - The JSON array is parsed as it arrives. Entries appear after the first page.
 - The exit code decides success. `[]` with a failed exit is an error, not an empty result.
 - **Request budget.** Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project.
@@ -398,6 +512,7 @@ SQLite, in the user's data folder, readable only by the user: sources without se
 - **Sources stand in the order of their ids,** which is the order in which they were added: every start takes numbers above all that are stored, also if its count was lost.
 - **Tab text is saved 500 ms after the first change that is not saved yet,** so somebody who never stops typing is saved too. After an error the runtime tries again every 5 s, and at once when the human asks (`Runtime::save_again`). When the app ends, the last state is saved first, before anything waits for a server.
 - **The file is never lost to trouble.** Before an update changes the format, the old file stays as `tandem-version-N.db`. A damaged one is moved to `tandem-damaged-N.db` with its journal, and a new one begins. What only a newer version can read stays in its row until the human changes that very thing. The names are in `store/src/lib.rs`.
+- **Two more tables for Google.** A row for each project that was looked at, with its look; and a row for each job of BigQuery: id, place, source, tab, revision, limit, bytes billed and times. No statement, no value and no error. Jobs older than two days go at the start, when BigQuery has forgotten their rows. The program that the human chose and the last projects stand with the looks.
 - After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.
 
@@ -422,7 +537,9 @@ SQLite, in the user's data folder, readable only by the user: sources without se
 | A connector panics | Caught at the task boundary. The run fails and the app stays up. |
 | Anything else of ours panics | Its place is in the log and on stderr, and its text nowhere, because that can hold a value |
 | MCP port is taken | The app starts without MCP and says which port and how to change it |
-| SQLite cannot be written | Work continues, a banner says so, and **agents stop**, because every call must be audited |
+| A program of Google hangs, or dies | Its group is ended at the limit. A dead shell of `bq` is started again. A job is asked for by its id. |
+| `gcloud` is missing, or its login expired | Only what needs it stops. Sources that came from a look work on: they are ordinary PostgreSQL sources. |
+| SQLite cannot be written | Work continues, a banner says so, and **agents stop**, because every call must be audited. Nothing is sent to BigQuery, because the id of the job could not be written down. |
 
 ## 14. Spikes
 

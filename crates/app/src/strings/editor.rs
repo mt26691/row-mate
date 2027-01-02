@@ -37,13 +37,13 @@ pub fn run_refused(rejection: Rejection) -> &'static str {
         Rejection::OldRevision { .. } | Rejection::OutsideText => TEXT_JUST_CHANGED,
         Rejection::AlreadyRunning(_) => "The last statement is not over yet. Cancel it first.",
         Rejection::UnknownSource => "The source of this tab is gone. Nothing was sent.",
+        Rejection::TooLate => "The source of this tab is being removed. Nothing was sent.",
         Rejection::UnknownTab => "This tab is closed. Nothing was sent.",
         // None of them can come from here. If one does, the fault is ours and not in the statement.
         Rejection::NotAllowed
         | Rejection::UnknownRun
         | Rejection::UnknownGroup
         | Rejection::IdTaken
-        | Rejection::TooLate
         | Rejection::UnknownClient
         | Rejection::AgentsNotKnown
         | Rejection::NotOffered

@@ -1,8 +1,8 @@
 //! How far the newest run of a tab has come.
 
-use super::numbers;
+use super::{numbers, password};
 use std::time::Duration;
-use tandem_core::{Extent, Run, RunEnd, RunError, RunState};
+use tandem_core::{CancelReason, Extent, Run, RunEnd, RunError, RunState};
 
 /// What a screen reader calls the lower half of a tab.
 pub const RESULTS: &str = "Results";
@@ -10,6 +10,8 @@ pub const RESULTS: &str = "Results";
 pub const NOTHING_YET: &str = "Nothing has run here yet";
 pub const HOW_TO_RUN: &str =
     "Put the cursor in a statement. The bracket beside the line numbers shows what will run.";
+
+pub const CONNECTING: &str = "Waiting for a connection";
 
 /// In the place of its name, should it be gone.
 pub const THE_SOURCE: &str = "The source";
@@ -33,7 +35,7 @@ pub fn of(run: &Run, source: &str, since: Duration) -> Said {
     let rows = numbers::rows(run.tally.rows);
     match &run.state {
         RunState::Queued => said(
-            "Waiting for a connection",
+            CONNECTING,
             format!("{source} is opening a session for this tab."),
         ),
         RunState::Running => said(
@@ -64,6 +66,9 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
             format!("Stopped after {rows}"),
             "The memory for results is full. More rows are available.",
         ),
+        _ if had_no_password(run) => {
+            said(password::NOT_CONNECTED, password::needs_password(source))
+        }
         // The server can know who wanted to log in, but not the statement. The time is how long it waited for a
         // connection.
         RunEnd::Cancelled(_) if run.started_at.is_none() => said(
@@ -82,6 +87,11 @@ fn over(run: &Run, end: &RunEnd, source: &str, rows: &str) -> Said {
         }
         RunEnd::Failed(_) => said("The run failed", how_far(run, source)),
     }
+}
+
+/// Whether the human was asked for the password and did not want to connect.
+pub fn had_no_password(run: &Run) -> bool {
+    run.state == RunState::Finished(RunEnd::Cancelled(CancelReason::NoPassword))
 }
 
 /// How far a run came that failed, and nothing for another. Why it did is in [`super::errors`].
