@@ -420,7 +420,7 @@ impl Shell {
         if parts.leaving.is_none() {
             return;
         }
-        if parts.desk.read(cx).workspace().comes_back().is_empty() {
+        if storage::not_saved(parts.desk.read(cx).workspace()).is_empty() {
             self.stay(window, cx);
         }
         cx.notify();

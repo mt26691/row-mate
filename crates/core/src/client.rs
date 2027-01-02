@@ -139,9 +139,11 @@ pub struct StoredAgents {
     pub policies: BTreeMap<SourceId, Arc<SourcePolicy>>,
 }
 
-/// Something that the human has closed to agents, and that the next start would open again, because it could not be saved.
+/// Something that the human has closed to agents, and that the next start would open again, because it is not saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComesBack {
+    /// The human has started over, because it could not be read. So nobody can say what it is.
+    WhatWasThere,
     /// It was revoked. By the name that it had.
     Client(Hidden<String>),
     /// It got a new token, and the old one would work again.

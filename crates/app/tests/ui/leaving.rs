@@ -139,6 +139,30 @@ fn what_else_was_closed_is_named_too(cx: &mut TestAppContext) {
     assert!(two.contains("but this and 1 more decision could"), "{two}");
 }
 
+/// Nobody knows who and what was there.
+#[gpui_kit::test]
+fn after_starting_over_on_a_full_disk_all_that_was_there_could_come_back(cx: &mut TestAppContext) {
+    let opened = three().agents_not_readable().open(cx);
+    opened.settle(cx);
+    assert!(
+        !there(&opened, "storage", cx),
+        "the human has closed nothing"
+    );
+    assert!(opened.wants_to_close(cx));
+    opened.store.fill_disk(true);
+    opened.send(cx, Command::StartAgentsOver).unwrap();
+    opened.settle(cx);
+    let expected = "All agents are disconnected, but this could not be saved. The disk is full. After the next start \
+                    those from before could be there again, and see what they saw.";
+    assert_eq!(line(&opened, cx).as_deref(), Some(expected));
+    press(&opened, &["ctrl-q"], cx);
+    let closed = says(&opened, ("quit-closed", 0_u64), cx).unwrap();
+    assert!(
+        closed.starts_with("All agents are disconnected. "),
+        "{closed}"
+    );
+}
+
 #[gpui_kit::test]
 fn quitting_asks_while_a_revoked_agent_could_come_back(cx: &mut TestAppContext) {
     let opened = revoked_on_a_full_disk(cx);

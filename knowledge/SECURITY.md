@@ -161,12 +161,13 @@ It is found as well if it is written with `%40` or `\u0040`, in letters that onl
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
-- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped, a line names what could come back, and quitting asks. A signal of the system does not ask.
+- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped, a line names what could come back, and quitting asks. If Tandem could not read what was there and the human starts over, all of that counts as what could come back.
+- **Not everything that ends Tandem can ask.** A signal, and on a Mac Quit in the menu of the Dock, logging out and shutting down: GPUI has no `applicationShouldTerminate`. Tandem then tries to save once more, for 2 s at most. If the disk refuses, an agent that was revoked can come back with the next start.
 - Somebody who drops an unmasked column and adds another one with the same name in its place, while no agent mode was on, gets one that Tandem takes for the old one.
 
 ### Sharing the human's results
 
-The agent can read what the human loads, masked, in every mode except Off. That is the point of a shared workspace, and the agent's role does not limit it. One setting per source, "Agents see only what I send them", turns it off.
+The agent can read what the human loads, masked, in every mode except Off. That is the point of a shared workspace, and the agent's role does not limit it. One setting per source, "Agents see only what I send them", turns it off. What stays is a tab that the agent has opened itself: it reads the whole text, also what the human has typed into it.
 
 ### The generated role script
 

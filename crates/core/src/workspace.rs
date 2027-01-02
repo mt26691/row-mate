@@ -12,11 +12,11 @@ use std::sync::Arc;
 use crate::naming::named_by;
 use crate::senders::may_send;
 use crate::{
-    Actor, Applied, ClientId, ClosedTab, Command, CommandId, Effect, Envelope, Event, GroupName,
-    Layout, Look, MaskedColumns, NoRun, PasswordQuestion, PasswordState, PolicyGate, Rejection,
-    Removal, Reply, ResultCheck, Revision, Run, RunId, RunState, SessionState, SetAside, Source,
-    SourceId, StorageState, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace,
-    Strangers, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
+    Actor, Applied, ClientId, ClosedTab, ComesBack, Command, CommandId, Effect, Envelope, Event,
+    GroupName, Layout, Look, MaskedColumns, NoRun, PasswordQuestion, PasswordState, PolicyGate,
+    Rejection, Removal, Reply, ResultCheck, Revision, Run, RunId, RunState, SessionState, SetAside,
+    Source, SourceId, StorageState, StoreError, Stored, StoredAgents, StoredSources,
+    StoredWorkspace, Strangers, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
 };
 
 /// All state that matters, in one plain value on the UI thread.
@@ -59,9 +59,14 @@ pub struct Workspace {
     /// An error if it could not be read. Then it stays one until the next start, or what is stored would be overwritten.
     agents: Result<Arc<StoredAgents>, StoreError>,
     /// Everything of it that may be on the disk, the newest at the end: what was read or saved last, and all that somebody
-    /// was told to save since. Of a save that failed, a part can be there. Empty if nobody knows what is stored.
-    on_disk: Vec<Arc<StoredAgents>>,
+    /// was told to save since. Of a save that failed, a part can be there. `None` is what could not be read.
+    on_disk: Vec<Option<Arc<StoredAgents>>>,
+    /// What is open in one of those and closed now. Kept, because finding it takes long if thousands of columns are masked,
+    /// and each key that is pressed meanwhile would wait for it.
+    comes_back: Vec<ComesBack>,
     agent_storage: StorageState,
+    /// No client any more, and still named by a tab or a call. Nobody else may get these ids.
+    old_clients: BTreeSet<ClientId>,
     last_calls: BTreeMap<ClientId, Timestamp>,
     /// Those that have called with the token that they have now.
     connected: BTreeSet<ClientId>,
@@ -118,7 +123,16 @@ impl Workspace {
             last.is_some_and(|last| *last >= client.token_since)
         });
         let connected = connected.map(|client| client.id).collect();
-        let on_disk = agents.as_ref().ok().cloned().into_iter().collect();
+        let on_disk = vec![agents.as_ref().ok().cloned()];
+        let tabs_open_and_closed = tabs.iter().chain(closed.iter().map(|closed| &closed.tab));
+        let old_clients = tabs_open_and_closed
+            .filter_map(|tab| tab.opened_by)
+            .chain(last_calls.keys().copied())
+            .filter(|client| {
+                let agents = agents.as_ref();
+                !agents.is_ok_and(|agents| agents.clients.contains_key(client))
+            })
+            .collect();
         let mut workspace = Self {
             id,
             sources: sources.collect(),
@@ -142,7 +156,9 @@ impl Workspace {
             saved: Arc::default(),
             agents,
             on_disk,
+            comes_back: Vec::new(),
             agent_storage: StorageState::default(),
+            old_clients,
             last_calls,
             connected,
             strangers: None,
@@ -176,17 +192,18 @@ impl Workspace {
             return Err(Rejection::NotAllowed);
         }
         self.admit(&actor)?;
-        let for_all = (self.agents_state(), self.comes_back());
+        let for_all = (self.agents_state(), self.comes_back.clone());
         let mut applied = self.carry_out(id, actor, at, command, gate)?;
         self.let_go_of_old_looks();
-        if (self.agents_state(), self.comes_back()) != for_all {
-            note(&mut applied, Event::AgentsChanged);
-        }
         if let Some(agents) = self.agents_to_save()
-            && self.on_disk.last() != Some(&agents)
+            && self.on_disk.last().and_then(Option::as_ref) != Some(&agents)
         {
-            self.on_disk.push(agents.clone());
+            self.on_disk.push(Some(agents.clone()));
+            self.compare_with_disk();
             applied.effects.push(Effect::SaveAgents(agents));
+        }
+        if self.agents_state() != for_all.0 || self.comes_back != for_all.1 {
+            note(&mut applied, Event::AgentsChanged);
         }
         if !self.is_as_saved() {
             self.saved = self.to_save().into();
@@ -476,7 +493,8 @@ impl Workspace {
             || self.tab(id.into()).is_some()
             || self.closed.iter().any(|closed| closed.tab.id == id.into())
             || self.runs.contains_key(&id.into())
-            || self.client(id.into()).is_some();
+            || self.client(id.into()).is_some()
+            || self.old_clients.contains(&id.into());
         if used {
             Err(Rejection::IdTaken)
         } else {

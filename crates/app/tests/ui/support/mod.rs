@@ -29,8 +29,9 @@ use tandem_app::{
 };
 use tandem_core::{
     ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored, StoredSources,
-    StoredWorkspace, Tab, TabId, TlsMode, Unreadable, UnreadableSource, WindowPlace,
+    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, StoreError, Stored,
+    StoredAgents, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
+    UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::{FakeConnector, policy::Gate};
@@ -43,6 +44,7 @@ pub struct Given {
     unreadable: Vec<UnreadableSource>,
     stored: StoredWorkspace,
     set_aside: Option<SetAside>,
+    agents_are_readable: bool,
 }
 
 impl Given {
@@ -54,7 +56,14 @@ impl Given {
             unreadable: Vec::new(),
             stored: StoredWorkspace::default(),
             set_aside: None,
+            agents_are_readable: true,
         }
+    }
+
+    /// The file says something about agents that this version does not understand.
+    pub fn agents_not_readable(mut self) -> Self {
+        self.agents_are_readable = false;
+        self
     }
 
     /// A stored source. The first one has the id 1, the next one 2.
@@ -178,6 +187,10 @@ impl Given {
                 },
                 workspace: self.stored.clone(),
                 set_aside: self.set_aside.clone(),
+                agents: match self.agents_are_readable {
+                    true => Ok(StoredAgents::default()),
+                    false => Err(StoreError::NotReadable),
+                },
                 ..Stored::default()
             },
             runtime,

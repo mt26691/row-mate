@@ -571,7 +571,7 @@ A selection, row, error, run, log entry, note, history entry or saved query.
 
 What the human looks at, tabs, schema and samples of results, as specified in `MCP.md`.
 
-- **Rules:** Visible rows, results, errors, parameter values and notes pass the same masking. One setting per source, "Agents see only what I send them", hides everything else of the human's. Which parameter values are masked is in `SECURITY.md`. A result of the human's is shown only after its check, usually within a second†. **Tab text is sent as typed,** including literals such as `'a@example.com'`, because the agent has to edit it. The setup screen says so (C19).
+- **Rules:** Visible rows, results, errors, parameter values and notes pass the same masking. One setting per source, "Agents see only what I send them", hides everything else of the human's. It does not hide a tab that the agent has opened: the agent goes on reading all of its text, also what the human has typed into it, or it would write over that without having seen it. The setting says so. Which parameter values are masked is in `SECURITY.md`. A result of the human's is shown only after its check, usually within a second†. **Tab text is sent as typed,** including literals such as `'a@example.com'`, because the agent has to edit it. The setup screen says so (C19).
 - **Check:** With a masked value on screen, selected, in an error and in a parameter, no tool returns it.
 
 ### AGT-13 Activity (Phase 2)

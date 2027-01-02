@@ -11,7 +11,7 @@ use tandem_core::{
 };
 use tokio::sync::watch;
 
-pub use answer::{Answer, Content, Words};
+pub use answer::{Answer, Content, Count, Flag, Words};
 pub use error::{AgentError, Retry};
 pub use token::new_token;
 
