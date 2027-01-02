@@ -144,7 +144,7 @@ pub fn open() -> (Tandem, Server, Secret) {
 }
 
 pub fn start(tandem: &Tandem) -> Server {
-    Server::start(&Handle::current(), tandem.view(), 0).unwrap()
+    Server::start(tandem.view(), 0).unwrap()
 }
 
 /// What a client sends that does everything right.

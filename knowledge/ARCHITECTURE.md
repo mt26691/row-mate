@@ -118,7 +118,8 @@ Rules:
 | Where | What runs there | Talks through |
 | --- | --- | --- |
 | UI thread | GPUI, `Workspace`, `apply` | direct calls |
-| tokio, 2 to 4 workers | MCP server, PostgreSQL, gcloud, timers | bounded channel of envelopes, 256 |
+| tokio, 2 to 4 workers | PostgreSQL, gcloud, timers | bounded channel of envelopes, 256 |
+| A thread of tokio of its own | the port for agents: HTTP and the JSON of each request | calls of `AgentView`, whose work runs on the workers |
 | Blocking pool | decoding to Arrow, sort and filter, parsing | tasks with cancellation |
 | One SQLite thread | all writes and history search | queue |
 | Processes of Google, each with a group of its own | `gcloud` and `bq`, started and ended by `google` alone (section 9) | pipes, read on tokio |

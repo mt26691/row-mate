@@ -829,12 +829,14 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `mcp`, module `http` · AGT-3, AGT-2 · after T301
 - **Done when:** a foreign `Host` or any `Origin` is refused before the token is looked at. Ten wrong tokens a minute do not slow a valid one. A real `rmcp` client gets an answer with 2026-07-28 and with 2025-11-25.
 - **Tried with Claude Code 2.1.358 too:** it connects, and shows our message for a token that we do not know. See `facts/mcp.md`.
-- **Everybody has 5 s† to show a token that we know, and a known client 5 s† for a body of 4 MiB† at most.** 64 connections† are open at once; when one more comes, one without a known token has to go first, then the one that has been silent longest. Whoever waits for an answer keeps their place.
+- **Everybody has 5 s† to show a token that we know, and a known client 5 s† for a body of 256 KiB† at most.** 64 connections† are open at once, 48† of agents and 16† of one agent. `http/guests.rs` says who goes when one more comes, and `SECURITY.md` what that prevents.
+- **The port has a thread of its own,** because `rmcp` reads the JSON of a request inside of `handle` and has no way to do it elsewhere. Before, one call of 4 MiB took 270 MB, and a task of somebody else waited up to 1.6 s (debug build, found in the review).
+- **For S4:** a text that an agent writes into a tab can need more than 256 KiB. Raise `MOST_BODY` for that, and measure what the JSON takes.
 - **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `ClientId` in `Parts::extensions` of the request. The token is taken out of the head before, because `rmcp` hands all of it on.
 - **For T307:** a panic in a tool is an error for the client, and no test looks at what it prints yet, because nothing can panic before there is a tool. `nothing_leaks.rs` in `mcp` is the place.
 - **For T308:** the client of `rmcp` obeys `HTTP_PROXY`, also for this machine, so the bridge has to switch that off.
 - **For T309:** the command says `127.0.0.1` and not `localhost`, which can also mean `[::1]`, where another program may listen.
-- **For T318:** `Server::start` takes the handle of `Workers`, the `AgentView` and the port, and does not wait. `StartError` says `PortTaken`, `NotAllowed` or another reason. Dropping the server closes every connection, and `stop` returns when the port is free. Nobody starts it yet: `desktop` does that in T318.
+- **For T318:** `Server::start` takes the `AgentView` and the port, and does not wait. `StartError` says `PortTaken`, `NotAllowed` or another reason. Dropping the server closes every connection, and `stop` returns when the port is free. Nobody starts it yet: `desktop` does that in T318.
 
 **T307 · The agent reads context, schema, tabs and results** · `todo`
 `mcp`, module `tools` · AGT-12, SAFE-2 · after T306, T317

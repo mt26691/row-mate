@@ -2,6 +2,9 @@
 //!
 //! Every program of this machine and every web page in a browser can connect to it, so `door` decides who is let in before
 //! `rmcp` sees anything, and `guests` keeps the others from taking up all the room.
+//!
+//! All of it runs on one thread of its own. `rmcp` reads the JSON of a request without a pause, and has no way to do that
+//! elsewhere, so what an agent sends would hold up the commands of the human on the threads that they share.
 
 mod door;
 mod guests;
@@ -19,8 +22,8 @@ use tandem_runtime::AgentView;
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::Handle;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::runtime::{Builder, Runtime as Tokio};
+use tokio::task::{JoinHandle, JoinSet, yield_now};
 use tokio::time::{sleep, timeout};
 
 use door::Door;
@@ -44,6 +47,8 @@ const AFTER_A_FAILURE: Duration = Duration::from_millis(100);
 pub struct Server {
     port: u16,
     listening: JoinHandle<()>,
+    /// Only `Drop` takes it out.
+    thread: Option<Tokio>,
 }
 
 /// Why agents cannot connect. The human's work goes on.
@@ -58,10 +63,9 @@ pub enum StartError {
 }
 
 impl Server {
-    /// Listens on `127.0.0.1` and nowhere else. `0` takes any free port, for tests.
-    ///
-    /// `on` is the handle of [`Workers`](tandem_runtime::Workers). Does not wait, so the window may call it.
-    pub fn start(on: &Handle, view: AgentView, port: u16) -> Result<Self, StartError> {
+    /// Listens on `127.0.0.1` and nowhere else. `0` takes any free port, for tests. Does not wait, so the window may call
+    /// it.
+    pub fn start(view: AgentView, port: u16) -> Result<Self, StartError> {
         let error = |error: io::Error| match error.kind() {
             io::ErrorKind::AddrInUse => StartError::PortTaken(port),
             io::ErrorKind::PermissionDenied => StartError::NotAllowed(port),
@@ -70,13 +74,22 @@ impl Server {
         let listener = StdListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(error)?;
         listener.set_nonblocking(true).map_err(error)?;
         let port = listener.local_addr().map_err(error)?.port();
-        let _on = on.enter();
-        let listener = TcpListener::from_std(listener).map_err(error)?;
+        let thread = Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("agents")
+            .enable_all()
+            .build()
+            .map_err(error)?;
+        let listener = {
+            let _on = thread.enter();
+            TcpListener::from_std(listener).map_err(error)?
+        };
         let door = Arc::new(Door::new(view, port));
         tracing::info!(port, "agents can connect");
         Ok(Self {
             port,
-            listening: on.spawn(receive(listener, door)),
+            listening: thread.spawn(receive(listener, door)),
+            thread: Some(thread),
         })
     }
 
@@ -95,12 +108,16 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.listening.abort();
+        // The usual drop waits, which a task may not.
+        if let Some(thread) = self.thread.take() {
+            thread.shutdown_background();
+        }
     }
 }
 
 /// Never ends by itself. The connections are in here, so they end with it.
 async fn receive(listener: TcpListener, door: Arc<Door>) {
-    let mut guests = Guests::default();
+    let guests = Guests::default();
     let mut connections = JoinSet::new();
     loop {
         let arrived = tokio::select! {
@@ -109,16 +126,17 @@ async fn receive(listener: TcpListener, door: Arc<Door>) {
         };
         match arrived {
             Ok((stream, _)) => {
-                if let Some(guest) = guests.seat() {
-                    connections.spawn(receive_one(stream, door.clone(), guest));
-                }
+                connections.spawn(receive_one(stream, door.clone(), guests.seat()));
+                // Its turn comes before the next connection is taken. So whoever has shown a token already is not sent away
+                // by a crowd behind it.
+                yield_now().await;
             }
             Err(_) => sleep(AFTER_A_FAILURE).await,
         }
     }
 }
 
-async fn receive_one(stream: TcpStream, door: Arc<Door>, guest: Arc<Guest>) {
+async fn receive_one(stream: TcpStream, door: Arc<Door>, guest: Guest) {
     // Answers are small, and the system would hold them back to send more at once.
     let _ = stream.set_nodelay(true);
     let talk = async {

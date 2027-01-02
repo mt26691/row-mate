@@ -57,6 +57,28 @@ async fn a_thousand_connections_that_say_nothing_do_not_keep_a_client_out() {
     assert_eq!(known.hear().await.unwrap().status, 200);
 }
 
+/// Each of them holds back the end of a request for as long as it may, and comes again.
+#[tokio::test]
+async fn one_agent_cannot_keep_another_one_out() {
+    let (mut tandem, server, token) = open();
+    let (_, other) = tandem.connect_agent();
+    let port = server.port();
+    let whole = good(port, &token);
+    let (almost, _) = whole.split_at(whole.len() - 5);
+    let mut slow = vec![];
+    for _ in 0..3 {
+        for _ in 0..HELD {
+            let mut line = Line::to(port).await;
+            line.say(almost).await;
+            slow.push(line);
+        }
+        slow.drain(..slow.len() - HELD);
+        is_answered_at_once(port, &other).await;
+        // Nor itself: what it sends now has the place of what it has not finished.
+        is_answered_at_once(port, &token).await;
+    }
+}
+
 /// An agent that never closes a connection locks out neither itself nor another one.
 #[tokio::test]
 async fn known_clients_make_room_too() {

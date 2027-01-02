@@ -13,7 +13,6 @@ use support::{Heard, Line, good, open, request, start};
 use tandem_core::Secret;
 use tandem_mcp::Server;
 use tandem_runtime::new_token;
-use tokio::runtime::Handle;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::fmt::{MakeWriter, layer};
@@ -122,7 +121,7 @@ async fn no_token_is_said_by_anybody() {
             answers.push_str(&format!("{heard:?}\n"));
         }
     }
-    let taken = Server::start(&Handle::current(), tandem.view(), port).unwrap_err();
+    let taken = Server::start(tandem.view(), port).unwrap_err();
     let errors = format!("{taken} {taken:?} {server:?}");
     server.stop().await;
     drop(start(&tandem));
