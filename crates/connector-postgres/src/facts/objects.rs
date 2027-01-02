@@ -281,6 +281,7 @@ impl Objects {
                 let before = self.traits.get(number).copied().unwrap_or_default();
                 let parts = of.parts.iter().filter_map(|part| self.traits.get(part));
                 let mut now = parts.clone().fold(before, |all, part| Traits {
+                    is_strange: all.is_strange || part.is_strange,
                     is_own: all.is_own || part.is_own,
                     has_own_cast: all.has_own_cast || part.has_own_cast,
                     has_json: all.has_json || part.has_json,

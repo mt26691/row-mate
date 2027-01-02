@@ -5,7 +5,7 @@ Shows that PostgreSQL's own statement tree is enough to decide whether an agent'
 | File | Holds |
 | --- | --- |
 | `statement_tree.py` | The walker: what is not known, where output columns come from, which masked columns are used otherwise, what a write copies, what a value is compared with |
-| `cases.json` | A small schema, 785 attacks, 139 everyday statements, and the expected answers. The tests of `connector-postgres` read it too. |
+| `cases.json` | A small schema, 791 attacks, 139 everyday statements, and the expected answers. The tests of `connector-postgres` read it too. |
 | `statement_tree_cases.py` | The lists of allowed functions and catalogs. Runs the cases. |
 | `statement_tree_fuzz.py` | Random names. None may make a statement look safer than it does with plain names. |
 | `statement_tree_compare.py` | Reads and judges trees for the tests of `connector-postgres`, which compare that with what they find |

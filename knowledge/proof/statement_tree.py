@@ -238,7 +238,7 @@ class Catalog:
     own = set()       # types that bring code of the user's own: a domain's check, a default operator class; and every type that contains one
     cast = set()      # the same for a cast to JSON, which to_json() and its relatives look up
     filled = set()    # tables that are temporary, or have a child that is. Whoever sends the statement can have filled them
-    strange = set()   # base types that do not come from PostgreSQL or a reviewed extension: even showing a value runs unknown code
+    strange = set()   # base types that do not come from PostgreSQL or a reviewed extension, and every type that contains one: even showing a value runs unknown code
     simple = set(SIMPLE)
     domains = {}      # domain: the type below it
     utf8 = True       # the encoding of the database. In any other, a masked word can have bytes that we do not know

@@ -100,7 +100,7 @@ class Cat(Catalog):
                 more = {o for o, in g("select t.oid from pg_type t where typelem = any(%s) and typcategory='A' or typbasetype = any(%s) or exists (select 1 from pg_attribute a where a.attrelid=t.typrelid and t.typrelid<>0 and a.atttypid = any(%s) and not attisdropped) or exists (select 1 from pg_range r where t.oid in (r.rngtypid, r.rngmultitypid) and r.rngsubtype = any(%s)) or exists (select 1 from pg_range r where t.oid = r.rngmultitypid and r.rngtypid = any(%s))", [list(own)] * 5)}
                 if more <= own: return own
                 own |= more
-        s.cast = grow(casts)
+        s.cast = grow(casts); s.strange = grow(s.strange)           # showing an array or a row shows what is in it
         bad, s.rels = {o for o, _, _ in doms}, {}
         while True:
             s.own = grow(fixed | s.strange | bad)

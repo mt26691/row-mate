@@ -217,7 +217,7 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 785 attacks and 139 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put.
+**Statements.** The full list, 791 attacks and 139 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put.
 
 Two more tests look for what nobody thought of. One puts an unknown function, type or operator into every place of every tree, and each has to be noticed. The other has two databases that differ only in masked values: whatever runs freely has to show the same in both, for statements made of parts of the cases and by a grammar. A short run belongs to `scripts/check.sh`, a long one is started by hand, see `proof/README.md`.
 
