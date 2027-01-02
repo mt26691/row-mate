@@ -118,6 +118,7 @@ fn main() -> Outcome<()> {
         ids,
         gate: Box::new(Gate),
         account: Box::new(|source| format!("3f00c9/{source}")),
+        for_agents: None,
     };
     let failure: Rc<RefCell<Option<Box<dyn Error>>>> = Rc::default();
     gpui_kit::application().run({

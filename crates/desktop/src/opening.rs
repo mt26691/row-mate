@@ -79,6 +79,7 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         ids,
         gate: Box::new(Gate),
         account: Box::new(account),
+        for_agents: None,
     })
 }
 

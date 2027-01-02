@@ -156,6 +156,7 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - `role` and `aria_label` need an `id` on the element, or it is not in the tree for screen readers. The value of a masked field is never in there. (source and tested)
 - An action can carry data: `#[derive(Clone, Debug, PartialEq, Action)] #[action(namespace = …, no_json)]`, sent with `window.dispatch_action`. So a button deep in a view needs no way back to whoever acts. (source and tested)
 - An icon that is not among the kit's default ones has to be listed in `app/src/assets.rs`. Without that the place stays empty, and nothing says why. (tested)
+- **A copy cannot be marked as secret for clipboard managers.** `ClipboardItem` takes text and a `metadata` text of our own. macOS writes that one as `zed-metadata` and not as `org.nspasteboard.ConcealedType`, and Linux offers fixed types of text, without `x-kde-passwordManagerHint`. So a manager keeps a copied token in its history. Marking it needs our own code for each system or a change in GPUI. `ClipboardItem` is `Debug` and shows its text, so never log one. (source, `gpui` 0.3.0, `gpui_platform_macos` `pasteboard.rs`)
 
 ## Testing the interface
 

@@ -17,6 +17,7 @@ mod place;
 mod storage;
 
 use crate::{
+    agents::Title,
     commands::window as commands,
     desk::{Desk, NoWiring, Wiring},
     parts::edge,
@@ -110,6 +111,8 @@ struct Parts {
     sidebar: Entity<Sidebar>,
     tabs: Entity<Tabs>,
     status: Entity<Status>,
+    /// How agents are, in the title bar.
+    agents: Entity<Title>,
     /// Somebody wants to quit, and something of theirs would be lost.
     leaving: Option<Leaving>,
     /// The person wants to see the sidebar although there is no room for it. Then it lies over the left side.
@@ -311,6 +314,7 @@ impl Shell {
             storage,
             sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), window, cx)),
             status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
+            agents: cx.new(|cx| Title::new(desk.clone(), tabs.clone(), cx)),
             tabs,
             desk,
             leaving: None,
@@ -636,7 +640,11 @@ impl Render for Shell {
                     .on_close_window(cx.listener(|shell, _, window, cx| shell.close(window, cx)))
                     .h(TITLE_BAR)
                     .bg(palette.chrome)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(text::TITLE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(text::TITLE))
+                    .children(match &self.inside {
+                        Inside::Work(parts) => Some(div().pr(px(8.)).child(parts.agents.clone())),
+                        Inside::Waiting { .. } | Inside::Refused { .. } => None,
+                    }),
             )
             .map(|shell| match &self.inside {
                 Inside::Waiting { slow, .. } => {

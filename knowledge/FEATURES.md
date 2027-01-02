@@ -500,7 +500,7 @@ A folder in Saved: active sessions, who blocks whom, long transactions, largest 
 
 ### AGT-2 Manage connected agents (Phase 2)
 
-- **Rules:** Name, last call, calls today. Rename, new token, revoke. Revoking ends reads and waiting requests at once; a write waiting for commit stays for the human. Suggests one token per terminal, so that two sessions can be told apart.
+- **Rules:** Name, last call, calls today. Rename, new token, revoke. Revoking ends reads and waiting requests at once; a write waiting for commit stays for the human. Suggests one token per folder, because Claude Code knows its servers by the folder and ours is always called `tandem`. Two sessions in one folder look like one agent.
 - **Fails:** Ten wrong tokens in a minute: a notice with the time.
 - **Check:** Revoke during a query: the query ends and the next call is refused.
 
