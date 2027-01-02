@@ -2,7 +2,7 @@
 
 use super::mark::Mark;
 use crate::{
-    commands::{self, tabs::NEW},
+    commands::{self, sources::REMOVE, tabs::NEW},
     parts::menu::{OpenMenu, entry, line},
     schema::Tree,
     strings::sources as text,
@@ -60,6 +60,14 @@ impl Tree {
                     .update(cx, |tabs, cx| tabs.open(source, window, cx));
             },
         );
+        let edit = item(text::EDIT.into(), None, |side, source, window, cx| {
+            side.tabs
+                .update(cx, |tabs, cx| tabs.edit(source, window, cx));
+        });
+        let copy = item(text::COPY.into(), None, |side, source, window, cx| {
+            side.tabs
+                .update(cx, |tabs, cx| tabs.copy(source, window, cx));
+        });
         let close = item(
             text::close_sessions(idle.len()).into(),
             None,
@@ -72,6 +80,11 @@ impl Tree {
                 });
             },
         );
+        let remove = item(
+            text::REMOVE.into(),
+            Some(&REMOVE),
+            |side, source, window, cx| side.ask_to_remove(source, window, cx),
+        );
         let read = self.read_again(source, None, cx);
         let menu = OpenMenu::open(
             Some(at),
@@ -82,8 +95,12 @@ impl Tree {
                     .accessibility_label(text::menu_of(&name))
                     .item(new)
                     .when_some(read, PopupMenu::item)
-                    .item(PopupMenuItem::separator())
+                    .separator()
+                    .item(edit)
+                    .item(copy)
                     .item(close.disabled(idle.is_empty()))
+                    .separator()
+                    .item(remove)
             },
             window,
             cx,

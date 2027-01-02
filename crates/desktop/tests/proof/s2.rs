@@ -8,6 +8,8 @@
 //! | APP-1: a place on a monitor that is gone | `a_position_outside_of_every_screen_still_gives_a_window_that_can_be_seen` in `app` |
 //! | APP-1: what hides at which width, every key and the mouse | `panels.rs` and `tabs/split.rs` in the tests of `app` |
 //! | APP-5: a damaged file | `app_5_a_damaged_file_is_set_aside_and_the_window_says_where` in `life.rs` |
+//! | SRC-2: a removed source takes its entry out of the keychain, which this display does not have | `a_source_goes_with_its_password_its_runs_and_its_connections` in `runtime` |
+//! | SRC-2: a stored source that this version does not understand | `unreadable.rs` in the tests of `app` |
 //! | SCH-1: every state of the tree, every key and the mouse | `schema.rs` in the tests of `app`, and its pictures in the example `look` |
 //! | SCH-1: 5,000 tables in frames of 16 ms | the example `measure` of `app`, with `tree` |
 //! | TAB-2: a power cut in the middle of saving | `going_on.rs` in `store` |
@@ -23,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tandem_testkit::{Database, on_each_version};
+use tandem_testkit::{Database, DifficultServer, Login, on_each_version};
 
 /// TAB-2 promises what was typed this long before the app dies.
 const TYPED_BEFORE: Duration = Duration::from_secs(1);
@@ -300,4 +302,116 @@ fn app_5_what_is_not_saved_is_said_until_it_is_saved_again() {
         "SELECT 'typed while nothing could be saved'"
     );
     assert!(!app.is_there(LINE));
+}
+
+/// Presses this entry in the menu of the only source.
+fn choose(app: &mut App, entry: &str) {
+    app.drive("key secondary-1 shift-f10");
+    let entry = format!("role:menuitem label:{entry}");
+    app.until(&entry);
+    app.drive(&format!("click {entry}"));
+}
+
+fn secret(login: &Login) -> String {
+    login.password.as_ref().unwrap().expose().to_owned()
+}
+
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn src_2_and_3_a_source_is_changed_asked_for_its_password_and_removed() {
+    /// The role sees its own sessions.
+    const SESSIONS: &str =
+        "SELECT count(*) AS sessions FROM pg_stat_activity WHERE application_name = 'Tandem'";
+    const OTHER: &str = "role:menuitem label:\"orders-dev, Local\"";
+    let server = DifficultServer::take().await;
+    let (right, wrong) = (server.login(), server.wrong_password());
+    let home = new_home();
+    let mut app = App::start_in(&home, |_| {});
+    app.open_source("shop-dev", &address(&right));
+    app.run("SELECT 11 AS before");
+    app.wait_for_cell("11");
+
+    choose(&mut app, "Edit…");
+    app.until("id:form-unchanged");
+    app.photograph("src-2-form");
+    app.drive("click id:form-password");
+    app.drive(&format!("type {}", secret(&wrong)));
+    app.drive("click id:form-save");
+    let line = app.until_says("id:line-says", "Saved.");
+    assert!(
+        line.contains("still has a connection from before"),
+        "{line}"
+    );
+    app.photograph("src-2-changed");
+
+    // The next run opens a new session, and that one needs the new password.
+    app.drive("key ctrl-tab");
+    app.run("SELECT 22 AS still");
+    app.until("id:password-question");
+    app.until_says("id:password-note", "PostgreSQL refused");
+    app.photograph("src-3-refused");
+    app.drive(&format!("type {}", secret(&right)));
+    app.drive("key enter");
+    app.wait_for_cell("22");
+    app.run(SESSIONS);
+    app.wait_for_cell("1");
+
+    // Nobody has a keychain here, so the next start knows of no password.
+    app.signal("KILL");
+    app.end();
+    let mut app = App::start_in(&home, |_| {});
+    app.until("id:editor");
+    app.run("SELECT 33 AS later");
+    app.until("id:password-question");
+    app.photograph("src-3-asked");
+    app.drive(&format!("type {}", secret(&right)));
+    app.drive("key enter");
+    app.wait_for_cell("33");
+    app.drive("key secondary-t");
+    app.write("SELECT 44 AS other");
+
+    choose(&mut app, "Remove…");
+    app.until_says("id:remove-question", "Remove shop-dev?");
+    app.until_says("id:remove-fact-0", "2 open tabs: Keep their text");
+    app.photograph("src-2-remove");
+    app.drive("key escape");
+    assert!(!app.is_there("id:remove-question"));
+    app.drive("key delete");
+    app.until("id:remove-do-it");
+    app.drive("click id:remove-do-it");
+    app.until_says("id:remove-question", "shop-dev was not removed");
+    app.photograph("src-2-keychain-refused");
+    app.drive("click id:remove-all-the-same");
+    app.until("id:sources-none");
+    app.until_says("id:editor-source", "Choose a source");
+    app.photograph("src-2-removed");
+
+    for kept in [secret(&right), secret(&wrong)] {
+        assert!(!app.log().contains(&kept));
+    }
+    thread::sleep(TYPED_BEFORE);
+    app.signal("KILL");
+    app.end();
+    let mut app = App::start_in(&home, |_| {});
+    app.until("id:sources-none");
+
+    // Both of its tabs go on with another one.
+    let db = Database::on(18).await;
+    for (statement, cell) in [("SELECT 44 AS other", "44"), ("SELECT 33 AS later", "33")] {
+        app.until_says("id:run-state", "Source removed. Choose another.");
+        assert_eq!(text(&mut app), statement);
+        if app.is_there("id:sources-none") {
+            app.add_source("orders-dev", &address(&db.login()));
+            app.drive("click id:form-close");
+            app.until("id:editor");
+        }
+        app.drive("click id:editor-source");
+        app.until(OTHER);
+        app.drive(&format!("click {OTHER}"));
+        app.until_says("id:editor-source", "orders-dev");
+        app.drive("key secondary-enter");
+        app.wait_for_cell(cell);
+        app.photograph(&format!("src-2-goes-on-{cell}"));
+        app.drive("key ctrl-shift-tab");
+    }
 }

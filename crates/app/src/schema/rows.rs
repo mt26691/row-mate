@@ -8,7 +8,10 @@ use super::{
     message::{self, Message},
 };
 use crate::sidebar::mark;
-use crate::{parts::hidden::written_out, strings::schema as text};
+use crate::{
+    parts::hidden::written_out,
+    strings::{removing, schema as text},
+};
 use gpui_kit::SharedString;
 use std::{collections::BTreeMap, sync::Arc};
 use tandem_core::{Hidden, RelationRef, RunError, Source, SourceId, TextRange};
@@ -94,7 +97,8 @@ pub(crate) enum Mark {
 }
 
 pub(crate) struct Row {
-    pub source: SourceId,
+    /// The one that it is about or stands below, if there is one.
+    pub source: Option<SourceId>,
     pub what: What,
     /// Its place in the list.
     pub parent: Option<usize>,
@@ -126,6 +130,8 @@ pub(crate) enum What {
     /// One line of ours, and the row that it is about.
     Quiet(Key, SharedString),
     Message(Key, Arc<Message>),
+    /// So many sources cannot be used.
+    Unusable(usize),
 }
 
 pub(crate) struct SchemaRow {
@@ -174,12 +180,15 @@ pub(crate) struct PartitionRow {
 
 impl Row {
     pub fn key(&self) -> Key {
-        let within = |schema: &str, thing| Key::In(self.source, schema.to_owned(), thing);
+        let within = |schema: &str, thing| match self.source {
+            Some(source) => Key::In(source, schema.to_owned(), thing),
+            None => Key::Nothing,
+        };
         let of = |relation: &Relation, thing: fn(String) -> Thing| {
             within(schema_of(relation), thing(relation.relation.name.clone()))
         };
         match &self.what {
-            What::Source(..) => Key::Source(self.source),
+            What::Source(source, _) => Key::Source(source.id),
             What::Schema(schema) => within(&schema.name, Thing::Schema),
             What::Folder(schema, which, _) => within(&schema.name, Thing::Folder(*which)),
             What::Extension(schema, extension) => {
@@ -229,6 +238,7 @@ impl Row {
             What::Quiet(about, _) => Key::Words(Box::new(about.clone()), Words::Quiet),
             What::Message(Key::Nothing, _) => Key::Nothing,
             What::Message(about, _) => Key::Words(Box::new(about.clone()), Words::Message),
+            What::Unusable(_) => Key::Unusable,
         }
     }
 
@@ -236,12 +246,12 @@ impl Row {
     pub fn is(&self, key: &Key) -> bool {
         let (source, schema, thing) = match key {
             Key::Source(source) => {
-                return self.source == *source && matches!(self.what, What::Source(..));
+                return matches!(&self.what, What::Source(of, _) if of.id == *source);
             }
             Key::In(source, schema, thing) => (source, schema, thing),
-            Key::Words(..) | Key::Nothing => return self.key() == *key,
+            Key::Words(..) | Key::Nothing | Key::Unusable => return self.key() == *key,
         };
-        if self.source != *source {
+        if self.source != Some(*source) {
             return false;
         }
         match (&self.what, thing) {
@@ -283,6 +293,7 @@ impl Row {
             What::Type(schema, at) => written_out(&user_type(schema, *at).name).into(),
             What::Quiet(_, words) => words.clone(),
             What::Message(_, message) => message.title.clone(),
+            What::Unusable(count) => removing::unusable(*count).into(),
         }
     }
 
@@ -308,7 +319,7 @@ impl Row {
     /// The schema that it stands in. `None` for a source and for the words below one.
     pub fn schema(&self) -> Option<&str> {
         match &self.what {
-            What::Source(..) => None,
+            What::Source(..) | What::Unusable(_) => None,
             What::Schema(schema) => Some(&schema.name),
             What::Folder(schema, ..)
             | What::Extension(schema, _)
@@ -351,7 +362,7 @@ impl Row {
             Some(extension) => Thing::Extension(extension.clone()),
             None => Thing::Folder(folder?),
         };
-        Some(Key::In(self.source, schema.to_owned(), thing))
+        Some(Key::In(self.source?, schema.to_owned(), thing))
     }
 }
 
@@ -440,11 +451,15 @@ pub(crate) fn count_tables(schema: &Schema) -> u64 {
 
 // ------------------------------------------------------------ without a filter
 
-/// The whole tree, with what is unfolded.
-pub(crate) fn all(branches: &[Branch], turned: &Turned) -> Vec<Row> {
+/// The whole tree, with what is unfolded. So many sources are `unusable`.
+pub(crate) fn all(branches: &[Branch], unusable: usize, turned: &Turned) -> Vec<Row> {
     let mut list = List::new(turned);
+    let all = branches.len() + usize::from(unusable > 0);
     for (at, branch) in branches.iter().enumerate() {
-        list.source(branch, (at + 1, branches.len()));
+        list.source(branch, (at + 1, all));
+    }
+    if unusable > 0 {
+        list.push_alone(What::Unusable(unusable), (all, all));
     }
     list.rows
 }
@@ -499,7 +514,7 @@ impl<'a> List<'a> {
         open: Option<bool>,
     ) -> usize {
         self.rows.push(Row {
-            source: below.source,
+            source: Some(below.source),
             what,
             parent: Some(below.parent),
             level: below.level,
@@ -511,10 +526,24 @@ impl<'a> List<'a> {
         self.rows.len() - 1
     }
 
+    /// One that stands below no other, and is about no source.
+    fn push_alone(&mut self, what: What, place: (usize, usize)) {
+        self.rows.push(Row {
+            source: None,
+            what,
+            parent: None,
+            level: 1,
+            step: 0,
+            place,
+            open: None,
+            marks: Vec::new(),
+        });
+    }
+
     fn push_source(&mut self, branch: &Branch, place: (usize, usize), open: Option<bool>) -> Below {
         let source = branch.source.id;
         self.rows.push(Row {
-            source,
+            source: Some(source),
             what: What::Source(branch.source.clone(), branch.mark()),
             parent: None,
             level: 1,
@@ -944,17 +973,9 @@ pub(crate) fn found(
         for (at, branch) in looked.iter().enumerate() {
             list.push_source(branch, (at + 1, looked.len()), None);
         }
-        let source = branches.first().map(|branch| branch.source.id);
-        list.rows.extend(source.map(|source| Row {
-            source,
-            what: What::Message(Key::Nothing, Arc::new(nothing())),
-            parent: None,
-            level: 1,
-            step: 0,
-            place: (1, 1),
-            open: None,
-            marks: Vec::new(),
-        }));
+        if !branches.is_empty() {
+            list.push_alone(What::Message(Key::Nothing, Arc::new(nothing())), (1, 1));
+        }
     }
     list.rows
 }

@@ -143,9 +143,7 @@ impl Tree {
         row: &Row,
         look: Look,
     ) -> gpui_kit::Stateful<Div> {
-        let is_lost = self
-            .branch(row.source)
-            .is_some_and(|branch| branch.is_lost());
+        let is_lost = self.branch_of(row).is_some_and(|branch| branch.is_lost());
         line.role(Role::TreeItem)
             .aria_label(says::read_out(row, is_lost))
             .aria_level(row.level)
@@ -301,6 +299,11 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
         What::Part(_, Part::KeysAndIndexes) => small(IconName::Hash),
         What::Function(..) => function(),
         What::Type(..) => small(IconName::Braces),
+        What::Unusable(_) => Some(
+            parts::small(IconName::TriangleAlert)
+                .text_color(palette.warning)
+                .into_any_element(),
+        ),
         What::Column(..)
         | What::Key(..)
         | What::Index(..)

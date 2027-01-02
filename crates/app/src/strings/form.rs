@@ -23,6 +23,7 @@ pub const PASSWORD_IF_EMPTY: &str = "~/.pgpass is used if empty";
 pub const TLS: &str = "TLS";
 
 pub const SAVE: &str = "Save source";
+pub const SAVE_CHANGES: &str = "Save changes";
 pub const TEST: &str = "Test connection";
 pub const TEST_AGAIN: &str = "Test again";
 pub const STOP_TEST: &str = "Stop testing";
@@ -33,6 +34,13 @@ pub const OPEN_TAB: &str = "Open a tab";
 pub const NOT_SAVED: &str = "Not saved yet";
 pub const MAY_SAVE_UNTESTED: &str =
     "You can save without testing. Nothing connects until you use the source.";
+pub const NOTHING_CHANGED: &str = "Nothing is changed yet.";
+pub const SAVED: &str = "Saved.";
+
+/// The label of a copy, until somebody types another one.
+pub fn copy_of(name: &str) -> String {
+    format!("{name} copy")
+}
 
 /// What is said at a field or about the whole form: first what is so, then what to do.
 pub type Words = (String, String);
@@ -289,6 +297,9 @@ pub fn rights(role: &str, readable: u64, writable: u64) -> [String; 3] {
 }
 
 pub const TEST_FAILED: &str = "The test failed. You can save the source anyway.";
+/// Nobody has typed a password.
+pub const LOGIN_REFUSED: &str =
+    "Login refused. You can save the source anyway, then Tandem asks when you use it.";
 
 pub fn unknown_host() -> Words {
     words(
@@ -330,6 +341,17 @@ pub fn password_wanted(role: &str) -> Words {
         "Type the password. One in ~/.pgpass counts only if host, port, database and role are the same there.",
     )
 }
+/// The one that the source had is for somebody else, or for another server.
+pub fn password_not_sent(role: &str, was: &str, only_role: bool) -> Words {
+    let whose = match only_role {
+        true => "for this role",
+        false => "for this server",
+    };
+    words(
+        password_wanted(role).0,
+        format!("Type the password {whose}. The stored one was not sent: it was for {was}."),
+    )
+}
 pub fn unknown_database(database: &str) -> Words {
     words(
         format!("There is no database “{database}” on this server."),
@@ -362,7 +384,7 @@ pub fn said(code: Option<&str>, message: &str) -> String {
 pub fn added(name: &str) -> Words {
     words(
         format!("{name} is in the sidebar."),
-        "Nothing connects until you use it. This version cannot change a source after it was added.",
+        "Nothing connects until you use it.",
     )
 }
 pub fn not_added() -> Words {
@@ -371,10 +393,17 @@ pub fn not_added() -> Words {
         "Tandem itself has a fault here. Press Save source again.",
     )
 }
+/// It goes away at this moment, or its removal has just begun.
+pub fn not_changed() -> Words {
+    words(
+        "The changes were not saved.",
+        "The source is being removed.",
+    )
+}
 pub fn not_on_disk() -> Words {
     words(
         "The source could not be written to the disk.",
-        "It works until you quit, and is gone after that. Check that the disk has room, then add it again.",
+        "It works like this until you quit. Check that the disk has room, then save again.",
     )
 }
 
@@ -382,7 +411,6 @@ pub const PASSWORD_GOES_TO_KEYCHAIN: &str = "Goes to the keychain";
 pub const PASSWORD_SAVING: &str = "Storing in the keychain";
 pub const PASSWORD_IN_KEYCHAIN: &str = "Kept in the keychain";
 pub const PASSWORD_THIS_SESSION: &str = "Until you quit";
-pub const STORE_PASSWORD: &str = "Store in the keychain";
 pub const STORE_AGAIN: &str = "Store in the keychain again";
 
 pub fn keychain_refused() -> Words {
@@ -392,14 +420,94 @@ pub fn keychain_refused() -> Words {
     };
     words(
         who,
-        "The source is saved without its password. This one works until you quit. After that, psql’s ~/.pgpass can hold \
-         it, or you add the source again.",
+        "The source is saved without its password. Tandem keeps it until you quit. After that it asks when you use the \
+         source.",
     )
+}
+
+// The password that a source has, while it is changed.
+
+pub const PASSWORD_STORED: &str = "Stored. Type to replace it";
+pub const PASSWORD_HELD: &str = "Type to replace it";
+pub const FORGET: &str = "Forget the password";
+pub const DO_NOT_FORGET: &str = "Keep the password";
+
+/// What a screen reader calls the field, because it is empty and there is a password all the same.
+pub fn password_there(stored: bool) -> String {
+    match stored {
+        true => "Password, stored in the keychain, type to replace it",
+        false => "Password, kept until you quit, type to replace it",
+    }
+    .to_owned()
+}
+
+/// Such as `linh_ro on db.example.com:5432`.
+pub fn login(role: &str, host: &str, port: u16) -> String {
+    format!("{role} on {host}:{port}")
+}
+
+pub fn password_was_for(was: &str, only_role: bool) -> Words {
+    words(
+        format!("The stored password was for {was}."),
+        match only_role {
+            true => "Tandem does not send it for another role. Saving forgets it.",
+            false => "Tandem does not send it to another server. Saving forgets it.",
+        },
+    )
+}
+
+pub fn will_be_forgotten() -> Words {
+    words(
+        "Saving forgets the stored password.",
+        "Then Tandem looks in ~/.pgpass, and asks when you use the source.",
+    )
+}
+
+pub const COPY_HAS_NO_PASSWORD: &str =
+    "A copy starts without a password, so that none goes to another server by mistake.";
+
+// The line above the form after changes were saved.
+
+pub fn no_password_now(name: &str) -> String {
+    format!("Tandem has no password for {name} now. It asks when you use the source.")
+}
+
+pub fn password_left(account: &str) -> Words {
+    words(
+        "The old password is still in the keychain.",
+        format!(
+            "Tandem does not use it. {}",
+            sources::delete_by_hand(account)
+        ),
+    )
+}
+
+pub fn old_connections(tabs: usize) -> String {
+    match tabs {
+        1 => "1 tab still has a connection from before. Its next run opens a new one by itself."
+            .to_owned(),
+        tabs => format!(
+            "{tabs} tabs still have a connection from before. Their next run opens a new one by itself."
+        ),
+    }
+}
+
+pub fn close_connections(tabs: usize) -> String {
+    match tabs {
+        1 => "Close the connection".to_owned(),
+        2 => "Close both connections".to_owned(),
+        tabs => format!("Close the {tabs} connections"),
+    }
+}
+
+pub fn both((what, then): &Words) -> String {
+    format!("{what} {then}").trim_end().to_owned()
 }
 
 /// As a screen reader has it: the name of the field, and what is wrong with it.
 pub fn wrong(field: &str, (what, then): &Words) -> String {
-    format!("{field}. {what} {then}")
+    let all = format!("{field}. {what} {then}");
+    all.trim_end().to_owned()
 }
 
 pub fn environment(environment: Environment) -> &'static str {

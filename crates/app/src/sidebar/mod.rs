@@ -49,7 +49,7 @@ impl Sidebar {
         let changes = cx.subscribe_in(&desk, window, |side, _, event, window, cx| {
             if let Event::SourceAdded(_) | Event::SourceRemoved(_) = event {
                 // The tree goes with its last row.
-                if !side.has_sources(cx) && side.has_focus(window, cx) {
+                if !side.has_rows(cx) && side.has_focus(window, cx) {
                     side.add.focus(window, cx);
                 }
                 cx.notify();
@@ -71,7 +71,7 @@ impl Sidebar {
 
     /// To the row that is selected.
     pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let to = match self.has_sources(cx) {
+        let to = match self.has_rows(cx) {
             true => self.tree.focus_handle(cx),
             false => self.add.clone(),
         };
@@ -83,12 +83,18 @@ impl Sidebar {
         let workspace = self.desk.read(cx).workspace();
         workspace.sources().next().is_some()
     }
+
+    /// Those that this version cannot use have a row too.
+    fn has_rows(&self, cx: &App) -> bool {
+        let workspace = self.desk.read(cx).workspace();
+        self.has_sources(cx) || !workspace.unreadable_sources().is_empty()
+    }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let has_sources = self.has_sources(cx);
+        let (has_sources, has_rows) = (self.has_sources(cx), self.has_rows(cx));
         v_flex()
             .id("sidebar")
             .test_support()
@@ -146,14 +152,14 @@ impl Render for Sidebar {
                             })),
                     ),
             )
-            .map(|side| match has_sources {
-                false => side.child(none_yet(palette)),
-                // Drawn only when it changes itself.
-                true => side.child(
+            .when(!has_sources, |side| side.child(none_yet(palette)))
+            // Drawn only when it changes itself.
+            .when(has_rows, |side| {
+                side.child(
                     self.tree
                         .clone()
                         .cached(StyleRefinement::default().w_full().flex_1().min_h_0()),
-                ),
+                )
             })
     }
 }

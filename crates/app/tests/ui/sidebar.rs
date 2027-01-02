@@ -1,8 +1,8 @@
-mod menu;
+pub mod menu;
 
 use crate::support::{Given, Opened, config, has_focus, is_on};
 use gpui_kit::{
-    Role, TestAppContext,
+    ElementId, Role, TestAppContext,
     test::{TestQueryExt, TestWindowExt},
 };
 use tandem_core::{Command, Environment, SourceConfig};
@@ -13,8 +13,11 @@ pub const THIRD: (&str, u64) = ("source", 3);
 
 /// The tree has the focus, and the next key is for this source.
 #[track_caller]
-pub fn assert_on(opened: &Opened, source: (&'static str, u64), cx: &mut TestAppContext) {
-    opened.look(cx, |window, _| assert!(is_on(window, source), "{source:?}"));
+pub fn assert_on(opened: &Opened, row: impl Into<ElementId>, cx: &mut TestAppContext) {
+    let row = row.into();
+    opened.look(cx, |window, _| {
+        assert!(is_on(window, row.clone()), "{row:?}");
+    });
 }
 
 #[gpui_kit::test]

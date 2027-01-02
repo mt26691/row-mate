@@ -15,7 +15,7 @@ use crate::{
         question::{Focus, Question, safe},
         quiet, said,
     },
-    strings::{self, form, password as text},
+    strings::{self, form, password as text, sources},
     theme::{self, tokens},
 };
 use gpui_kit::{
@@ -99,6 +99,13 @@ impl Ask {
 
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.around.contains_focused(window, cx)
+    }
+
+    pub fn focus(&self, cx: &App) -> Focus {
+        Focus {
+            around: self.around.clone(),
+            first: self.field.focus_handle(cx),
+        }
     }
 
     /// Whether the password that was typed here should be in the keychain by now.
@@ -246,7 +253,13 @@ impl Ask {
         }
     }
 
-    fn password_row(&self, problem: Option<&Problem>, answered: bool, cx: &Context<Self>) -> Div {
+    fn password_row(
+        &self,
+        problem: Option<&Problem>,
+        refused: bool,
+        answered: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let palette = theme::palette(cx);
         let this = cx.weak_entity();
         let input = Input::new(&self.field)
@@ -274,7 +287,16 @@ impl Ask {
             column()
                 // The kit's own `h` is for text of several lines.
                 .child(Styled::h(input, px(FIELD)))
-                .children(problem.map(|problem| wrong("password-note", problem, palette, cx))),
+                .children(problem.map(|problem| wrong("password-note", problem, palette, cx)))
+                // The role may be wrong too, and that is no answer to this question.
+                .when(refused, |column| {
+                    let edit = super::Edit(self.source);
+                    column.child(h_flex().mt(px(3.)).child(
+                        parts::button("password-settings", sources::OPEN_SETTINGS).on_click(
+                            move |_, window, cx| window.dispatch_action(Box::new(edit.clone()), cx),
+                        ),
+                    ))
+                }),
         )
     }
 
@@ -341,12 +363,6 @@ fn beyond_our_words(error: &ConnectError) -> Option<&str> {
     Some(more).filter(|more| !more.is_empty())
 }
 
-impl Focusable for Ask {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.field.focus_handle(cx)
-    }
-}
-
 impl Render for Ask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
@@ -383,10 +399,7 @@ impl Render for Ask {
         let leave = move |_: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |ask, cx| ask.do_not_connect(cx));
         };
-        let focus = Focus {
-            around: self.around.clone(),
-            first: self.field.focus_handle(cx),
-        };
+        let focus = self.focus(cx);
         let said = why.says();
         let question = Question::new("password-question", title, said, focus, leave.clone())
             .environment(Some(environment))
@@ -415,7 +428,7 @@ impl Render for Ask {
                         .on_click(cx.listener(|ask, _, window, cx| ask.ask_keychain(window, cx))),
                 )
             }))
-            .child(self.password_row(problem, answered, cx))
+            .child(self.password_row(problem, matches!(why, Why::Refused(_)), answered, cx))
             .child(self.keep_row(answered, window, cx));
         question
             .answer(

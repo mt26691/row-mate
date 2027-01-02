@@ -52,8 +52,8 @@ use place::Trail;
 use statements::{Found, Statements};
 use std::{mem, sync::Arc, time::Duration};
 use tandem_core::{
-    Command, Event, Rejection, Revision, Rope, Run, RunLimits, RunState, RunTarget, SourceId,
-    TabId, TabText, TextRange, Workspace,
+    Command, Event, Rejection, Removal, Revision, Rope, Run, RunLimits, RunState, RunTarget,
+    SourceId, TabId, TabText, TextRange, Workspace,
 };
 use tandem_runtime::StatementSpan;
 use text::{Agreed, Change};
@@ -211,6 +211,10 @@ impl Editor {
             }
             Event::TabChanged(tab) if *tab == self.tab => self.follow_tab(cx),
             Event::SourceAdded(_) | Event::SourceChanged(_) | Event::SourceRemoved(_) => {
+                let able = Able::now(self.desk.read(cx).workspace(), self.tab);
+                if mem::replace(&mut self.able, able) != able {
+                    self.look_again(cx);
+                }
                 cx.notify();
             }
             _ => {}
@@ -635,12 +639,18 @@ fn can_cancel(state: &RunState) -> bool {
 impl Able {
     fn now(workspace: &Workspace, tab: TabId) -> Self {
         let state = newest_run(workspace, tab).map(|run| &run.state);
+        let source = workspace
+            .tab(tab)
+            .and_then(|tab| workspace.source(tab.source));
+        let has_source =
+            source.is_some_and(|source| workspace.removal(source.id) != Some(Removal::UnderWay));
+        // At the limit too. The new run then ends the one that waits there.
+        let is_over = matches!(
+            state,
+            None | Some(RunState::Finished(_) | RunState::Paused { .. })
+        );
         Self {
-            // At the limit too. The new run then ends the one that waits there.
-            run: matches!(
-                state,
-                None | Some(RunState::Finished(_) | RunState::Paused { .. })
-            ),
+            run: has_source && is_over,
             cancel: state.is_some_and(can_cancel),
         }
     }

@@ -1,4 +1,4 @@
-//! Below the tree: what the rows cannot say.
+//! Below the tree: what the rows cannot say. There is one thing at a time, the most urgent one.
 
 use super::{
     Tree,
@@ -7,18 +7,34 @@ use super::{
 };
 use crate::{
     errors::foreign,
-    strings::{form::Words, schema as text},
+    strings::{form::Words, removing, schema as text},
     tabs::ago,
     theme::{self, tokens},
 };
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt,
     component::{ActiveTheme, v_flex},
     div,
     prelude::FluentBuilder,
     px, relative,
 };
+use std::time::Duration;
+use tandem_core::{Removal, Workspace};
+
+/// Mostly nobody is asked, and words that are gone at once only disturb.
+const SAYS_SO_AFTER: Duration = Duration::from_millis(300);
+
+/// Whether a source is removed. The system has a question of its own then, and it can come up without saying why.
+#[derive(Default)]
+pub(super) enum Going {
+    #[default]
+    Nothing,
+    Waits {
+        _for: Task<()>,
+    },
+    Says,
+}
 
 #[derive(Default)]
 pub(super) struct Foot {
@@ -40,7 +56,34 @@ impl Foot {
 }
 
 impl Tree {
+    pub(super) fn follow_removals(&mut self, cx: &mut Context<Self>) {
+        let goes = is_something_going(self.desk.read(cx).workspace());
+        match self.going {
+            _ if !goes => self.going = Going::Nothing,
+            Going::Nothing => {
+                let patience = cx.background_executor().timer(SAYS_SO_AFTER);
+                self.going = Going::Waits {
+                    _for: cx.spawn(async move |tree, cx| {
+                        patience.await;
+                        // The only error is that the window is gone.
+                        let _ = tree.update(cx, |tree, cx| {
+                            tree.going = Going::Says;
+                            tree.tell(removing::keychain_may_ask(), false, cx);
+                        });
+                    }),
+                };
+            }
+            Going::Waits { .. } | Going::Says => {}
+        }
+    }
+
     pub(super) fn foot(&self) -> Option<Foot> {
+        if let Going::Says = self.going {
+            return Some(Foot {
+                text: vec![removing::keychain_may_ask().into()],
+                ..Foot::default()
+            });
+        }
         if self.is_filtering() {
             return self.foot_of_filter();
         }
@@ -68,7 +111,7 @@ impl Tree {
                 ..Foot::new(words)
             });
         }
-        let branch = selected.and_then(|row| self.branch(row.source));
+        let branch = selected.and_then(|row| self.branch_of(row));
         if let Some(branch) = branch.filter(|branch| branch.is_lost()) {
             return Some(lost(branch, selected.and_then(|row| row.schema())));
         }
@@ -131,6 +174,13 @@ impl Tree {
             })
             .into_any_element()
     }
+}
+
+fn is_something_going(workspace: &Workspace) -> bool {
+    let readable = workspace.sources().map(|source| source.id);
+    let others = workspace.unreadable_sources().iter().map(|one| one.id);
+    let mut all = readable.chain(others);
+    all.any(|source| workspace.removal(source) == Some(Removal::UnderWay))
 }
 
 fn lost(branch: &Branch, schema: Option<&str>) -> Foot {

@@ -25,6 +25,8 @@ pub(super) struct Told {
     pub more: Vec<SharedString>,
     /// What the button is called that runs it again, if that can help without changing anything.
     pub again: Option<&'static str>,
+    /// It can be something that stands in the settings of the source.
+    pub settings: bool,
     /// What goes to the clipboard: nothing of ours, and all of theirs.
     pub copied: Option<String>,
 }
@@ -116,6 +118,7 @@ impl Told {
                 .map(Into::into)
                 .collect(),
             again: again.then_some(text::RUN_AGAIN),
+            settings: false,
             copied: Some(copied_from(error)),
         }
     }
@@ -152,6 +155,7 @@ impl Told {
             said: (!is_said && !message.is_empty())
                 .then(|| (code.clone().map(Into::into), message.into())),
             again: Some(text::CONNECT_AND_RUN_AGAIN),
+            settings: !matches!(error.cause, ConnectCause::NoFreeSlot | ConnectCause::Other),
             copied: (!whole.is_empty()).then(|| match code {
                 Some(code) => format!("{code}: {whole}"),
                 None => whole,

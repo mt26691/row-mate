@@ -109,14 +109,14 @@ fn nothing_is_shown_as_empty_that_was_only_not_read() {
     let mut orders = branch(vec![schema("public", vec![table("public", "orders", &[])])]);
     change(&mut orders, |view| view.contents.clear());
     assert_eq!(
-        drawn(&rows::all(&[orders.clone()], &unfolded(&[]))),
+        drawn(&rows::all(&[orders.clone()], 0, &unfolded(&[]))),
         ["v orders-dev", "  v public", "    public is not read yet"],
         "nobody asked for it, such as after the question for a password"
     );
 
     change(&mut orders, |view| *view = CatalogView::default());
     assert_eq!(
-        drawn(&rows::all(&[orders], &unfolded(&[]))),
+        drawn(&rows::all(&[orders], 0, &unfolded(&[]))),
         ["v orders-dev", "  Not connected"]
     );
 }
@@ -129,7 +129,7 @@ fn what_was_read_stays_when_it_cannot_be_read_again() {
     change(&mut orders, |view| {
         view.contents.get_mut("public").unwrap().reading = Reading::Failed(stopped());
     });
-    let rows = rows::all(&[orders.clone()], &unfolded(&[]));
+    let rows = rows::all(&[orders.clone()], 0, &unfolded(&[]));
     assert_eq!(
         drawn(&rows),
         [
@@ -144,7 +144,7 @@ fn what_was_read_stays_when_it_cannot_be_read_again() {
     change(&mut orders, |view| {
         view.contents.get_mut("public").unwrap().reading = Reading::Failed(lost());
     });
-    let rows = rows::all(&[orders.clone()], &unfolded(&[]));
+    let rows = rows::all(&[orders.clone()], 0, &unfolded(&[]));
     assert_eq!(
         drawn(&rows),
         ["v orders-dev", "  v public", "    > orders"],
@@ -160,7 +160,7 @@ fn a_part_that_failed_is_seen_at_once_and_the_rest_can_be_used() {
     public.functions = Err(Box::new(database_error("42501", "permission denied")));
     let branch = [branch(vec![public])];
     assert_eq!(
-        drawn(&rows::all(&branch, &unfolded(&[]))),
+        drawn(&rows::all(&branch, 0, &unfolded(&[]))),
         [
             "v orders-dev",
             "  v public",
@@ -171,7 +171,7 @@ fn a_part_that_failed_is_seen_at_once_and_the_rest_can_be_used() {
         ]
     );
     let folded = unfolded(&[Thing::Folder(Folder::Functions)]);
-    assert_eq!(rows::all(&branch, &folded).len(), 5);
+    assert_eq!(rows::all(&branch, 0, &folded).len(), 5);
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn a_schema_without_access_has_nothing_to_unfold() {
         view.schemas = known(list);
         view.contents.clear();
     });
-    let rows = rows::all(&[orders], &unfolded(&[]));
+    let rows = rows::all(&[orders], 0, &unfolded(&[]));
     assert_eq!(
         drawn(&rows)[..2],
         ["v orders-dev", "  audit"],
@@ -258,7 +258,7 @@ fn all_unfolded() -> Turned {
 #[test]
 fn everything_stands_in_the_order_of_the_design() {
     assert_eq!(
-        drawn(&rows::all(&[everything()], &all_unfolded())),
+        drawn(&rows::all(&[everything()], 0, &all_unfolded())),
         [
             "v orders-dev",
             "  v public",
@@ -285,7 +285,7 @@ fn everything_stands_in_the_order_of_the_design() {
 
 #[test]
 fn every_row_is_told_apart_and_found_again() {
-    let rows = rows::all(&[everything()], &all_unfolded());
+    let rows = rows::all(&[everything()], 0, &all_unfolded());
     let keys: Vec<_> = rows.iter().map(Row::key).collect();
     assert_eq!(keys.iter().collect::<HashSet<_>>().len(), keys.len());
     for (at, row) in rows.iter().enumerate() {
@@ -299,21 +299,21 @@ fn every_row_is_told_apart_and_found_again() {
 
 #[test]
 fn a_row_knows_what_has_to_be_open_to_see_it() {
-    let all = rows::all(&[everything()], &all_unfolded());
+    let all = rows::all(&[everything()], 0, &all_unfolded());
     for at in 0..all.len() {
         let mut turned = Turned::default();
         for key in rows::way_to(&all, at) {
             turned.turn(&key);
         }
         let key = all[at].key();
-        let seen = rows::all(&[everything()], &turned);
+        let seen = rows::all(&[everything()], 0, &turned);
         assert!(seen.iter().any(|row| row.is(&key)), "{key:?}");
     }
 }
 
 #[test]
 fn places_are_counted_among_rows_of_one_kind() {
-    let rows = rows::all(&[everything()], &all_unfolded());
+    let rows = rows::all(&[everything()], 0, &all_unfolded());
     let place = |name: &str| {
         let row = rows.iter().find(|row| row.name() == name).unwrap();
         (row.level, row.place)
@@ -348,7 +348,7 @@ fn the_schemas_of_the_path_come_first_and_closed_ones_last() {
         remedy: String::new().into(),
     });
     change(&mut shop, |view| view.schemas = known(list));
-    let rows = rows::all(&[shop], &unfolded(&[]));
+    let rows = rows::all(&[shop], 0, &unfolded(&[]));
     let schemas = rows.iter().filter_map(|row| match &row.what {
         What::Schema(schema) => Some(schema.name.as_str()),
         _ => None,

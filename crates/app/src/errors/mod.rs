@@ -18,11 +18,12 @@ use crate::{
     desk::Desk,
     editor::{Editor, Place, PlaceChanged},
     parts,
-    strings::{errors as text, form::Words, progress},
+    sources::Edit,
+    strings::{errors as text, form::Words, progress, sources},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Animation, AnimationExt, ClipboardItem, Context, Entity, FocusHandle, FontWeight,
+    Animation, AnimationExt, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight,
     HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription, Task,
     TestSupportExt, Window,
@@ -59,12 +60,14 @@ pub(crate) struct Failure {
     focus: FocusHandle,
     text: FocusHandle,
     again: FocusHandle,
+    settings: FocusHandle,
     go: FocusHandle,
     _events: [Subscription; 2],
 }
 
 struct Shown {
     run: RunId,
+    source: SourceId,
     told: Told,
     /// How long it took to fail, and what had arrived.
     how_far: SharedString,
@@ -116,9 +119,14 @@ impl Failure {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = [
-            cx.subscribe(&desk, |failure, _, event, cx| match event {
+            cx.subscribe_in(&desk, window, |failure, _, event, window, cx| match event {
                 Event::RunChanged { tab, .. } if *tab == failure.tab => failure.follow(cx),
                 Event::CatalogChanged(source) => failure.look_again(*source, cx),
+                // Its settings are gone too.
+                Event::SourceRemoved(_) => {
+                    failure.keep_focus(window, cx);
+                    cx.notify();
+                }
                 _ => {}
             }),
             cx.subscribe_in(
@@ -139,6 +147,7 @@ impl Failure {
             focus: cx.focus_handle(),
             text: cx.focus_handle(),
             again: cx.focus_handle(),
+            settings: cx.focus_handle(),
             go: cx.focus_handle(),
             _events: events,
         };
@@ -147,7 +156,7 @@ impl Failure {
     }
 
     /// Whether the next key goes to something in here.
-    pub fn has_focus(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
     }
 
@@ -165,6 +174,7 @@ impl Failure {
             let name = name.as_deref().unwrap_or(progress::THE_SOURCE);
             Some(Shown {
                 run: run.id,
+                source: run.source,
                 told: Told::of(run, source.map(|source| &**source))?,
                 how_far: progress::how_far(run, name).into(),
                 found: None,
@@ -178,6 +188,13 @@ impl Failure {
             self.look_for_the_name(cx);
             cx.notify();
         }
+    }
+
+    /// The source whose settings can help.
+    fn settings_of(&self, cx: &App) -> Option<SourceId> {
+        let shown = self.shown.as_ref().filter(|shown| shown.told.settings)?;
+        let source = self.desk.read(cx).workspace().source(shown.source)?;
+        Some(source.id)
     }
 
     fn look_again(&mut self, source: SourceId, cx: &mut Context<Self>) {
@@ -221,7 +238,8 @@ impl Failure {
         let editor = self.editor.read(cx);
         let can_go = matches!(editor.place(), Place::Here { .. });
         let lost = (!can_go && self.go.is_focused(window))
-            || (!editor.can_run_again() && self.again.is_focused(window));
+            || (!editor.can_run_again() && self.again.is_focused(window))
+            || (self.settings_of(cx).is_none() && self.settings.is_focused(window));
         if lost {
             window.focus(&self.focus, cx);
         }
@@ -428,6 +446,13 @@ impl Failure {
                     });
                 }))
         });
+        let settings = self.settings_of(cx).map(|source| {
+            parts::button("error-settings", sources::OPEN_SETTINGS)
+                .track_focus(&self.settings)
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(Box::new(Edit(source)), cx);
+                })
+        });
         let place = editor.place();
         let go = (place != Place::Unknown).then(|| {
             let command = &actions::GO_TO_ERROR;
@@ -467,6 +492,7 @@ impl Failure {
                 row.pt(px(8.)).border_t_1().border_color(palette.line)
             })
             .children(again)
+            .children(settings)
             .children(go)
             .children(copy)
             // Beside the buttons if it can stand there on one line or two, otherwise below them.

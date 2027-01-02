@@ -1,6 +1,6 @@
 //! The fields of the form, and what is wrong with them.
 
-use crate::strings::form as text;
+use crate::strings::{form as text, password};
 use gpui_kit::{ElementId, SharedString};
 use tandem_core::{ConnectCause, ConnectError, PostgresConfig};
 
@@ -88,11 +88,23 @@ impl From<text::Words> for Problem {
     }
 }
 
+/// Which password a test went with.
+pub enum Tried {
+    /// There was none. The connector may have found one in a file.
+    Nothing,
+    Typed,
+    /// The one that the source has.
+    Kept,
+    /// The source has one, and it was not sent: it is for this login, such as `linh_ro on db.example.com:5432`. And
+    /// whether only the role is another one.
+    NotSent(String, bool),
+}
+
 /// Where a failed test belongs. No field, if it could be anything.
 pub fn blame(
     error: &ConnectError,
     asked: &PostgresConfig,
-    with_password: bool,
+    tried: &Tried,
 ) -> (Option<Field>, Problem) {
     let (field, words) = match &error.cause {
         ConnectCause::UnknownHost => (Some(Field::Host), text::unknown_host()),
@@ -105,10 +117,16 @@ pub fn blame(
             Some(Field::Tls),
             text::bad_certificate(error.message.trim()),
         ),
-        ConnectCause::WrongPassword if with_password => {
-            (Some(Field::Password), text::wrong_password(&asked.role))
+        ConnectCause::WrongPassword => {
+            let role = &asked.role;
+            let words = match tried {
+                Tried::Nothing => text::password_wanted(role),
+                Tried::Typed => text::wrong_password(role),
+                Tried::Kept => password::refused(password::Refused::Kept, role),
+                Tried::NotSent(was, only_role) => text::password_not_sent(role, was, *only_role),
+            };
+            (Some(Field::Password), words)
         }
-        ConnectCause::WrongPassword => (Some(Field::Password), text::password_wanted(&asked.role)),
         ConnectCause::UnknownDatabase => (
             Some(Field::Database),
             text::unknown_database(&asked.database),

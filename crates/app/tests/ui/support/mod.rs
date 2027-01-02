@@ -29,8 +29,8 @@ use tandem_app::{
 };
 use tandem_core::{
     ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored,
-    StoredWorkspace, Tab, TabId, TlsMode, WindowPlace,
+    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored, StoredSources,
+    StoredWorkspace, Tab, TabId, TlsMode, Unreadable, UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -40,6 +40,7 @@ pub struct Given {
     pub connector: FakeConnector,
     pub store: MemoryStore,
     sources: Vec<Source>,
+    unreadable: Vec<UnreadableSource>,
     stored: StoredWorkspace,
     set_aside: Option<SetAside>,
 }
@@ -50,6 +51,7 @@ impl Given {
             connector: FakeConnector::new(),
             store: MemoryStore::default(),
             sources: Vec::new(),
+            unreadable: Vec::new(),
             stored: StoredWorkspace::default(),
             set_aside: None,
         }
@@ -62,7 +64,7 @@ impl Given {
 
     pub fn source_of(mut self, name: &str, environment: Environment) -> Self {
         self.sources.push(Source {
-            id: SourceId::new(self.sources.len() as u64 + 1),
+            id: self.next_source(),
             name: name.into(),
             environment,
             config: SourceConfig::Postgres(config("localhost")),
@@ -70,6 +72,22 @@ impl Given {
             group: None,
         });
         self
+    }
+
+    /// One that a newer version has stored. It counts like any other.
+    pub fn unreadable(mut self, name: &str, environment: Option<Environment>) -> Self {
+        self.unreadable.push(UnreadableSource {
+            id: self.next_source(),
+            name: name.to_owned().into(),
+            environment,
+            group: None,
+            why: Unreadable::Config,
+        });
+        self
+    }
+
+    fn next_source(&self) -> SourceId {
+        SourceId::new((self.sources.len() + self.unreadable.len()) as u64 + 1)
     }
 
     /// The keychain has the password of the source that was given last.
@@ -153,13 +171,17 @@ impl Given {
         let (runtime, answers) = Runtime::start(tokio.handle(), parts);
         let wiring = Wiring {
             stored: Stored {
-                sources: self.sources.clone().into(),
+                sources: StoredSources {
+                    readable: self.sources.clone(),
+                    unreadable: self.unreadable.clone(),
+                },
                 workspace: self.stored.clone(),
                 set_aside: self.set_aside.clone(),
             },
             runtime,
             answers,
             ids,
+            account: Box::new(|source| format!("3f00c9/{source}")),
         };
         (wiring, tokio)
     }

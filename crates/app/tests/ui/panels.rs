@@ -123,7 +123,7 @@ fn without_a_source_the_key_goes_to_the_button_that_adds_one(cx: &mut TestAppCon
     press(&opened, &["ctrl-1"], cx);
     assert_focus(&opened, "sidebar-add", cx);
     press(&opened, &["enter"], cx);
-    assert!(there(&opened, "tab-form", cx));
+    assert!(there(&opened, ("tab-form", 1_u64), cx));
 }
 
 #[gpui_kit::test]

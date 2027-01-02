@@ -11,6 +11,7 @@ use crate::{
     parts::hidden::written_out,
     strings::{
         numbers::count,
+        removing,
         schema::{self as text, says},
         sources::REMOVING,
     },
@@ -52,7 +53,9 @@ impl AtEnd {
 pub(super) fn at_end(row: &Row, filtering: bool) -> AtEnd {
     match &row.what {
         What::Source(_, Mark::Removing) => AtEnd::Whole(REMOVING.into()),
-        What::Source(..) | What::Quiet(..) | What::Message(..) => AtEnd::Nothing,
+        What::Source(..) | What::Quiet(..) | What::Message(..) | What::Unusable(_) => {
+            AtEnd::Nothing
+        }
         What::Schema(schema) => schema_end(schema.end).map_or(AtEnd::Nothing, AtEnd::whole),
         What::Folder(_, _, Count::Of(all)) => AtEnd::whole(count(*all as u64)),
         What::Folder(_, _, Count::NotRead) => AtEnd::whole(text::NOT_READ),
@@ -205,6 +208,7 @@ pub(super) fn read_out(row: &Row, is_lost: bool) -> String {
         What::Type(..) => says::user_type(&name),
         What::Quiet(_, words) => words.to_string(),
         What::Message(_, message) => message.says(),
+        What::Unusable(_) => removing::warning(&name),
     }
 }
 
@@ -224,7 +228,11 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
     let name = row.name().to_string();
     let mut comment: Option<&Hidden<String>> = None;
     let mut lines = match &row.what {
-        What::Folder(..) | What::Part(..) | What::Quiet(..) | What::Message(..) => Vec::new(),
+        What::Folder(..)
+        | What::Part(..)
+        | What::Quiet(..)
+        | What::Message(..)
+        | What::Unusable(_) => Vec::new(),
         What::Source(..) => {
             let known = branch.and_then(|branch| branch.view.schemas.known.as_ref());
             let age = known.map(|known| text::age(ago(known.at)));
@@ -329,7 +337,11 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
         }
         What::Function(schema, at) => of(Some(&schema.name), &function(schema, *at).name),
         What::Type(schema, at) => of(Some(&schema.name), &user_type(schema, *at).name),
-        What::Folder(..) | What::Part(..) | What::Quiet(..) | What::Message(..) => return None,
+        What::Folder(..)
+        | What::Part(..)
+        | What::Quiet(..)
+        | What::Message(..)
+        | What::Unusable(_) => return None,
     })
 }
 

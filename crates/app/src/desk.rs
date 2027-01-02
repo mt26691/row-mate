@@ -21,8 +21,8 @@
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 use std::{path::PathBuf, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Side, Stored, TabId,
-    Workspace,
+    Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Side, SourceId, Stored,
+    TabId, Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -39,7 +39,11 @@ pub struct Wiring {
     pub answers: Answers,
     /// The same that the runtime uses.
     pub ids: Ids,
+    /// Under which account the keychain has the password of a source. For the screen alone, and never for a log.
+    pub account: Account,
 }
+
+type Account = Box<dyn Fn(SourceId) -> String + Send>;
 
 /// Why there is nothing to work with, although the program runs. The window says so, and `strings::trouble` has the words.
 ///
@@ -75,6 +79,7 @@ pub struct Desk {
     workspace: Workspace,
     runtime: Runtime,
     ids: Ids,
+    account: Account,
     _listening: Task<()>,
 }
 
@@ -88,11 +93,13 @@ impl Desk {
             runtime,
             answers,
             ids,
+            account,
         } = wiring;
         cx.new(|cx| Self {
             workspace: Workspace::new(stored),
             runtime,
             ids,
+            account,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -137,6 +144,11 @@ impl Desk {
     /// For rows, and for everything that changes no state and so needs no command.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
+    pub fn account(&self, source: SourceId) -> String {
+        (self.account)(source)
     }
 
     /// As if the runtime had said it.

@@ -6,9 +6,9 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
-    TestSupportExt, Window,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt, Window,
     assets::IconName,
     component::{h_flex, live_region::LiveRegion},
     div, px, relative,
@@ -16,16 +16,16 @@ use gpui_kit::{
 
 #[derive(IntoElement)]
 pub(crate) struct Line {
-    id: &'static str,
+    id: ElementId,
     tone: Tone,
     words: Words,
     buttons: Vec<AnyElement>,
 }
 
 impl Line {
-    pub fn new(id: &'static str, tone: Tone, words: Words) -> Self {
+    pub fn new(id: impl Into<ElementId>, tone: Tone, words: Words) -> Self {
         Self {
-            id,
+            id: id.into(),
             tone,
             words,
             buttons: Vec::new(),
@@ -58,6 +58,11 @@ impl RenderOnce for Line {
         };
         let (what, then) = self.words;
         let all = SharedString::from(format!("{what} {then}"));
+        let strong = HighlightStyle {
+            color: Some(ink.into()),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..HighlightStyle::default()
+        };
         h_flex()
             .id(self.id)
             .role(Role::Group)
@@ -75,24 +80,14 @@ impl RenderOnce for Line {
             .text_size(tokens::size::BODY)
             .line_height(relative(tokens::line::UI))
             .child(
-                h_flex()
+                div()
                     .id("line-says")
                     .aria_label(all.clone())
                     .test_support()
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_x(px(8.))
-                    .gap_y(px(4.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(ink)
-                            .child(what),
-                    )
-                    .child(div().min_w_0().child(then))
+                    .child(StyledText::new(all.clone()).with_highlights([(0..what.len(), strong)]))
                     .child(
                         div()
                             .absolute()

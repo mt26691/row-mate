@@ -30,6 +30,7 @@ mod typing;
 use crate::{
     commands::{
         schema::{self as commands, CopyName, Open},
+        sources::Remove,
         tabs::New,
     },
     desk::Desk,
@@ -45,6 +46,7 @@ use crate::{
 };
 use draw::{Look, Stuck};
 use filter::Filter;
+use foot::Going;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ClickEvent, ClipboardItem, Context,
     ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -83,6 +85,8 @@ pub(crate) struct Tree {
     pub desk: Entity<Desk>,
     pub tabs: Entity<Tabs>,
     branches: Vec<Branch>,
+    /// How many stored sources this version does not understand.
+    unusable: usize,
     /// What is unfolded while nothing is filtered.
     turned: Turned,
     filter: Option<Filter>,
@@ -106,6 +110,7 @@ pub(crate) struct Tree {
     asked: Vec<(SourceId, Option<String>)>,
     /// What a screen reader says, whether at once, and its number: a region whose id is new is read.
     told: (usize, SharedString, bool),
+    going: Going,
     copied: Option<Task<()>>,
     /// The source of the tab on top.
     chosen: Option<SourceId>,
@@ -124,8 +129,13 @@ impl Tree {
         let events = [
             cx.subscribe_in(&desk, window, |tree, _, event, window, cx| match event {
                 Event::CatalogChanged(source) => tree.look_at(*source, cx),
-                Event::SourceAdded(_) | Event::SourceChanged(_) => tree.look_at_all(cx),
+                Event::SourceAdded(_) => tree.look_at_all(cx),
+                Event::SourceChanged(_) => {
+                    tree.follow_removals(cx);
+                    tree.look_at_all(cx);
+                }
                 Event::SourceRemoved(source) => {
+                    tree.follow_removals(cx);
                     // A menu about nothing would only take the focus along.
                     if tree.menu.is_some() && tree.menu_of == Some(*source) {
                         tree.menu = None;
@@ -175,6 +185,7 @@ impl Tree {
             desk,
             tabs,
             branches: Vec::new(),
+            unusable: 0,
             turned: Turned::default(),
             filter: None,
             rows: Vec::new(),
@@ -190,6 +201,7 @@ impl Tree {
             menu_of: None,
             asked: Vec::new(),
             told: (0, SharedString::default(), false),
+            going: Going::default(),
             copied: None,
             chosen: None,
             _clock: clock,
@@ -204,6 +216,11 @@ impl Tree {
         self.branches.iter().find(|one| one.source.id == source)
     }
 
+    /// The source that a row stands below.
+    fn branch_of(&self, row: &Row) -> Option<&Branch> {
+        self.branch(row.source?)
+    }
+
     // ------------------------------------------------------------ following what is known
 
     fn look_at_all(&mut self, cx: &mut Context<Self>) {
@@ -216,6 +233,7 @@ impl Tree {
             up: sidebar::mark::Mark::of(source.id, workspace),
         };
         self.branches = workspace.sources().map(branch).collect();
+        self.unusable = workspace.unreadable_sources().len();
         let branches = &self.branches;
         self.turned
             .keep(|source| branches.iter().any(|one| one.source.id == source));
@@ -253,7 +271,7 @@ impl Tree {
                     self.nothing_found()
                 })
             }
-            _ => rows::all(&self.branches, &self.turned),
+            _ => rows::all(&self.branches, self.unusable, &self.turned),
         };
         self.rows = rows;
         self.place.replace(&self.rows);
@@ -374,7 +392,7 @@ impl Tree {
             return;
         };
         let selected = self.selected.and_then(|at| self.rows.get(at));
-        if selected.is_none_or(|row| row.source != chosen) {
+        if selected.is_none_or(|row| row.source != Some(chosen)) {
             self.select_key(Some(&Key::Source(chosen)), cx);
         }
     }
@@ -525,9 +543,9 @@ impl Tree {
         cx: &mut Context<Self>,
     ) {
         self.pressed(at, window, cx);
-        let is_source =
-            matches!(self.rows.get(at), Some(row) if matches!(row.what, What::Source(..)));
-        if is_source || event.click_count() == 2 {
+        let what = self.rows.get(at).map(|row| &row.what);
+        let at_once = matches!(what, Some(What::Source(..) | What::Unusable(_)));
+        if at_once || event.click_count() == 2 {
             self.open(at, window, cx);
         }
     }
@@ -538,8 +556,7 @@ impl Tree {
         let Some(row) = self.rows.get(at) else {
             return;
         };
-        let source = row.source;
-        if let Some(relation) = row.relation().cloned() {
+        if let (Some(source), Some(relation)) = (row.source, row.relation().cloned()) {
             self.tabs.update(cx, |tabs, cx| {
                 tabs.open_table(source, &relation, window, cx);
             });
@@ -547,9 +564,16 @@ impl Tree {
         }
         match &row.what {
             What::Source(_, Mark::Removing) => {}
-            What::Source(..) => self
-                .tabs
-                .update(cx, |tabs, cx| tabs.choose(source, window, cx)),
+            What::Source(source, _) => {
+                let source = source.id;
+                self.tabs
+                    .update(cx, |tabs, cx| tabs.choose(source, window, cx));
+            }
+            What::Unusable(_) => {
+                let back = Some(self.focus.clone());
+                self.tabs
+                    .update(cx, |tabs, cx| tabs.show_unreadable(back, window, cx));
+            }
             What::Message(_, message) => {
                 if let Some(act) = message.buttons.first().map(|button| button.does.clone()) {
                     self.act(act, window, cx);
@@ -557,6 +581,14 @@ impl Tree {
             }
             _ => self.fold(at, cx),
         }
+    }
+
+    /// The focus returns to the row if the source stays.
+    pub fn ask_to_remove(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
+        let back = Some(self.focus.clone());
+        self.tabs.update(cx, |tabs, cx| {
+            tabs.ask_to_remove(source, back, window, cx);
+        });
     }
 
     /// Unfolds it, or folds it. The row stays where it is.
@@ -674,7 +706,7 @@ impl Tree {
         let Some(row) = self.selected.and_then(|at| self.rows.get(at)) else {
             return;
         };
-        let Some(branch) = self.branch(row.source) else {
+        let Some(branch) = self.branch_of(row) else {
             return;
         };
         let language = self.desk.read(cx).runtime().language(&branch.source.config);
@@ -696,10 +728,10 @@ impl Tree {
         let (Some(row), this) = (self.rows.get(at), cx.weak_entity()) else {
             return;
         };
-        let Some(branch) = self.branch(row.source) else {
+        let Some(branch) = self.branch_of(row) else {
             return;
         };
-        let (source, schema) = (row.source, row.schema().map(str::to_owned));
+        let (source, schema) = (branch.source.id, row.schema().map(str::to_owned));
         if let What::Source(..) = row.what {
             return self.open_source_menu(source, position, window, cx);
         }
@@ -776,7 +808,7 @@ impl Tree {
 
     fn tip(&self, key: &Key) -> Vec<String> {
         let row = self.rows.iter().find(|row| row.is(key));
-        row.map_or_else(Vec::new, |row| says::tip(row, self.branch(row.source)))
+        row.map_or_else(Vec::new, |row| says::tip(row, self.branch_of(row)))
     }
 
     /// Those of a message or of the foot. `of` is its id.
@@ -973,9 +1005,9 @@ impl Render for Tree {
             }))
             // As the menu of the source says: here, and not where the tab on top is.
             .on_action(cx.listener(|tree, _: &New, window, cx| {
-                match tree.selected.and_then(|at| tree.rows.get(at)) {
-                    Some(row) => {
-                        let source = row.source;
+                let row = tree.selected.and_then(|at| tree.rows.get(at));
+                match row.and_then(|row| row.source) {
+                    Some(source) => {
                         tree.tabs
                             .update(cx, |tabs, cx| tabs.open(source, window, cx));
                     }
@@ -983,6 +1015,14 @@ impl Render for Tree {
                 }
             }))
             .on_action(cx.listener(|tree, _: &CopyName, _, cx| tree.copy_name(cx)))
+            .on_action(cx.listener(|tree, _: &Remove, window, cx| {
+                let row = tree.selected.and_then(|at| tree.rows.get(at));
+                match row.map(|row| &row.what) {
+                    Some(What::Source(source, _)) => tree.ask_to_remove(source.id, window, cx),
+                    // Also on its tables, or a key that was meant for them would ask about the whole source.
+                    _ => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|tree, _: &ShowContextMenu, window, cx| {
                 tree.open_menu_by_key(window, cx);
             }))

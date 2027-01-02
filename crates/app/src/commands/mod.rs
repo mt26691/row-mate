@@ -6,6 +6,7 @@
 pub mod editor;
 pub mod grid;
 pub mod schema;
+pub mod sources;
 pub mod tabs;
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,7 @@ pub fn all() -> impl Iterator<Item = &'static Command> {
         editor::COMMANDS,
         grid::COMMANDS,
         schema::COMMANDS,
+        sources::COMMANDS,
     ]
     .into_iter()
     .flatten()

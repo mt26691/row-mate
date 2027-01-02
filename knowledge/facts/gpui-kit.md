@@ -134,6 +134,16 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - **The focus stays in a view that is no longer drawn,** and the keys are lost. So whoever changes what is on top has to move it, also when another way than a click did it. (tested)
 - `Svg::with_transformation` can turn by time, and then the view is not drawn again for each step. With reduced motion GPUI leaves such a turn out. (source, the first half seen)
 - `StyledText::with_font_family_overrides` changes only whole runs and does nothing otherwise, **without a word**. Give the same range to `with_highlights` too, even with an empty style. (tested)
+- **A question over a part of the window:** `FocusTrapElement::focus_trap(id, &handle)` of `gpui_kit::base` keeps Tab inside an element. There is no `aria_modal`, and what lies under the question stays in the order of Tab and can take the focus: send it back with `cx.on_focus_in`. The colour of the veil is `cx.theme().overlay`. (source and tested)
+- **An element with a focus handle of its own takes the focus on the press, before its parents hear of it.** `window.prevent_default()` in an `on_mouse_down` stops that only on the same element or deeper. (source and tested)
+- `Escape` in a field first ends a composition, and the next one goes on to what is around the field. So one handler around a form is enough. (source and tested)
+- The kit's `Button` that becomes disabled while it has the focus keeps it, and no key does anything then. Move the focus yourself. (tested)
+- `FocusHandle::is_rendered(window)` says whether what has the handle was in the last frame. Ask it before the focus goes back to where it was. (source and tested)
+- The `Blur` of a field comes only with the next frame. Something that is changed in the same moment, such as a question that opens, comes first. (tested)
+- The ring around the focus is drawn only if the last input was a key. After a click it is not there, and nothing is wrong. (source, seen)
+- `role` and `aria_label` need an `id` on the element, or it is not in the tree for screen readers. The value of a masked field is never in there. (source and tested)
+- An action can carry data: `#[derive(Clone, Debug, PartialEq, Action)] #[action(namespace = …, no_json)]`, sent with `window.dispatch_action`. So a button deep in a view needs no way back to whoever acts. (source and tested)
+- An icon that is not among the kit's default ones has to be listed in `app/src/assets.rs`. Without that the place stays empty, and nothing says why. (tested)
 
 ## Testing the interface
 
@@ -147,6 +157,8 @@ What is lost there can be collected: a `canvas` before the table with its own li
 - Every program that contains the driver contains the text `GPUI_KIT_DRIVER`, also a release, where it refuses to start. `scripts/prove.sh` searches the release for it. (tested)
 - It finds the kit's controls. An element of our own needs an id and `.test_support()`, which does nothing in a normal build. Its `windows` shows no title on Linux. (tested)
 - `focused()` of a snapshot **panics** for a `base::Tab`, because the kit watches it before our focus handle is there. Test what the focus does instead. (tested)
+- `value()` of a masked field is `None`, `disabled()` of a button that works is `None` and not `Some(false)`, and `simulate_keystrokes("enter")` writes a line break in a text and sends no key-up. (tested)
+- `window.press` and `click` of the kit draw a frame before the app has carried out what the press caused. `Opened::press` and `click` in our tests wait for that. (source and tested)
 - `debug_a11y_tree_json` has the role at the node, and label, level and place in the set under its `aria`. (tested)
 - It enables `test-support`, which slows drawing. Do not measure speed with it. (source)
 

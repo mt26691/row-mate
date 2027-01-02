@@ -15,6 +15,8 @@ pub(crate) enum Key {
     Words(Box<Key>, Words),
     /// The filter found nothing.
     Nothing,
+    /// The stored sources that this version does not understand, all of them in one row.
+    Unusable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,6 +63,7 @@ impl Key {
     pub fn id(&self) -> ElementId {
         match self {
             Self::Source(source) => ("source", source.number()).into(),
+            Self::Unusable => "sources-unusable".into(),
             _ => SharedString::from(self.path()).into(),
         }
     }
@@ -73,6 +76,7 @@ impl Key {
             Self::Words(about, Words::Quiet) => return format!("{}/…", about.path()),
             Self::Words(about, Words::Message) => return format!("{}/message", about.path()),
             Self::Nothing => return "nothing-found".to_owned(),
+            Self::Unusable => return "unusable".to_owned(),
         };
         let part = |part: &str| part.replace('%', "%25").replace('/', "%2F");
         let below = match thing {
@@ -144,7 +148,7 @@ impl Turned {
             Key::In(source, schema, thing) => self
                 .within(*source, schema)
                 .is_some_and(|schema| schema.has(thing)),
-            Key::Words(..) | Key::Nothing => false,
+            Key::Words(..) | Key::Nothing | Key::Unusable => false,
         }
     }
 
@@ -164,7 +168,7 @@ impl Turned {
                     other => put(&mut schema.others, other, turned),
                 }
             }
-            Key::Words(..) | Key::Nothing => {}
+            Key::Words(..) | Key::Nothing | Key::Unusable => {}
         }
     }
 

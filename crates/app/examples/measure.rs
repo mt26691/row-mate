@@ -112,6 +112,7 @@ fn main() -> Outcome<()> {
         runtime,
         answers,
         ids,
+        account: Box::new(|source| format!("3f00c9/{source}")),
     };
     let failure: Rc<RefCell<Option<Box<dyn Error>>>> = Rc::default();
     gpui_kit::application().run({

@@ -201,7 +201,7 @@ mod tests {
             ));
         }
         turned.turn(&Key::Source(tandem_core::SourceId::new(1)));
-        all(&[tests::two_schemas()], &turned)
+        all(&[tests::two_schemas()], 0, &turned)
     }
 
     /// Scrolled so many pixels, all rows being lines.

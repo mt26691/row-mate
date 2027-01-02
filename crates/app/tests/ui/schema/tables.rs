@@ -247,7 +247,10 @@ fn a_menu_offers_only_what_can_be_done(cx: &mut TestAppContext) {
         [
             "New tab here",
             "Read the schema again, just now",
-            "Close idle sessions"
+            "Edit…",
+            "Copy…",
+            "Close idle sessions",
+            "Remove…"
         ],
         "what `sidebar` has for a source"
     );
