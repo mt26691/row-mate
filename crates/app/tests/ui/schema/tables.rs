@@ -382,6 +382,17 @@ fn a_tooltip_does_not_lie_over_the_message_of_its_row(cx: &mut TestAppContext) {
     assert_eq!(tip(&opened, "1/billing", cx), None);
 }
 
+#[gpui_kit::test]
+fn words_of_ours_have_no_tooltip(cx: &mut TestAppContext) {
+    let (given, never) = (shop(), Gate::new());
+    let reads = given.connector.clone();
+    reads.on_catalog(CatalogScope::Schemas, script().hold(&never));
+    let opened = given.tab(1, "orders", "SELECT 1").open(cx);
+    click(&opened, arrow("1"), cx);
+    assert_eq!(rows(&opened, cx)[1], "Reading the schemas…");
+    assert_eq!(tip(&opened, "1/…", cx), None);
+}
+
 /// Most people press the button before the tooltip has come.
 #[gpui_kit::test]
 fn a_tooltip_does_not_lie_over_the_menu(cx: &mut TestAppContext) {

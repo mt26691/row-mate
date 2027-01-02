@@ -117,26 +117,28 @@ impl Tree {
             .when(!look.selected, |line| {
                 line.hover(|style| style.bg(palette.hover))
             });
-        let (name, name_as_drawn) = name(row, cx);
-        let mut seen = Seen {
-            name: name_as_drawn,
-            end: Shown::All,
-        };
-        let line = match quiet {
-            true => line.child(div().min_w_0().truncate().child(row.name())),
-            false => line
+        let (line, seen) = if quiet {
+            let words = div().min_w_0().truncate().child(row.name());
+            (line.child(words), Seen::ALL)
+        } else {
+            let (name, name_as_drawn) = name(row, cx);
+            let (end, end_as_drawn) = match &row.what {
+                What::Group(group) if !group.needs.is_empty() => {
+                    (needs(group, palette), Shown::All)
+                }
+                _ => end(says::at_end(row, look.filtering), look.narrow, palette),
+            };
+            let line = line
                 .children(self.arrow(row, cx))
                 .children(icon(row, palette))
                 .child(name)
                 .children(production(row, palette))
-                .children(match &row.what {
-                    What::Group(group) if !group.needs.is_empty() => needs(group, palette),
-                    _ => {
-                        let end = end(says::at_end(row, look.filtering), look.narrow, palette);
-                        seen.end = end.1;
-                        end.0
-                    }
-                }),
+                .children(end);
+            let seen = Seen {
+                name: name_as_drawn,
+                end: end_as_drawn,
+            };
+            (line, seen)
         };
         let line = line.when(self.is_held(row, cx), |line| line.opacity(0.5));
         self.with_drag(line, row, cx)

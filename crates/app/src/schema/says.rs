@@ -238,10 +238,17 @@ pub(super) struct Seen {
     pub end: Shown,
 }
 
+impl Seen {
+    pub const ALL: Self = Self {
+        name: Shown::All,
+        end: Shown::All,
+    };
+}
+
 pub(super) enum Shown {
     All,
     Nothing,
-    /// As much of these words as its layout has, which is known once it is on the screen.
+    /// As much of these words as the layout has. Nobody may ask before they are on the screen.
     As(SharedString, TextLayout),
 }
 

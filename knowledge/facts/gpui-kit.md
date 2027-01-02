@@ -83,6 +83,11 @@ What is lost there can be collected: a `canvas` before the table with its own li
 ## Theme and window
 
 - A colour that is not set, or that the kit cannot read, is replaced by one of its own **without a word**. The tests in `app/src/theme/kit.rs` go through every name it knows. The `base.*` colours can only be set from JSON. (tested)
+- **The ground of a field cannot be set in a theme.** In dark `Theme::input_background` mixes 30 % of `input.border` into nothing, so an edge in our `line-strong` has 2.7:1 on it at most. `Input` takes a `.bg(…)`, and `parts::field` gives it ours. `Theme::transparent` would change the mix too, but buttons without an edge take their ground from it. (source, seen)
+- **A button tells its content nothing but the colour of its text.** `parts::button` makes the words of a blue one bold by that colour, `button_primary_foreground`, also in the shade for a button that is off. A test holds both. (source, tested)
+- `popover_style` of menus has no border: the edge is a shadow of 1 px outside of the menu, in 10 % of the text colour. `parts/menu.rs` lays a line over it. (source, seen)
+- `muted.foreground` colours what stands in an empty field and what cannot be chosen in a menu. (source, seen)
+- GPUI asks for a tooltip after the mouse has stood still, and takes no for an answer only as an empty view. What was cut in a row is known by then: `StyledText::layout().text()` has the dots in it. (tested)
 - `Theme::light_theme` and `dark_theme` are ours, so `Theme::change`, the system and the driver's `appearance` all switch between our two. (tested)
 - `font.size` is the unit of all controls, not our text size. At 16, buttons are 24 and 32 px high. Controls set their own text size: 14 px in inputs and small buttons, 16 px in list items. The design has 12 and 13, so a control needs its own text size. (tested)
 - Only the default and the primary button have an edge. (tested)
