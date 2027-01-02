@@ -757,7 +757,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **For T2112:** two places are for the time without a connector, and both go: `can_be_opened` in `store/src/sources.rs`, which shows such a source as one that this version cannot use, and `runtime/src/connectors/not_built.rs`, in case one gets further.
 - **`ConnectCause::NoAnswer` and `Cloud`** have the words of "Tandem could not connect" with what was said below. Nothing reports them yet: T2007 is the first, and T2010 and T2115 give them their own.
 
-**T2003 · The contract fits a server without sessions** · `review`
+**T2003 · The contract fits a server without sessions** · `done`
 `connector-api`, and every place that no longer compiles · GCP-3, BQ-2, BQ-6 · after T2001, T301, T213, beside T2002
 - **Brings:** `Connector::databases`, the three new `Capabilities`, `cancel` as a time that `runtime` then waits, `DatabaseCause::Cancelled`, `SourceReport` for both kinds, `CatalogScope::Relation`, columns and numbers of tables that are not known yet, nested fields, size, partition column, clustering and `days`.
 - **Done when:** nothing looks different: the pictures of S2 are the same, and a cancel on 15 to 19 ends as `Cancelled` while an administrator's `57014` does not. In the fake catalog a table with unread columns is found by its name, and nothing says that it has none.
@@ -898,7 +898,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T507:** everything that parses shares one thread. A person goes first there, see `later` in `language/parser.rs`, and what nobody waits for any more is skipped. So ten agents delay a person by the one text that is being parsed: up to two seconds with 1 MB, and 0.14 s with the limit of 100 KB.
 - **For T803:** `side_effects` is empty, and `undo` is "cannot tell" for every write. Triggers and cascades are not in the tree.
 
-**T304 · Everything an agent does passes one door** · `review`
+**T304 · Everything an agent does passes one door** · `done`
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
 - **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
 - **Where things are:** `agent/door.rs` has the order, `ground.rs` what a call may look at, `journal.rs` the log, `limits.rs` the numbers of calls, `answer.rs` what fits into an answer, `work.rs` what each tool gives, `seen.rs` who has called. `SECURITY.md` has the order with its reasons, `MCP.md` the form of the answers.
@@ -960,7 +960,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T318:** fill `Wiring.for_agents` with the port. If the server starts behind the window, `Desk` needs a way to change it that emits `AgentsChanged`. Renaming, revoking, pausing, the list of agents and another port are not on this page.
 - **For T312:** the first call of a real `claude`, and the page on macOS.
 
-**T310 · The source menu sets the mode and the masked columns** · `review` · **UI**
+**T310 · The source menu sets the mode and the masked columns** · `done` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
 - **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own or is also made from another masked column. One word above the rows says what agents get of this result, and its card says why.
 - **Careful:** unmasking a column never shows an email, and no token, key or card number either, because every value is looked into and nothing switches that off. So the question before unmasking must not promise it. What opens is the rest: an unmasked `phone` shows the number, and an unmasked `email` still reads `[masked:email]`.
@@ -978,6 +978,12 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **Why:** to hide a column is never too early, so it works also while the masked columns could not be read. To take that back is not possible then, also a moment later: unmasking waits for the list, because nobody could say which copies open with it. Whoever has pressed Enter on the wrong row waits for the server, and agents get nothing of the source meanwhile.
 - **Why it needs a wish of its own:** `MaskWish::Show` does not take back, it opens. It writes a rule that the column is shown, and that holds as soon as a list arrives: for the column and for its copies, without the question. What is needed only drops the rule that was set by hand, so that the next list decides as if nobody had touched the column.
 - **Done when:** a mask by hand that was set since the last list goes without a question and leaves no rule. A column that was masked before, by its name, as a copy or by hand, still waits for the list. After the next list the column is masked exactly if it would have been without all this.
+
+**T320 · A row that is not chosen does not look chosen** · `todo` · **UI**
+`app`, modules `schema` and `editor` · APP-3, SCH-3 · after T310. Found in its review and by the proof of S2.
+- **Why:** when a button goes, the list takes the focus with no row chosen, and Enter does nothing until an arrow key has come. The tree draws the row that stands there blue all the same and calls it selected for a screen reader. Only the thin edge is missing. So somebody sees a chosen row, presses Enter, and nothing happens or says why. The page of masked columns does it right.
+- **Also:** after "Go to error" and "Reopen" the focus is in the text, so a second Enter writes an empty line into the statement.
+- **Done when:** in the tree no row is marked until an arrow key comes, on the screen and for a screen reader, and the first one marks the row that was found. A second Enter after "Go to error" and "Reopen" leaves the text as it is.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
