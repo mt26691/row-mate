@@ -286,6 +286,19 @@ pub(super) enum OfJson {
     Simple,
 }
 
+/// Whether it takes out what stands behind a key, or behind one key after the other, and nothing else.
+pub(super) fn reads_by_key(function: &str, as_text: bool) -> bool {
+    let of_both = function
+        .strip_prefix("jsonb_")
+        .or_else(|| function.strip_prefix("json_"));
+    let names = if as_text {
+        ["object_field_text", "extract_path_text"]
+    } else {
+        ["object_field", "extract_path"]
+    };
+    of_both.is_some_and(|function| names.contains(&function))
+}
+
 pub(super) fn of_json(function: &str) -> Option<OfJson> {
     let of_both = function
         .strip_prefix("jsonb_")

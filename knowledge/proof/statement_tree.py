@@ -206,6 +206,7 @@ BY_KEY = {f'{j}_{f}' for j in ('json', 'jsonb') for f in ('object_field', 'objec
 PIECES = {f'{j}_{f}' for j in ('json', 'jsonb') for f in ('array_element', 'array_element_text', 'array_elements', 'array_elements_text', 'strip_nulls', 'pretty', 'concat')}
 WHOLE = PIECES | {f'{j}_{f}' for j in ('json', 'jsonb') for f in ('agg', 'build_object', 'build_array', 'object_agg')} | {'to_json', 'to_jsonb', 'row_to_json', 'array_to_json', 'array_agg'}
 NO_VALUE = {'json_typeof', 'jsonb_typeof', 'json_array_length', 'jsonb_array_length', 'json_object_keys', 'jsonb_object_keys', 'count'}
+BEHIND_KEY = {'json_object_field', 'jsonb_object_field', 'json_extract_path', 'jsonb_extract_path'}
 EQUAL, NUMBER = {'texteq', 'textne'}, {'bool', 'numeric', 'int2', 'int4', 'int8', 'float4', 'float8'}
 AS_TEXT = JSON | {25, 1043}                                              # a value keeps its keys in these, and they can be found again. `name` cuts, and an array or a row writes them in another way
 
@@ -236,6 +237,7 @@ class Catalog:
     generated = {}    # rel oid: [(generated column, a column it is made from)]
     own = set()       # types that bring code of the user's own: a domain's check, a default operator class; and every type that contains one
     cast = set()      # the same for a cast to JSON, which to_json() and its relatives look up
+    filled = set()    # tables that are temporary, or have a child that is. Whoever sends the statement can have filled them
     strange = set()   # base types that do not come from PostgreSQL or a reviewed extension: even showing a value runs unknown code
     simple = set(SIMPLE)
     domains = {}      # domain: the type below it
@@ -320,6 +322,7 @@ class Walk:
         self.given = given                                               # the values of $1, $2 …, as texts, and None for one that nobody has told us
         self.looked = set()                                              # every node that the walk has seen
         self.stands = None                                               # what a CASETESTEXPR stands for: the value behind CASE, or the element of an array
+        self.paired = set()                                              # every comparison that only asks whether two stored texts are the same
         self.sub = None                                                  # the columns of the subquery that is compared with something
 
     def unknown(self, what): self.f.unknown.add(what); return False
@@ -488,14 +491,53 @@ class Walk:
             elif ref and ref in by['aggdistinct']: out |= self.grouped(taint)
         return self.made(out)
 
+    def called(self, n):
+        oid = num(n.get('funcid')) or num(n.get('aggfnoid')) or num(n.get('winfnoid')) or self.cat.opers.get(num(n.get('opno')), 0)
+        return self.cat.funcs.get(oid, ('',))[0] if 0 < oid < 16384 else ''
+
+    def pairs(self, n, queries, sub=None, is_denied=False):
+        """Remembers the comparisons in a condition that only ask whether two stored texts are the same. Groups show that as well."""
+        t = n[''] if isinstance(n, dict) else ''
+        if t: self.work += 1
+        if t == 'BOOLEXPR':
+            for x in lst(n.get('args')): self.pairs(x, queries, sub, n.get('boolop') == 'not')
+        elif t == 'SUBLINK' and n['subLinkType'] == '2': self.pairs(n.get('testexpr'), queries, n['subselect'])           # IN
+        elif t == 'OPEXPR' or t == 'DISTINCTEXPR' and is_denied:                                                           # IS NOT DISTINCT FROM
+            args = lst(n.get('args'))
+            if self.called(n) == 'texteq' and len(args) == 2 and all(self.stored(x, queries, sub) for x in args): self.paired.add(id(n))
+
+    def stored(self, n, queries, sub):
+        """Whether it is the text behind keys that are written out, and read from a column of a table. Nothing else may touch it on the way, so nobody has to
+        think about what that could do. `sub` is the query behind IN, and its columns come as parameters."""
+        def alone(x):
+            while isinstance(x, dict) and x[''] == 'RELABELTYPE' and num(x['resulttype']) in (25, 1043): x = x.get('arg')
+            return x if isinstance(x, dict) else {'': ''}
+        n = alone(n)
+        if n[''] == 'PARAM' and n['paramkind'] == '2' and sub is not None:
+            found = [x for x in lst(sub.get('targetList')) if x['resjunk'] != 'true' and x['resno'] == n['paramid']]
+            # From 18 on, the columns of groups have a place of their own.
+            if len(found) != 1 or any(sub.get(k) not in ('<>', None) for k in ('setOperations', 'groupClause')): return False
+            n, queries = alone(found[0].get('expr')), queries + [sub]
+        names = {f'{name}_text' for name in BEHIND_KEY}
+        while n[''] == 'OPEXPR' and self.called(n) in names and len(lst(n.get('args'))) == 2:
+            self.work += 1; n, key = n['args']; names = BEHIND_KEY
+            if not isinstance(key, dict) or key[''] != 'CONST' or not isinstance(n, dict): return False
+            if n[''] == 'VAR': return self.of_a_table(n, queries)
+        return False
+
+    def of_a_table(self, n, queries):
+        up, at = num(n['varlevelsup']), num(n['varno']); q = queries[-1 - up] if 0 <= up < len(queries) else {}
+        rows = lst(q.get('rtable')); r = rows[at - 1] if 0 < at <= len(rows) else {}
+        # A write shows in its table what it has just put there.
+        return q.get('commandType') == '1' and num(n['varattno']) > 0 and r.get('rtekind') == '0' and r.get('relkind') in ('r', 'p', 'm')
+
     def carry(self, inside, typ):
         """What a piece taken out of a JSON value is, by its type."""
         return set() if self.simple(typ) else {(c, 'part' if typ in TEXT else 'json') for c in inside}
 
     def through(self, n, out):
         """What a function or operator makes of JSON values. An allow list: anything else counts as reading every key."""
-        oid = num(n.get('funcid')) or num(n.get('aggfnoid')) or num(n.get('winfnoid')) or self.cat.opers.get(num(n.get('opno')), 0)
-        name = self.cat.funcs.get(oid, ('',))[0] if 0 < oid < 16384 else ''; t, typ = n[''], self.type_of(n)
+        name, t, typ = self.called(n), n[''], self.type_of(n)
         of = lambda a: self.last.get(id(a), {ODD}); args = [a for a in lst(n.get('args')) if isinstance(a, dict)]
         if name in BY_KEY:
             at = name.endswith('contained'); whole = of(args[at])                # the JSON value goes by its place, whatever the key is made of
@@ -513,7 +555,7 @@ class Walk:
         if not inside or t in ('NULLTEST', 'GROUPINGFUNC') or name in NO_VALUE: return rest
         if name in EQUAL and t in ('OPEXPR', 'SCALARARRAYOPEXPR', 'DISTINCTEXPR', 'NULLIFEXPR') and len(args) == 2:
             holds, made = ([any(k in kinds for _, k in of(a)) for a in args] for kinds in (KEYS, ('guess',)))
-            if holds[0] and (holds[1] or made[1]) or holds[1] and made[0]: return self.read(out)
+            if holds[0] and made[1] or holds[1] and made[0] or all(holds) and id(n) not in self.paired: return self.read(out)
             return rest | self.carry(inside, typ)
         if t == 'COERCEVIAIO' and (self.simple(typ) or typ in AS_TEXT) and self.below(self.type_of(n['arg'])) in AS_TEXT | {1042}: return rest | self.carry(inside, typ)
         if t in ('FIELDSELECT', 'JSONVALUEEXPR') or name in NUMBER | WHOLE and not text: return rest | self.carry(inside, typ)
@@ -551,7 +593,7 @@ class Walk:
         """Returns {resno: taint} and records every use that is not a plain output."""
         self.code(n)
         if n['commandType'] not in ('1', '2', '3', '4', '5'): self.unknown('a statement that is no query'); return {}
-        scope = {'rt': [], 'rel': [], 'cte': {}, 'window': {}, 'multi': {}}; scopes = outer + [scope]
+        scope = {'query': n, 'rt': [], 'rel': [], 'cte': {}, 'window': {}, 'multi': {}}; scopes = outer + [scope]
         names = [blank(c['ctename']) for c in lst(n.get('cteList'))]
         if len(set(names)) < len(names): self.unknown('names of CTEs that look the same')
         for c, name in zip(lst(n.get('cteList')), names):
@@ -632,7 +674,7 @@ class Walk:
             for x in n: self.joins(x, scopes)
         elif isinstance(n, dict):
             if n[''] in ('FROMEXPR', 'JOINEXPR'):
-                self.code(n); self.use(self.expr(n.get('quals'), scopes))
+                self.code(n); self.pairs(n.get('quals'), [s['query'] for s in scopes]); self.use(self.expr(n.get('quals'), scopes))
                 for k in ('fromlist', 'larg', 'rarg'): self.joins(n.get(k), scopes)
             elif n[''] == 'RANGETBLREF': self.code(n)
             else: self.unknown(f"syntax {n['']}")
@@ -685,7 +727,8 @@ class Walk:
         if not ok: self.unknown(f'relation {name}'); return Columns(rest={ODD})
         cols = {a: {(f'{name}.{c}', k)} for a, (c, k) in self.cat.json.get(oid, {}).items()} | {a: {(c, 'plain')} for a, c in masked.items()}
         if known is None: return Columns(cols)
-        return Columns({a: cols.get(a, set()) for a in known} | {a: set() for a in range(-7, 0)}, {ODD})          # a column that was not read is unknown
+        mine = {GUESS} if oid in self.cat.filled else set()
+        return Columns({a: cols.get(a, set()) | mine for a in known} | {a: set() for a in range(-7, 0)}, {ODD})          # a column that was not read is unknown
 
 def analyse(trees, cat, given=()):
     w = Walk(cat, given)

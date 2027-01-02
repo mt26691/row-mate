@@ -37,23 +37,28 @@ mod walk;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::thread;
 
 use tandem_connector_api::{
     Answer, Language, MaskedUse, Outputs, ParameterUse, StatementClass, StatementFacts,
     UnknownPart, UsedFor,
 };
+use tokio::sync::oneshot;
 use tokio_postgres::Error;
 use tokio_postgres::error::SqlState;
 
 use crate::language::{PostgresLanguage, later};
 use crate::session::PostgresSession;
-use crate::sources::off_this_thread;
 use crate::tree::{Doubt, NoTree, Tree, Whose, fetch, read};
 use loading::{ENTER, ENTER_DEFINITION, LEAVE, LEAVE_DEFINITION, Question, print};
 use marks::{Mark, output};
 pub(crate) use objects::Objects;
 use objects::{Check, Defined, Definition, Missing, Print};
 use walk::{Parameter, Seen, walk};
+
+/// At its limit the walk needs more than 2 MB in a debug build, and a thread of the pool has no more. Whoever runs out of
+/// stack takes the whole app along.
+const STACK: usize = 16 << 20;
 
 /// How often something may turn up that has to be read first. Each time it is something that the last answer named, so
 /// this is how deep views, domains and types are built on each other.
@@ -312,7 +317,7 @@ impl Look<'_> {
     async fn step(&mut self, tree: &Arc<Tree>) -> Step {
         let (mut objects, tree) = (self.objects.take(), tree.clone());
         let values = self.values.clone();
-        let (objects, step) = off_this_thread(move || {
+        let done = with_room(move || {
             let step = catch_unwind(AssertUnwindSafe(|| step(&mut objects, &tree, &values)));
             let step = step.unwrap_or_else(|_| {
                 objects.take();
@@ -321,9 +326,25 @@ impl Look<'_> {
             (objects, step)
         })
         .await;
+        let Some((objects, step)) = done else {
+            return Step::Done(Box::new(StatementFacts::not_known(UnknownPart::Tree)));
+        };
         self.objects = objects;
         step
     }
+}
+
+/// On a thread of its own, because the walk calls itself for everything that stands inside of something else. `None` if
+/// the system gives us none.
+async fn with_room<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (answer, result) = oneshot::channel();
+    let thread = thread::Builder::new()
+        .name("sql-facts".into())
+        .stack_size(STACK);
+    // Nobody may be waiting any more.
+    let job = move || drop(answer.send(work()));
+    thread.spawn(job).ok()?;
+    result.await.ok()
 }
 
 fn step(objects: &mut Objects, tree: &Tree, values: &[Option<String>]) -> Step {

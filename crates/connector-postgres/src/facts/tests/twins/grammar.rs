@@ -124,7 +124,7 @@ pub(super) struct Grammar {
     guesses: Vec<String>,
 }
 
-const TABLES: [(&str, &[(&str, Type)]); 11] = [
+const TABLES: [(&str, &[(&str, Type)]); 12] = [
     (
         "orders",
         &[
@@ -208,6 +208,18 @@ const TABLES: [(&str, &[(&str, Type)]); 11] = [
             ("contact", Type::Text),
         ],
     ),
+    (
+        "mine",
+        &[("id", Type::Int), ("j", Type::Jsonb), ("t", Type::Text)],
+    ),
+];
+
+/// Stands in a statement that compares two stored texts.
+pub(super) const PAIR: &str = "/* pair */";
+
+/// Without quotes, and written out.
+const PLAIN_KEYS: [&str; 10] = [
+    "user", "user", "user", "raw", "raw", "src", "ref", "x", "email", "name",
 ];
 
 const KEYS: [&str; 15] = [
@@ -358,7 +370,9 @@ impl Writer<'_> {
             return format!("({left}) {how} ({right})");
         }
         let (from, scope) = self.from(depth);
-        let condition = if self.dice.in_one_of(4) {
+        let condition = if self.dice.in_one_of(8) {
+            format!(" WHERE {}", self.pair(&scope))
+        } else if self.dice.in_one_of(4) {
             format!(" WHERE {}", self.value(Type::Bool, depth, &scope))
         } else {
             String::new()
@@ -472,10 +486,10 @@ impl Writer<'_> {
             let (other, more) = self.source(depth - 1);
             let first = scope.columns.len();
             scope.columns.extend(more.columns);
-            let on = if first < scope.columns.len() && self.dice.in_one_of(2) {
-                self.value(Type::Bool, 1, &scope)
-            } else {
-                "true".into()
+            let on = match self.dice.below(4) {
+                0 => self.pair(&scope),
+                1 | 2 if first < scope.columns.len() => self.value(Type::Bool, 1, &scope),
+                _ => "true".into(),
             };
             let how = *self.dice.one(&["JOIN", "LEFT JOIN", "JOIN"]);
             from = format!("{from} {how} {other} ON {on}");
@@ -673,6 +687,60 @@ impl Writer<'_> {
         } else {
             self.value(ty, depth, scope)
         }
+    }
+
+    /// The text behind a key, and the key is written out.
+    fn behind_a_key(&mut self, scope: &Scope) -> String {
+        let json = match self.dice.below(4) {
+            0 => self.column(Type::Json, scope),
+            _ => None,
+        };
+        let Some(json) = json.or_else(|| self.column(Type::Jsonb, scope)) else {
+            return self.simple(Type::Text, scope);
+        };
+        let (key, next) = (self.dice.one(&PLAIN_KEYS), self.dice.one(&PLAIN_KEYS));
+        match self.dice.below(8) {
+            0 => format!("({json} -> '{key}' ->> '{next}')"),
+            1 => format!("({json} #>> '{{{key},{next}}}')"),
+            2 => format!("({json} ->> '{key}')::varchar"),
+            _ => format!("({json} ->> '{key}')"),
+        }
+    }
+
+    /// Whether two stored texts are the same, as everybody joins tables. Now and then one of them is something else.
+    fn pair(&mut self, scope: &Scope) -> String {
+        let left = self.behind_a_key(scope);
+        let form = self.dice.below(9);
+        if form < 2 {
+            let (from, inner) = self.source(0);
+            let right = self.behind_a_key(&inner);
+            return if form == 0 {
+                let how = *self.dice.one(&["IN", "NOT IN", "= ANY"]);
+                format!("{PAIR} ({left} {how} (SELECT {right} FROM {from}))")
+            } else {
+                format!("{PAIR} EXISTS (SELECT FROM {from} WHERE {left} = {right})")
+            };
+        }
+        let right = if self.dice.in_one_of(6) {
+            self.other(Type::Text, 1, scope)
+        } else {
+            self.behind_a_key(scope)
+        };
+        let more = match form {
+            2 => format!("({left} IS NOT DISTINCT FROM {right})"),
+            3 => format!("(NOT {left} = {right})"),
+            4 => format!("(({left}, 1) = ({right}, {}))", self.constant(Type::Int)),
+            5 => format!("({left} IN ({right}, {}))", self.behind_a_key(scope)),
+            6 => {
+                let how = *self.dice.one(&["AND", "OR"]);
+                format!(
+                    "({left} = {right} {how} {})",
+                    self.value(Type::Bool, 1, scope)
+                )
+            }
+            _ => format!("({left} = {right})"),
+        };
+        format!("{PAIR} {more}")
     }
 
     /// A key that is only known while the statement runs.

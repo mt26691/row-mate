@@ -5,6 +5,7 @@
 //! other can hold no masked key. What the statement made itself and we cannot vouch for is a [`Mark::Guess`].
 
 use std::collections::BTreeSet;
+use std::ptr;
 
 use super::expressions::single_values;
 use super::{Found, Walk, type_of};
@@ -85,7 +86,7 @@ fn compares(kind: Kind) -> bool {
 
 impl<'a> Walk<'a> {
     /// The built-in function that a node calls, also behind an operator.
-    fn called(&self, node: &Node) -> Option<&'a str> {
+    pub(super) fn called(&self, node: &Node) -> Option<&'a str> {
         let labels = [Label::funcid, Label::aggfnoid, Label::winfnoid];
         let mut numbers = labels.into_iter().map(|label| node.number(label));
         let number = numbers.find(|number| *number != 0).or_else(|| {
@@ -126,7 +127,7 @@ impl<'a> Walk<'a> {
                 return Ok(marks);
             }
             (kind, Some(OfJson::Equal)) if compares(kind) && arguments.len() == 2 => {
-                can_be_compared(arguments)
+                can_be_compared(arguments, self.paired.contains(&ptr::from_ref(node)))
             }
             (Kind::COERCEVIAIO, _) => self.casts_to_json(node, of_type)?,
             (Kind::FIELDSELECT | Kind::JSONVALUEEXPR, _) => true,
@@ -273,12 +274,14 @@ impl<'a> Walk<'a> {
 }
 
 /// Whether two texts may be compared. Who compares a stored one with one that he made learns whether he was right.
-fn can_be_compared(arguments: &Arguments) -> bool {
+/// `are_stored` says that both are, and then they can hold a masked key.
+fn can_be_compared(arguments: &Arguments, are_stored: bool) -> bool {
     let has = |at: usize, test: fn(&Mark) -> bool| {
         let marks = arguments.get(at).map(|(_, marks)| marks);
         marks.into_iter().flatten().any(test)
     };
     let holds = |at| has(at, |mark| mark.is_json());
     let guesses = |at| has(at, |mark| *mark == Mark::Guess);
-    !(holds(0) && (holds(1) || guesses(1)) || holds(1) && guesses(0))
+    let is_guessed = holds(0) && guesses(1) || holds(1) && guesses(0);
+    !is_guessed && (are_stored || !(holds(0) && holds(1)))
 }

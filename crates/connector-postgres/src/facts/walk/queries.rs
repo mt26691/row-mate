@@ -33,7 +33,7 @@ impl<'a> Walk<'a> {
     /// Remembers every use that is not a plain output.
     pub(super) fn query(&mut self, node: &'a Node<'a>) -> Found<Results> {
         self.deeper(|walk| {
-            walk.scopes.push(Scope::default());
+            walk.scopes.push(Scope::of(node));
             let results = walk.in_new_scope(node);
             walk.scopes.pop();
             results
@@ -221,6 +221,9 @@ impl<'a> Walk<'a> {
             Value::Node(node) => match node.kind {
                 Kind::FROMEXPR | Kind::JOINEXPR => {
                     self.code(node)?;
+                    if let Some(condition) = node.node(Label::quals) {
+                        self.pairs(condition, None)?;
+                    }
                     let marks = self.field(node, Label::quals)?;
                     self.use_all(&marks);
                     for label in [Label::fromlist, Label::larg, Label::rarg] {
@@ -544,7 +547,7 @@ impl<'a> Walk<'a> {
 }
 
 /// How the server writes the kinds of entries in `FROM`. In Python and in the server's source they are numbers as well.
-const RELATION: &str = "0";
+pub(super) const RELATION: &str = "0";
 const SUBQUERY: &str = "1";
 const JOIN: &str = "2";
 const FUNCTION: &str = "3";

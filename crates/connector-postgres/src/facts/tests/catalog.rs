@@ -672,6 +672,19 @@ async fn a_deep_statement_ends_as_not_known() {
             let facts = desk.look(&deep).await.unwrap();
             assert_eq!(facts.unknown, [UnknownPart::Tree].into());
         }
+        // As deep as the reader lets it through. Whatever comes out, the stack is large enough for it.
+        desk.look(&joined(190)).await.unwrap();
+
+        // No server writes a column that stands for itself, and the walk follows it to its own limit.
+        let text = "select id from users a full join users b using (id)";
+        ask(&desk.session, "BEGIN READ ONLY").await;
+        let tree = fetch(&desk.session, text, Whose::Agent).await.unwrap();
+        ask(&desk.session, "ROLLBACK").await;
+        let merged = tree.text.find("{COALESCEEXPR").unwrap();
+        let (before, after) = tree.text.split_at(merged);
+        let round = format!("{before}{}", after.replacen(":varno 1", ":varno 3", 1));
+        let facts = desk.look_at_tree(round, 1).await;
+        assert_eq!(facts.unknown, [UnknownPart::Tree].into());
     })
     .await;
 }

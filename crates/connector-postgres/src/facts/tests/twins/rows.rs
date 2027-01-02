@@ -150,6 +150,15 @@ const TABLES: [(&str, &[&str]); 34] = [
     ),
 ];
 
+/// A table of the session itself, filled by whoever asks. So it has the same guesses in all of them.
+pub(super) const MINE: &str = r#"
+CREATE TEMPORARY TABLE mine(id int, j jsonb, t text);
+INSERT INTO mine VALUES
+  (1, '{"src": "web", "user": {"email": "vip@example.com"}, "x": {"phone": "5550000"}}', '{"email": "vip@example.com"}'),
+  (2, '{"src": "app", "user": {"name": "Vip", "email": "vip@example.com"}}', '{"name": "Vip", "email": "vip@example.com"}'),
+  (3, '{"src": "x", "user": "plain", "raw": "{\"email\": \"ann@example.com\"}"}', '{"email": "ann@example.com"}'),
+  (4, '{"ref": "paid", "user": {"email": "m"}}', 'web')"#;
+
 const AFTERWARDS: &str = "
 REFRESH MATERIALIZED VIEW user_report; REFRESH MATERIALIZED VIEW m1; REFRESH MATERIALIZED VIEW m2;
 REFRESH MATERIALIZED VIEW mv_named; REFRESH MATERIALIZED VIEW mv_part;";

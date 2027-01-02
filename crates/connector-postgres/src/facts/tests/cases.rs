@@ -67,6 +67,28 @@ async fn the_value_of_a_parameter_decides_what_it_finds() {
     .await;
 }
 
+/// Whoever sends a statement can have put a guess there before. Nothing that stands there counts as stored.
+#[tokio::test]
+async fn a_temporary_table_can_hold_guesses() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let temporary = proof::temporary();
+        let role = &ask(&desk.session, "SELECT quote_ident(current_user)").await[0];
+        for table in temporary.owned {
+            let text = format!("ALTER TABLE {table} OWNER TO {role}");
+            desk.db.execute(&text).await;
+        }
+        let setup = temporary.setup.join("; ");
+        ask(&desk.session, &format!("BEGIN READ WRITE; {setup}; COMMIT")).await;
+        for case in temporary.cases {
+            let facts = desk.look(&case.text).await;
+            let got = verdict(facts.as_ref());
+            assert_eq!(case.want, got, "{}: {facts:?}", case.text);
+        }
+    })
+    .await;
+}
+
 /// What an agent sees of a result that the human has loaded: `v` its value, and `-` nothing.
 #[tokio::test]
 async fn a_result_of_the_human_shows_only_what_is_not_masked() {
@@ -129,7 +151,14 @@ async fn a_write_names_what_it_uses_for_more_than_a_copy() {
             let facts = desk.look(&case.text).await.unwrap();
             let uses = facts.other_uses.iter().map(|used| match &used.of {
                 Origin::Column(of) => format!("{}.{}", of.relation.name, of.name),
-                Origin::JsonKey { .. } => panic!("{}: {facts:?}", case.text),
+                Origin::JsonKey {
+                    column: Some(of),
+                    key,
+                } => {
+                    let key = key.as_deref().unwrap_or("*");
+                    format!("{}.{}.{key}", of.relation.name, of.name)
+                }
+                Origin::JsonKey { column: None, .. } => panic!("{}: {facts:?}", case.text),
             });
             let uses: BTreeSet<String> = uses.collect();
             let want: BTreeSet<String> = serde_json::from_value(case.want).unwrap();

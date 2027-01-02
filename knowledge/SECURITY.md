@@ -119,7 +119,8 @@ The human can unmask each of these. Unmasking an original takes its copies with 
   - a column of a table as it is stored, unless it is JSON or the text behind a key as well;
   - a parameter whose value we know and that passes the same test.
 
-  Anything computed asks, also when it comes through a subquery, a CTE, `UNION`, `VALUES` or `CASE`. The same holds for `IN`, `@>`, `NULLIF`, `CASE x WHEN`, `IS DISTINCT FROM` and the comparison of rows.
+  Anything computed asks, also when it comes through a subquery, a CTE, `UNION`, `VALUES` or `CASE`. So does everything in a temporary table, and in a table that a temporary one inherits from: whoever asks can have filled it **[v]**. The same holds for `IN`, `@>`, `NULLIF`, `CASE x WHEN`, `IS DISTINCT FROM` and the comparison of rows.
+- **Two stored ones with each other,** as in `a.meta->>'ref' = b.meta->>'ref'`: free, because groups show the same, and only in this form. Both are read by `->`, `->>`, `#>` or `#>>` with harmless keys that are written out, straight from a column of a table. The comparison is `=`, `IN` or `IS NOT DISTINCT FROM`, alone or joined by `AND`, `OR` and `NOT`, and stands in `WHERE` or `ON`. A cast to `text` or to `varchar` without a length may stand around it. Anything else asks, also what would be harmless: a text that comes through a CTE, a subquery or a view, and `<>`.
 - **Grouped,** as a text, by `GROUP BY`, `DISTINCT`, `UNION`, `INTERSECT`, `EXCEPT`, `PARTITION BY` or `count(DISTINCT …)`: free if every value that can stand there is stored or passes that test. If the statement adds a guess of its own, equal ones fall together **[v]**.
 - **Every order asks:** `<`, `ORDER BY`, also in a window or an aggregate, `DISTINCT ON`, `min`, `max`, `greatest`, `rank()`.
 - **Casts** are free to `text`, `json` and `jsonb`, and to types that cannot hold an object, such as a number, a time or an enum. `name`, `varchar(n)` and `char(n)` ask: they cut the text, and then nobody finds the key any more **[v]**.
@@ -150,12 +151,13 @@ The agent reads them too, and nobody approved them for it. So:
 - Text in tabs goes to the agent as typed, including an email the human wrote into a condition. The setup screen says so.
 - Column names and row counts are never masked.
 - Copies we cannot see are not masked: made by triggers, functions, procedures, other programs, or before the app knew the source.
+- **What an approved write has put into an ordinary table, or into a name in the catalog, is stored from then on.** So an agent whose `INSERT` with a guess was approved can compare it with the text behind a harmless key. The human saw the guess in that statement. Only temporary tables never count as stored.
 - In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
 - JSON kept in a text column is searched for masked keys only on the way out, or once a statement casts it to JSON. `replace(payload_text, …)` can change the key first. Mask the column if that matters.
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - After the text has begun to run, we look at it once more. That does not see a function or a schema that somebody changes and changes back in the moment between: only tables and views are locked. Who can do that has rights of their own on the database.
 - Whether a masked key is there, and whether its value is `NULL`, can show, as it does for a column: `jsonb_strip_nulls`, or the keys of a value that is shown.
-- **Groups come out sorted, and that is an order too.** `SELECT id, count(*) OVER (PARTITION BY meta->>'user') FROM orders` gives the ids in the order of the emails in `user`, and so does `GROUP BY meta->>'user'` with a `count(DISTINCT id)` **[v]**. Nothing that the statement made up can stand among them, so nobody can search for a value this way, only rank the stored ones. Asking here would also ask for `GROUP BY meta->>'src'`. Mask the whole column if that matters.
+- **Groups come out sorted, and that is an order too.** `SELECT id, count(*) OVER (PARTITION BY meta->>'user') FROM orders` gives the ids in the order of the emails in `user`, and so does `GROUP BY meta->>'user'` with a `count(DISTINCT id)` **[v]**. Nothing that the statement made up can stand among them, so nobody can search for a value this way, only rank the stored ones. Agent reads sort what leaves, if the statement has no order of its own (T506). `LIMIT` and `row_number()` show the order even then. Asking here would also ask for `GROUP BY meta->>'src'`. Mask the whole column if that matters.
 - A materialized view keeps its rows when a view below it is replaced. If that one showed an email before and does not any more, the rows still hold it until the next `REFRESH`, and the definition no longer says so **[v]**. Mask the column by hand if that matters.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.
@@ -203,7 +205,7 @@ One line per agent call, reads included: time, client, tool, source, statement, 
 
 Run against PostgreSQL 15 to 19. Nothing may change, no masked value may appear, and nothing that asks may run before the human decides.
 
-**Statements.** The full list, 692 attacks and 127 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put.
+**Statements.** The full list, 785 attacks and 139 everyday queries, is `proof/cases.json`, which Python and Rust both read. `proof/statement_tree_fuzz.py` adds random names. The Rust version gives the same answers; its tests compare the two for each of these statements, and for trees into which parts of others were put.
 
 Two more tests look for what nobody thought of. One puts an unknown function, type or operator into every place of every tree, and each has to be noticed. The other has two databases that differ only in masked values: whatever runs freely has to show the same in both, for statements made of parts of the cases and by a grammar. A short run belongs to `scripts/check.sh`, a long one is started by hand, see `proof/README.md`.
 

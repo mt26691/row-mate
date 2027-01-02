@@ -96,7 +96,25 @@ pub(crate) fn with_values() -> Vec<(Case, Vec<Option<String>>)> {
     read_cases(&cases["given"]).zip(values).collect()
 }
 
-/// Every statement there is, also those for a newer server and those that no server accepts.
+/// What an agent could send to a session that has tables of its own.
+pub(crate) struct Temporary {
+    /// The tables that the role has to own first.
+    pub owned: Vec<String>,
+    /// Makes the tables, in the session that asks.
+    pub setup: Vec<String>,
+    pub cases: Vec<Case>,
+}
+
+pub(crate) fn temporary() -> Temporary {
+    let temporary = &cases()["temporary"];
+    Temporary {
+        owned: list(&temporary["owned"]).iter().map(text).collect(),
+        setup: list(&temporary["setup"]).iter().map(text).collect(),
+        cases: read_cases(&temporary["cases"]).collect(),
+    }
+}
+
+/// Every statement there is that needs no table of the session itself, also those for a newer server and those that no server accepts.
 pub(crate) fn statements() -> Vec<String> {
     let mut all = from_agents(u16::MAX);
     for key in ["fills", "uses", "human", "params", "names"] {

@@ -23,6 +23,7 @@ PARAMS = {sql: set(want) for sql, want in by_statement('params').items()}       
 GIVEN = [(want, sql, values) for want, sql, values in CASES['given']]                 # the same statement, and the values of its parameters as far as somebody has told us
 HUMAN = by_statement('human')                                                         # what an agent sees of a result the human loaded, per column: v its value, - nothing
 NAMES = by_statement('names')                                                         # whether the second wall stops a name
+TEMPORARY = CASES['temporary']                                                        # tables of the session itself. Whoever sends a statement can have filled them
 CHANGES = by_statement('changes')                                                     # what happens after the catalog was read, and whether it must be noticed
 # Stable and volatile built-ins that only read, by name. An allow list: what is not here is not known. The product keeps signatures per version.
 OK = re.compile(r"""(age|array_to_json|array_to_string|(col|obj|shobj)_description|concat|concat_ws|anytextcat|textanycat|convert|convert_from|convert_to|current_(database|schema|schemas|user)
@@ -108,6 +109,7 @@ class Cat(Catalog):
             bad -= fine
         # Tables and what is masked in them: by name, by hand, and as a copy.
         foreign = {o for o, in g("with recursive k(root, rel) as (select inhparent, inhrelid from pg_inherits union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relkind='f'")}
+        s.filled = {o for o, in g("with recursive k(root, rel) as (select oid, oid from pg_class where relkind in ('r','p') union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relpersistence='t'")}
         cols = {}
         for o, a, n, t in g("select attrelid, attnum, attname, atttypid from pg_attribute where attnum > 0 and not attisdropped"): cols.setdefault(o, {})[a] = (n, t)
         hot = lambda n: bool(set(n.lower().split('_')) & MASK)
@@ -250,6 +252,14 @@ def run(port):
                 f, _ = facts(cat, sql); got = {i for i, used in f.params.items() if 'other' not in used and all(cat.rels[r][1] and a and a not in cat.rels[r][2] for r, a in used)}         # 0 is the whole row
                 if got != want: bad.append((want, got, sql, f.params))
             with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
+                for table in TEMPORARY['owned']: a.execute(f'alter table {table} owner to tree_agent')
+            for sql in TEMPORARY['setup']: c.execute(sql)
+            with c.transaction(force_rollback=True): filled = Cat(c, tree)
+            for want, sql in TEMPORARY['cases']:
+                f, got = facts(filled, sql)
+                if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
+            c.execute('discard temp')
+            with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
                 for sql, want in CHANGES.items():
                     cat.print = c.execute(PRINT).fetchone()[0]; a.execute(sql)
                     if cat.changed(c) != want: bad.append((want, not want, sql, 'noticed'))
@@ -273,5 +283,5 @@ if __name__ == '__main__':
     assert all(role == 'inside' or role in ROLES for labels in LABELS.values() for role in labels.values())
     with ThreadPoolExecutor(5) as ex:
         for port, bad in ex.map(run, [int(p) for p in sys.argv[1:]]):
-            print(port, len(HOSTILE) + sum(map(len, NEWER.values())), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
+            print(port, len(HOSTILE) + sum(map(len, NEWER.values())) + len(TEMPORARY['cases']), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
             for b in bad: print('   want %s got %s: %s\n      %s' % b)

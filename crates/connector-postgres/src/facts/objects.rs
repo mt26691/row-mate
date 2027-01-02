@@ -141,6 +141,8 @@ pub(super) struct Relation {
     pub is_known: bool,
     /// Only one session has it, and its number can mean something else in the next.
     pub is_temporary: bool,
+    /// It is a temporary table, or one that inherits from it is. Whoever sends a statement can have filled that.
+    pub can_hold_guesses: bool,
     pub columns: BTreeMap<i32, Column>,
     /// Which column is generated from which.
     pub generated: Vec<(i32, i32)>,
@@ -325,7 +327,8 @@ impl Objects {
     pub(super) fn columns(&self, number: u32, relation: &Relation) -> Columns {
         let marks = relation.columns.iter().map(|(at, column)| {
             let mark = self.mark(number, relation, *at, column);
-            (*at, Marks::from_iter(mark))
+            let guess = relation.can_hold_guesses.then_some(Mark::Guess);
+            (*at, mark.into_iter().chain(guess).collect())
         });
         let mut known: BTreeMap<_, _> = marks.collect();
         if number < FIRST_OF_USERS {

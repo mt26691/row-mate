@@ -360,7 +360,7 @@ impl Objects {
             columns,
             generated,
             families,
-            with_foreign,
+            below,
             by_hand,
             definitions,
             ..,
@@ -381,7 +381,11 @@ impl Objects {
             .iter()
             .map(|row| (number(row, 0), number(row, 1)))
             .collect();
-        let with_foreign: BTreeSet<u32> = with_foreign.iter().map(|row| number(row, 0)).collect();
+        let has_below = |at| -> BTreeSet<u32> {
+            let rows = below.iter().filter(|row| is_true(row, at));
+            rows.map(|row| number(row, 0)).collect()
+        };
+        let (with_foreign, with_temporary) = (has_below(1), has_below(2));
 
         let mut questions = Vec::new();
         let mut new_families: BTreeMap<u32, Family> = BTreeMap::new();
@@ -420,6 +424,7 @@ impl Objects {
                     name,
                 },
                 is_temporary: is_true(row, 4),
+                can_hold_guesses: with_temporary.contains(&this),
                 columns,
                 generated: Vec::new(),
                 family,
@@ -448,6 +453,7 @@ impl Objects {
                 },
                 is_known: false,
                 is_temporary: false,
+                can_hold_guesses: false,
                 columns: BTreeMap::new(),
                 generated: Vec::new(),
                 family: *number,
@@ -604,7 +610,7 @@ FROM every JOIN pg_constraint k ON k.contypid = every.number AND k.contype = 'c'
 }
 
 /// The relations, their columns, which are generated from which, and then for those that somebody created: which ones
-/// share their columns, which have a part on another server, what is masked by hand, and how columns are generated.
+/// share their columns, which have a part on another server or a temporary one, what is masked by hand, and how columns are generated.
 fn relations(numbers: &str, of_users: &str, by_hand: &ByHand) -> String {
     let ByHand { tables, columns } = by_hand;
     let related_to_family = related("family.member");
@@ -630,7 +636,8 @@ WITH RECURSIVE below(asked, member) AS (
   SELECT number, number FROM unnest({of_users}::oid[]) number
   UNION SELECT below.asked, i.inhrelid FROM below JOIN pg_inherits i ON i.inhparent = below.member
 )
-SELECT DISTINCT below.asked FROM below JOIN pg_class c ON c.oid = below.member WHERE c.relkind = 'f';
+SELECT below.asked, bool_or(c.relkind = 'f'), bool_or(c.relpersistence = 't' AND c.relkind IN ('r', 'p'))
+FROM below JOIN pg_class c ON c.oid = below.member GROUP BY below.asked;
 {family}
 SELECT DISTINCT family.asked, a.attname
 FROM family JOIN unnest({tables}::oid[], {columns}::int[]) masked(relation, number) ON masked.relation = family.member

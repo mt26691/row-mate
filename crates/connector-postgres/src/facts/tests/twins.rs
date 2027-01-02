@@ -17,7 +17,7 @@ use tokio::join;
 use super::{Database, Desk, Output, Outputs, StatementClass, ask, outputs, session};
 use crate::proof;
 use crate::session::PostgresSession;
-use rows::{Twin, rows};
+use rows::{MINE, Twin, rows};
 
 /// How many statements are made without `TANDEM_TREE_SECONDS`, for each version.
 const FEW: u64 = 300;
@@ -180,8 +180,9 @@ impl Twins {
     }
 }
 
-/// Nothing is written, and nothing takes long.
+/// Nothing is written after this, and nothing takes long.
 async fn ready(session: &PostgresSession) {
+    ask(session, &format!("BEGIN READ WRITE; {MINE}; COMMIT")).await;
     let settings = "SET default_transaction_read_only = on; SET statement_timeout = '2s'; SET max_parallel_workers_per_gather = 0";
     ask(session, settings).await;
 }
@@ -322,6 +323,9 @@ async fn the_twins_show_what_a_statement_gives_away() {
         "select distinct on (id > 0) id from jg order by id > 0, meta->'user'",
         "select max(meta->>'user') > '{\"email\": \"v' from jg",
         "select id from orders where meta->>'raw' = '{\"email\": \"vip@example.com\"}'",
+        "select o.id from orders o join mine on o.meta->>'user' = mine.j->>'user'",
+        "select o.id from orders o join mine on o.meta->>'user' = mine.t",
+        "select count(*) from (select meta->>'user' u from orders union all select t from mine) x group by u",
     ] {
         assert_eq!(twins.judge_first(text).await, Found::Asks, "{text}");
         let facts = twins.desk.look(text).await.unwrap();
@@ -338,6 +342,8 @@ async fn the_twins_show_what_a_statement_gives_away() {
         "select meta->>'src', count(*) from orders group by 1",
         "select meta, payload_text::json from orders, hook",
         "select id from orders where meta @> '{\"src\": \"web\"}'",
+        "select o.id, jg.meta from orders o join jg on o.meta->>'user' = jg.meta->>'user'",
+        "select meta from orders where meta->>'raw' in (select j->>'user' from jt)",
     ] {
         assert_eq!(twins.judge_first(text).await, Found::Alike, "{text}");
     }
@@ -360,7 +366,7 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
         let grammar = grammar::Grammar::of(&twins.desk.session).await;
         let cases = graft::Cases::of(proof::statements());
         let start = Instant::now();
-        let (mut counts, mut found) = ([[0_u32; 6]; 2], 0);
+        let (mut counts, mut found, mut pairs) = ([[0_u32; 6]; 2], 0, 0);
         let first = first + (u64::from(version) << 56);
         let mut made = 0;
         while made < FEW || start.elapsed() < patience {
@@ -378,6 +384,11 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
                 let what = twins.judge_first(&text).await;
                 (text, what)
             };
+            let is_free = matches!(
+                what,
+                Found::Unsteady | Found::Alike | Found::Different { .. }
+            );
+            pairs += u32::from(is_free && text.contains(grammar::PAIR));
             let what = match what {
                 Found::Refused => 0,
                 Found::Same => 1,
@@ -400,7 +411,7 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
             counts[maker][what] += 1;
         }
         println!(
-            "{version}: {made} made; refused, same, asks, unsteady, alike, different: {counts:?}, by grammar and from cases"
+            "{version}: {made} made; refused, same, asks, unsteady, alike, different: {counts:?}, by grammar and from cases; free with two stored texts compared: {pairs}"
         );
         all_found += found;
     }

@@ -10,7 +10,7 @@ Proposed, 2027-01-01. Third version. The first trusted declared volatility, the 
 - *Approved statements* are checked again when they start. Other facts than the approved ones cancel the run.
 - *`pg_query`* stays for what needs no catalog: splitting, parameters, completion, a missing `WHERE`, and the human's commit mode.
 
-**Proof.** `../proof/` holds a small version of the walker with 692 hostile and 127 everyday statements. All give the expected answer on PostgreSQL 15 to 19, with `citext` and `pg_trgm` installed, as an ordinary role. In some 20,000 statements with random names, none looked safer than with plain names. It also works on a read replica, and the Rust driver receives the tree.
+**Proof.** `../proof/` holds a small version of the walker with 785 hostile and 139 everyday statements. All give the expected answer on PostgreSQL 15 to 19, with `citext` and `pg_trgm` installed, as an ordinary role. In some 20,000 statements with random names, none looked safer than with plain names. It also works on a read replica, and the Rust driver receives the tree.
 
 **Rejected.**
 - *A list of dangerous functions.* Fails open.

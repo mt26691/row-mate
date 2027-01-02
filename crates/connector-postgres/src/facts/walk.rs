@@ -6,6 +6,7 @@
 mod expressions;
 mod json;
 mod queries;
+mod stored;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ptr;
@@ -68,6 +69,7 @@ pub(super) fn walk(
         in_policy: false,
         in_view: 0,
         compared: HashSet::new(),
+        paired: HashSet::new(),
         looked_at: HashSet::new(),
         stands: None,
         subquery: None,
@@ -95,8 +97,8 @@ enum Entry<'a> {
 }
 
 /// One query while it is looked at, with what the queries inside of it can name.
-#[derive(Default)]
 struct Scope<'a> {
+    query: &'a Node<'a>,
     from: Vec<Entry<'a>>,
     /// The number of the relation, or 0, for each of `from`.
     relations: Vec<u32>,
@@ -105,6 +107,19 @@ struct Scope<'a> {
     windows: HashMap<&'a str, Marks>,
     /// The values of `SET (a, b) = (SELECT …)`.
     several: HashMap<i64, Marks>,
+}
+
+impl<'a> Scope<'a> {
+    fn of(query: &'a Node<'a>) -> Self {
+        Self {
+            query,
+            from: Vec::new(),
+            relations: Vec::new(),
+            with: HashMap::new(),
+            windows: HashMap::new(),
+            several: HashMap::new(),
+        }
+    }
 }
 
 struct Walk<'a> {
@@ -119,6 +134,8 @@ struct Walk<'a> {
     in_view: usize,
     /// The parameters that were compared with a column where they stand.
     compared: HashSet<*const Node<'a>>,
+    /// The comparisons that only ask whether two stored texts are the same.
+    paired: HashSet<*const Node<'a>>,
     /// Every node that was looked at.
     looked_at: HashSet<*const Node<'a>>,
     /// What a `CASETESTEXPR` stands for: the value behind `CASE`, the element of an array, or the JSON value of a function.
