@@ -27,7 +27,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | SRC-6 | Give the agent its own role | 2 | brief | yes |
 | SRC-7 | SSH tunnel | 4 | brief | part |
 | SRC-8 | Put sources into groups | 1 | the user, 2027-01-01 | yes |
-| SCH-1 | Browse the schema | 1 | brief | part |
+| SCH-1 | Browse the schema | 1 | brief | yes |
 | SCH-2 | Object details and definition | 1 | inferred: daily use in DataGrip | yes |
 | SCH-3 | Open a table's rows | 1 | inferred: the usual first step | yes |
 | EDIT-1 | Write SQL | 1 | brief | part |
@@ -103,7 +103,7 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 | LOG-10 | Login and gcloud problems | 3 | brief | yes |
 | LOG-11 | Take logs elsewhere | 3 | inferred: colleagues use the console | yes |
 | GCP-1 | Choose a Google account and project | 1, G1 | user, 2027-01-01 | yes |
-| GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | part |
+| GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | yes |
 | GCP-3 | Make sources from them | 1, G1 | user, 2027-01-01 | yes |
 | GCP-4 | How an instance is reached | 1, G1 | inferred: AlloyDB mostly has private addresses only | yes |
 | GCP-5 | Look again | 1, G1 | user, 2027-01-01 ("sync") | yes |
@@ -1203,7 +1203,6 @@ For the designer: what the mockups do not show yet. Everything else in this docu
 
 **Phase 1**
 
-- SCH-1: how to see the system schemas, which are hidden at first. Nothing to take yet.
 - EDIT-1: several cursors. As the editor of GPUI Kit draws them.
 - GRID-8: export of a write's result. As `export` Choose, with All rows off.
 - LIB-1: question before deleting the whole history. As `activity-notes` Delete old audit entries.
@@ -1221,10 +1220,6 @@ For the designer: what the mockups do not show yet. Everything else in this docu
 **Phase 4**
 
 - SRC-7: where a trusted host key is forgotten. A line beside the SSH fields.
-
-**Google Cloud, G1**
-
-- GCP-2: the line that says that Cloud SQL does not name a silent region. Under the folded line of what cannot be opened.
 
 **Google Cloud, G2**
 

@@ -332,6 +332,9 @@ The results panel is drawn on `states`. The other panels use these words.
 | Schema not read | The schema could not be read · billing could not be read · The functions could not be read, then the server’s text | Try again |
 | Row of an extension | From postgis, at the right 782, or 5 found while filtering. Tooltip: Extension postgis: 1 table, 2 views, 770 functions, 9 types | |
 | Filter finds nothing | **Nothing is called “paymet”** Tandem looked at the tables, views, functions and types of public, read 2 h ago. billing is not read yet. | Clear the filter / Read billing too |
+| Filter finds nothing, and the system schemas are not read | **Nothing is called “pg_stat_act”** Tandem looked at the tables, views, functions and types of public and billing, read 2 h ago. The system schemas are not read yet. | Clear the filter / Read them too |
+| Filter begins with pg_ and finds something of yours | The system schemas are not read yet, so nothing of them is here. | Read them too |
+| Tooltip of System schemas | Belongs to PostgreSQL itself: information_schema, pg_catalog | |
 | Group | No group · New group “kho hàng” · A group only sorts the list. The environment decides what Tandem asks before it runs. | |
 | A name that no group can have | This name is too long. It can have 40 characters. · This name has a character that nobody sees. Type it instead of pasting it. | |
 | A source moved | **refund-rehearsal is in prod now** · **refund-rehearsal has no group now** | Undo |
@@ -360,7 +363,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | One kind refused | **linh@example.com may not see AlloyDB in shop-prod.** Ask for the role roles/alloydb.viewer in this project. | Copy role name / Try again |
 | API off | Beside AlloyDB: switched off in shop-prod, below it: So there is probably no cluster. Tandem does not switch it on. | none |
 | A region is silent | **asia-southeast2 did not answer.** There may be more clusters than these. | Read again |
-| Nothing there | **No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod** 3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server. | Another project / Read again |
+| Below every list of Cloud SQL | Cloud SQL does not say when a region is silent. If an instance is missing here, read again. | none, Read again stands at the top |
+| Nothing there | **No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod** 3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server. Cloud SQL does not say when a region is silent. If an instance is missing, read again. | Another project / Read again |
 | Ticked | Tandem signs in to the 3 ticked instances to list their databases. No other instance is contacted. | Sign in to 3 instances |
 | Trying | Signing in to 10.20.0.6 as linh_ro · 10.30.0.3 gave no answer in 3 s. Trying 203.0.113.20, its public address | |
 | Signed in | 3 sources: **checkout / orders**, **checkout / payments**, **billing-db / billing**. catalog-main stays here until it answers. | Add 3 sources |
@@ -658,10 +662,11 @@ Screen `split`, each window at its real size.
 
 Screen `schema-states`, at the real width of the sidebar.
 
-- **Order.** Schemas of the search path stand first, in its order, then the others by name, and those you may not open last. Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. Last comes one folded row for each extension. The number beside a schema counts its tables, without those of an extension.
+- **Order.** Schemas of the search path stand first, in its order, then the others by name, those you may not open behind them, and the row System schemas last. Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. Last comes one folded row for each extension. The number beside a schema counts its tables, without those of an extension.
 - **Numbers.** Rows are the server's estimate. A table it never counted shows none, not 0. Partitions are one row with their number.
 - **Partitions** start under the word Partitions, so nobody takes them for tables of the schema. One that has partitions itself has an arrow in the free place before its name, and they start one step further in. Deeper than that nothing moves in any further.
 - **Extensions.** What an extension put into a schema stands in one row at its end, "From postgis", with the number of all it holds. Several stand there by name. One that put something into two schemas has a row in both. Inside are tables, views, functions and types, in this order and without folders of their own: the icon says what each is. They open, copy and say the same as anywhere else. If Tandem cannot tell which tables and views belong to an extension, they stand among the others and the number is smaller.
+- **System schemas.** `information_schema` and `pg_catalog` stand in one row at the end of each source, in `text-2` and folded. It opens like a folder, connects to nothing new and reads a schema when you open that one. It has no number, because it would be 2 in every database; the tooltip names both. Inside everything is as in any other schema, one step further in. From the columns of a view on nothing moves any further. `pg_toast` and the temporary schemas of other sessions are nowhere, since an ordinary role may not look into them. Your own temporary tables are among the other schemas. Most screens of the mockups leave the row out.
 - **Functions** have the types they take at the right, because several can have one name.
 - **When there is little room,** numbers stay whole. First the type of a column and the types a function takes are cut at their end, down to 40 px. Then the name loses its middle (`text_ellipsis_middle`): "paym…2019" and "paym…2020" stay apart. A partition loses its front (`text_ellipsis_start`), because its table stands above it: "…026_02". Below 240 px the words "function", "type" and "materialized" and the types a function takes go altogether. The tooltip always has the whole name and what was cut. Our own words, such as Keys and indexes, are cut at their end.
 - **Icons,** by their names in Lucide: `database`, `folder`, `table-2`, `panel-top` for views, `braces` for types, `hash` for keys and indexes, `package` for an extension. `key` means only that Tandem waits for a password.
@@ -671,6 +676,7 @@ Screen `schema-states`, at the real width of the sidebar.
 - **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. A lost connection also puts the red `!` in the place of the source's icon. The right end of a source row stays free for the agent mode of Phase 2.
 - **After "does not exist".** The schema is read again by itself. PostgreSQL names the missing thing in no field of its own, so Tandem takes the word at the error's position in the statement, with its schema if one is written. It names the schemas it looked in, or the one that has it. Without a position it names nothing and offers no "Go to the error". It never takes the name out of the server's message and never changes your text.
 - **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. The row of an extension stays, behind everything else of its schema, with "5 found". It is open. Only if it has more than 10 hits, and something outside an extension was found too, it stays folded, so that 300 functions of PostGIS do not hide the next schema. The number beside the schema counts every hit. The filter reads nothing by itself.
+- **Filter and system schemas.** It looks into them in three cases: their row is open, nothing else matches, or the text begins with `pg_` or `information_`. So `status` finds `payment_status` and not what PostgreSQL has of that name. What it finds there stands last, and the row says “4 found”. If they were not read yet, the foot or the message says so and has “Read them too”, but only in the last two cases, otherwise it would stand below every filter. For “nothing else matches” your own schemas have to be read first, so their button comes first. The search in `⌘K` and `⌘P` follows the same three cases.
 - **5,000 tables.** The rows of the source and the schema stay at the top while you scroll. So does the table while its columns and partitions pass, and the row of an extension while its contents do.
 - **After a restart** every source is folded, because nothing connects by itself.
 
@@ -687,7 +693,7 @@ Screen `schema-states`, at the real width of the sidebar.
 
 Enter on a table whose unchanged tab is open brings that tab forward. If the tab lost its result in a restart, it runs again. Enter on a function or type does nothing until SCH-2.
 
-**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row. Names are always said in full. "From the extension postgis, 782 objects, folded, level 3". Inside: "box, function, takes geometry, level 4, 6 of 782". A partition: "orders_2026_02, partition of orders, about 351 thousand rows, level 5, 2 of 24". Polite while filtering: "29 found, 27 of them from extensions".
+**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row. Names are always said in full. "System schemas, folded, level 2". "From the extension postgis, 782 objects, folded, level 3". Inside: "box, function, takes geometry, level 4, 6 of 782". A partition: "orders_2026_02, partition of orders, about 351 thousand rows, level 5, 2 of 24". Polite while filtering: "29 found, 27 of them from extensions".
 
 ## Sources in groups
 
@@ -782,6 +788,7 @@ Screens `google-cloud`, `google-again` and `google-states`, features GCP-1 to GC
 
 - **Project.** The field filters name and id at each letter, and sorts those you used last first. An id that is long enough and not in the list appears as the last line, “Use the id …”; while the list loads or is refused it is the first. Another project or account empties the list, the ticks and the password.
 - **The list.** AlloyDB and Cloud SQL each have a heading with their own state, so a refusal stands below its own heading. What can only be read stands above its primary. A stopped instance has no tick.
+- **A silent region of Cloud SQL.** gcloud leaves it out without a word, so Tandem never knows that something is missing. One line in `text-3` says so, without an icon, because nothing is known to be wrong. It is the last line of Cloud SQL, below the folded one, and directly below the heading if there is no instance. It comes with the list and goes only with it: while Cloud SQL is read again, and when it refuses or is switched off, since those have their own text. Ticking, signing in and adding do not take it away. “Nothing found” has it too, because there the doubt matters most. Look again has not, because there each of your instances is asked for by its name. AlloyDB does not need it: it names its silent regions.
 - **Role and password** at the bottom hold for all ticked rows. “Other role…” gives one row its own two fields, and after signing in the row says “as linh_ro”. If the password is refused everywhere, the field at the bottom is red and the rows are quiet. If it is refused in one place, the fields appear there.
 - **Databases.** A single one besides `postgres` is ticked already, with several none is. One that is a source already has no tick and says which. The line at the bottom names what will be added; more than three names become two “and 5 more”.
 - **Names** are “checkout / orders”. In Cloud SQL the instance takes the place of the cluster. If the name exists, it gets a 2.
@@ -798,7 +805,7 @@ Screens `google-cloud`, `google-again` and `google-states`, features GCP-1 to GC
 - The focus starts on the first line, not on the button, so an Enter from habit applies nothing. Ticking something new brings back role, password and group, and the button says both: “Apply 3 changes, add 1 source”.
 - **Gone** needs a complete answer. Applied, the source has an amber triangle in the place of its icon, and selecting it says why in the foot of the sidebar. It works as before until you remove it.
 
-**Screen reader.** The list is a tree with levels and ticks: “checkout-read, read pool, 2 nodes, in AlloyDB checkout, Production because of prod in shop-prod, ticked, level 2, 1 of 2”. A cluster with one of two ticked is “partly ticked”. Polite: “AlloyDB, 2 clusters”, “billing-db, 2 databases, 1 ticked”. At once: “catalog-main, no answer”. The blue button is read anew when its text changes, at most once in 2 seconds. In Look again: “New address, billing-db / billing, from 203.0.113.20 to 203.0.113.41, ticked”.
+**Screen reader.** The list is a tree with levels and ticks: “checkout-read, read pool, 2 nodes, in AlloyDB checkout, Production because of prod in shop-prod, ticked, level 2, 1 of 2”. A cluster with one of two ticked is “partly ticked”. The heading of Cloud SQL is read with the line below its list, and the arrows pass that line. Polite: “AlloyDB, 2 clusters”, “billing-db, 2 databases, 1 ticked”. At once: “catalog-main, no answer”. The blue button is read anew when its text changes, at most once in 2 seconds. In Look again: “New address, billing-db / billing, from 203.0.113.20 to 203.0.113.41, ticked”.
 
 ## BigQuery
 
@@ -969,10 +976,8 @@ What the user still has to decide is in `knowledge/README.md`, "Waiting for the 
 | Confirmation of "Delete all history…" | The pattern of `activity-notes` Delete old audit entries |
 | Renaming a saved query in place | As renaming a tab, in `tab-states` |
 | Export of a write's result | As `export` Choose, with All rows off, because it would run the write again |
-| The system schemas in the tree, which are hidden at first | Nothing yet |
 | Raw for logs, and Raw and History for BigQuery | The parts of `grid-tools` Raw and of `history` |
 | Column summary of a log field | As that of a column, in `working-together` |
-| “Cloud SQL does not say when a region is silent.” | A line below what cannot be opened, in the list of Google Cloud |
 | GCP-7, GCP-8, BQ-12, BQ-13 | Nothing yet. They belong to the steps G2 and B2 |
 | Several carets in the editor | As the editor of GPUI Kit draws them |
 | History and Saved in the sidebar, when the tree is longer than the window, as always at 680 px | The tree scrolls by itself. Both headings stay at the bottom, folded |

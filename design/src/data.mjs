@@ -48,7 +48,7 @@ const every = () => `<aside class="side">${head('Sources', add)}<ul class="tree"
   ['d4', '', '', 'orders_2026_01', 0, '388k'], ['d4', '', '', 'orders_2026_02', 0, '351k'], ['d4', '', '', 'orders_2026_03', 0, '402k'], ['d3', 'right', 'hash', 'Keys and indexes', 0, '5'],
   ['d2', 'right', 'table', 'payment_audit_2019', 0, '33M'], ['d2', 'right', 'table', 'payment_audit_2020', 0, '38M'], ['d2', 'right', 'view', 'Views', 0, '3'], ['d2', 'right', 'fn', 'Functions', 0, '12'], ['d2', 'right', 'type', 'Types', 0, '4'],
   ['d2', 'right', 'box', 'From pg_trgm', 0, '31'], ['d2', 'right', 'box', 'From postgis', 0, '782'], ['d1', 'right', 'schema', 'billing', 0, '12'],
-  ['', 'right', 'key', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)].map(r => typeof r === 'string' ? r : li(r, 'orders_2026_02')).join('')}</ul></aside>`;
+  ['d1', 'right', 'schema', '<span class="mid">System schemas</span>', 0, ''], ['', 'right', 'key', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)].map(r => typeof r === 'string' ? r : li(r, 'orders_2026_02')).join('')}</ul></aside>`;
 const small = (w, h, title, o) => `<div class="t-stage"><p class="mid">${title}</p><div class="t-win" style="width:${w}px;height:${h}px">${win(o)}</div></div>`;
 const win = ({ side: s = side(), over = '', ...o }) => shell({ solo: 1, side: s, cover: over, ...o });
 const resBar = (on, right, n = '') => rtabs(on, right, ['Results', 'Plan', `Raw${n}`]);
