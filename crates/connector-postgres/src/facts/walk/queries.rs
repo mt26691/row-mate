@@ -385,8 +385,8 @@ impl<'a> Walk<'a> {
         if !is_read && !(is_excluded && kind == Some("c")) {
             return Ok(self.unknown_relation(number));
         }
-        let marks = self.field(node, Label::tablesample)?;
-        self.use_all(&marks);
+        // It computes something, so it uses what it reads.
+        self.field(node, Label::tablesample)?;
         self.relation(number)
     }
 

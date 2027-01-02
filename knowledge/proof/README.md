@@ -5,7 +5,7 @@ Shows that PostgreSQL's own statement tree is enough to decide whether an agent'
 | File | Holds |
 | --- | --- |
 | `statement_tree.py` | The walker: what is not known, where output columns come from, which masked columns are used otherwise, what a write copies, what a value is compared with |
-| `cases.json` | A small schema, 791 attacks, 139 everyday statements, and the expected answers. The tests of `connector-postgres` read it too. |
+| `cases.json` | A small schema, 869 attacks, 141 everyday statements, and the expected answers. The run prints these numbers. The tests of `connector-postgres` read it too. |
 | `statement_tree_cases.py` | The lists of allowed functions and catalogs. Runs the cases. |
 | `statement_tree_fuzz.py` | Random names. None may make a statement look safer than it does with plain names. |
 | `statement_tree_compare.py` | Reads and judges trees for the tests of `connector-postgres`, which compare that with what they find |
@@ -24,7 +24,7 @@ Besides the cases it puts something unknown into every label of every tree that 
 
 `refuse` means not a read. `ask` means a masked column is used in another way than plain output. `masked` means it runs and values are replaced. `run` means it runs and nothing is masked.
 
-The Rust version in `connector-postgres` must give the same answer for every case. A new way to attack it goes into `cases.json` first. `{n}` in a shape stands for each of the names of its group. `temporary` needs tables of the session itself, so its cases come last and with a catalog of their own.
+The Rust version in `connector-postgres` must give the same answer for every case. A new way to attack it goes into `cases.json` first. `{n}` in a shape stands for each of the names of its group. `temporary` needs tables of the session itself, so its cases come late and with a catalog of their own. `later` is what a superuser adds to the database one day, and what is refused from then on.
 
 Every test run compares how both read and judge the trees of all cases, of a few random names, and of a few trees with parts of others in them. This does it for a minute on each server:
 
@@ -40,7 +40,7 @@ TANDEM_PG=15,19 TANDEM_TREE_SECONDS=1800 cargo test-one tandem-connector-postgre
 
 Each line says `VALUE` or `order`. `VALUE` is always a leak. `order` means that the same comes out for other masked values which sort alike: either the statement sorts by them, which is a leak, or it shows in which order the server gave out its groups, a known limit in `../SECURITY.md`. A grouping below `lead`, `row_number` or `array_agg` is mostly the second. On 2027-01-02 it made 1.6 million statements on 15 and 19 in an hour. 71,552 of them ran freely and met masked values, and two differed, both by the order of groups.
 
-One grammar statement in eight joins two sources by the texts behind their keys, often a stored one with a guess. On 2027-01-02, 69,869 such pairs in 20 minutes on 15 and 19 looked the same in both databases without any masking, and none of the 11,297 statements that ran freely showed a masked value; one differed by the order of groups. Whether this test would notice was tried with the rules taken out: a temporary table that counts as stored shows 84 times in a minute, and two texts compared whatever they hold some 400 times. Without the rule that both texts come straight from a table, nothing shows: guesses are followed by another rule, and this one is a second wall.
+One grammar statement in eight joins two sources by the texts behind their keys, often a stored one with a guess. On 2027-01-02, 69,869 such pairs in 20 minutes on 15 and 19 looked the same in both databases without any masking, and none of the 11,297 statements that ran freely showed a masked value; one differed by the order of groups. Whether this test would notice was tried with the rules taken out: a temporary table that counts as stored shows 84 times in a minute, and two texts compared whatever they hold some 400 times. Without the rule that both texts come straight from a table, nothing shows: guesses are followed by another rule, and this one is a second wall. Both holes of the third review show as soon as their rule is gone, in 45 seconds on 15 and on 19: a guess inside of a row or an array of a domain 15 times, and one that another session gives itself as a name 43 times.
 
 ## What it does not show
 

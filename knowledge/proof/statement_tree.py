@@ -557,10 +557,10 @@ class Walk:
                 if told[0]: return rest | {(f'{c}.{told[0]}', 'made') for c in inside or {'JSON'}}
                 if told[1]: return every
             return rest | self.carry(inside, typ)
-        # A value that the statement made itself can be anything. Only what hands on a stored one leaves it what it was. So does a cast of a text, or of something
-        # simple. Any other writes what its type makes of it, such as the name of a table for its number.
+        # A value that the statement made itself can be anything. Only what hands on a stored one leaves it what it was. So does a cast from a text
+        # or something simple to another. Any other writes what its types make of it: the name of a table for its number. A row reads `"{""e"mail""…"` as an email.
         as_it_is = t in HANDS_ON or name in PIECES or name == 'text'
-        if t == 'COERCEVIAIO': as_it_is = self.simple(self.type_of(n['arg'])) or self.below(self.type_of(n['arg'])) in AS_TEXT | {1042}
+        if t == 'COERCEVIAIO': as_it_is = all(self.simple(of) or self.below(of) in AS_TEXT | {1042} for of in (self.type_of(n['arg']), typ))
         if not as_it_is: out = out | {GUESS}
         inside, text = ({c for c, k in out if k in kinds} for kinds in (KEYS, ('part',))); rest = {(c, k) for c, k in out if k not in KEYS}
         if not inside or t in ('NULLTEST', 'GROUPINGFUNC') or name in NO_VALUE: return rest
@@ -709,7 +709,7 @@ class Walk:
         if kind == '0':
             if r.get('relkind') == 'v' and r.get('inFromCl') != 'true': return Columns(rest={ODD})      # up to 15: "old" and "new" of an expanded view
             if r.get('relkind') not in READ_KINDS and not (excluded and r.get('relkind') == 'c'): self.f.relations.add(rel); self.unknown(f"relation kind {r.get('relkind')}"); return Columns(rest={ODD})
-            self.use(self.expr(r.get('tablesample'), scopes))
+            self.expr(r.get('tablesample'), scopes)
             return self.relation(rel)
         if kind == '1':
             view = view_of(r)

@@ -337,6 +337,7 @@ async fn the_twins_show_what_a_statement_gives_away() {
         r#"select id from orders where meta->>'user' = (('(1,"{""email"": ""vip@example.com""}")'::cj).data)::text"#,
         r#"select id from orders where meta->>'user' = (('{"{\"email\": \"vip@example.com\"}"}'::jdom[])[1])::text"#,
         r#"select id from orders where meta->>'user' = ('(7,,,,,"{""user"": {""email"": ""vip@example.com""}}",,)'::orders).meta->>'user'"#,
+        r#"select id from orders where meta->>'user' = (('(1,"{""e"mail""": ""vip@example.com""}")'::text::cj).data)::text"#,
         "select o.id from orders o join pg_stat_activity a on a.application_name = o.meta->>'user'",
     ] {
         assert_eq!(twins.judge_first(text).await, Found::Asks, "{text}");

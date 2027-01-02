@@ -110,7 +110,7 @@ impl<'a> Walk<'a> {
             return self.by_key(node, marks, arguments, usize::from(is_behind));
         }
         let hands_on = match node.kind {
-            Kind::COERCEVIAIO => self.casts_as_it_is(node)?,
+            Kind::COERCEVIAIO => self.casts_as_it_is(node, type_of(node)?)?,
             // `text('x'::bpchar)` is a cast.
             kind => hands_on_a_value(kind) || called == Some(OfJson::Piece) || name == Some("text"),
         };
@@ -142,11 +142,13 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// Whether a cast writes the value that is there. From any other type it writes what that type makes of it, such as
-    /// the name of a table for its number.
-    fn casts_as_it_is(&mut self, node: &'a Node<'a>) -> Found<bool> {
+    /// Whether a cast leaves the value as it is, because both types write it out the same. Others make something else of
+    /// it: a `regclass` the name of a table for its number, and a row reads `"{""e"mail""": 1}"` as a key `email`.
+    fn casts_as_it_is(&mut self, node: &'a Node<'a>, to: u32) -> Found<bool> {
         let from = node.node(Label::arg).map_or(Ok(0), type_of)?;
-        Ok(self.traits_of(from).is_simple || writes_keys(self.objects.base_of(from)))
+        Ok([from, to].into_iter().all(|of_type| {
+            self.traits_of(of_type).is_simple || writes_keys(self.objects.base_of(of_type))
+        }))
     }
 
     /// Whether the keys are still there after this cast, and can be found, or nothing is left that can hold one.

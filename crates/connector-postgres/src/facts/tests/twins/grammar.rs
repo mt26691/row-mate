@@ -362,14 +362,20 @@ impl Writer<'_> {
         }
     }
 
-    /// Such an object inside of a value of another type. The server keeps no brackets of it that could give it away.
+    /// Such an object inside of a value of another type. The server keeps no brackets of it that could give it away, or
+    /// the word is not even in the text: quotes that open and close inside of it are gone once it is a row.
     fn wrapped(&mut self) -> String {
         let object = self.object().replace('\\', "\\\\");
         let (in_row, in_array) = (object.replace('"', "\"\""), object.replace('"', "\\\""));
-        match self.dice.below(4) {
+        match self.dice.below(5) {
             0 => format!("('(1,\"{in_row}\")'::cj).data"),
             1 => format!("('{{\"{in_array}\"}}'::jdom[])[1]::jsonb"),
             2 => format!("('(7,,,,,\"{in_row}\",,)'::orders).meta"),
+            3 => {
+                let split = in_row.replace("email", "e\"mail\"");
+                let split = split.replace("phone", "ph\"one\"");
+                format!("('(1,\"{split}\")'::text::cj).data")
+            }
             _ => {
                 let in_both = in_row.replace('\\', "\\\\").replace('"', "\\\"");
                 format!("(('{{\"(1,\\\"{in_both}\\\")\"}}'::cj[])[1]).data")
