@@ -15,6 +15,7 @@
 use crate::{
     app::{App, new_home, run},
     s1::{address, open_on_the_server},
+    typing::{Unikey, press_letters},
 };
 use serde_json::Value;
 use std::{
@@ -220,6 +221,47 @@ async fn sch_1_and_sch_3_a_table_is_found_by_typing_and_opened_whatever_its_name
         }
     })
     .await;
+}
+
+/// The first letter is typed where there is no field yet, and the next ones change it.
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn sch_1_and_edit_6_unikey_finds_a_name_from_its_first_letter_on() {
+    let db = Database::on(18).await;
+    for (at, name) in ["don", "đơn hàng", "Ấp"].iter().enumerate() {
+        db.execute(&format!("CREATE TABLE \"{name}\" AS SELECT {at} AS a"))
+            .await;
+    }
+    for (way, order, hamlet) in [("telex", "ddown", "aasp"), ("vni", "d9o7n", "a61p")] {
+        let unikey = Unikey::start(way);
+        let mut app = unikey.start_app();
+        app.add_source("orders-dev", &address(&db.login()));
+        app.drive("key escape");
+        app.drive("key secondary-1 right");
+        app.until("label:\"public, schema, 3 tables\"");
+        app.drive("key down right");
+        app.until("label:\"don, table\"");
+
+        app.take_keyboard();
+        press_letters(order);
+        app.until_says("id:schema-told", "1 found");
+        app.photograph(&format!("edit-6-{way}-in-the-tree"));
+        app.press("Return");
+        app.wait_for_cell("1");
+        assert_eq!(
+            text(&mut app),
+            "SELECT * FROM public.\"đơn hàng\";",
+            "{way}"
+        );
+
+        app.drive("key secondary-1");
+        app.drive("key escape");
+        app.take_keyboard();
+        press_letters(hamlet);
+        app.until("label:\"Ấp, table\"");
+        app.press("Return");
+        app.wait_for_cell("2");
+    }
 }
 
 #[test]

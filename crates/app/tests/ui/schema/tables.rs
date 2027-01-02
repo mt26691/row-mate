@@ -209,6 +209,24 @@ fn the_right_button_opens_the_menu_of_the_row_below_it(cx: &mut TestAppContext) 
     assert_eq!(told(&opened, cx), "public, 2 tables");
 }
 
+/// Most people press the button before the tooltip has come.
+#[gpui_kit::test]
+fn a_tooltip_does_not_lie_over_the_menu(cx: &mut TestAppContext) {
+    let opened = shop().open(cx);
+    unfold_public(&opened, cx);
+    for row in [ElementId::from(PUBLIC), SOURCE.into()] {
+        opened.look(cx, |window, cx| window.hover(row.clone(), cx));
+        opened.look(cx, |window, cx| {
+            let right = ClickOptions::new().with_button(MouseButton::Right);
+            window.click_with_options(row.clone(), right, cx);
+        });
+        opened.pass(cx, Duration::from_secs(1));
+        assert!(!menu(&opened, cx).is_empty(), "{row}");
+        assert_eq!(says(&opened, "schema-tip", cx), None, "{row}");
+        press(&opened, &["escape"], cx);
+    }
+}
+
 /// Nobody can open what is closed for him, and reading it again helps only after somebody has done something.
 #[gpui_kit::test]
 fn a_menu_offers_only_what_can_be_done(cx: &mut TestAppContext) {

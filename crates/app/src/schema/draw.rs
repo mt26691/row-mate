@@ -115,8 +115,6 @@ impl Tree {
                 .children(production(row, palette))
                 .children(end(says::at_end(row, look.filtering), look.narrow, palette)),
         };
-        let tree = cx.entity();
-        let tip = key.clone();
         line.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |tree, event: &MouseDownEvent, window, cx| {
@@ -128,9 +126,13 @@ impl Tree {
         .on_click(cx.listener(move |tree, event: &ClickEvent, window, cx| {
             tree.clicked(at, event, window, cx);
         }))
-        .tooltip(move |window, cx| {
-            let lines = tree.read(cx).tip(&tip);
-            parts::tip("schema-tip", lines, window, cx)
+        // It would lie over the menu, which opens where the mouse is.
+        .when(self.menu.is_none(), |line| {
+            let tree = cx.entity();
+            line.tooltip(move |window, cx| {
+                let lines = tree.read(cx).tip(&key);
+                parts::tip("schema-tip", lines, window, cx)
+            })
         })
         .into_any_element()
     }
