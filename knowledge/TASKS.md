@@ -680,7 +680,7 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 - **Where the password is, is written down later too.** If the disk refuses only that note, `save_sources_again` has it in its next round. It is still no reason to ask anybody when quitting.
 - **Not in `runtime`:** patience with a source that hangs is in `shell/storage.rs`. The runtime has one answer for each save. A second one, "late" and later "saved after all", could be taken for the answer to a newer save of the same source, because `SourceChange::Saved` does not say which one it means.
 
-**T221 · An older password is worth nothing once another was typed** · `review`
+**T221 · An older password is worth nothing once another was typed** · `done`
 `runtime`, module `passwords` · SRC-2 · after T220. Found in the review of T220, and older than it: the keychain asks its own question and keeps its thread, the server refuses the password that waits behind it, the human gives another one "until you quit", and then the older one went in. It stayed if somebody quit at once, if the server refused the other one too, or if the keychain did not give it back.
 - **Done when:** the keychain is free again and has nothing of it, in both places where it can have waited: behind another errand, and in the hands of the keychain. The source does not stay at "Saving". Tested with both answers, and with a server that takes, refuses, or has not answered when the app ends.
 - **How:** an answer notes the newest order to save as `given_up`, because nothing follows it until a server has taken the answer. `is_wanted` decides when the keychain gets to it. Then the source has no password, and not "only this session", or the interface would offer to store the one that the server has refused. It is not tried again either, because a server can count that.
@@ -811,7 +811,7 @@ report, then facts · GCP-1 to GCP-5, and the risks of B1 · the commands at any
 
 Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 → T312`
 
-**T301 · Types for clients, modes and masking** · `review`
+**T301 · Types for clients, modes and masking** · `done`
 `core`, `policy`, `runtime` · all of S3 · after S2
 - **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `PauseAgents`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
 - **`policy`:** `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
@@ -834,7 +834,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **Cost of `Snapshot`:** 0.5 ms in a debug build for 60 tabs, one with 1 MB of text, and 1,000 older runs. Without an agent, nothing is copied.
 - **Cost of the masked columns,** optimised: applying a new list takes 0.02 ms for 2,000 columns and 0.2 ms for 20,000. Preparing it takes 1.3 ms and 96 ms on another thread. Masking one more by hand takes 0.2 ms and 2.8 ms on the thread of the interface. Since then, each new list is also compared with what may be on the disk: 0.1 ms and 0.7 ms more in a debug build.
 
-**T302 · Values are masked by rule, by origin and by content** · `review`
+**T302 · Values are masked by rule, by origin and by content** · `done`
 `policy` · SAFE-1 · after T301
 - **Done when:** a table of cases covers names, rules by hand, unmasking, "made from a masked column", "not known", and JWTs, keys, card numbers and emails in text. In JSON, and in text that reads as a JSON object or array, a key that follows the name rules is masked at any depth and the rest stays readable. JSON that cannot be read, or that sits inside an array or a record, is masked as a whole. Nothing switches the content checks off.
 - **Differs from the plan:** in a column of text, JSON that cannot be read is masked as a whole only if a masked key is in it. With the plan's rule `{1,2,3}`, `(1,"a b")` and `{see below}` would read `[masked]`, and people would unmask without reading. In a column that the server calls JSON the plan's rule holds. `NULL` in a masked column is a mask too, so `for_agent` gives `None` only where the agent may know that there is nothing. `Output::Unknown` is always masked.
@@ -848,21 +848,33 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **After the third review:** a text is read in every way that somebody could mean, and everything that any of them finds is masked. Whoever adds a way to read, or ends a value elsewhere, adds the cases to `policy/tests/values/reviewed.rs`; no line leaves it without a word about who decided that.
 - **For T317 and S6:** the numbers of tokens that some services send are still masked where the name is singular, as `promptTokenCount` of Gemini and `input_token_count`, because only `token_count` itself was decided. A rule by hand opens them.
 
-**T303 · The server's statement tree is fetched and read strictly** · `todo`
+**T303 · The server's statement tree is fetched and read strictly** · `review`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
 - **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed, and the locks of the `Parse` are still held: another session's `ALTER TABLE` waits until the transaction ends. So no savepoint around it. Where the role may set `log_min_messages`, nothing is in the server's log.
-- **Careful:** first move the cases into a data file that Python and Rust both read, so that a new attack counts for both. The Python side needs `psycopg`, which `dev-env.sh` does not install yet.
+- **For T313:** `tree::fetch` gives the text of a tree, `tree::read` its queries. Run `read` and the judging in one `off_this_thread`, because the nodes borrow from the text. A name is a `Value::Word` with its backslashes, and `NOTHING` is `<>`. `read` limits the depth to 200 but not the number of nodes, so the limit for the walk (`WORK`) is yours. The cases are in `proof/cases.json`, `crate::proof` loads them, makes the schema and starts Python. The order matters, because a forged tree only works the second time. Attacks added here: `forged_t`, and a name that is cut at a line break of its own.
+- **For T506:** open the transaction, wait for its answer, then `fetch`, all inside one `turn`. Before the text goes out again to run, set `READING` again. `fetch` closes what it prepared; hand it out if you need the columns, instead of preparing once more. A tree of 16 MB or more is not known. A cancel does not end it, see `facts/postgres.md`, so with `Whose::Agent` `fetch` hangs up after a second of it and says `HungUp`: open a new session, and tell the agent that the statement is too large, not that the connection was lost.
 
-**T313 · The tree yields the same facts as the proof** · `todo`
+**T313 · The tree yields the same facts as the proof** · `review`
 `connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
-- **Done when:** all 605 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Done when:** all cases of `proof/cases.json`, and those for the human's results, for what a write fills and uses, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Since the third review:** only `text` and its kin, `json`, `jsonb` and arrays of these are read as constants, and only an ordinary table of a user counts as stored. Immutable functions of the server that take the number of an object go by a list, `BY_NUMBER` in `facts/allowed.rs`.
+- **Since the fifth review:** nobody takes the word "immutable" for code that is attached to a table, see `facts/attached.rs` and rule 7 in `SECURITY.md`. A policy for rows is the exception, by decision.
 - **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
+- **For T302 and T314:** `facts::Masks` has the same rule for names as the proof: one of the words between the underscores, upper and lower case alike. `policy` and the connector need one list. Masks by hand go in by the numbers of table and column, so they survive a rename. What is masked is worked out per family of tables in `facts/loading.rs`; the source menu can take its reasons from there. Whoever searches what leaves needs the same rule for keys as `Masks::key_in`: at every depth, in `json`, in `jsonb`, in every text that reads as an object or an array, and in a JSON string that holds such a text. An array or a record with JSON in it comes as masked, because nobody can search it. T314 cannot close one gap this way: a materialized view keeps its rows when a view below it is replaced, see "Known limits" in `SECURITY.md`.
+- **For T506, before the first row:** the locks of the check hold every table, but a new view in a schema that comes earlier in `search_path` takes the place of one at once. So: `BEGIN`, `judge`, decide, `READING` again, `DECLARE`, and then `facts::is_still` with the same text and what `judge` returned. It lets the server look at the text again and compares the whole tree, the types of the columns and the number over the catalog. Only after a yes, `FETCH`. After a no, roll back and judge again. Something else in the catalog can have changed, so a no is no attack; three in a row are an answer for the agent. What it cannot see: a function or a schema that somebody changes and changes back between `DECLARE` and this. To close that too, print the tree of the `DECLARE` itself and compare the query in it with one that `debug_print_parse` printed during the check.
+- **For T506 and T507:** `judge` takes the values of `$1`, `$2` and so on, as the server will get them. Comparing JSON with a parameter asks if its value is not given, or can be an object with a masked key. Send exactly these values afterwards.
+- **For T506, the order of what leaves:** if the statement has no `ORDER BY` of its own at the outermost level, sort the rows by what they show after masking, before the first one leaves. The server gives groups out in the order of what they were grouped by, which can be a masked email: `SELECT min(id), count(DISTINCT id) FROM orders GROUP BY meta->>'user'`. What remains is `LIMIT`, which picks the first of them, and `row_number()`, `ntile()`, `lag()` or `array_agg()`, which write the order into a value. Decided on 2027-01-02 as a known limit, see `SECURITY.md`.
+- **For T315 and T506:** call `facts::judge` in the open transaction, with one `Objects` for each source. `Objects` is empty after an error and after a dropped future, and stays right when the catalog changes. In a transaction that is `REPEATABLE READ` or `SERIALIZABLE`, nothing is known, because it does not see what others change. For a person's own transaction of that kind, T315 has to judge on a second session and accept that it does not see temporary tables there. `judge` asks the server nothing for a statement that is no query, so `SET TRANSACTION` still comes first. But once any statement was judged, it is too late for one.
+- **For T504:** `CREATE TABLE AS` and the others with a query inside come back as "a statement that is no query". Send the inner query by itself; the columns of its result are what fills the new table, as in the test of `fills`.
+- **For T505:** every use of a masked value is `UsedFor::Other`. To tell equality with one value apart, the proof needs a case for it first.
+- **For T507:** everything that parses shares one thread. A person goes first there, see `later` in `language/parser.rs`, and what nobody waits for any more is skipped. So ten agents delay a person by the one text that is being parsed: up to two seconds with 1 MB, and 0.14 s with the limit of 100 KB.
+- **For T803:** `side_effects` is empty, and `undo` is "cannot tell" for every write. Triggers and cascades are not in the tree.
 
 **T304 · Everything an agent does passes one door** · `todo`
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
 - **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
 
-**T305 · Clients, audit entries and masking rules are stored** · `review`
+**T305 · Clients, audit entries and masking rules are stored** · `done`
 `store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
 - **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
 - **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5, and T508 builds what was decided since.
@@ -873,7 +885,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T514 and words of the human's own in S5:** `SourcePolicy` with another `NameRule` than the standard one is refused, because there is no column for it. Left out without a word, more would be open after a restart.
 - **For T1006 and T1010:** two triggers keep entries from being changed and deleted. Deleting up to a date needs a migration that takes one of them away. There is an index by agent and time, and none by source or decision.
 
-**T306 · The port accepts only known clients** · `review`
+**T306 · The port accepts only known clients** · `done`
 `mcp`, module `http` · AGT-3, AGT-2 · after T301
 - **Done when:** a foreign `Host` or any `Origin` is refused before the token is looked at. Ten wrong tokens a minute do not slow a valid one. A real `rmcp` client gets an answer with 2026-07-28 and with 2025-11-25.
 - **Tried with Claude Code 2.1.358 too:** it connects, and shows our message for a token that we do not know. See `facts/mcp.md`.
@@ -924,8 +936,10 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `connector-postgres` module `read`, `runtime` · AGT-12 · after T313
 - **Done when:** rows reach the human as fast as before, also when the check hangs. Until `ResultChecked`, the agent's side has no values. Temporary tables and a changed `search_path` are judged correctly. With mode Off no tree is fetched. A result from before the mode was set says "Run it again to share it."
 
-**T316 · Reading a masked JSON key counts as a use** · `todo`
+**T316 · Reading a masked JSON key counts as a use** · `review`
 `connector-postgres`, module `facts` · SAFE-1 · after T313
+- **Done with T313,** if the next review agrees. The list is in `facts/allowed.rs`, the rest in `facts/walk/json.rs` and `facts/walk/stored.rs`.
+- **What proves it,** by the names of the groups in `proof/cases.json`: "keys in JSON", "the text behind a harmless key can hold masked keys", "the JSON value goes by its position", "a constant can hide an object", "JSON inside other types", "JSON that is made from a text inside an array", "an array, a row or bytes are no JSON any more", "CASE compares", "the order inside of an aggregate or a window", "a text that is equal to the text behind a key", "two stored texts may be the same", "a text that is cut can have lost the key" and "equal is more than the same letters", then `given` for parameters and `temporary` for tables of the session. What stays free is in `daily`. The tests are in `facts/tests/cases.rs`, `python.rs` compares them with the proof, and `twins.rs` asks the server itself whether a masked value shows.
 - **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
 - **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
 - **Careful:** a key that is unmasked opens its value and nothing more. An email, a token, a key or a card number in it still leaves as a mask, because every value is looked into and nothing switches that off.
@@ -1352,6 +1366,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T507 · Agent runs are limited and queued** · `todo`
 `runtime`, module `agent_runs` · AGT-9 · after T505, T506
 - **Done when:** two run per source, ten wait, the next is refused. The human's run in a tab cancels the agent's read there. Pausing, revoking, a lower mode and closing the tab each end a run within 1 s and give their reason. Editing during the check cancels the run.
+- **Decided on 2027-01-01:** an agent's statement may be 100 KB long, and a source checks one of them at a time. Everything that parses shares one thread, so a longer one would delay a person's run. A longer text is refused before it is parsed, with the limit in the answer.
 
 **T508 · The agent runs, waits and cancels** · `todo`
 `mcp`, module `tools` · AGT-9 · after T507

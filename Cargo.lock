@@ -7944,6 +7944,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "serde",
+ "serde_json",
  "socket2",
  "tandem-connector-api",
  "tandem-testkit",

@@ -276,15 +276,23 @@ impl AsyncRead for Line {
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let before = buffer.filled().len();
-        ready!(self.stream().poll_read(context, buffer))?;
-        if let Some((doorman, listener)) = &mut self.watched {
+        loop {
+            ready!(self.stream().poll_read(context, buffer))?;
+            let read = buffer.filled().len();
+            let Some((doorman, listener)) = &mut self.watched else {
+                return Poll::Ready(Ok(()));
+            };
             // If he says no, the driver gets this error and never sees what was read.
             let after = doorman
                 .look(&mut buffer.filled_mut()[before..])
                 .map_err(io::Error::other)?;
-            listener.listen(after);
+            let left_out = after.len() - listener.listen(after);
+            buffer.set_filled(read - left_out);
+            // To read nothing means that the connection has ended. So if all of it was left out, this reads on.
+            if read == before || read - left_out > before {
+                return Poll::Ready(Ok(()));
+            }
         }
-        Poll::Ready(Ok(()))
     }
 }
 

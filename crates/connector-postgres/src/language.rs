@@ -11,6 +11,9 @@ mod split;
 pub(crate) mod tests;
 mod words;
 
+#[cfg(test)]
+pub(crate) use parser::on_the_thread_of_the_parser;
+pub(crate) use parser::{later, tokens};
 use tandem_connector_api::{
     Language, LineState, QuickLook, RelationRef, StatementSpan, StatementWish, Syntax, TextRange,
 };
