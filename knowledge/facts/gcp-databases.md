@@ -80,12 +80,18 @@ The environment of the child: `CLOUDSDK_AUTH_ACCESS_TOKEN` removed, and set `CLO
 | Login refused by the API (401) | `UNAUTHENTICATED: …` | 3, 1.5 to 2 s |
 | Too many requests (429), not available (503) | `HttpError accessing <…>: response: …` with the JSON | 5, **29 to 35 s** |
 | Nobody answers on the line | `gcloud crashed (ConnectionError): …` | **27 s** |
+| Nobody answers when gcloud wants a new token | `There was a problem refreshing your current auth tokens: HTTPSConnectionPool(…): Max retries exceeded …`, and then "Please run: gcloud auth login" | 0, 1 s |
 | A server that says nothing | `gcloud crashed (ReadTimeout): …` | 5 times 300 s (source); with `CLOUDSDK_CORE_HTTP_TIMEOUT=3` 43 s in all (tested) |
 
 - **Cloud SQL says "does not have permission" also when the API is switched off.** Only the line with the `reason`, or the words behind it, tell the two apart. (tested)
+- **Without a network gcloud can read like an expired login.** When its token has run out, it fails at the new one and tells the person to log in. (tested) Only `invalid_grant` and `Reauthentication failed` mean an expired login, not "problem refreshing". How often the token has run out is not measured; Google gives them for an hour. (unverified)
+- **`gcloud sql instances describe` has words of its own for a missing permission:** `There was no instance found at projects/P/instances/I or you are not authorized to access it.`, without a `reason`. It is not `NOT_FOUND` and does not mean that the instance is gone. With the second lock below it says the same when the API is switched off. (tested, and read in the source)
+  - Its texts for 429 and 503 are `RESOURCE_EXHAUSTED: …` and `UNAVAILABLE: …`, not `HttpError accessing`. (tested)
 - **A region that does not answer.** AlloyDB: exit code 0, the list without it, and on standard error `WARNING: The following locations were unreachable: projects/P/locations/R`. Cloud SQL: exit code 0, the list without it, **and nothing else**. The API does say it, in `warnings`, but gcloud drops that. (tested)
   - So whether an instance of Cloud SQL is gone: `gcloud sql instances describe I --project=P`, which fails with `NOT_FOUND`. (tested) What it says while the region is silent is open. (unverified)
   - `--log-http` prints the API's answer with the warning to standard error, and the token as `--- Token Redacted ---`. (tested) It is a debugging output; I would not build on it.
+
+To repeat this table: `cargo test-one tandem-testkit --test google -- --ignored --nocapture` asks the real gcloud and the fake one the same questions, about three and a half minutes long, and nothing reaches Google.
 
 **Does gcloud switch on an API?** Yes. Without `--quiet` it asks "API […] not enabled on project […]. Would you like to enable and retry?", and it takes the answer from standard input even when that is a pipe. With `y` both `alloydb` lists and `sql instances list` sent `…:enable` for their API. (tested) Three locks, each enough alone for these commands:
 
