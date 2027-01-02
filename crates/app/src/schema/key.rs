@@ -11,6 +11,8 @@ pub(crate) enum Key {
     /// A group of sources, by [`GroupName::key`].
     Group(String),
     Source(SourceId),
+    /// The row of what PostgreSQL itself has in this source.
+    System(SourceId),
     /// Something in the schema with this name.
     In(SourceId, String, Thing),
     /// Words in the place of rows, below the row that they are about.
@@ -80,6 +82,8 @@ impl Key {
         let (source, schema, thing) = match self {
             Self::Group(name) => return format!("group/{}", part(name)),
             Self::Source(source) => return source.number().to_string(),
+            // No schema has an empty name.
+            Self::System(source) => return format!("{}//system", source.number()),
             Self::In(source, schema, thing) => (source, schema, thing),
             Self::Words(about, Words::Quiet) => return format!("{}/…", about.path()),
             Self::Words(about, Words::Message) => return format!("{}/message", about.path()),
@@ -117,6 +121,8 @@ pub(crate) struct Turned {
     /// Without a filter they are those of the [`tandem_core::Layout`], which keeps them.
     groups: HashSet<String>,
     sources: HashSet<SourceId>,
+    /// Those whose row of system schemas it is.
+    systems: HashSet<SourceId>,
     schemas: HashMap<SourceId, HashMap<String, InSchema>>,
 }
 
@@ -141,7 +147,7 @@ impl InSchema {
 impl Turned {
     /// Whether anything that a source contains was unfolded, or a source itself.
     pub fn is_empty(&self) -> bool {
-        self.sources.is_empty() && self.schemas.is_empty()
+        self.sources.is_empty() && self.systems.is_empty() && self.schemas.is_empty()
     }
 
     /// A group is unfolded at first.
@@ -161,6 +167,10 @@ impl Turned {
         self.sources.contains(&source)
     }
 
+    pub fn system(&self, source: SourceId) -> bool {
+        self.systems.contains(&source)
+    }
+
     pub fn within(&self, source: SourceId, schema: &str) -> Option<&InSchema> {
         self.schemas.get(&source)?.get(schema)
     }
@@ -169,6 +179,7 @@ impl Turned {
         match key {
             Key::Group(name) => self.groups.contains(name),
             Key::Source(source) => self.source(*source),
+            Key::System(source) => self.system(*source),
             Key::In(source, schema, thing) => self
                 .within(*source, schema)
                 .is_some_and(|schema| schema.has(thing)),
@@ -184,6 +195,7 @@ impl Turned {
         match key {
             Key::Group(name) => put(&mut self.groups, name, turned),
             Key::Source(source) => put(&mut self.sources, source, turned),
+            Key::System(source) => put(&mut self.systems, source, turned),
             Key::In(source, schema, thing) => {
                 let schemas = self.schemas.entry(*source).or_default();
                 let schema = schemas.entry(schema.clone()).or_default();
@@ -200,6 +212,7 @@ impl Turned {
     /// Forgets what belongs to sources that are gone.
     pub fn keep(&mut self, is_there: impl Fn(SourceId) -> bool) {
         self.sources.retain(|source| is_there(*source));
+        self.systems.retain(|source| is_there(*source));
         self.schemas.retain(|source, _| is_there(*source));
     }
 }

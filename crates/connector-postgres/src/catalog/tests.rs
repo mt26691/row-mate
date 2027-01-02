@@ -14,6 +14,7 @@ mod described;
 mod many;
 mod objects;
 mod schemas;
+mod system;
 mod trouble;
 
 /// What arrived, piece by piece.
