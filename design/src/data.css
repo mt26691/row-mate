@@ -1,7 +1,7 @@
 /* Sources, schema, editor, tabs, running, results, library, settings: only what app.css does not have. Prefix new classes to avoid clashes. */
 .d-rel{position:relative}
 .btn.bare[aria-pressed=true]{background:var(--human-tint)}
-.field.d-wrong{border-color:var(--error)}
+.field.d-wrong,.seg.d-wrong{border-color:var(--error)}
 .field.d-search{gap:8px;color:var(--text-3)}.field.d-search b{color:var(--text);font-weight:400}
 
 
@@ -24,7 +24,7 @@
 .d-msg{display:block;margin-top:5px;color:var(--text-2)}.d-msg b{color:var(--error);display:block}
 .d-msg.q b{color:var(--text);display:inline}.d-msg.w b{color:var(--warning)}
 .d-form{padding:14px;display:grid;gap:10px;align-content:start}
-.d-form .rowf{grid-template-columns:78px 1fr}
+.d-form>p{font-size:12px}.d-form .rowf{grid-template-columns:78px 1fr}
 .d-set{border:1px solid var(--line);border-radius:6px;background:var(--canvas);font-size:12px}
 .d-set li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:9px 12px;border-top:1px solid var(--line);align-items:center}
 .d-set li:first-child{border-top:0}
