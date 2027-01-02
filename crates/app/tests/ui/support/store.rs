@@ -17,8 +17,11 @@ use tandem_core::{
 pub struct MemoryStore {
     kept: Arc<Mutex<Kept>>,
     disk_is_full: Arc<AtomicBool>,
+    /// How often it still works before it is full.
+    room_for: Arc<Mutex<Option<usize>>>,
     keychain_is_locked: Arc<AtomicBool>,
     takes: Arc<Mutex<Duration>>,
+    source_takes: Arc<Mutex<Duration>>,
 }
 
 #[derive(Default)]
@@ -33,6 +36,26 @@ impl MemoryStore {
     /// Whether it refuses every source and all tabs from now on.
     pub fn fill_disk(&self, full: bool) {
         self.disk_is_full.store(full, Ordering::Relaxed);
+        *self.room_for.lock().expect("nobody panics with it") = None;
+    }
+
+    /// It takes what comes so many times, and then it is full.
+    #[allow(dead_code, reason = "only the tests about quitting need it")]
+    pub fn leave_room_for(&self, saves: usize) {
+        self.fill_disk(false);
+        *self.room_for.lock().expect("nobody panics with it") = Some(saves);
+    }
+
+    fn has_room(&self) -> bool {
+        match &mut *self.room_for.lock().expect("nobody panics with it") {
+            _ if self.disk_is_full.load(Ordering::Relaxed) => false,
+            Some(0) => false,
+            Some(saves) => {
+                *saves -= 1;
+                true
+            }
+            None => true,
+        }
     }
 
     /// Whether it takes, gives and deletes no password from now on.
@@ -44,6 +67,12 @@ impl MemoryStore {
     #[allow(dead_code, reason = "only `examples/look.rs` has time for it")]
     pub fn take_time(&self, takes: Duration) {
         *self.takes.lock().expect("nobody panics with it") = takes;
+    }
+
+    /// How long it takes to save a source. The tabs are saved as fast as before.
+    #[allow(dead_code, reason = "only the tests about quitting need it")]
+    pub fn take_time_for_sources(&self, takes: Duration) {
+        *self.source_takes.lock().expect("nobody panics with it") = takes;
     }
 
     /// As if it had been stored before.
@@ -66,6 +95,13 @@ impl MemoryStore {
             .any(|(other, ..)| *other == source)
     }
 
+    /// A source as it is on the disk now.
+    pub fn saved_source(&self, source: SourceId) -> Option<Source> {
+        let kept = self.kept();
+        let mut sources = kept.sources.iter();
+        sources.find(|kept| kept.id == source).cloned()
+    }
+
     /// The tabs and the layout as they are on the disk now.
     pub fn saved(&self) -> Option<StoredWorkspace> {
         self.kept().workspace.clone()
@@ -84,7 +120,8 @@ impl SourceStore for MemoryStore {
     }
 
     fn save_source(&self, source: &Source) -> Result<(), StoreError> {
-        if self.disk_is_full.load(Ordering::Relaxed) {
+        std::thread::sleep(*self.source_takes.lock().expect("nobody panics with it"));
+        if !self.has_room() {
             return Err(StoreError::NotWritable);
         }
         let mut kept = self.kept();
@@ -164,7 +201,7 @@ impl WorkspaceStore for MemoryStore {
         now: &StoredWorkspace,
         _before: Option<&StoredWorkspace>,
     ) -> Result<(), StoreError> {
-        if self.disk_is_full.load(Ordering::Relaxed) {
+        if !self.has_room() {
             return Err(StoreError::DiskFull);
         }
         self.kept().workspace = Some(now.clone());
