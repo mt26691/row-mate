@@ -295,7 +295,9 @@ pub fn last_search(applied: &Applied) -> u64 {
         Effect::FindMasked { order, .. } => Some(order.number),
         _ => None,
     });
-    searches.next_back().expect("nobody looks for masked columns")
+    searches
+        .next_back()
+        .expect("nobody looks for masked columns")
 }
 
 pub fn agent() -> Actor {

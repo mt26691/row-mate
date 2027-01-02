@@ -282,6 +282,8 @@ pub struct FakeStore {
     /// Every time that somebody tried to save what holds for agents, and the states that were saved.
     pub agent_tries: Mutex<Vec<Instant>>,
     pub agents: Mutex<Vec<StoredAgents>>,
+    /// Whether what holds for agents can be read.
+    pub agents_read: Mutex<Mood>,
     /// Which sources and which passwords there were after each change. If the app had ended there, the next start would
     /// have found this.
     pub history: Mutex<Vec<(BTreeSet<SourceId>, BTreeSet<SourceId>)>>,
@@ -473,13 +475,9 @@ impl WorkspaceStore for FakeStore {
 
 impl AgentStore for FakeStore {
     fn agents(&self) -> Result<StoredAgents, StoreError> {
-        Ok(self
-            .agents
-            .lock()
-            .unwrap()
-            .last()
-            .cloned()
-            .unwrap_or_default())
+        Mood::act(&self.agents_read, StoreError::NotReadable)?;
+        let saved = self.agents.lock().unwrap().last().cloned();
+        Ok(saved.unwrap_or_default())
     }
 
     fn save_agents(

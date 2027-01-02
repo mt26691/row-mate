@@ -11,7 +11,7 @@ use tandem_core::{
 use tandem_runtime::{AgentError, AgentView, Answers, Call, Retry, new_token};
 use tandem_testkit::{FakeConnector, script};
 use tokio::runtime::Handle;
-use tokio::time::{Instant, sleep};
+use tokio::time::sleep;
 
 use crate::support::{App, FakeStore, Mood};
 
@@ -44,11 +44,10 @@ fn every_call() -> Vec<Call> {
     ]
 }
 
-async fn refused(view: &AgentView, client: ClientId, code: Code) {
+async fn refused(view: &AgentView, client: ClientId, why: Reason) {
+    let expected = AgentError::from(why);
     for call in every_call() {
-        let error = view.call(client, call).await.unwrap_err();
-        assert_eq!(error.code, code);
-        assert!(!error.message.is_empty() && !error.hint.is_empty());
+        assert_eq!(view.call(client, call).await, Err(expected.clone()));
     }
 }
 
@@ -97,7 +96,7 @@ async fn a_token_is_known_from_the_moment_on_in_which_it_is_made_until_it_is_rev
 
     app.press(Command::ClientRevoked { client });
     assert_eq!(view.identify(&new), Err(unknown));
-    refused(&view, client, Code::NotAllowed).await;
+    refused(&view, client, Reason::UnknownClient).await;
 }
 
 /// It must not look as if it worked.
@@ -107,9 +106,7 @@ async fn nothing_is_answered_before_it_is_built() {
     let (client, _) = app.connect_agent();
     app.let_agents_see(SourceId::new(1));
     let view = app.runtime().agent_view();
-    refused(&view, client, Code::NotAllowed).await;
-    let error = view.call(client, Call::SourcesList).await.unwrap_err();
-    assert_eq!(error, Reason::NotBuilt.into());
+    refused(&view, client, Reason::NotBuilt).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -119,9 +116,9 @@ async fn while_agents_are_paused_they_hear_that_and_nothing_else() {
     let view = app.runtime().agent_view();
     app.press(Command::PauseAgents { pause: true });
     assert_eq!(view.identify(&token), Ok(client));
-    refused(&view, client, Code::PausedByHuman).await;
+    refused(&view, client, Reason::Paused).await;
     app.press(Command::PauseAgents { pause: false });
-    refused(&view, client, Code::NotAllowed).await;
+    refused(&view, client, Reason::NotBuilt).await;
 }
 
 /// Somebody with a good token must not hear that it is a wrong one.
@@ -133,7 +130,7 @@ async fn without_an_interface_nobody_is_called_a_stranger() {
     drop(app.runtime.take());
     let error = view.identify(&token).unwrap_err();
     assert_eq!(error.code, Code::SourceUnavailable);
-    refused(&view, client, Code::SourceUnavailable).await;
+    refused(&view, client, Reason::Stopped).await;
 
     let parts = tandem_runtime::Parts {
         postgres: Arc::new(FakeConnector::new()),
@@ -143,6 +140,20 @@ async fn without_an_interface_nobody_is_called_a_stranger() {
     let (new, _answers): (_, Answers) = tandem_runtime::Runtime::start(&Handle::current(), parts);
     let error = new.agent_view().identify(&token).unwrap_err();
     assert_eq!(error.code, Code::SourceUnavailable, "before the first one");
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_the_clients_cannot_be_read_nobody_is_called_a_stranger_either() {
+    let store = Arc::new(FakeStore::default());
+    let mut first = app(&store);
+    let (client, token) = first.connect_agent();
+    first.runtime().closer().close().await;
+    *store.agents_read.lock().unwrap() = Mood::Refuses;
+
+    let next = app(&store);
+    let view = next.runtime().agent_view();
+    assert_eq!(view.identify(&token), Err(Reason::Stopped.into()));
+    refused(&view, client, Reason::Stopped).await;
 }
 
 /// The thread of the interface does nothing here but wait for the other one.
@@ -166,19 +177,13 @@ fn an_agent_is_answered_while_the_interface_is_busy() {
 async fn what_is_decided_about_agents_is_saved_at_once() {
     let store = Arc::new(FakeStore::default());
     let mut app = app(&store);
-    let start = Instant::now();
     let (client, _) = app.connect_agent();
+    sleep(Duration::from_millis(1)).await;
     let saved = || store.agents.lock().unwrap().clone();
-    while saved().is_empty() {
-        tokio::task::yield_now().await;
-    }
     assert!(saved()[0].clients.contains_key(&client));
     app.press(Command::ClientRevoked { client });
-    while saved().len() < 2 {
-        tokio::task::yield_now().await;
-    }
+    sleep(Duration::from_millis(1)).await;
     assert!(saved()[1].clients.is_empty());
-    assert!(start.elapsed() < Duration::from_millis(500));
     assert!(!*store.misled.lock().unwrap());
 }
 
@@ -197,12 +202,13 @@ async fn agents_are_stopped_while_their_rules_cannot_be_saved_and_go_on_by_thems
     assert_eq!(app.workspace.agents_state(), AgentsState::Stopped(full));
     let view = app.runtime().agent_view();
     assert_eq!(view.identify(&token), Ok(client));
-    refused(&view, client, Code::SourceUnavailable).await;
+    refused(&view, client, Reason::Stopped).await;
 
     store.set_disk(Mood::Works);
     app.until(|app| app.workspace.agents_state() == AgentsState::Allowed)
         .await;
-    assert!(store.agents.lock().unwrap().last().unwrap().clients.len() == 1);
+    let saved = store.agents.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((saved.clients.len(), saved.paused), (1, false));
     let told = app.heard.iter().filter_map(|(_, command)| match command {
         Command::AgentStorageChanged(state) => Some(*state),
         _ => None,
