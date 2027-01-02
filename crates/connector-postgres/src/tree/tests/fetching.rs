@@ -423,7 +423,9 @@ async fn a_tree_that_is_too_long_is_not_known_and_the_transaction_goes_on() {
 /// A server that is far away. Everything from it comes at this pace.
 async fn slowly(login: &Login, bytes: usize, every: Duration) -> Login {
     let mut login = login.clone();
-    let SourceConfig::Postgres(config) = &mut login.config;
+    let SourceConfig::Postgres(config) = &mut login.config else {
+        panic!("not PostgreSQL")
+    };
     let server = (config.host.clone(), config.port);
     let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
     config.port = gate.local_addr().unwrap().port();

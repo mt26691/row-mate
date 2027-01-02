@@ -653,7 +653,9 @@ fn the_question_goes_when_its_source_is_another_one_now(cx: &mut TestAppContext)
             let source = desk.workspace().source(PRODUCTION).unwrap();
             source.as_ref().clone()
         });
-        let SourceConfig::Postgres(mut config) = source.config;
+        let SourceConfig::Postgres(mut config) = source.config else {
+            panic!("not PostgreSQL")
+        };
         let (mut name, mut environment) = (source.name, source.environment);
         match what {
             "environment" => environment = Environment::Staging,

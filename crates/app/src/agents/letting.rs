@@ -76,7 +76,11 @@ impl Render for Letting {
             // The tabs close it in this moment.
             return div().into_any_element();
         };
-        let SourceConfig::Postgres(config) = &source.config;
+        let config = match &source.config {
+            SourceConfig::Postgres(config) => config,
+            // `core` lets nobody in there, so nothing asks.
+            SourceConfig::BigQuery(_) => return div().into_any_element(),
+        };
         let facts = text::what_they_see(&foreign::name(&config.role));
         let for_good = text::for_good();
         let says = [text::EVERY_AGENT.to_owned()]

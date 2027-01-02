@@ -102,7 +102,9 @@ struct Both {
 impl Both {
     async fn on(db: Database) -> Self {
         let login = schema(&db).await;
-        let SourceConfig::Postgres(config) = &login.config;
+        let SourceConfig::Postgres(config) = &login.config else {
+            panic!("not PostgreSQL")
+        };
         Self {
             python: Python::start(&db, &config.role),
             session: session(&login).await,
