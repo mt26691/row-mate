@@ -473,6 +473,11 @@ impl Opened {
         VisualTestContext::from_window(self.window, cx).deactivate_window();
     }
 
+    pub fn come_back(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+    }
+
     /// Lets happen whatever can happen without waiting. An answer can lead to the next question, so more than once.
     pub fn settle(&self, cx: &mut TestAppContext) {
         for _ in 0..5 {

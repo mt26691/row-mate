@@ -738,6 +738,47 @@ fn without_the_columns_agents_get_nothing_and_somebody_can_try_again(cx: &mut Te
     assert!(!there(&opened, ("agents-read-again", 2_u64), cx));
 }
 
+/// The button goes as soon as it is pressed, or when somebody else has the columns read.
+#[gpui_kit::test]
+fn whoever_reads_the_columns_again_stays_at_that_source(cx: &mut TestAppContext) {
+    for by_key in [true, false] {
+        let opened = page(given(), cx);
+        opened.click(("agents-turn", 2_u64), cx);
+        walk_to(&opened, ("agents-read-again", 2_u64), cx);
+        opened.without_runtime(cx, |cx, opened| {
+            match by_key {
+                true => opened.press("enter", cx),
+                false => {
+                    let again = Command::FindMasked { source: STAGING };
+                    opened.send(cx, again).unwrap();
+                }
+            }
+            assert!(!there(opened, ("agents-read-again", 2_u64), cx));
+            assert_focus(opened, ("agents-turn", 2_u64), cx);
+        });
+        opened.close_window(cx);
+    }
+}
+
+/// Nobody has thought of each button that can go while somebody stands on it. Then the page itself has the keyboard, and the
+/// shortcuts work.
+#[gpui_kit::test]
+fn what_goes_without_a_word_leaves_the_keyboard_to_the_page(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    opened.click(("agents-turn", 2_u64), cx);
+    walk_to(&opened, "agents-copy-grants", cx);
+    let off = Command::SetAgentMode {
+        source: STAGING,
+        mode: AgentMode::Off,
+        for_production: false,
+    };
+    opened.send(cx, off).unwrap();
+    opened.settle(cx);
+    assert!(!there(&opened, "agents-copy-grants", cx));
+    opened.press("secondary-w", cx);
+    assert!(!there(&opened, "agents-connect", cx));
+}
+
 #[gpui_kit::test]
 fn what_an_administrator_has_to_run_is_for_what_agents_see(cx: &mut TestAppContext) {
     let opened = page(given(), cx);

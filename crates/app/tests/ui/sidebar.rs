@@ -6,7 +6,7 @@ use gpui_kit::{
     ElementId, Role, TestAppContext,
     test::{TestQueryExt, TestWindowExt},
 };
-use tandem_core::{Command, Environment, SourceConfig};
+use tandem_core::{Command, Environment, SourceConfig, SourceId};
 
 pub const FIRST: (&str, u64) = ("source", 1);
 pub const SECOND: (&str, u64) = ("source", 2);
@@ -162,4 +162,61 @@ fn a_long_list_follows_the_keyboard(cx: &mut TestAppContext) {
             );
         });
     }
+}
+
+/// What is left is a row for a source that this version cannot use, and nothing can be filtered.
+#[gpui_kit::test]
+fn a_button_that_goes_leaves_the_keyboard_to_the_tree(cx: &mut TestAppContext) {
+    let opened = Given::new()
+        .source("orders-dev")
+        .unreadable("reports-archive", None)
+        .open(cx);
+    opened.press("secondary-1", cx);
+    for _ in 0..3 {
+        if opened.look(cx, |window, _| has_focus(window, "sidebar-filter")) {
+            break;
+        }
+        opened.press("shift-tab", cx);
+    }
+    opened.look(cx, |window, _| assert!(has_focus(window, "sidebar-filter")));
+    let remove = Command::RemoveSource {
+        source: SourceId::new(1),
+        leave_password: false,
+    };
+    opened.send(cx, remove).unwrap();
+    opened.settle(cx);
+    opened.look(cx, |window, _| {
+        assert!(window.try_find("sidebar-filter").is_none());
+        assert!(
+            has_focus(window, "sources"),
+            "the next key goes to the rows"
+        );
+    });
+}
+
+/// Somebody waits in another program for what this button belongs to. Nobody is told then that the focus is gone.
+#[gpui_kit::test]
+fn a_button_that_goes_in_the_background_leaves_the_keyboard_to_the_tree(cx: &mut TestAppContext) {
+    let opened = Given::new()
+        .source("orders-dev")
+        .unreadable("reports-archive", None)
+        .open(cx);
+    opened.press("secondary-1", cx);
+    for _ in 0..3 {
+        if opened.look(cx, |window, _| has_focus(window, "sidebar-filter")) {
+            break;
+        }
+        opened.press("shift-tab", cx);
+    }
+    opened.look(cx, |window, _| assert!(has_focus(window, "sidebar-filter")));
+    opened.leave_window(cx);
+    let remove = Command::RemoveSource {
+        source: SourceId::new(1),
+        leave_password: false,
+    };
+    opened.send(cx, remove).unwrap();
+    opened.settle(cx);
+    opened.come_back(cx);
+    opened.settle(cx);
+    opened.look(cx, |window, _| assert!(has_focus(window, "sources")));
 }

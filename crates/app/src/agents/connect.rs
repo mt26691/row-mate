@@ -5,6 +5,7 @@
 
 use super::{
     marked,
+    seen::RowButtons,
     setup::{Kind, Token},
 };
 use crate::{
@@ -43,6 +44,8 @@ use gpui_kit::{
     px, relative,
 };
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -82,7 +85,9 @@ pub(crate) struct Connect {
     /// Of the button that makes another token.
     again: FocusHandle,
     pub(super) copy_grants: FocusHandle,
-    _events: [Subscription; 2],
+    /// The buttons of each source. Made when it is drawn first.
+    pub(super) rows: RefCell<HashMap<SourceId, RowButtons>>,
+    _events: [Subscription; 3],
 }
 
 /// In characters. A longer name pushes everything else out of the title bar.
@@ -151,6 +156,7 @@ impl Connect {
                     _ => {}
                 };
             }),
+            cx.on_focus_lost(window, |page, window, cx| page.stay_in_row(window, cx)),
         ];
         Self {
             desk,
@@ -164,6 +170,7 @@ impl Connect {
             kinds: cx.focus_handle(),
             again: cx.focus_handle(),
             copy_grants: cx.focus_handle(),
+            rows: RefCell::default(),
             _events: events,
         }
     }

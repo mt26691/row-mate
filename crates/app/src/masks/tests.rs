@@ -234,6 +234,27 @@ fn act_on(opened: &Opened, column: &str, cx: &mut TestAppContext) {
     opened.click(("masks-act", at), cx);
 }
 
+/// Goes with the Tab key until it is there.
+#[track_caller]
+fn walk_to(opened: &Opened, id: &'static str, cx: &mut TestAppContext) {
+    for _ in 0..60 {
+        if opened.look(cx, |window, _| {
+            window.try_find(id).is_some() && has_focus(window, id)
+        }) {
+            return;
+        }
+        opened.press("tab", cx);
+    }
+    panic!("no Tab leads to {id}");
+}
+
+/// The names in the question, in their order.
+fn copies(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
+    (0..9_usize)
+        .map_while(|at| says(opened, ("unmask-copy", at), cx))
+        .collect()
+}
+
 fn choose(opened: &Opened, label: &str, cx: &mut TestAppContext) {
     press(opened, Role::RadioButton, label, cx);
 }
@@ -279,6 +300,39 @@ fn a_source_without_a_masked_column_says_so(cx: &mut TestAppContext) {
     read_schemas(&opened, cx);
     assert_eq!(rows(&opened, cx).len(), 9);
     assert_focus(&opened, "masks-filter", cx);
+}
+
+/// Nobody could say which copies go with it, and no list is not the same as a list without copies.
+#[gpui_kit::test]
+fn without_a_list_nothing_is_unmasked_and_the_page_says_why(cx: &mut TestAppContext) {
+    let opened = given().open(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        open_page(opened, cx);
+        assert!(!there(opened, "masks-count", cx), "nobody knows how many");
+        answer(opened, Err(RunError::ConnectionLost), cx);
+        assert!(!there(opened, "masks-count", cx));
+    });
+    choose(&opened, text::ALL, cx);
+    read_schemas(&opened, cx);
+    assert_says(&opened, "masks-count", "9 columns", cx);
+    opened.without_runtime(cx, |cx, opened| {
+        for is_being_read in [false, true] {
+            act_on(opened, "public.customers.email", cx);
+            assert!(!there(opened, "unmask", cx), "{is_being_read}");
+            let (what, why) = text::not_yet("orders-dev");
+            assert_says(opened, "masks-problem", &format!("{what} {why}"), cx);
+            if !is_being_read {
+                // To hide something is never too early, and then the columns are read again.
+                act_on(opened, "public.customers.note", cx);
+                assert!(!there(opened, "masks-problem", cx));
+            }
+        }
+        answer(opened, Ok((list(), tables())), cx);
+        assert!(!there(opened, "masks-problem", cx), "now it is possible");
+        act_on(opened, "public.customers.email", cx);
+        assert_eq!(copies(opened, cx), ["public.customer_contact.mail"]);
+        assert!(!there(opened, "unmask-doubt", cx));
+    });
 }
 
 // ------------------------------------------------------------ why a column is masked
@@ -432,6 +486,82 @@ fn a_question_that_is_answered_already_goes(cx: &mut TestAppContext) {
     assert!(!there(&opened, "unmask", cx));
 }
 
+/// Between a yes and the next list, and after that one failed, the last list is not the whole truth any more.
+#[gpui_kit::test]
+fn what_was_unmasked_a_moment_ago_counts_in_the_next_question(cx: &mut TestAppContext) {
+    for has_failed in [false, true] {
+        let opened = page(cx);
+        act_on(&opened, "public.customers.email", cx);
+        opened.without_runtime(cx, |cx, opened| {
+            opened.click("unmask-yes", cx);
+            if has_failed {
+                answer(opened, Err(RunError::ConnectionLost), cx);
+            }
+            let rows = rows(opened, cx);
+            let is_there = |name: &str| rows.iter().any(|row| row.starts_with(name));
+            assert!(
+                !is_there("public.customer_contact.mail. "),
+                "it is open with its original: {rows:#?}"
+            );
+
+            act_on(opened, "public.customer_contact.mail_or_phone", cx);
+            let about = says(opened, ("unmask-about", 1_usize), cx);
+            let stays = text::original_stays("public.customers.phone");
+            assert_eq!(about, Some(stays), "and not the email too");
+            assert_eq!(says(opened, ("unmask-about", 2_usize), cx), None);
+            opened.press("escape", cx);
+
+            act_on(opened, "public.customers.phone", cx);
+            let both = "public.customer_contact.mail_or_phone";
+            assert_eq!(copies(opened, cx), [both]);
+            let doubt = match has_failed {
+                true => text::NOT_READ_AGAIN,
+                false => text::BEING_READ_AGAIN,
+            };
+            assert_says(opened, "unmask-doubt", doubt, cx);
+            let question = opened.for_screen_reader(cx).to_string();
+            assert!(question.contains(&format!("{both}. {doubt}")), "{question}");
+        });
+        opened.close_window(cx);
+    }
+}
+
+/// The list that comes while somebody reads the question can name another copy.
+#[gpui_kit::test]
+fn the_question_follows_the_list(cx: &mut TestAppContext) {
+    let opened = page(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        opened.click("masks-check", cx);
+        act_on(opened, "public.customers.email", cx);
+        assert_says(opened, "unmask-doubt", text::BEING_READ_AGAIN, cx);
+        let mut now = list();
+        let why = vec![copy(email(), CopiedBy::View)];
+        now.push(masked(column(STAFF, 3, "contact"), why));
+        answer(opened, Ok((now, tables())), cx);
+        assert!(!there(opened, "unmask-doubt", cx));
+        let expected = ["public.customer_contact.mail", "public.staff.contact"];
+        assert_eq!(copies(opened, cx), expected);
+    });
+}
+
+/// It was unmasked with its original, somewhere else or a moment ago.
+#[gpui_kit::test]
+fn the_question_of_a_copy_goes_when_its_original_is_unmasked(cx: &mut TestAppContext) {
+    let opened = page(cx);
+    act_on(&opened, "public.customer_contact.mail", cx);
+    assert!(there(&opened, "unmask", cx));
+    opened.without_runtime(cx, |cx, opened| {
+        let show = Command::SetMasks {
+            source: SOURCE,
+            columns: vec![(email(), tandem_core::MaskWish::Show)],
+            seen: Vec::new(),
+        };
+        opened.send(cx, show).unwrap();
+        assert!(!there(opened, "unmask", cx));
+        assert_focus(opened, "masks-list", cx);
+    });
+}
+
 // ------------------------------------------------------------ every other column
 
 #[gpui_kit::test]
@@ -552,6 +682,69 @@ fn a_new_table_is_shown_with_what_is_masked_in_it_until_somebody_has_looked(
         assert!(!there(opened, "masks-new", cx));
         assert_focus(opened, "masks-list", cx);
         row_of(opened, "public.staff.raw", cx);
+    });
+}
+
+// ------------------------------------------------------------ the keyboard
+
+/// A button that has done its work goes, or the note with it, and somebody without a mouse goes on beside it.
+#[gpui_kit::test]
+fn a_button_that_goes_leaves_the_keyboard_to_its_neighbour(cx: &mut TestAppContext) {
+    let tabs = |opened: &Opened, cx: &mut TestAppContext| {
+        let desk = &opened.desk;
+        desk.read_with(cx, |desk, _| desk.workspace().tabs().len())
+    };
+    for (id, has_list, neighbour) in [
+        ("masks-try-again", false, "masks-filter"),
+        ("masks-try-again", true, "masks-list"),
+        ("masks-let-in", false, "masks-filter"),
+        ("masks-let-in", true, "masks-list"),
+    ] {
+        let opened = given().open(cx);
+        opened.without_runtime(cx, |cx, opened| {
+            open_page(opened, cx);
+            if has_list {
+                answer(opened, Ok((list(), tables())), cx);
+                opened.click("masks-check", cx);
+            }
+            answer(opened, Err(RunError::ConnectionLost), cx);
+            walk_to(opened, id, cx);
+            opened.press("enter", cx);
+            assert!(!there(opened, id, cx));
+            assert_focus(opened, neighbour, cx);
+            let before = tabs(opened, cx);
+            opened.press("secondary-t", cx);
+            assert_eq!(tabs(opened, cx), before + 1, "{id}: no shortcut works");
+        });
+        opened.close_window(cx);
+    }
+}
+
+/// It goes by itself, while somebody stands on it.
+#[gpui_kit::test]
+fn a_note_that_is_over_leaves_the_keyboard_to_its_neighbour(cx: &mut TestAppContext) {
+    let opened = given().open(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        open_page(opened, cx);
+        answer(opened, Err(RunError::ConnectionLost), cx);
+        walk_to(opened, "masks-try-again", cx);
+        opened
+            .send(cx, Command::FindMasked { source: SOURCE })
+            .unwrap();
+        assert_focus(opened, "masks-filter", cx);
+    });
+}
+
+/// This one stays and waits, and so does the keyboard.
+#[gpui_kit::test]
+fn check_again_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let opened = page(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        walk_to(opened, "masks-check", cx);
+        opened.press("enter", cx);
+        assert_focus(opened, "masks-check", cx);
+        answer(opened, Ok((list(), tables())), cx);
+        assert_focus(opened, "masks-check", cx);
     });
 }
 

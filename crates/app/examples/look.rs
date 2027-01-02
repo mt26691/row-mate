@@ -27,7 +27,7 @@
 //!   were connected before the start, and without `listens` they cannot call any more. `no-rules`: what was decided about
 //!   agents cannot be read.
 //! - `reads`: the example plays that the masked columns are found and that results are checked. Without it, Tandem says
-//!   that it cannot do either yet.
+//!   that it cannot do either yet. With `reads-once` the columns of a source are found the first time and never again.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -261,13 +261,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let before_exit = move || workers.finish(&closer);
     #[cfg(feature = "driver")]
     {
-        let (who, reads) = (calls::Who::asked_for(&asked), asked("reads"));
+        let once = asked("reads-once");
+        let (who, reads) = (calls::Who::asked_for(&asked), once || asked("reads"));
         let play = move |desk: &_, cx: &mut _| {
             if let Some(who) = who {
                 calls::follow(who, desk, cx);
             }
             if reads {
-                checks::follow(schemas, desk, cx);
+                checks::follow(schemas, once, desk, cx);
             }
         };
         tandem_app::run_and_play(opening, before_exit, play)?;

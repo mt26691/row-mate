@@ -7,7 +7,10 @@ use crate::{
 };
 use gpui_kit::{MouseButton, TestAppContext};
 use tandem_app::strings::{agents as text, masks};
-use tandem_core::{AgentMode, Command, Environment, PasswordChange, SourceId};
+use tandem_core::{
+    AgentMode, ColumnRef, Command, Environment, MaskWish, PasswordChange, RelationRef,
+    SourceConfig, SourceId,
+};
 
 const DEV: SourceId = SourceId::new(1);
 const PRODUCTION: SourceId = SourceId::new(2);
@@ -25,8 +28,8 @@ fn given() -> Given {
         .listens(7433)
 }
 
-fn off_again() -> String {
-    let (what, then) = text::off_again("orders-dev");
+fn off_again(are_masked_again: bool) -> String {
+    let (what, then) = text::off_again("orders-dev", are_masked_again);
     format!("{what} {then}")
 }
 
@@ -183,7 +186,7 @@ fn a_source_that_becomes_one_of_production_is_off_again_and_somebody_is_told(
     opened.send(cx, change).unwrap();
     opened.settle(cx);
     assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
-    assert_eq!(says(&opened, "line-says", cx), Some(off_again()));
+    assert_eq!(says(&opened, "line-says", cx), Some(off_again(false)));
     assert_eq!(
         says(&opened, FIRST, cx).as_deref(),
         Some("orders-dev, Production")
@@ -198,6 +201,47 @@ fn a_source_that_becomes_one_of_production_is_off_again_and_somebody_is_told(
     );
 }
 
+/// Whoever lets agents in again must not believe that they get what they got before.
+#[gpui_kit::test]
+fn what_was_unmasked_is_masked_again_with_another_address_and_somebody_is_told(
+    cx: &mut TestAppContext,
+) {
+    let opened = given().open(cx);
+    choose_in(&opened, FIRST, TURN_TO_DRAFT, cx);
+    let email = ColumnRef {
+        relation: RelationRef {
+            number: Some(10),
+            schema: Some("public".into()),
+            name: "customers".into(),
+        },
+        number: Some(2),
+        name: "email".into(),
+    };
+    let show = Command::SetMasks {
+        source: DEV,
+        columns: vec![(email, MaskWish::Show)],
+        seen: Vec::new(),
+    };
+    opened.send(cx, show).unwrap();
+    let change = opened.desk.read_with(cx, |desk, _| {
+        let source = desk.workspace().source(DEV).unwrap();
+        let mut config = source.config.clone();
+        let SourceConfig::Postgres(postgres) = &mut config;
+        postgres.port += 1;
+        Command::ChangeSource {
+            source: DEV,
+            name: source.name.clone(),
+            environment: source.environment,
+            config,
+            password: PasswordChange::Keep,
+        }
+    });
+    opened.send(cx, change).unwrap();
+    opened.settle(cx);
+    assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
+    assert_eq!(says(&opened, "line-says", cx), Some(off_again(true)));
+}
+
 #[gpui_kit::test]
 fn off_says_what_cannot_be_taken_back_until_somebody_has_read_it(cx: &mut TestAppContext) {
     let opened = given().open(cx);
@@ -205,7 +249,7 @@ fn off_says_what_cannot_be_taken_back_until_somebody_has_read_it(cx: &mut TestAp
     assert_eq!(says(&opened, "agents-off", cx), None);
     choose_in(&opened, FIRST, TURN_OFF, cx);
     assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
-    assert_eq!(says(&opened, "line-says", cx), Some(off_again()));
+    assert_eq!(says(&opened, "line-says", cx), Some(off_again(false)));
     opened.click("agents-off-hide", cx);
     assert_eq!(says(&opened, "agents-off", cx), None);
 }

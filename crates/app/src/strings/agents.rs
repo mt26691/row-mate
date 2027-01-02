@@ -284,10 +284,16 @@ pub fn read_again(name: &str) -> String {
     format!("Read the columns of {name} again")
 }
 
-pub fn off_again(name: &str) -> Words {
+/// `are_masked_again` is whether the human had unmasked columns, and they went with what had let agents in: another label or
+/// another address of the source.
+pub fn off_again(name: &str, are_masked_again: bool) -> Words {
+    let masks = match are_masked_again {
+        true => "The columns that you had unmasked are masked again. ",
+        false => "",
+    };
     (
         format!("Agents no longer see {name}."),
-        "What they have received cannot be taken back.".into(),
+        format!("{masks}What they have received cannot be taken back."),
     )
 }
 

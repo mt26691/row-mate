@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, time::Duration};
 use tandem_core::{
     AgentMode, Answer, CodeRef, ColumnRef, Command, Environment, Look, MaskReason, MaskedColumn,
     Origin, Origins, Output, Outputs, RelationRef, ResultCheck, RunError, RunId, SourceId,
-    StatementClass, StatementFacts, TabId, UnknownPart,
+    StatementClass, StatementFacts, StoreError, TabId, UnknownPart,
 };
 use tandem_testkit::script;
 
@@ -287,7 +287,7 @@ fn what_hiding_does_not_reach_is_said_beside_it(cx: &mut TestAppContext) {
         .opened_by_agent();
     let opened = given.open(cx);
     run(&opened, cx);
-    mode(&opened, AgentMode::Draft, cx);
+    let_agents_in(&opened, cx);
     let hide = Command::SetSharing {
         source: SOURCE,
         shares_work: false,
@@ -440,13 +440,18 @@ fn what_keeps_everything_back_comes_first(cx: &mut TestAppContext) {
         title_is(opened, &masks_text::not_read("orders-dev").0, cx);
         opened.press("escape", cx);
 
-        // Whoever hides everything does not want to hear of that.
+        // Hiding leaves the schema, and without the list agents do not get that either.
         let hide = Command::SetSharing {
             source: SOURCE,
             shares_work: false,
         };
         opened.send(cx, hide).unwrap();
         opened.click(WORD, cx);
+        title_is(opened, &masks_text::not_read("orders-dev").0, cx);
+        opened
+            .send(cx, Command::FindMasked { source: SOURCE })
+            .unwrap();
+        played::masked_columns(opened, SOURCE, Ok((Vec::new(), vec![customers()])), cx);
         title_is(opened, &text::hidden("orders-dev").0, cx);
         assert_eq!(header(opened, 2, cx), "email, text");
 
@@ -464,7 +469,7 @@ fn what_keeps_everything_back_comes_first(cx: &mut TestAppContext) {
             .desk
             .read_with(cx, |desk, _| desk.workspace().policy(SOURCE).shares_work);
         assert!(shares);
-        title_is(opened, &masks_text::not_read("orders-dev").0, cx);
+        assert!(there(opened, "gets-open-masked", cx));
     });
 }
 
@@ -488,11 +493,6 @@ fn rows_of_an_earlier_run_are_not_shared(cx: &mut TestAppContext) {
 fn the_card_is_reached_and_left_with_the_keyboard(cx: &mut TestAppContext) {
     let all = [Output::Clean, Output::Plain(of("email")), Output::Clean];
     let (opened, _) = checked(facts(all, []), cx);
-    let on = |opened: &Opened, id: &'static str, cx: &mut TestAppContext| {
-        opened.look(cx, |window, _| {
-            window.try_find(id).is_some() && has_focus(window, id)
-        })
-    };
     opened.click(cell(0, 1), cx);
     opened.press("shift-tab", cx);
     assert!(on(&opened, WORD, cx), "it is next to the rows");
@@ -502,11 +502,82 @@ fn the_card_is_reached_and_left_with_the_keyboard(cx: &mut TestAppContext) {
     assert!(on(&opened, "gets-open-masked", cx));
     opened.press("escape", cx);
     assert!(!there(&opened, CARD, cx));
-    let in_rows = opened.look(cx, |window, _| {
+    assert!(
+        is_in_rows(&opened, cx),
+        "the next arrow key belongs to the rows"
+    );
+}
+
+fn on(opened: &Opened, id: &'static str, cx: &mut TestAppContext) -> bool {
+    opened.look(cx, |window, _| {
+        window.try_find(id).is_some() && has_focus(window, id)
+    })
+}
+
+fn is_in_rows(opened: &Opened, cx: &mut TestAppContext) -> bool {
+    opened.look(cx, |window, _| {
         let all = window.find_all_by_role(Role::Grid);
         all.iter().any(|grid| grid.focused() == Some(true))
-    });
-    assert!(in_rows, "the next arrow key belongs to the rows");
+    })
+}
+
+/// Something else happens while somebody stands on its button. The card says what holds now, and the next key is for it.
+#[gpui_kit::test]
+fn the_card_keeps_the_keyboard_when_its_button_goes(cx: &mut TestAppContext) {
+    let all = [Output::Clean, Output::Plain(of("email")), Output::Clean];
+    for what in ["pause", "hide", "disk"] {
+        let (opened, _) = checked(facts(all.clone(), []), cx);
+        opened.click(cell(0, 1), cx);
+        opened.press("shift-tab", cx);
+        opened.press("enter", cx);
+        opened.press("tab", cx);
+        assert!(on(&opened, "gets-open-masked", cx));
+        let hide = Command::SetSharing {
+            source: SOURCE,
+            shares_work: false,
+        };
+        let command = match what {
+            "pause" => Command::PauseAgents { pause: true },
+            _ => hide,
+        };
+        opened.store.fill_disk(what == "disk");
+        opened.send(cx, command).unwrap();
+        opened.settle(cx);
+        let title = match what {
+            "pause" => agents::paused().0,
+            "hide" => text::hidden("orders-dev").0,
+            _ => agents::stopped(StoreError::DiskFull).0,
+        };
+        title_is(&opened, &title, cx);
+        assert!(on(&opened, CARD, cx), "{what}");
+        opened.press("escape", cx);
+        assert!(!there(&opened, CARD, cx), "{what}");
+        assert!(is_in_rows(&opened, cx), "{what}");
+        opened.close_window(cx);
+    }
+}
+
+/// Then there is nothing to say about agents, and the word goes with the card.
+#[gpui_kit::test]
+fn a_card_that_goes_leaves_the_keyboard_to_the_rows(cx: &mut TestAppContext) {
+    let all = [Output::Clean, Output::Plain(of("email")), Output::Clean];
+    for stands_on in [WORD, CARD, "gets-open-masked"] {
+        let (opened, _) = checked(facts(all.clone(), []), cx);
+        opened.click(cell(0, 1), cx);
+        opened.press("shift-tab", cx);
+        if stands_on != WORD {
+            opened.press("enter", cx);
+        }
+        if stands_on == "gets-open-masked" {
+            opened.press("tab", cx);
+        }
+        assert!(on(&opened, stands_on, cx));
+        mode(&opened, AgentMode::Off, cx);
+        opened.settle(cx);
+        assert!(!there(&opened, WORD, cx) && !there(&opened, CARD, cx));
+        assert!(is_in_rows(&opened, cx), "{stands_on}");
+        opened.close_window(cx);
+    }
 }
 
 #[gpui_kit::test]

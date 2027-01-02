@@ -75,6 +75,17 @@ pub fn not_read(source: &str) -> Words {
     )
 }
 
+/// Without a list nobody can say which copies go with a column. To mask one is never too early.
+pub fn not_yet(source: &str) -> Words {
+    (
+        "You cannot unmask a column yet.".into(),
+        format!(
+            "Tandem has not read the columns of {source}, so it does not know which copies would be unmasked too. Until \
+             then, agents get nothing from this source."
+        ),
+    )
+}
+
 /// What is still shown, and no longer used.
 pub fn last_list(ago: Duration) -> String {
     format!(
@@ -258,6 +269,12 @@ pub fn copies_go_with(copies: usize) -> String {
 pub fn more_copies(more: usize) -> String {
     format!("and {} more", count(more as u64))
 }
+
+// Below the copies, while the list that names them can miss one.
+pub const BEING_READ_AGAIN: &str =
+    "Tandem is reading the columns again now. A copy that it has not seen yet is unmasked too.";
+pub const NOT_READ_AGAIN: &str =
+    "The columns could not be read again, so a copy can be missing here. It is unmasked too.";
 
 /// Of a copy. The original is somewhere else and does not change.
 pub fn original_stays(original: &str) -> String {

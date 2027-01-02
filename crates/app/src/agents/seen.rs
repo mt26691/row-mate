@@ -12,7 +12,8 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    AnyElement, Context, Div, IntoElement, ParentElement, Role, SharedString, Styled, Window,
+    AnyElement, App, Context, Div, FocusHandle, IntoElement, ParentElement, Role, SharedString,
+    Styled, Window,
     assets::IconName,
     component::{h_flex, v_flex},
     div,
@@ -65,7 +66,34 @@ impl Gets {
     }
 }
 
+/// What has the focus in the row of a source.
+#[derive(Clone)]
+pub(super) struct RowButtons {
+    again: FocusHandle,
+    /// This one is always there.
+    turn: FocusHandle,
+}
+
 impl Connect {
+    fn buttons_of(&self, source: SourceId, cx: &App) -> RowButtons {
+        let mut rows = self.rows.borrow_mut();
+        let buttons = rows.entry(source).or_insert_with(|| RowButtons {
+            again: cx.focus_handle(),
+            turn: cx.focus_handle(),
+        });
+        buttons.clone()
+    }
+
+    /// The button that reads the columns again goes as soon as somebody presses it.
+    pub(super) fn stay_in_row(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rows.borrow();
+        let row = rows.values().find(|row| row.again.is_focused(window));
+        if let Some(turn) = row.map(|row| row.turn.clone()) {
+            drop(rows);
+            turn.focus(window, cx);
+        }
+    }
+
     fn sources(&self, cx: &Context<Self>) -> Vec<Arc<Source>> {
         let workspace = self.desk.read(cx).workspace();
         let mut sources = groups::in_order(workspace);
@@ -106,7 +134,7 @@ impl Connect {
         });
         let off_again = off_again.and_then(|source| workspace.source(source));
         let off_again = off_again.map(|source| {
-            let words = text::off_again(&foreign::name(&source.name));
+            let words = text::off_again(&foreign::name(&source.name), false);
             note("agents-off-again", Tone::Plain, &words, palette)
         });
         let list = match sources.is_empty() {
@@ -145,9 +173,11 @@ impl Connect {
         let gets = Gets::of(id, self.desk.read(cx).workspace());
         let name = foreign::name(&source.name);
         let is_production = source.environment == Environment::Production;
+        let focus = self.buttons_of(id, cx);
         // The same button before and after, so that the keyboard stays on it.
         let turn = |label, says: String, to: AgentMode| {
             parts::button(("agents-turn", number), label)
+                .track_focus(&focus.turn)
                 .accessibility_label(says)
                 .on_click(cx.listener(move |page, _, _: &mut Window, cx| page.set_mode(id, to, cx)))
         };
@@ -163,6 +193,7 @@ impl Connect {
         };
         let again = (gets == Gets::NotRead).then(|| {
             parts::button(("agents-read-again", number), text::TRY_AGAIN)
+                .track_focus(&focus.again)
                 .accessibility_label(text::read_again(&name))
                 .on_click(cx.listener(move |page, _, _, cx| {
                     // Refused only if the source goes.

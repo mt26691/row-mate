@@ -796,9 +796,63 @@ fn an_unmasked_original_takes_along_the_copies_that_have_no_other_reason() {
         ],
         tables: vec![],
     };
-    assert_eq!(list.going_with(&email), [&over, &view]);
-    assert!(list.going_with(&phone).is_empty());
-    assert_eq!(list.going_with(&both), [&over_both]);
+    let none = masks([]);
+    assert_eq!(list.going_with(&email, &none), [&over, &view]);
+    assert!(list.going_with(&phone, &none).is_empty());
+    assert_eq!(list.going_with(&both, &none), [&over_both]);
+}
+
+/// The list is from before the first yes, and what is made from both opens with the second one.
+#[test]
+fn what_is_unmasked_since_the_list_counts_for_the_next_question() {
+    let (email, phone) = (column(1, 1, "email"), column(1, 2, "phone"));
+    let (view, both, over_both) = (column(2, 1, "a"), column(3, 1, "b"), column(4, 1, "c"));
+    let list = MaskList {
+        at: now(),
+        masked: vec![
+            named(&email, "email"),
+            named(&phone, "phone"),
+            copy(&view, &[&email]),
+            copy(&both, &[&view, &phone]),
+            copy(&over_both, &[&both]),
+        ],
+        tables: vec![],
+    };
+    let none = masks([]);
+    assert!(list.going_with(&phone, &none).is_empty());
+    let email_is_open = masks([(email.clone(), shown())]);
+    assert_eq!(
+        list.going_with(&phone, &email_is_open),
+        [&both, &over_both],
+        "and not the copy that is open already"
+    );
+    // What opens without anybody being asked, and what the question of a copy may not call masked any more.
+    let open = list.open_with(&email_is_open, None);
+    assert!(open.has(&email) && open.has(&view));
+    assert!(!open.has(&phone) && !open.has(&both));
+    let open = list.open_with(&email_is_open, Some(&phone));
+    assert!(open.has(&phone) && open.has(&over_both));
+
+    // A column with the same number and another name is not the one that somebody has said yes to.
+    let renamed = masks([(column(1, 1, "mail"), shown())]);
+    assert!(list.going_with(&phone, &renamed).is_empty());
+}
+
+#[test]
+fn a_copy_that_was_masked_by_hand_since_the_list_stays_masked() {
+    let email = column(1, 1, "email");
+    let (view, over) = (column(2, 1, "a"), column(3, 1, "b"));
+    let list = MaskList {
+        at: now(),
+        masked: vec![
+            named(&email, "email"),
+            copy(&view, &[&email]),
+            copy(&over, &[&view]),
+        ],
+        tables: vec![],
+    };
+    let masks = masks([(view.clone(), by_hand())]);
+    assert!(list.going_with(&email, &masks).is_empty());
 }
 
 /// A family can name each other as their originals.
@@ -810,8 +864,9 @@ fn copies_in_a_circle_come_to_an_end() {
         masked: vec![copy(&one, &[&other]), copy(&other, &[&one])],
         tables: vec![],
     };
-    assert_eq!(list.going_with(&one), [&other]);
-    assert!(list.going_with(&column(3, 1, "a")).is_empty());
+    let none = masks([]);
+    assert_eq!(list.going_with(&one, &none), [&other]);
+    assert!(list.going_with(&column(3, 1, "a"), &none).is_empty());
 }
 
 // ------------------------------------------------------------ a database that is built again
@@ -854,6 +909,27 @@ fn a_mask_waits_for_its_column_while_another_one_has_its_number() {
     let masks = desk.policy(ONE).masks.clone();
     assert!(masks.reason(&found).is_some());
     assert!(masks.reason(&column(1, 3, "note")).is_some(), "by its name");
+}
+
+/// Views of views, and the one that opens first stands last. Going through the list once for each of them would take
+/// minutes.
+#[test]
+fn a_long_chain_of_copies_is_followed_in_one_go() {
+    const LONG: u32 = 20_000;
+    let at = |table: u32| column(table, 1, "a");
+    let mut masked: Vec<_> = (1..LONG)
+        .map(|table| copy(&at(table), &[&at(table - 1)]))
+        .collect();
+    masked.reverse();
+    masked.push(named(&at(0), "a"));
+    let list = MaskList {
+        at: now(),
+        masked,
+        tables: vec![],
+    };
+    let begun = Instant::now();
+    assert_eq!(list.going_with(&at(0), &masks([])).len(), LONG as usize - 1);
+    assert!(begun.elapsed() < Duration::from_secs(5));
 }
 
 /// Many tables with a lot of masked columns. Preparing the answer is the work of another thread, and applying it happens

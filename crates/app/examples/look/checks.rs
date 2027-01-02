@@ -16,14 +16,17 @@ use tandem_core::{
 };
 use tandem_runtime::Schema;
 
-pub fn follow(schemas: Vec<Schema>, desk: &Entity<Desk>, cx: &mut App) {
+/// With `once`, the columns of a source are found only the first time.
+pub fn follow(schemas: Vec<Schema>, once: bool, desk: &Entity<Desk>, cx: &mut App) {
     cx.subscribe(desk, move |desk, _: &Event, cx| {
         let workspace = desk.read(cx).workspace();
         let sources = workspace.sources().map(|source| source.id);
         let lists: Vec<_> = sources
             .filter(|source| {
                 let columns = workspace.masked_columns(*source);
-                columns.is_some_and(|columns| columns.error().is_some())
+                columns.is_some_and(|columns| {
+                    columns.error().is_some() && !(once && columns.last().is_some())
+                })
             })
             .collect();
         let runs = workspace.tabs().iter().filter_map(|tab| tab.run);

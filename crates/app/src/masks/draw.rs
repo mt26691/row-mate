@@ -40,9 +40,6 @@ const ROW: f32 = 42.;
 /// Of the first column. The reason has the rest.
 const NAMES: f32 = 0.42;
 const ACT: f32 = 92.;
-/// So many names of new tables, and the others are counted.
-const NAMED: usize = 3;
-
 /// Every kind of columns, and last the one that is not always there.
 const WHICH: [(Which, &str); 4] = [
     (Which::Masked, text::MASKED),
@@ -158,7 +155,10 @@ impl Page {
             let words = note("masks-read", Tone::Plain, &text::being_read(), palette);
             notes.push(line(words.into_any_element()).into_any_element());
         }
-        notes.extend(self.draw_new(known, cx).map(|words| {
+        // Made with the rows, a moment after the list is there.
+        let news = self.rows.news.as_ref().filter(|_| known.has_new_tables());
+        notes.extend(news.map(|news| {
+            let words = note("masks-new", Tone::Plain, news, palette);
             let look = (self.which != Which::New).then(|| {
                 parts::button("masks-look-at-new", text::LOOK_AT_NEW).on_click(cx.listener(
                     |page, _, window, cx| {
@@ -168,38 +168,11 @@ impl Page {
                     },
                 ))
             });
-            line(words).children(look).into_any_element()
+            line(words.into_any_element())
+                .children(look)
+                .into_any_element()
         }));
         notes
-    }
-
-    /// Which tables are new, and how much of them is masked.
-    fn draw_new(&self, known: &Known, cx: &Context<Self>) -> Option<AnyElement> {
-        let palette = theme::palette(cx);
-        if !known.has_new_tables() {
-            return None;
-        }
-        let all = known.names_of_new();
-        let named: Vec<_> = all
-            .iter()
-            .take(NAMED)
-            .map(|table| words::table(table))
-            .collect();
-        let more = known.new_tables().saturating_sub(named.len());
-        let what = text::new_tables(&named.join(", "), more);
-        let masked = known.masked().unwrap_or_default();
-        let masked = masked
-            .iter()
-            .filter(|one| all.contains(&&one.column.relation));
-        let masked: Vec<_> = masked.map(|one| written_out(&one.column.name)).collect();
-        let one = masked.first().filter(|_| masked.len() == 1);
-        let then = text::in_new_tables(
-            masked.len(),
-            one.map(String::as_str),
-            known.new_tables() > 1,
-        );
-        let words = note("masks-new", Tone::Plain, &(what, then), palette);
-        Some(words.into_any_element())
     }
 
     fn draw_filter(&self, known: &Known, window: &Window, cx: &Context<Self>) -> Div {
@@ -228,7 +201,9 @@ impl Page {
             window,
             cx,
         );
-        let is_ready = self.shown == Some(self.which);
+        // Without a list nobody knows how many are masked.
+        let is_known = self.which != Which::Masked || known.list.is_some();
+        let is_ready = self.shown == Some(self.which) && is_known;
         let count = is_ready.then(|| text::found(self.found.len(), self.rows.all.len()));
         h_flex()
             .flex_none()

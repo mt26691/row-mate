@@ -752,29 +752,66 @@ impl MaskList {
         self.tables.iter().any(has_name) && !self.tables.iter().any(has_number)
     }
 
-    /// The copies that agents get too as soon as this column is unmasked: every one that has no reason of its own and is
-    /// made from nothing else that stays masked. In the order of the list.
-    pub fn going_with(&self, column: &ColumnRef) -> Vec<&ColumnRef> {
-        let mut open = BTreeSet::from([Id::of(column)]);
-        // Each round finds what is made from the round before, and the last one nothing.
-        loop {
-            let before = open.len();
-            for masked in &self.masked {
-                let goes_too = |why: &MaskReason| match why {
-                    MaskReason::Copy { of, .. } => open.contains(&Id::of(of)),
-                    _ => false,
-                };
-                if !masked.why.is_empty() && masked.why.iter().all(goes_too) {
-                    open.insert(Id::of(&masked.column));
-                }
+    /// What agents get of the columns in this list with these masks, which can be newer than it. With `also`, as if that
+    /// one were unmasked too.
+    pub fn open_with<'a>(&'a self, masks: &Masks, also: Option<&'a ColumnRef>) -> OpenColumns<'a> {
+        // How many reasons are left against each copy, and which copies each column is a reason for.
+        let mut left = vec![0; self.masked.len()];
+        let mut copies: BTreeMap<Id<'a>, Vec<usize>> = BTreeMap::new();
+        let mut next: Vec<Id<'a>> = also.map(Id::of).into_iter().collect();
+        for (at, one) in self.masked.iter().enumerate() {
+            let is_shown = |column: &&ColumnRef| masks.is_shown(column);
+            next.extend(Some(&one.column).filter(is_shown).map(Id::of));
+            let originals = one.why.iter().map(|why| match why {
+                MaskReason::Copy { of, .. } => Some(of),
+                _ => None,
+            });
+            let Some(originals) = originals.collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            next.extend(originals.iter().copied().filter(is_shown).map(Id::of));
+            // Masked by hand or for its old name since the list was made.
+            if masks.rule(&one.column).is_some_and(MaskRule::hides) {
+                continue;
             }
-            if open.len() == before {
-                break;
+            left[at] = originals.len();
+            for of in originals {
+                copies.entry(Id::of(of)).or_default().push(at);
             }
         }
-        open.remove(&Id::of(column));
+        let mut open = BTreeSet::new();
+        while let Some(id) = next.pop() {
+            // Taken out, so that a family whose members name each other comes to an end.
+            for at in copies.remove(&id).into_iter().flatten() {
+                left[at] -= 1;
+                if left[at] == 0 {
+                    next.push(Id::of(&self.masked[at].column));
+                }
+            }
+            open.insert(id);
+        }
+        OpenColumns(open)
+    }
+
+    /// The copies that agents get too as soon as this column is unmasked: every one that has no reason of its own and is
+    /// made from nothing else that stays masked. Without those that they get already with these masks. In the order of the
+    /// list.
+    pub fn going_with(&self, column: &ColumnRef, masks: &Masks) -> Vec<&ColumnRef> {
+        let before = self.open_with(masks, None);
+        let then = self.open_with(masks, Some(column));
         let in_list = self.masked.iter().map(|masked| &masked.column);
-        in_list.filter(|one| open.contains(&Id::of(one))).collect()
+        let goes_with =
+            |one: &&ColumnRef| Id::of(one) != Id::of(column) && then.has(one) && !before.has(one);
+        in_list.filter(goes_with).collect()
+    }
+}
+
+/// Columns of a [`MaskList`] that are not masked any more, or were unmasked by a wish.
+pub struct OpenColumns<'a>(BTreeSet<Id<'a>>);
+
+impl OpenColumns<'_> {
+    pub fn has(&self, column: &ColumnRef) -> bool {
+        self.0.contains(&Id::of(column))
     }
 }
 

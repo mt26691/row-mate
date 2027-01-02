@@ -21,6 +21,8 @@ use tandem_core::{AgentMode, Command, Event, SourceConfig, SourceId};
 pub(crate) struct Letting {
     desk: Entity<Desk>,
     source: SourceId,
+    /// How many columns are masked, as far as somebody knows. Counted once for each change: there can be tens of thousands.
+    masked: Option<usize>,
     /// Why nothing came of yes.
     trouble: Option<Words>,
     focus: Focus,
@@ -38,12 +40,18 @@ impl EventEmitter<LettingEvent> for Letting {}
 
 impl Letting {
     pub fn new(desk: Entity<Desk>, source: SourceId, cx: &mut Context<Self>) -> Self {
-        let changes = cx.subscribe(&desk, move |_, _, event, cx| {
+        let count = move |desk: &Desk| {
+            let known = Known::of(source, desk.workspace());
+            known.masked().map(|masked| masked.len())
+        };
+        let changes = cx.subscribe(&desk, move |question: &mut Self, desk, event, cx| {
             if matches!(event, Event::SourceChanged(one) if *one == source) {
+                question.masked = count(desk.read(cx));
                 cx.notify();
             }
         });
         Self {
+            masked: count(desk.read(cx)),
             desk,
             source,
             trouble: None,
@@ -79,9 +87,7 @@ impl Render for Letting {
             return div().into_any_element();
         };
         let SourceConfig::Postgres(config) = &source.config;
-        let known = Known::of(self.source, self.desk.read(cx).workspace());
-        let masked = known.masked().map(|masked| masked.len());
-        let facts = text::what_they_see(&foreign::name(&config.role), masked);
+        let facts = text::what_they_see(&foreign::name(&config.role), self.masked);
         let for_good = text::for_good();
         let says = [text::EVERY_AGENT.to_owned()]
             .into_iter()

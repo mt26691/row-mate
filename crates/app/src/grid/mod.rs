@@ -199,7 +199,7 @@ impl Grid {
     }
 
     /// Answers whether the focus was in the card and that is gone.
-    fn look_at_agents(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    fn look_at_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let run = match &self.shown {
             Shown::Rows(run) | Shown::Before(run) => Some(*run),
             Shown::Progress | Shown::Words(_) | Shown::Nothing(_) => None,

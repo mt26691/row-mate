@@ -94,17 +94,17 @@ impl From<&ColumnMask> for Mark {
     }
 }
 
-/// How it is now, in the order in which an agent would hear of it.
+/// How it is now, in the order in which an agent would hear of it. What keeps back more comes first.
 #[derive(Clone, PartialEq)]
 enum Now {
     Stopped(StoreError),
     Paused,
-    /// By the human, for all of this source.
-    Hidden,
-    /// The list of the columns was not read, and whether somebody reads it now.
+    /// The list of the columns was not read, and whether somebody reads it now. Then agents do not get the schema either.
     NoList {
         is_being_read: bool,
     },
+    /// By the human, for all of this source.
+    Hidden,
     /// The tab has run something else since.
     Earlier,
     LoadedBefore,
@@ -125,14 +125,14 @@ impl Now {
             AgentsState::Paused => return Some(Self::Paused),
             AgentsState::Allowed => {}
         }
-        if !workspace.policy(run.source).shares_work {
-            return Some(Self::Hidden);
-        }
         let masked = workspace.masked_columns(run.source);
         if masked.is_none_or(|masked| masked.known().is_none()) {
             return Some(Self::NoList {
                 is_being_read: masked.is_some_and(|masked| masked.is_being_read()),
             });
+        }
+        if !workspace.policy(run.source).shares_work {
+            return Some(Self::Hidden);
         }
         if newest_run(workspace, tab).map(|newest| newest.id) != Some(run.id) {
             return Some(Self::Earlier);
@@ -246,7 +246,7 @@ impl Gets {
         &mut self,
         run: Option<RunId>,
         names: impl FnOnce(&App) -> Vec<String>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if run != self.run || self.names.is_empty() {
@@ -261,10 +261,16 @@ impl Gets {
         if !is_same {
             self.refused = None;
         }
-        let has_it = self.button.is_focused(window) || self.around.contains_focused(window, cx);
+        let in_card = self.around.contains_focused(window, cx);
+        let has_it = in_card || self.button.is_focused(window);
         // The rows go on being counted below an open card.
-        if self.card.is_some() {
+        if let Some(before) = self.card.take() {
             self.card = self.make_card(cx);
+            let act = self.card.as_ref().map(|card| card.act);
+            // Its button goes, and the card stays and says what holds now.
+            if in_card && act.is_some_and(|act| act != before.act) {
+                self.around.focus(window, cx);
+            }
         }
         cx.notify();
         has_it && self.now.is_none()

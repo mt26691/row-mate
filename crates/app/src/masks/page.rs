@@ -12,6 +12,7 @@ use super::{
 use crate::{
     agents::refusal,
     desk::Desk,
+    errors::foreign,
     parts::{find, hidden::written_out},
     strings::{form::Words, masks as text},
 };
@@ -61,7 +62,7 @@ pub(crate) struct Page {
     pause: Option<Task<()>>,
     /// Draws the page again, as long as somebody sees it.
     pub(super) clock: Option<Task<()>>,
-    _events: [Subscription; 3],
+    _events: [Subscription; 4],
 }
 
 pub(crate) enum PageEvent {
@@ -151,6 +152,13 @@ impl Page {
                     page.typed = typed;
                     page.look(cx);
                     page.tell_later(cx);
+                }
+            }),
+            // A button goes with what it has done, and its note can be over by itself.
+            cx.on_focus_lost(window, |page: &mut Self, window, cx| {
+                let near = window.focus_lost_restore_target(cx);
+                if near.is_some_and(|near| page.around.contains(&near, window)) {
+                    page.take_focus_back(window, cx);
                 }
             }),
         ];
@@ -255,6 +263,9 @@ impl Page {
 
     /// Something is known now that the rows do not have.
     fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.known(cx).list.is_some() && self.problem == self.not_yet(cx) {
+            self.problem = None;
+        }
         self.is_stale = true;
         self.look(cx);
     }
@@ -405,6 +416,14 @@ impl Page {
         cx.notify();
     }
 
+    /// To the list, if it is there. It is what every button here is about.
+    fn take_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.found.is_empty() {
+            true => self.field.update(cx, |field, cx| field.focus(window, cx)),
+            false => self.list.focus(window, cx),
+        }
+    }
+
     pub(super) fn row(&self, at: usize) -> Option<&Row> {
         self.rows.all.get(*self.found.get(at)?)
     }
@@ -428,7 +447,9 @@ impl Page {
         let (column, is_masked) = (row.column.clone(), row.is_masked());
         self.at = at;
         self.problem = None;
-        if is_masked {
+        if is_masked && self.known(cx).list.is_none() {
+            self.problem = self.not_yet(cx);
+        } else if is_masked {
             cx.emit(PageEvent::Unmask(column));
         } else {
             // Nobody has to be asked before something is hidden.
@@ -439,6 +460,11 @@ impl Page {
             }
         }
         cx.notify();
+    }
+
+    fn not_yet(&self, cx: &Context<Self>) -> Option<Words> {
+        let source = self.its_source(cx)?;
+        Some(text::not_yet(&foreign::name(&source.name)))
     }
 
     /// The human has seen the columns of the new tables and wants the rest as it is.

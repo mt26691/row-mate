@@ -4,7 +4,11 @@
 //! and the wishes together say what will be in it.
 
 use super::words;
-use crate::{parts::find, strings::masks as text, tabs::ago};
+use crate::{
+    parts::{find, hidden::written_out},
+    strings::{form::Words, masks as text},
+    tabs::ago,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -15,6 +19,9 @@ use tandem_core::{
 };
 use tandem_runtime::{Relation, Schema};
 
+/// So many names of new tables, and the others are counted.
+const NAMED: usize = 3;
+
 /// As far as it is known at one moment.
 #[derive(Clone)]
 pub(crate) struct Known {
@@ -23,8 +30,16 @@ pub(crate) struct Known {
     pub list: Option<Arc<MaskList>>,
     /// Whether it was made with the masks of now.
     holds: bool,
+    /// Why it can miss a column. Also one that holds can be from another day, and then it is read again.
+    pub doubt: Option<Doubt>,
     /// The tables whose columns nobody has looked at, by number.
     new: BTreeSet<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Doubt {
+    BeingRead,
+    Failed,
 }
 
 /// A column as the server knows it: by its numbers if it has some, because names can change.
@@ -57,6 +72,10 @@ impl Known {
             masks: policy.masks.clone(),
             list: masked.and_then(|masked| masked.last()).cloned(),
             holds: masked.is_some_and(|masked| masked.known().is_some()),
+            doubt: masked.and_then(|masked| match masked.error() {
+                Some(_) => Some(Doubt::Failed),
+                None => masked.is_being_read().then_some(Doubt::BeingRead),
+            }),
             new: new.map_or_else(BTreeSet::new, |tables| tables.new.keys().copied().collect()),
         }
     }
@@ -84,8 +103,10 @@ impl Known {
     /// What agents do not get, or will not get as soon as the next list is there. `None` if nobody has made a list yet.
     pub fn masked(&self) -> Option<Vec<MaskedColumn>> {
         let list = self.list.as_ref()?;
+        // A copy opens with its original, before the next list says so.
+        let open = list.open_with(&self.masks, None);
         let listed = list.masked.iter();
-        let listed = listed.filter(|one| !self.masks.is_shown(&one.column));
+        let listed = listed.filter(|one| !open.has(&one.column));
         let mut all: Vec<MaskedColumn> = listed.cloned().collect();
         if !self.holds {
             let there: BTreeSet<_> = list.masked.iter().map(|one| Id::of(&one.column)).collect();
@@ -108,6 +129,30 @@ impl Known {
             }));
         }
         Some(all)
+    }
+
+    /// What the human's yes to this column does to the others. `None` if there is nothing to ask: agents get it already, or
+    /// nobody knows its copies.
+    pub(super) fn unmasking(&self, column: &ColumnRef) -> Option<Unmasking> {
+        let list = self.list.as_ref()?;
+        if self.masks.is_shown(column) || list.open_with(&self.masks, None).has(column) {
+            return None;
+        }
+        let then = list.open_with(&self.masks, Some(column));
+        let is_it = |one: &&MaskedColumn| Id::of(&one.column) == Id::of(column);
+        let why = list.masked.iter().find(is_it);
+        let why = why.map(|one| &one.why[..]).unwrap_or_default();
+        let stays = why.iter().filter_map(|why| match why {
+            MaskReason::Copy { of, .. } if self.is_listed(of) && !then.has(of) => Some(of.clone()),
+            _ => None,
+        });
+        let copies = list.going_with(column, &self.masks);
+        Some(Unmasking {
+            copies: copies.into_iter().cloned().collect(),
+            stays: stays.collect(),
+            why: self.why(column),
+            is_not_known: why.contains(&MaskReason::NotKnown),
+        })
     }
 
     /// Whether the last list has it, whatever the human has wished since. A column that is not in it can still have masked
@@ -142,10 +187,17 @@ impl Known {
             MaskRule::Masked { .. } | MaskRule::HadName { .. } => None,
         })
     }
+}
 
-    pub fn is_shown(&self, column: &ColumnRef) -> bool {
-        self.masks.is_shown(column)
-    }
+pub(super) struct Unmasking {
+    /// Agents get these too.
+    pub copies: Vec<ColumnRef>,
+    /// Columns that it has its values from, and that stay masked.
+    pub stays: Vec<ColumnRef>,
+    /// Why it is masked, in words. `None` if the last list does not have it.
+    pub why: Option<String>,
+    /// Nobody can tell where its values come from.
+    pub is_not_known: bool,
 }
 
 /// Which columns somebody looks at.
@@ -241,6 +293,8 @@ pub(super) struct Rows {
     pub all: Vec<Row>,
     /// The new tables whose columns are in there, by number.
     pub new: Vec<u32>,
+    /// What there is to say about all new tables: their names, and how much of them is masked.
+    pub news: Option<Words>,
 }
 
 impl Input {
@@ -252,15 +306,34 @@ impl Input {
                 .collect(),
             Which::Masked | Which::Shown | Which::All => Vec::new(),
         };
+        let masked = self.known.masked().unwrap_or_default();
         Rows {
-            all: self.columns(),
+            all: self.columns(&masked),
             new,
+            news: self.news(&masked),
         }
     }
 
+    fn news(&self, masked: &[MaskedColumn]) -> Option<Words> {
+        if !self.known.has_new_tables() {
+            return None;
+        }
+        let all = self.known.names_of_new();
+        let named: Vec<_> = all.iter().take(NAMED).copied().map(words::table).collect();
+        let number = self.known.new.len();
+        let what = text::new_tables(&named.join(", "), number.saturating_sub(named.len()));
+        let is_there = |one: &&MaskedColumn| self.known.is_new(&one.column.relation);
+        let masked: Vec<_> = masked.iter().filter(is_there).collect();
+        let only = match &masked[..] {
+            [one] => Some(written_out(&one.column.name)),
+            _ => None,
+        };
+        let then = text::in_new_tables(masked.len(), only.as_deref(), number > 1);
+        Some((what, then))
+    }
+
     /// In the order of the names of their tables, and in a table as the table has them.
-    fn columns(&self) -> Vec<Row> {
-        let masked = self.known.masked().unwrap_or_default();
+    fn columns(&self, masked: &[MaskedColumn]) -> Vec<Row> {
         let listed = self.known.list.iter().flat_map(|list| &list.masked);
         let listed: BTreeSet<_> = listed.map(|one| Id::of(&one.column)).collect();
         let with_originals = |why: &[MaskReason]| {
@@ -282,7 +355,7 @@ impl Input {
                     .map(|(column, since)| Row::new(column.clone(), State::Shown(since)))
                     .collect()
             }
-            Which::All | Which::New => self.of_tables(&masked, with_originals),
+            Which::All | Which::New => self.of_tables(masked, with_originals),
         };
         rows.sort_by(|one: &Row, other: &Row| place_of(&one.column).cmp(&place_of(&other.column)));
         rows

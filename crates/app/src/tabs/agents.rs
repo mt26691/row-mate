@@ -10,8 +10,10 @@ use crate::{
     strings::agents::off_again,
 };
 use gpui_kit::{AnyView, App, AppContext, Context, Entity, FocusHandle, Subscription, Window};
-use std::{collections::BTreeSet, sync::Arc};
-use tandem_core::{AgentMode, ColumnRef, Command, Rejection, Removal, Side, Source, SourceId};
+use std::{collections::BTreeMap, sync::Arc};
+use tandem_core::{
+    AgentMode, ColumnRef, Command, MaskRule, Masks, Rejection, Removal, Side, Source, SourceId,
+};
 
 /// There is one at a time.
 pub(super) struct Asking {
@@ -42,16 +44,29 @@ impl Asking {
 
 /// Which sources agents see, and the one that they saw until a moment ago.
 pub(super) struct Seen {
-    now: BTreeSet<SourceId>,
-    off: Option<SourceId>,
+    /// With what masks their columns.
+    now: BTreeMap<SourceId, Arc<Masks>>,
+    off: Option<Off>,
     /// Hides the line about it.
     hide: FocusHandle,
+}
+
+#[derive(Clone, Copy)]
+struct Off {
+    source: SourceId,
+    /// What the human had unmasked there is masked again.
+    are_masked_again: bool,
+}
+
+fn has_unmasked(masks: &Masks) -> bool {
+    let mut columns = masks.columns();
+    columns.any(|one| matches!(one.rule, MaskRule::Shown { .. }))
 }
 
 impl Seen {
     pub fn new(cx: &App) -> Self {
         Self {
-            now: BTreeSet::new(),
+            now: BTreeMap::new(),
             off: None,
             hide: cx.focus_handle(),
         }
@@ -113,10 +128,17 @@ impl Tabs {
         cx: &mut Context<Self>,
     ) {
         let question = cx.new(|cx| Unmask::new(self.desk.clone(), source, column, cx));
-        let events = cx.subscribe_in(&question, window, |tabs, _, event, window, cx| {
-            let UnmaskEvent::Done = event;
-            tabs.leave_asking(window, cx);
-        });
+        if question.read(cx).is_settled() {
+            return;
+        }
+        let events = cx.subscribe_in(
+            &question,
+            window,
+            |tabs, _, event, window, cx| match event {
+                UnmaskEvent::Done => tabs.leave_asking(window, cx),
+                UnmaskEvent::Settled => tabs.follow_asking(window, cx),
+            },
+        );
         self.ask(source, Question::Unmask(question), events, back, window, cx);
     }
 
@@ -169,7 +191,7 @@ impl Tabs {
         }) && workspace.removal(asked.id) != Some(Removal::UnderWay);
         let is_settled = match &asking.question {
             Question::LetIn(_) => workspace.agent_mode(asked.id) > AgentMode::Off,
-            Question::Unmask(question) => question.read(cx).is_settled(cx),
+            Question::Unmask(question) => question.read(cx).is_settled(),
         };
         if is_there && !is_settled && self.all_places(cx).contains(&asking.at) {
             return;
@@ -188,14 +210,20 @@ impl Tabs {
         let workspace = self.desk.read(cx).workspace();
         let sources = workspace.sources().map(|source| source.id);
         let now = sources.filter(|source| workspace.agent_mode(*source) > AgentMode::Off);
-        let now: BTreeSet<_> = now.collect();
+        let now = now.map(|source| (source, workspace.policy(source).masks.clone()));
+        let now: BTreeMap<_, _> = now.collect();
         let goes = |source: SourceId| {
             workspace.source(source).is_none() || workspace.removal(source).is_some()
         };
-        let mut off = self.seen_by_agents.now.difference(&now).copied();
-        let off = off.find(|source| !goes(*source));
-        let stays = |source: &SourceId| !now.contains(source) && !goes(*source);
-        let before = self.seen_by_agents.off.filter(stays);
+        let stays = |source: &SourceId| !now.contains_key(source) && !goes(*source);
+        let mut off = self.seen_by_agents.now.iter();
+        let off = off.find(|(source, _)| stays(source));
+        let off = off.map(|(source, masks)| Off {
+            source: *source,
+            are_masked_again: has_unmasked(masks)
+                && !has_unmasked(&workspace.policy(*source).masks),
+        });
+        let before = self.seen_by_agents.off.filter(|off| stays(&off.source));
         // That page says it itself, beside the button.
         let off = off.filter(|_| !self.connects_agent(cx)).or(before);
         let had_focus = off.is_none() && self.seen_by_agents.hide.is_focused(window);
@@ -217,9 +245,9 @@ impl Tabs {
 
     /// Over whatever is open there.
     pub(super) fn draw_off(&self, side: Side, cx: &Context<Self>) -> Option<Line> {
-        let source = self.seen_by_agents.off.filter(|_| side == self.side(cx))?;
-        let source = self.desk.read(cx).workspace().source(source)?;
-        let words = off_again(&foreign::name(&source.name));
+        let off = self.seen_by_agents.off.filter(|_| side == self.side(cx))?;
+        let source = self.desk.read(cx).workspace().source(off.source)?;
+        let words = off_again(&foreign::name(&source.name), off.are_masked_again);
         let line = Line::new("agents-off", Tone::Plain, words);
         let hide = cx.listener(|tabs, _, window, cx| tabs.hide_off(window, cx));
         Some(line.hide("agents-off-hide", &self.seen_by_agents.hide, hide))

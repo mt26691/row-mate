@@ -71,6 +71,11 @@ impl Sidebar {
         self.around.contains_focused(window, cx)
     }
 
+    /// Around everything here.
+    pub fn around(&self) -> FocusHandle {
+        self.around.clone()
+    }
+
     /// To the row that is selected.
     pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let to = match self.has_rows(cx) {
