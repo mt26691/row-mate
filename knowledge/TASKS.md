@@ -594,7 +594,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
-**T215 · Quitting loses no text, and S2 looks as it was designed** · `review` · **UI**
+**T215 · Quitting loses no text, and S2 looks as it was designed** · `done` · **UI**
 `app`, modules `shell`, `sources`, `status`, `parts`, `theme`, and one method of `runtime` · TAB-2, APP-5, SRC-1, SRC-2 · after T213
 - **Quitting:** `shell/leaving.rs` has the questions, `shell/storage.rs` what the disk says, `shell/mod.rs` every way there, and `Desk::unsaved_tabs` says which texts and names the disk does not have. It compares with `Runtime::saved_tabs`, the last state that the disk took. A caret, a place in the bar or an emptied text asks nobody. A closed tab counts, because it can be opened again. `Desk::unsaved_sources` does the same for sources and compares with what the disk took of them (`desk/on_disk.rs`). `Workspace::is_saved` is not enough for that: it says "saved" until the disk has answered, and "not saved" also if only our note about the password was refused.
 - **The window goes only if the disk has everything at that moment.** An answer of the disk can be older than the last letter, so after it `Leaving::next` looks again and saves once more. `tests/ui/leaving/newest.rs` plays random orders with a disk that works once and fails again; `FROM` and `SEEDS` play others.
@@ -613,7 +613,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
 - **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
 
-**T216 · What the walk through S2 found is repaired** · `review` · **UI**
+**T216 · What the walk through S2 found is repaired** · `done` · **UI**
 `core`, `runtime`, and in `app` the modules `grid`, `editor`, `schema` and `errors` · RUN-1, GRID-1, EDIT-3, SCH-1, SCH-3, SRC-8 · after T211
 - **Done when:** each point has a test that failed before. A run without an answer from the server leaves the rows that were there. `'Hằng'` is right with Unikey. What is found after "Read public too" is chosen. `+` begins in the group of the selected row. A second click opens only what the first one chose. A hint below an error names a table only where the error is about a table.
 - **How:** `Workspace::rows_before` is the run whose rows stay, see architecture 10. `Catalogs::missing` takes `Sought`, which says what the server looked for. A type is also looked for among the tables, because each one is a type.
