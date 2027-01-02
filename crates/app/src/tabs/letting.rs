@@ -6,11 +6,13 @@ use crate::{
     parts::question::Focus,
 };
 use gpui_kit::{AnyView, App, AppContext, Context, Entity, FocusHandle, Subscription, Window};
-use tandem_core::{AgentMode, Removal, SourceId};
+use std::sync::Arc;
+use tandem_core::{AgentMode, Removal, Source, SourceId};
 
 /// There is one at a time.
 pub(super) struct Letting {
-    source: SourceId,
+    /// As it was when somebody was asked. A yes is for that server and that role.
+    source: Arc<Source>,
     question: Entity<agents::Letting>,
     pub at: Place,
     /// What had the focus before.
@@ -33,6 +35,9 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(asked) = self.desk.read(cx).workspace().source(source).cloned() else {
+            return;
+        };
         let question = cx.new(|cx| agents::Letting::new(self.desk.clone(), source, cx));
         let events = cx.subscribe_in(&question, window, |tabs, _, event, window, cx| {
             let LettingEvent::Done = event;
@@ -40,7 +45,7 @@ impl Tabs {
         });
         self.list = None;
         self.letting = Some(Letting {
-            source,
+            source: asked,
             question,
             at: self.top(cx),
             back,
@@ -62,15 +67,18 @@ impl Tabs {
         cx.notify();
     }
 
-    /// It goes if nobody has to answer any more: the source is gone, agents see it already, or its tab was closed.
+    /// It goes if nobody has to answer any more: the source is gone or is another one now, agents see it already, or its tab
+    /// was closed.
     pub(super) fn follow_letting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(letting) = &self.letting else {
             return;
         };
         let workspace = self.desk.read(cx).workspace();
-        let is_there = workspace.source(letting.source).is_some()
-            && workspace.removal(letting.source) != Some(Removal::UnderWay);
-        let is_off = workspace.agent_mode(letting.source) == AgentMode::Off;
+        let asked = &letting.source;
+        let is_there = workspace.source(asked.id).is_some_and(|now| {
+            (now.environment, &now.config) == (asked.environment, &asked.config)
+        }) && workspace.removal(asked.id) != Some(Removal::UnderWay);
+        let is_off = workspace.agent_mode(asked.id) == AgentMode::Off;
         if is_there && is_off && self.all_places(cx).contains(&letting.at) {
             return;
         }

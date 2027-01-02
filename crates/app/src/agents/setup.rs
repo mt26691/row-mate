@@ -1,11 +1,13 @@
 //! What a client needs to call Tandem, as the human copies it: a command for a shell, or JSON for a file.
 //!
-//! The commands are those of `claude` 2.1, see `facts/mcp.md`.
+//! The commands are those of `claude` 2.1, see `facts/mcp.md`. They are one line. Not every shell waits for the end of what
+//! is pasted: if there were two, the first program would read the second one as its input.
 
 use crate::desk::ForAgents;
 use tandem_core::Secret;
 
-/// What the clients call us. Claude Code keeps one server of each name in a place, and refuses a second one.
+/// What the clients call us, and always that, because people allow tools by the name of their server. So Claude Code, which
+/// keeps one server of each name in a folder, has one agent there.
 const SERVER: &str = "tandem";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,10 +41,11 @@ impl Token<'_> {
 }
 
 impl Kind {
-    /// `again` is for an agent that had a token before: Claude Code may have an entry with the old one.
+    /// With `replace` it takes the place of an entry that Claude Code may have in the folder. Without that, the command fails
+    /// there. Entries for other folders stay.
     ///
     /// `None` if this kind is not there. A path that is no Unicode does not fit into JSON, so that one is not there either.
-    pub fn text(self, to: &ForAgents, token: Token, again: bool) -> Option<String> {
+    pub fn text(self, to: &ForAgents, token: Token, replace: bool) -> Option<String> {
         let address = format!("http://127.0.0.1:{}/mcp", to.port);
         let bearer = format!("Bearer {}", token.words());
         let servers = |lines: &[String]| {
@@ -54,14 +57,17 @@ impl Kind {
         };
         Some(match self {
             Self::ClaudeCode => {
+                let header = format!("Authorization: {bearer}");
                 let add = ["claude", "mcp", "add", "--transport", "http"];
-                let add = shell(add.into_iter().chain([SERVER, &address]));
-                let header = shell(["--header", &format!("Authorization: {bearer}")]);
-                let remove = match again {
-                    true => shell(["claude", "mcp", "remove", SERVER]) + "\n",
-                    false => String::new(),
-                };
-                format!("{remove}{add}{BREAK}{header}")
+                let add = shell(
+                    add.into_iter()
+                        .chain([SERVER, &address, "--header", &header]),
+                );
+                // `;` and not `&&`, because there can be nothing to remove.
+                match replace {
+                    true => shell(["claude", "mcp", "remove", SERVER, "-s", "local"]) + "; " + &add,
+                    false => add,
+                }
             }
             Self::Address => servers(&[
                 "\"type\": \"http\"".to_owned(),
@@ -76,9 +82,6 @@ impl Kind {
         })
     }
 }
-
-/// Between two lines of one command. The shells of Windows each have another sign for it.
-const BREAK: &str = if cfg!(windows) { " " } else { " \\\n  " };
 
 fn json(text: &str) -> String {
     serde_json::Value::from(text).to_string()
@@ -122,46 +125,91 @@ mod tests {
         Secret::new("tdm_0123abcd")
     }
 
-    /// What a program gets, one run after the other, from each shell that is on this machine.
+    /// Those that read the command on the computers of people. `zsh` is the one of every Mac.
+    #[cfg(unix)]
+    const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
+
+    /// What a program gets, one run after the other, from each shell.
     #[cfg(unix)]
     fn arguments(command: &str) -> Vec<Vec<String>> {
         // A function in the place of the program, so nothing on the machine is asked or changed.
         const CLAUDE: &str = "claude() { for one in \"$@\"; do printf '%s\\0' \"$one\"; done; }\n";
-        let shells = ["sh", "bash", "zsh"].into_iter();
-        let heard = shells.filter_map(|name| {
+        let heard = SHELLS.into_iter().map(|name| {
             let script = format!("{CLAUDE}{command}");
-            let said = Command::new(name).arg("-c").arg(script).output().ok()?;
+            let said = Command::new(name).arg("-c").arg(script).output();
+            // A shell that is left out without a word looks like one that was tried.
+            let said = said.unwrap_or_else(|why| {
+                panic!("{name} cannot be tried: {why}. scripts/dev-env.sh check says how to get it")
+            });
             assert!(said.status.success() && said.stderr.is_empty(), "{name}");
             let said = String::from_utf8(said.stdout).unwrap();
             let words = said.split_terminator('\0').map(ToOwned::to_owned);
-            Some(words.collect())
+            words.collect()
         });
-        let heard: Vec<_> = heard.collect();
-        assert!(!heard.is_empty(), "no shell is there");
-        heard
+        heard.collect()
+    }
+
+    #[cfg(unix)]
+    const ADD: [&str; 8] = [
+        "mcp",
+        "add",
+        "--transport",
+        "http",
+        "tandem",
+        "http://127.0.0.1:7433/mcp",
+        "--header",
+        "Authorization: Bearer tdm_0123abcd",
+    ];
+    #[cfg(unix)]
+    const REMOVE: [&str; 5] = ["mcp", "remove", "tandem", "-s", "local"];
+
+    fn command(replace: bool) -> String {
+        let text = Kind::ClaudeCode.text(&to("tandem"), Token::Full(&token()), replace);
+        text.unwrap()
     }
 
     #[cfg(unix)]
     #[test]
     fn a_shell_reads_the_command_as_it_is_meant() {
-        let add = [
-            "mcp",
-            "add",
-            "--transport",
-            "http",
-            "tandem",
-            "http://127.0.0.1:7433/mcp",
-            "--header",
-            "Authorization: Bearer tdm_0123abcd",
-        ];
-        let text = |again| Kind::ClaudeCode.text(&to("tandem"), Token::Full(&token()), again);
-        for heard in arguments(&text(false).unwrap()) {
-            assert_eq!(heard, add);
+        for heard in arguments(&command(false)) {
+            assert_eq!(heard, ADD);
         }
-        let again = [&["mcp", "remove", "tandem"][..], &add].concat();
-        for heard in arguments(&text(true).unwrap()) {
-            assert_eq!(heard, again, "the old entry goes first");
+        for heard in arguments(&command(true)) {
+            assert_eq!(
+                heard,
+                [&REMOVE[..], &ADD].concat(),
+                "the old entry goes first"
+            );
         }
+    }
+
+    /// In a terminal a program reads from where the shell reads. So the first one gets what the shell has not taken yet, and
+    /// the real one does read.
+    #[cfg(unix)]
+    #[test]
+    fn both_commands_run_when_they_are_pasted_into_a_terminal() {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/src/agents/paste.py");
+        let paste = |shell: &str, how: &str, text: &str| {
+            let mut python = Command::new("python3");
+            let said = python.args(["-I", script, shell, how, text]).output();
+            let said = said.unwrap();
+            let why = String::from_utf8_lossy(&said.stderr).into_owned();
+            assert!(said.status.success(), "{shell}, {how}: {why}");
+            String::from_utf8(said.stdout).unwrap()
+        };
+        let expected = format!("{}\n{}\n", REMOVE.join("|"), ADD.join("|"));
+        for shell in SHELLS {
+            for how in ["marked", "typed"] {
+                assert_eq!(
+                    paste(shell, how, &command(true)),
+                    expected,
+                    "{shell}, {how}"
+                );
+            }
+        }
+        // The test would find it if there were two lines.
+        let two_lines = command(true).replace("; ", "\n");
+        assert_ne!(paste("bash", "typed", &two_lines), expected);
     }
 
     #[cfg(unix)]

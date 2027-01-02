@@ -193,7 +193,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 - Binds to `127.0.0.1` only. `Host` and `Origin` are checked first, before the token, in our own layer. Every `Origin` is refused; `rmcp` leaves that check off by default. No CORS headers.
 - Each client has a random 256-bit token. SQLite stores a hash. Comparison takes constant time, so nothing looks for a token in SQL. Revoking works at once, and the hash is gone from the file and its journal as soon as that is saved.
 - Ten wrong tokens in a minute show a notice and slow down further wrong ones. A valid token is never blocked, so a web page cannot lock the agent out.
-- The token stands in clear text in the agent's own configuration. Whoever reads that file can call the port as that agent, and nothing more than that agent.
+- The token stands in clear text in the agent's own configuration. Whoever reads that file can call the port as that agent, and nothing more than that agent. The command that puts it there leaves it in two more places: for as long as it runs in the list of processes, which every user of the machine can read, and for good in the history of the shell. A space in front of it does not prevent that in `bash` and `zsh` as they come, only where a setting asks for it, as in the `.bashrc` of Debian and Ubuntu. The page says it before the copy. (tested, `facts/mcp.md`)
 
 ## Secrets and logs
 

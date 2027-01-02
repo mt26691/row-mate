@@ -60,7 +60,7 @@ impl Gets {
             Self::NotReadYet => text::NOT_READ_YET,
             Self::NotRead => text::NOT_READ,
             Self::Schema => text::SEE_SCHEMA,
-            Self::All => text::SEE_WHAT_YOU_SEE,
+            Self::All => text::SEE_YOUR_WORK,
         }
     }
 }
@@ -210,17 +210,29 @@ impl Connect {
             .children(self.problem_at(At::Source(id), palette))
     }
 
-    /// Nobody here knows what a role may do before its source is connected, so this says it for all of them.
+    /// Nobody here knows what a role may do before its source is connected, so this says it for all that agents see. Of the
+    /// others nothing is asked for them.
     pub(super) fn draw_log(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let palette = theme::palette(cx);
+        let sources = self.sources(cx);
+        if sources.is_empty() {
+            return None;
+        }
+        let workspace = self.desk.read(cx).workspace();
+        let seen = sources.iter();
+        let seen = seen.filter(|source| workspace.agent_mode(source.id) > AgentMode::Off);
         let mut roles: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for source in self.sources(cx) {
+        for source in seen {
             let SourceConfig::Postgres(config) = &source.config;
             let sources = roles.entry(config.role.clone()).or_default();
             sources.push(foreign::name(&source.name));
         }
+        let log = v_flex()
+            .gap(px(2.))
+            .child(heading("agents-log", text::LOG))
+            .child(marked("agents-log-means", text::LOG_MEANS, cx).text_color(palette.text_2));
         if roles.is_empty() {
-            return None;
+            return Some(log.into_any_element());
         }
         let grants = roles.iter().map(|(role, sources)| {
             let sources = sources.join(", ");
@@ -236,28 +248,18 @@ impl Connect {
             grants.clone(),
             &self.copy_grants,
         );
-        let log = v_flex()
-            .gap(px(8.))
-            .child(
-                v_flex()
-                    .gap(px(2.))
-                    .child(heading("agents-log", text::LOG))
-                    .child(
-                        marked("agents-log-means", text::LOG_MEANS, cx).text_color(palette.text_2),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap(px(6.))
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(quiet("agents-ask-admin", text::ASK_ADMIN, palette))
-                            .child(div().flex_1())
-                            .child(copy),
-                    )
-                    .child(code("agents-grants", foreign::shown(&grants), None, cx)),
-            );
+        let log = v_flex().gap(px(8.)).child(log).child(
+            v_flex()
+                .gap(px(6.))
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .child(quiet("agents-ask-admin", text::ASK_ADMIN, palette))
+                        .child(div().flex_1())
+                        .child(copy),
+                )
+                .child(code("agents-grants", foreign::shown(&grants), None, cx)),
+        );
         Some(log.into_any_element())
     }
 }
