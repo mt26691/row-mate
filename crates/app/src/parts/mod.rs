@@ -9,6 +9,7 @@ pub(crate) mod hidden;
 pub(crate) mod line;
 pub(crate) mod menu;
 pub(crate) mod question;
+pub(crate) mod rest;
 mod ring;
 mod words;
 
@@ -24,9 +25,9 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, Div, ElementId, Entity, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    Keystroke, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, StyledText, TestSupportExt, Window,
+    App, Context, Div, ElementId, Entity, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, Keystroke, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledText, Task, TestSupportExt, Window,
     base::ObservedElement,
     component::{
         ActiveTheme, Icon, Sizable, Size,
@@ -39,7 +40,18 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use std::time::Duration;
 use tandem_core::Environment;
+
+/// For words about a time. Whoever keeps this while it is drawn, and makes it again with each picture, has a clock that
+/// stands still as soon as nobody looks.
+pub fn draw_again_in<T: 'static>(pause: Duration, cx: &Context<T>) -> Task<()> {
+    cx.spawn(async move |view, cx| {
+        cx.background_executor().timer(pause).await;
+        // The only error is that the view is gone.
+        let _ = view.update(cx, |_, cx| cx.notify());
+    })
+}
 
 /// The thin line at the top of a place where something runs. It shows no share, because nobody knows how much is left.
 pub fn running_line(palette: &Palette) -> Div {

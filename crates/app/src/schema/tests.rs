@@ -76,6 +76,7 @@ fn branch(schemas: Vec<Schema>) -> Branch {
             relations: BTreeMap::new(),
         }),
         up: None,
+        is_seen: false,
     }
 }
 

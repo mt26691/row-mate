@@ -354,10 +354,7 @@ fn an_unknown_authority_can_be_trusted_by_its_file(cx: &mut TestAppContext) {
         "Trusts only the authority in /srv/certificates/root.crt"
     );
     opened.look(cx, |window, cx| {
-        assert!(
-            has_focus(window, "form-test"),
-            "testing again is the next step"
-        );
+        assert!(has_focus(window, "form-tls-row"), "its button is gone");
         window.click("form-save", cx);
     });
     let stored = super::sources(&opened, cx).remove(0);

@@ -31,6 +31,8 @@ pub(crate) struct Branch {
     pub view: Arc<CatalogView>,
     /// What is up with it besides its schema.
     pub up: Option<mark::Mark>,
+    /// Agents see it.
+    pub is_seen: bool,
 }
 
 impl Branch {

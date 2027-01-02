@@ -4,7 +4,7 @@
 
 use super::{Field, SourceForm, names_production};
 use crate::strings::form as text;
-use gpui_kit::{App, Context, FocusHandle, Window};
+use gpui_kit::{App, Context, Window};
 use std::sync::Arc;
 use tandem_core::{
     Command, Environment, PasswordChange, PasswordState, PostgresConfig, SessionState, Source,
@@ -298,41 +298,35 @@ impl SourceForm {
         let after = self.aftermath(cx);
         let after = after.as_ref();
         let buttons = &self.buttons;
-        let there: [(&FocusHandle, bool); 5] = [
+        let (form, row) = (&buttons.form, &buttons.password_row);
+        // Each with what lies around it.
+        let there = [
             (
                 &buttons.account,
                 after.is_some_and(|after| after.left.is_some()),
+                form,
             ),
             (
                 &buttons.connections,
                 after.is_some_and(|after| !after.old.is_empty()),
+                form,
             ),
-            (&buttons.hide, after.is_some()),
-            (&buttons.store, self.may_store_again(cx)),
+            (&buttons.hide, after.is_some(), form),
+            (&buttons.store, self.may_store_again(cx), row),
             (
                 &buttons.forget,
                 self.may_forget(cx) || self.may_take_back(cx),
+                row,
             ),
         ];
-        let gone = there.into_iter().filter(|(_, there)| !there);
-        if gone
-            .into_iter()
-            .any(|(button, _)| button.is_focused(window))
-        {
-            self.rest().focus(window, cx);
+        let mut gone = there.into_iter().filter(|(_, there, _)| !there);
+        if let Some((_, _, around)) = gone.find(|(button, _, _)| button.is_focused(window)) {
+            around.focus(window, cx);
         }
     }
 
     /// Whether "Forget the password" was pressed and can still be taken back.
     pub(super) fn may_take_back(&self, cx: &App) -> bool {
         self.will_forget(cx) && !self.elsewhere && self.password(cx).is_none()
-    }
-
-    /// Where the focus can always be, and where a key that comes too much does no harm.
-    fn rest(&self) -> &FocusHandle {
-        match self.was_added {
-            true => &self.buttons.open,
-            false => &self.buttons.test,
-        }
     }
 }

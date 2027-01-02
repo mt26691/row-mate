@@ -541,7 +541,7 @@ fn a_refusal_comes_where_the_person_is_now(cx: &mut TestAppContext) {
     assert!(there(&opened, QUESTION, cx));
     assert_focus(&opened, KEEP, cx);
     opened.press("escape", cx);
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
 }
 
 #[gpui_kit::test]

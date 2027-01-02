@@ -154,13 +154,15 @@ impl Tree {
         }
         if menu && self.menu.take().is_some() {
             // It would only take the focus along.
-            self.focus.focus(window, cx);
+            self.rest(window, cx);
         }
         if rename {
             self.end_rename(window, cx);
+            self.be_still(window);
         }
         if choosing {
             self.end_choosing(window, cx);
+            self.be_still(window);
         }
     }
 
@@ -185,6 +187,7 @@ impl Tree {
             match event {
                 ChooseEvent::Chosen(group) => {
                     tree.end_choosing(window, cx);
+                    tree.be_still(window);
                     tree.move_source(source, group.clone(), cx);
                 }
                 ChooseEvent::Leave => tree.end_choosing(window, cx),
@@ -289,8 +292,13 @@ impl Tree {
         let rename = entry(text::RENAME, &RENAME).on_click(item(Self::rename_group));
         let fold = with_end(text::FOLD_OTHERS, None)
             .on_click(item(|tree, group, _, cx| tree.fold_others(group, cx)));
-        let ungroup = with_end(text::UNGROUP, Some(text::keeps(sources)))
-            .on_click(item(|tree, group, _, cx| tree.ungroup(group, cx)));
+        let ungroup = with_end(text::UNGROUP, Some(text::keeps(sources))).on_click(item(
+            |tree, group, window, cx| {
+                tree.ungroup(group, cx);
+                // Its row has gone.
+                tree.rest(window, cx);
+            },
+        ));
         let label = text::menu_of(&foreign::name(name.as_str()));
         self.menu = Some(OpenMenu::open(
             Some(at),
@@ -470,6 +478,9 @@ impl Tree {
             _ => return self.end_rename(window, cx),
         };
         self.end_rename(window, cx);
+        if by_enter {
+            self.be_still(window);
+        }
         if to == from {
             return;
         }

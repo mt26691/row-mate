@@ -1,5 +1,5 @@
 //! What covers the content of a tab until somebody has answered: the question for a password, those of
-//! [`super::removing`] and [`super::letting`], which lie above it, and above all of them whether a form may be closed.
+//! [`super::removing`] and [`super::agents`], which lie above it, and above all of them whether a form may be closed.
 //!
 //! The content below it is drawn, and nobody can get into it, neither with the mouse nor with Tab. Each side of the
 //! window shows the question of its own tab, and only the side that the person works on takes the keys.
@@ -35,8 +35,8 @@ impl Tabs {
         if let Some((view, focus)) = self.removing.at(place) {
             return Some((view.clone(), focus.clone()));
         }
-        if let Some(letting) = self.letting.as_ref().filter(|letting| letting.at == place) {
-            return Some(letting.question(cx));
+        if let Some(asking) = self.asking.as_ref().filter(|asking| asking.at == place) {
+            return Some(asking.question(cx));
         }
         let mut asked = self.covers.values();
         let ask = &asked.find(|asked| asked.at == place)?.ask;
@@ -59,14 +59,17 @@ impl Tabs {
             question.map(|(view, _)| view.entity_id())
         };
         let before = seen(self, cx);
-        let mut lost = self.follow_removals(window, cx);
-        self.follow_letting(window, cx);
-        lost |= self.follow_passwords(window, cx);
+        let went = self.follow_removals(window, cx);
+        self.follow_asking(window, cx);
+        // Whoever has given the password goes on where they ran something.
+        let answered = self.follow_passwords(window, cx);
         let now = seen(self, cx);
         let is_new = now.is_some() && now != before;
         // It is there because of something that the person has just done. Only who is writing somewhere goes on there.
-        if lost || (is_new && !self.writes_elsewhere(window, cx)) {
+        if answered || (is_new && (went || !self.writes_elsewhere(window, cx))) {
             self.take_focus(window, cx);
+        } else if went {
+            self.rest(window, cx);
         }
     }
 
@@ -142,6 +145,7 @@ impl Tabs {
                     .track_focus(&self.half(side).below)
                     .size_full()
                     .children(self.draw_left(side, cx))
+                    .children(self.draw_off(side, cx))
                     .children(self.draw_unstored(place, cx))
                     .child(content),
             )

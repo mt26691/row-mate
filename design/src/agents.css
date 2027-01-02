@@ -104,3 +104,5 @@
 .f-bars{display:grid;font-size:12px}.f-bars>div{padding:8px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;min-height:44px}.f-bars>div:first-child{border-top:0}
 .f-bars p{flex:1}
 .g-frame.f-all{border:0;border-radius:0}
+.codeb.f-line{white-space:pre-wrap;overflow-wrap:anywhere}
+.f-two{display:grid;line-height:1.5;padding:3px 0}.f-two small{font-size:11px}

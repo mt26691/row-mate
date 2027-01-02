@@ -58,7 +58,7 @@ pub use layout::{Fills, Layout, Panel, Side, WindowPlace, Within};
 pub use look::{Cells, Look, Selection, VisibleRows};
 pub use masks::{
     ColumnRule, CopiedBy, FoundColumns, MaskList, MaskReason, MaskRule, MaskWish, MaskedColumn,
-    MaskedColumns, Masks, NameRule,
+    MaskedColumns, Masks, NameRule, OpenColumns,
 };
 pub use policy::{
     AgentMode, Code, ColumnMask, Concern, GivenFor, KnownTables, MaskPlan, PolicyGate, Reason,

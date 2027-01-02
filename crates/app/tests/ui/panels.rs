@@ -3,7 +3,7 @@
 use crate::{
     sidebar::assert_on,
     support::{Given, Opened, has_focus},
-    tabs::{FIRST, SECOND, assert_focus, click, press, says, there, three},
+    tabs::{FIRST, SECOND, assert_focus, click, press, says, text_of, there, three},
 };
 use gpui_kit::{
     App, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
@@ -435,5 +435,13 @@ fn trying_again_says_what_came_of_it_and_gives_the_focus_back(cx: &mut TestAppCo
     press(&opened, &["enter"], cx);
     opened.settle(cx);
     assert!(!there(&opened, "storage", cx));
+    let before = text_of(&opened, 0, cx);
+    press(&opened, &["enter", "space"], cx);
+    assert_eq!(
+        text_of(&opened, 0, cx),
+        before,
+        "the button was pressed twice"
+    );
+    press(&opened, &["down"], cx);
     assert!(opened.look(cx, |window, cx| window.has_focused_input(cx)));
 }

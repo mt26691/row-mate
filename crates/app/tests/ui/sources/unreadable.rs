@@ -123,13 +123,13 @@ fn one_can_be_removed_and_the_list_goes_with_the_last_one(cx: &mut TestAppContex
         says(&opened, LIST, cx).as_deref(),
         Some("1 source cannot be used")
     );
-    assert_focus(&opened, CLOSE, cx);
+    assert_focus(&opened, LIST, cx);
 
     press(remove(3), &opened, cx);
     press("remove-do-it", &opened, cx);
     assert_eq!(how_many(&opened, cx), 0);
     assert!(!there(&opened, LIST, cx) && !there(&opened, ROW, cx));
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
 }
 
 #[gpui_kit::test]

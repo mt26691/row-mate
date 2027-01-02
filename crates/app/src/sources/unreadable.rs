@@ -50,7 +50,7 @@ impl Unreadable {
             Event::SourceRemoved(source) => {
                 let button = list.buttons.remove(source);
                 if button.is_some_and(|button| button.is_focused(window)) {
-                    list.focus.first.focus(window, cx);
+                    list.focus.around.focus(window, cx);
                 }
                 cx.notify();
             }

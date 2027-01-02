@@ -10,6 +10,7 @@ as if somebody had typed it.
 import os
 import pty
 import select
+import shlex
 import signal
 import sys
 import tempfile
@@ -71,7 +72,7 @@ def main():
             os.execvpe(shell, [shell, *ARGUMENTS[shell]], environment)
         terminal = Terminal(number)
         terminal.wait_for(PROMPT)
-        terminal.write(f". {start}; echo LOA''DED\r".encode())
+        terminal.write(f". {shlex.quote(start)}; echo LOA''DED\r".encode())
         terminal.wait_for(b"LOADED\r\n")
         terminal.wait_for(PROMPT)
         # Some ask for the marks after the prompt.

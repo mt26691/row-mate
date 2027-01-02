@@ -30,9 +30,9 @@ use crate::{
 use fit::Fit;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle,
-    Focusable, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Render, Size, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
-    WeakEntity, Window, WindowDecorations, WindowOptions,
+    FocusOutEvent, Focusable, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, Render, Size, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, WeakEntity, Window, WindowDecorations, WindowOptions,
     base::ResizeHandle,
     component::{TitleBar, h_flex, tooltip::Tooltip, v_flex},
     div, point,
@@ -119,9 +119,11 @@ struct Parts {
     called: bool,
     /// Around the tabs.
     centre: FocusHandle,
+    /// What lay around that which has just lost the focus, and is still there.
+    near: Option<FocusHandle>,
     /// Of the edge of the sidebar.
     edge: FocusHandle,
-    _events: [Subscription; 3],
+    _events: [Subscription; 7],
 }
 
 /// Where the sidebar is, and how wide.
@@ -285,7 +287,8 @@ impl Shell {
         let desk = Desk::new(wiring, cx);
         let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
         let storage = cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx));
-        let centre = cx.focus_handle();
+        let sidebar = cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), window, cx));
+        let (centre, around_sidebar) = (cx.focus_handle(), sidebar.read(cx).around());
         let events = [
             cx.subscribe_in(&desk, window, |shell, _, event, window, cx| {
                 if matches!(event, Event::LayoutChanged) {
@@ -309,10 +312,23 @@ impl Shell {
             cx.observe_in(&storage, window, |shell, _, window, cx| {
                 shell.follow_leaving(window, cx);
             }),
+            cx.on_focus_lost(window, |shell, window, cx| {
+                if let Inside::Work(parts) = &mut shell.inside {
+                    parts.near = window.focus_lost_restore_target(cx);
+                }
+            }),
+            cx.on_focus_out(&centre, window, Self::lost),
+            cx.on_focus_out(&around_sidebar, window, Self::lost),
+            // What goes while the window is in the background tells nobody.
+            cx.observe_window_activation(window, |shell, window, cx| {
+                if window.is_window_active() {
+                    shell.catch_focus(window, cx);
+                }
+            }),
         ];
         Parts {
             storage,
-            sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), window, cx)),
+            sidebar,
             status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
             agents: cx.new(|cx| Title::new(desk.clone(), tabs.clone(), cx)),
             tabs,
@@ -320,8 +336,51 @@ impl Shell {
             leaving: None,
             called: false,
             centre,
+            near: None,
             edge: cx.focus_handle().tab_stop(true).tab_index(2),
             _events: events,
+        }
+    }
+
+    /// Called for everything that loses the focus, also if somebody has moved it.
+    fn lost(&mut self, event: FocusOutEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Whoever takes something away gives its focus to a neighbour, which can be drawn a moment later.
+        cx.defer_in(window, move |shell, window, cx| {
+            if window.focused(cx).is_none_or(|now| event.blurred == now) {
+                shell.catch_focus(window, cx);
+            }
+        });
+    }
+
+    /// For what nobody has thought of: what had the focus is not drawn any more, and nobody has it now. No shortcut works
+    /// then, and no key says anything. The nearest thing around it gets the focus and not the text, because the next key may
+    /// be a second Enter for a button that has just gone.
+    fn catch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &mut self.inside else {
+            return;
+        };
+        let near = parts.near.take();
+        if window
+            .focused(cx)
+            .is_some_and(|now| now.is_rendered(window))
+        {
+            return;
+        }
+        if let Some(leaving) = parts.leaving.as_ref().filter(|leaving| leaving.asks()) {
+            return leaving.take_focus(window, cx);
+        }
+        let (sidebar, tabs) = (parts.sidebar.read(cx), parts.tabs.read(cx));
+        match near.filter(|near| near.is_rendered(window)) {
+            Some(near) if near == sidebar.around() => {
+                let sidebar = parts.sidebar.clone();
+                sidebar.update(cx, |sidebar, cx| sidebar.rest(window, cx));
+            }
+            // These pass it on to the text.
+            Some(near) if near != parts.centre && !tabs.passes_on(&near) => near.focus(window, cx),
+            _ => {
+                let tabs = parts.tabs.clone();
+                tabs.update(cx, |tabs, cx| tabs.rest(window, cx));
+            }
         }
     }
 

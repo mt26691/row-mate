@@ -1,23 +1,25 @@
-//! The pages that are no tabs of the workspace: the forms for sources, and the page on which an agent is connected. Each
-//! has a tab that stands behind those of the workspace, and is gone after a restart.
+//! The pages that are no tabs of the workspace: the forms for sources, the page on which an agent is connected, and the
+//! masked columns of a source. Each has a tab that stands behind those of the workspace, and is gone after a restart.
 //!
 //! There is one form for each source that is changed, one for a new source, and one for each copy. What was added and not
-//! touched since makes room for the next new one. An agent is connected on one page at a time.
+//! touched since makes room for the next new one. An agent is connected on one page at a time, and a source has one page
+//! for its columns.
 //!
 //! Nothing brings a form back that is closed. So if something in it would be lost, its tab asks first.
 
 use super::{Place, Tabs, names};
 use crate::{
     agents::{Connect, ConnectEvent},
-    parts::question::Focus,
+    masks::{self, PageEvent},
+    parts::{question::Focus, rest::Back},
     sources::{FormEvent, Found, Leave, LeaveEvent, SourceForm, Unsaved},
-    strings::{agents::CONNECT, form::NEW},
+    strings::{agents::CONNECT, form::NEW, masks::page as masked_columns},
 };
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
     WeakFocusHandle, Window,
 };
-use tandem_core::{GroupName, Side, Source, SourceConfig, SourceId};
+use tandem_core::{AgentMode, GroupName, Side, Source, SourceConfig, SourceId};
 use tandem_runtime::FoundSource;
 
 /// Counts from 1, and no number comes again.
@@ -39,6 +41,8 @@ pub(super) struct OpenForm {
 enum Page {
     Source(Entity<SourceForm>, OpenedFor),
     Agent(Entity<Connect>),
+    /// The masked columns of this source.
+    Masks(Entity<masks::Page>, SourceId),
 }
 
 struct Closing {
@@ -62,6 +66,7 @@ impl OpenForm {
         match &self.page {
             Page::Source(form, _) => form.clone().into(),
             Page::Agent(page) => page.clone().into(),
+            Page::Masks(page, _) => page.clone().into(),
         }
     }
 
@@ -69,16 +74,29 @@ impl OpenForm {
         matches!(self.page, Page::Agent(_))
     }
 
+    /// The source whose masked columns stand here.
+    pub fn masks_of(&self) -> Option<SourceId> {
+        match self.page {
+            Page::Masks(_, source) => Some(source),
+            Page::Source(..) | Page::Agent(_) => None,
+        }
+    }
+
     fn form(&self) -> Option<&Entity<SourceForm>> {
         match &self.page {
             Page::Source(form, _) => Some(form),
-            Page::Agent(_) => None,
+            Page::Agent(_) | Page::Masks(..) => None,
         }
     }
 
     /// The source that is changed here. `None` as long as it is not added.
-    fn source(&self, cx: &App) -> Option<SourceId> {
+    fn changes(&self, cx: &App) -> Option<SourceId> {
         self.form()?.read(cx).source()
+    }
+
+    /// The source that it is about. It goes with it.
+    fn source(&self, cx: &App) -> Option<SourceId> {
+        self.masks_of().or_else(|| self.changes(cx))
     }
 
     fn is_for(&self, what: OpenedFor) -> bool {
@@ -91,6 +109,7 @@ impl Focusable for OpenForm {
         match &self.page {
             Page::Source(form, _) => form.focus_handle(cx),
             Page::Agent(page) => page.focus_handle(cx),
+            Page::Masks(page, _) => page.focus_handle(cx),
         }
     }
 }
@@ -116,7 +135,7 @@ impl Tabs {
             .is_some_and(|form| form.read(cx).source().is_none())
     }
 
-    /// The source that this form changes. `None` as long as it is not added.
+    /// The source that this page is about. `None` as long as it is not added.
     pub(super) fn source_of(&self, form: FormId, cx: &App) -> Option<SourceId> {
         self.page(form)?.source(cx)
     }
@@ -198,7 +217,7 @@ impl Tabs {
     /// Goes to the form that changes this source.
     pub fn edit(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
         let mut forms = self.forms.iter();
-        let same = forms.find(|open| open.source(cx) == Some(source));
+        let same = forms.find(|open| open.changes(cx) == Some(source));
         if let Some(id) = same.map(|open| open.id) {
             self.turn_to(Place::Form(id), window, cx);
         } else {
@@ -254,7 +273,7 @@ impl Tabs {
                     tabs.choose(*source, window, cx);
                 }
                 // The button has said what becomes of the changes.
-                FormEvent::Close => tabs.close_now(Place::Form(id), false, window, cx),
+                FormEvent::Close => tabs.close_by_button(id, window, cx),
             },
         );
         self.put_form(id, Page::Source(form, opened_for), events, cx);
@@ -295,6 +314,51 @@ impl Tabs {
         self.turn_to(Place::Form(id), window, cx);
     }
 
+    /// Goes to the page with the masked columns of this source.
+    pub(crate) fn show_masked(
+        &mut self,
+        source: SourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut forms = self.forms.iter();
+        let same = forms.find(|open| open.masks_of() == Some(source));
+        let id = match same.map(OpenForm::id) {
+            Some(id) => id,
+            None => self.open_masked(source, window, cx),
+        };
+        self.turn_to(Place::Form(id), window, cx);
+    }
+
+    fn open_masked(
+        &mut self,
+        source: SourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormId {
+        let id = self.next_form();
+        let page = cx.new(|cx| masks::Page::new(self.desk.clone(), source, window, cx));
+        let events = cx.subscribe_in(&page, window, move |tabs, page, event, window, cx| {
+            let page = page.downgrade();
+            let back = window.focused(cx).map(|focus| {
+                Back::or(focus, move |window, cx| {
+                    // Otherwise it has been closed, and the focus is elsewhere.
+                    let _ = page.update(cx, |page, cx| page.rest(window, cx));
+                })
+            });
+            match event {
+                PageEvent::Unmask(column) => {
+                    tabs.ask_to_unmask(source, column.clone(), back, window, cx);
+                }
+                PageEvent::LetIn => {
+                    tabs.set_agent_mode(source, AgentMode::Draft, back, window, cx);
+                }
+            }
+        });
+        self.put_form(id, Page::Masks(page, source), events, cx);
+        id
+    }
+
     fn open_agent(
         &mut self,
         page: Option<Entity<Connect>>,
@@ -307,21 +371,45 @@ impl Tabs {
             &page,
             window,
             move |tabs, _, event, window, cx| match event {
-                ConnectEvent::LetIn(source) => {
-                    let back = window.focused(cx);
-                    tabs.ask_to_let_in(*source, back, window, cx);
+                ConnectEvent::LetIn(source, back) => {
+                    tabs.ask_to_let_in(*source, Some(back.clone()), window, cx);
                 }
                 ConnectEvent::Another => {
                     tabs.forms.retain(|open| open.id != id);
                     let id = tabs.open_agent(None, window, cx);
                     tabs.turn_to(Place::Form(id), window, cx);
+                    // Not in the field for the name: one more Enter there would already connect this one.
+                    tabs.rest_in_form(id, window, cx);
                 }
-                ConnectEvent::ToTabs => tabs.close_now(Place::Form(id), false, window, cx),
+                ConnectEvent::ToTabs => tabs.close_by_button(id, window, cx),
             },
         );
         self.connecting = Some(page.clone());
         self.put_form(id, Page::Agent(page), events, cx);
         id
+    }
+
+    /// The button has gone with its page, and the next key may be a second Enter for it.
+    fn close_by_button(&mut self, id: FormId, window: &mut Window, cx: &mut Context<Self>) {
+        let place = Place::Form(id);
+        let was_seen = self.top(cx) == place;
+        self.close_now(place, false, window, cx);
+        if was_seen {
+            self.rest(window, cx);
+        }
+    }
+
+    /// For what has gone with the focus in one of them.
+    pub(super) fn rest_in_form(&self, id: FormId, window: &mut Window, cx: &mut App) {
+        let around = match self.page(id).map(|open| &open.page) {
+            Some(Page::Source(form, _)) => form.read(cx).around(),
+            Some(Page::Agent(page)) => page.read(cx).around(),
+            Some(Page::Masks(page, _)) => {
+                return page.update(cx, |page, cx| page.rest(window, cx));
+            }
+            None => return,
+        };
+        around.focus(window, cx);
     }
 
     /// Returns whether the focus was in one of those that go.
@@ -351,7 +439,12 @@ impl Tabs {
         let source = self.source_of(id, cx);
         let workspace = self.desk.read(cx).workspace();
         let name = source.and_then(|source| names::source_name(workspace, source));
-        name.unwrap_or(NEW.into())
+        let is_about_masks = self.page(id).is_some_and(|page| page.masks_of().is_some());
+        match name {
+            Some(name) if is_about_masks => masked_columns(&name).into(),
+            Some(name) => name,
+            None => NEW.into(),
+        }
     }
 
     /// What is lost if it goes now.
@@ -366,11 +459,9 @@ impl Tabs {
     // ------------------------------------------------------------ leaving one that is not saved
 
     /// Returns whether it asks. Otherwise nothing would be lost.
-    /// `in_bar` is whether somebody walks along the bar with the keys.
     pub(super) fn ask_to_close(
         &mut self,
         id: FormId,
-        in_bar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -389,9 +480,7 @@ impl Tabs {
                     window,
                     move |tabs, _, event, window, cx| match event {
                         LeaveEvent::Keep => tabs.keep_form(id, window, cx),
-                        LeaveEvent::Close => {
-                            tabs.close_now(Place::Form(id), in_bar, window, cx);
-                        }
+                        LeaveEvent::Close => tabs.close_by_button(id, window, cx),
                     },
                 );
             if let Some(open) = self.open_mut(id) {

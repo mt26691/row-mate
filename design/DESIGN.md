@@ -515,8 +515,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown function | Tandem does not know what price_with_tax(numeric) does, so it cannot tell that this is only a read. | Run it yourself / Allow on staging-primary… |
 | Allowing it | Allow price_with_tax(numeric) for agents? Claude Code can then use it in reads without asking you. | Allow price_with_tax(numeric) / Do not allow |
 | Allowed functions | Ended on 30 December, its definition changed | Take back · Allow again… |
-| Unmasking | Show the real values of customers.email_verified to agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
-| Mode, S3 | Off: They do not know this source · Draft: See what you see, run nothing · Hide my tabs and results | |
+| Unmasking | Unmask customers.email_domain for agents? · Its 3 copies are unmasked with it | Unmask email_domain · Unmask email and its 3 copies / Keep it masked |
+| Mode, S3 | Off: They do not know this source · Draft: See your tabs and results, run nothing · Hide my tabs and results | |
 | Draft on production | **Let agents see prod-replica?** Every agent, from now on. They run nothing. They see: | Let agents see it / Masked columns… / Keep it off |
 | Off again | **Agents no longer see prod-replica.** What they have received cannot be taken back. | |
 | Above the rows | Agents: 1 column masked · every column masked · checking · not shared · paused · stopped | |
@@ -786,14 +786,14 @@ Screen `source-states`, and `solo` Password needed.
 - A wrong password is not stored. After a refusal the question stays, with the field selected.
 - The password is never read aloud, and never stands in an error or a log.
 - **A stored password** belongs to one source, one host, one port and one role. The field never holds it. It is empty and says "Stored. Type to replace it", so nothing shows how long it is. "Kept in the keychain" goes below the field where there is no room beside it. A screen reader says "Password, stored in the keychain, type to replace it". If it is only held for this session, the field says "Type to replace it", and beside it stands "Until you quit". Emptying the field brings the stored one back.
-- **Forget the password** stands beside the field where there is room, else below it, and only while Tandem has one and nothing is typed. Pressing it changes nothing yet: the sentence says what Save will do, and "Keep the password" takes the place of the button, with the focus. After Save the line is the same as for another host.
+- **Forget the password** stands beside the field where there is room, else below it, and only while Tandem has one and nothing is typed. Pressing it changes nothing yet: the sentence says what Save will do, and "Keep the password" takes the place of the button, with the focus. It is a switch in one place: a second Enter takes back what the first one did. After Save the line is the same as for another host.
 - **Another host, port or role** in the form: the stored password is not used any more, neither by Test nor by Save. The sentence below the field appears when you leave the changed field, or when you press Test or Save, and not while you type. It names whom the password was for. Changing it back before Save brings "Stored" back. Spaces at the ends do not count, nor does upper or lower case in the host. Another name for the same server counts as another server, because Tandem does not guess. Another label, group, environment, database, schema or certificate keeps the password.
 - A password that you type is the new one for what stands in the form, and stays if you change the host again. One in a pasted URL counts as typed.
 - **A label or host that newly reads as production** preselects Production, in a copy and in a change too, as long as nobody has touched the environment in this form. The line below it says why, as for a new source. Nothing moves a source away from Production by itself. Whoever chose another environment for a source that already read as production is not corrected when only its port changes.
 - **Saving without typing one** is allowed and asks nothing. Tandem looks in `~/.pgpass`, then it asks when the source is used. If tabs are still connected, the line about the password comes first and "2 tabs still have a connection from before…" behind it.
 - **If the keychain does not let go of the old password,** the source is saved all the same. That is safe: Tandem asks the keychain only if the source says that its password is there, and the new host and "no password" are written in one step. What stays is an unused entry, and the line says where to delete it. It takes the place of "Tandem has no password for billing-replica now". It also comes after "Forget the password", where the host stays. It goes when you hide it, or when a password that you give later is stored, because that replaces the old one.
 - **A copy** of a source has no password, also before anything in it is changed, because it is a source of its own. The original keeps its password.
-- **Just added.** The form stays, so that the outcome of a test does not go, and nothing connects. Its next step is "Open a tab". It is not blue, because nobody has to take it.
+- **Just added.** The form stays, so that the outcome of a test does not go, and nothing connects. Its next step is "Open a tab". It is not blue, because nobody has to take it, and the focus stays on the greyed "Save changes", so that a second Enter does not take it.
 - **Leaving a form that is not saved.** `⌘W`, the × and a middle click ask, but only if something in the form is not as it was when it opened. An untouched form closes at once. What a pasted URL or “Found on this Mac” filled in counts, and so do a typed password and “Forget the password”. The form’s own button “Close without saving” says it already and asks nothing. The question covers the tab, and has no word about the environment, since no database is touched. Neither button is blue.
 - **Quitting with such a form** brings it to the front and asks there, over the whole window, because the window is what goes. Several forms are one question that names them, the one in front first. “Keep editing” shows the form, the first one of several, and the focus goes back to the field that had it. It is a question of its own and no line in the one about tabs: nothing saves a form by itself, so waiting does not help.
 - **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
@@ -952,7 +952,7 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 **Off and Draft.**
 
 - **Every source starts at Off,** also a new one, a copy, and all that existed before the first agent. Connecting an agent shows it nothing.
-- Draft says what it does now: "See what you see, run nothing". With S4 it becomes "Writes SQL in tabs. You press Run."
+- Draft says what it does now: "See your tabs and results, run nothing". With S4 it becomes "Writes SQL in tabs. You press Run."
 - On production Draft asks, once for each source. Elsewhere it holds at once. If a source is relabelled as production, its mode goes back to Off.
 - Going to Off never asks and holds from the next call. "masked for agents" and the word above the rows go too.
 - "Hide my tabs and results" leaves only the schema. It gets the name "Agents see only what I send them" when sending exists (S10).
@@ -963,8 +963,10 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 - A result from before the mode was set is not shared until you run it again.
 - What Tandem cannot follow is masked. If that is a part, only the columns made from it.
 - The card lists at most 8 columns, masked ones first.
+- Under it stands what is replaced in every column, whatever its name is, because "as you see them" alone is not so.
+- Rows that stay from an earlier run, below the error of the newest one, are not shared either.
 
-**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. A copy stays masked and is not in that list if it also has a reason of its own, such as its name or a mask set by hand, or if it is made from another masked column too. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
+**Masked columns.** Each has its reason and its own "Unmask…", copies too. Unmasking a copy leaves the original masked. Unmasking an original lists the copies that go with it. The question does not promise real values: an email address in an unmasked column still leaves as `[masked:email]`. A copy stays masked and is not in that list if it also has a reason of its own, such as its name or a mask set by hand, or if it is made from another masked column too. What was unmasked since the list was read counts as open. While the columns are read again, or after that has failed, the question says that a copy can be missing in it and opens too. Before they were read for the first time nothing can be unmasked, and the page says why. To mask one is always possible. A new table never interrupts: names that look sensitive are masked at once, the other columns wait as a line in the list and as "1 new table" in the menu. Without a list of columns that was read, agents get nothing from the source.
 
 **Connecting.**
 
@@ -1036,6 +1038,14 @@ The approval keys use `⌃⌘` because `⌘⇧R`, `⌘⇧K` and `⌘⇧N` have o
 - `build.mjs` checks 136 pairs: 4.5:1 for text and 3:1 for control outlines, bars and chart series, in both themes. Four more checks see that a card stands out from the veil, by its surface or its edge. Chart series stand on `canvas` only.
 - The focus ring is a solid line of 1 px in blue with 2 px at half strength around it, as GPUI Kit draws it. The mockups draw 2 px solid. The solid line alone has its 3:1. It appears with the first key and not after a click. Every hover action is also reachable by keyboard.
 - A tab comes back with the focus where it was, in the text or in the rows. Otherwise the next key would change the statement.
+- **What goes while it has the focus gives it to something on which Enter and Space do nothing,** because the next key can be a second Enter for what was there. Never to a button, to a row that acts, or to a text:
+  - a list in which no row is chosen. The first arrow or page key chooses the row that stands there, and then the keys are for it again;
+  - the results, if the keys were there before;
+  - otherwise the frame around it: of the tab, the form, the row of a source, the question. Tab goes on from there. In a tab with SQL the first arrow key goes into the text. Every frame has a name for a screen reader.
+  - Where nobody has thought of it, the nearest frame around it takes it. Without a focus no shortcut works.
+- **A button that comes back stays,** such as “Try again” while it works. It is greyed, keeps the focus, and Tab goes on from it. So does a button that has nothing more to do, such as “Save” after saving.
+- **What was only opened over something gives the focus back to where it was:** a menu, the list of tabs, the field for the name of a tab, a question after its safe answer. The question for a password gives it back to the text in which somebody has run something. A new question starts on its safe answer.
+- **Whoever opens a tab goes into it,** and with `⌘W` into the next one. After a button that closes a form, one is beside the text.
 - In a list, the arrow keys scroll to where they go.
 - Screen readers get the agent's activity as polite announcements, grouped to at most one every 5 seconds. Approval requests are announced at once.
 - Dragging over the histogram has no keyboard version. The time picker gives the same result.

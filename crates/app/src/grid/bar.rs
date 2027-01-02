@@ -2,7 +2,7 @@
 //!
 //! The counting time draws only this view. The rows beside it are drawn with `cached`.
 
-use super::newest_run;
+use super::{gets::Gets, newest_run};
 use crate::{
     desk::Desk,
     editor::{self, Asked, Editor},
@@ -80,6 +80,8 @@ pub struct Bar {
     told: Option<Told>,
     /// The newest result that was news: of which run, and what about it.
     result: Option<(RunId, String)>,
+    /// What agents get, at the end.
+    gets: Entity<Gets>,
 }
 
 /// A screen reader follows neither roles nor changes, only a live region. An id that is new makes it read the same words
@@ -120,6 +122,7 @@ impl Bar {
     pub fn new(
         desk: Entity<Desk>,
         editor: Entity<Editor>,
+        gets: Entity<Gets>,
         tab: TabId,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -138,6 +141,7 @@ impl Bar {
             news: None,
             told: None,
             result: None,
+            gets,
         }
     }
 
@@ -448,6 +452,7 @@ impl Render for Bar {
             )
             .children(self.refused(palette))
             .children(self.button(cx))
+            .child(self.gets.clone())
             .children(self.told())
             .into_any_element()
     }

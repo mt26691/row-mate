@@ -59,7 +59,7 @@ impl Tabs {
             stays
         });
         if lost {
-            self.take_focus(window, cx);
+            self.rest(window, cx);
         }
     }
 
@@ -68,7 +68,7 @@ impl Tabs {
             return;
         };
         if one.has_focus(window) {
-            self.take_focus(window, cx);
+            self.rest(window, cx);
         }
         cx.notify();
     }

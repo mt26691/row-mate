@@ -189,8 +189,12 @@ mod tests {
     #[test]
     fn both_commands_run_when_they_are_pasted_into_a_terminal() {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/src/agents/paste.py");
+        // The folder for what it writes is the one of the machine, which can have any name.
+        let folder = std::env::temp_dir().join(format!("it's a folder {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
         let paste = |shell: &str, how: &str, text: &str| {
             let mut python = Command::new("python3");
+            python.env("TMPDIR", &folder);
             let said = python.args(["-I", script, shell, how, text]).output();
             let said = said.unwrap();
             let why = String::from_utf8_lossy(&said.stderr).into_owned();
@@ -210,6 +214,7 @@ mod tests {
         // The test would find it if there were two lines.
         let two_lines = command(true).replace("; ", "\n");
         assert_ne!(paste("bash", "typed", &two_lines), expected);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[cfg(unix)]

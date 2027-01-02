@@ -45,6 +45,7 @@ use crate::{
     parts::{
         self,
         menu::{OpenMenu, entry, with_end},
+        rest::{Back, Keys},
     },
     sidebar,
     strings::{ESC, schema as text},
@@ -80,7 +81,7 @@ use message::{Act, Button};
 use place::{Place, ROW};
 use rows::{Branch, Mark, Row, What};
 use std::{cell::RefCell, collections::HashMap, mem, sync::Arc, time::Duration};
-use tandem_core::{Event, GroupName, Source, SourceId};
+use tandem_core::{AgentMode, Event, GroupName, Source, SourceId};
 use tandem_runtime::{CatalogScope, Reading};
 
 /// With less than that, words go that the icon says too.
@@ -103,7 +104,8 @@ pub(crate) struct Tree {
     rows: Vec<Row>,
     selected: Option<usize>,
     place: Place,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
+    keys: Keys,
     /// Of the buttons in messages and at the foot.
     buttons: RefCell<HashMap<SharedString, FocusHandle>>,
     /// Where the mouse is over the rows, counted from their upper end.
@@ -171,21 +173,22 @@ impl Tree {
                 tree.follow_tabs(window, cx)
             }),
             // Both come at the end of a frame, and until it is over nothing can ask for the next one.
-            cx.on_focus_in(&focus, window, |_, _, cx| {
+            cx.on_focus_in(&focus, window, |tree, _, cx| {
+                tree.keys.come();
                 let tree = cx.entity();
                 cx.defer(move |cx| tree.update(cx, |tree, cx| tree.select_something(cx)));
             }),
-            cx.on_blur(&focus, window, |_, _, cx| {
+            cx.on_blur(&focus, window, |tree, _, cx| {
+                tree.keys = Keys::Away;
                 let tree = cx.entity();
                 cx.defer(move |cx| tree.update(cx, |_, cx| cx.notify()));
             }),
             cx.on_focus_lost(window, |tree, window, cx| {
-                let buttons = tree.buttons.borrow();
+                let mut buttons = tree.buttons.get_mut().values();
                 // The message that it stood in has gone, or is scrolled away.
-                if buttons.values().any(|button| button.is_focused(window)) {
-                    tree.focus.focus(window, cx);
+                if buttons.any(|button| button.is_focused(window)) {
+                    tree.rest(window, cx);
                 }
-                drop(buttons);
                 tree.lost_the_name(window, cx);
             }),
         ];
@@ -209,6 +212,7 @@ impl Tree {
             selected: None,
             place: Place::new(),
             focus,
+            keys: Keys::default(),
             buttons: RefCell::default(),
             mouse: None,
             by_key: false,
@@ -253,6 +257,7 @@ impl Tree {
             source: source.clone(),
             view: catalogs.view(source),
             up: sidebar::mark::Mark::of(source.id, workspace),
+            is_seen: workspace.agent_mode(source.id) > AgentMode::Off,
         };
         self.branches = groups::in_order(workspace).iter().map(branch).collect();
         self.turned.fold(&workspace.layout().folded);
@@ -298,6 +303,9 @@ impl Tree {
         };
         self.rows = rows;
         self.place.replace(&self.rows);
+        if way.first().is_some_and(|key| self.at(key).is_none()) {
+            self.keys.lose_row();
+        }
         // What it stood in is there, if it has gone itself.
         let mut way = way.iter().filter_map(|key| self.at(key));
         self.selected = way
@@ -427,6 +435,29 @@ impl Tree {
             || field.is_some_and(|field| field.focus_handle(cx).is_focused(window))
     }
 
+    /// For what has gone with the focus.
+    pub fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        self.be_still(window);
+        cx.notify();
+    }
+
+    /// If the rows have the focus now, they have it for something that has gone.
+    fn be_still(&mut self, window: &Window) {
+        if self.focus.is_focused(window) {
+            self.keys = Keys::Nobody;
+        }
+    }
+
+    /// Where the focus goes when a question about the selected row has its answer.
+    pub fn back(&self, cx: &Context<Self>) -> Back {
+        let tree = cx.weak_entity();
+        Back::or(self.focus.clone(), move |window, cx| {
+            // Otherwise the window is going.
+            let _ = tree.update(cx, |tree, cx| tree.rest(window, cx));
+        })
+    }
+
     fn select(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
         self.selected = at;
         self.reveal_selected();
@@ -481,6 +512,8 @@ impl Tree {
         self.by_key = true;
         let at = self.selected.unwrap_or(0);
         match key {
+            // To the row that stands there now.
+            "up" | "down" | "pageup" | "pagedown" if self.keys == Keys::Nobody => self.go(at, cx),
             "up" => self.go(at.saturating_sub(1), cx),
             "down" => self.go(at + 1, cx),
             "pageup" => self.go(at.saturating_sub(self.page()), cx),
@@ -499,6 +532,7 @@ impl Tree {
             },
             _ => return,
         }
+        self.keys = Keys::Row;
         cx.stop_propagation();
     }
 
@@ -559,6 +593,7 @@ impl Tree {
     fn pressed(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
         self.by_key = false;
         self.focus.focus(window, cx);
+        self.keys = Keys::Row;
         let at = self.at(key)?;
         self.go(at, cx);
         Some(at)
@@ -606,7 +641,7 @@ impl Tree {
                     .update(cx, |tabs, cx| tabs.choose(source, window, cx));
             }
             What::Unusable(..) => {
-                let back = Some(self.focus.clone());
+                let back = Some(self.back(cx));
                 self.tabs
                     .update(cx, |tabs, cx| tabs.show_unreadable(back, window, cx));
             }
@@ -621,7 +656,7 @@ impl Tree {
 
     /// The focus returns to the row if the source stays.
     pub fn ask_to_remove(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
-        let back = Some(self.focus.clone());
+        let back = Some(self.back(cx));
         self.tabs.update(cx, |tabs, cx| {
             tabs.ask_to_remove(source, back, window, cx);
         });
@@ -746,7 +781,7 @@ impl Tree {
             }
         }
         // The button may go with its message.
-        self.focus.focus(window, cx);
+        self.rest(window, cx);
         self.rebuild(cx);
     }
 
@@ -912,7 +947,11 @@ impl Tree {
         let selected = self.selected == Some(at);
         Look {
             selected,
-            has_keys: selected && self.focus.is_focused(window) && window.last_input_was_keyboard(),
+            is_meant: selected && self.keys != Keys::Nobody,
+            has_keys: selected
+                && self.keys != Keys::Nobody
+                && self.focus.is_focused(window)
+                && window.last_input_was_keyboard(),
             narrow: self.narrow,
             filtering: self.is_filtering(),
             stuck,
@@ -1052,6 +1091,7 @@ impl Render for Tree {
             .on_action(cx.listener(|tree, _: &Open, window, cx| {
                 // On a button it presses that.
                 match tree.focus.is_focused(window) {
+                    true if tree.keys == Keys::Nobody => {}
                     true => tree.enter(window, cx),
                     false => cx.propagate(),
                 }
@@ -1133,9 +1173,11 @@ impl Render for Tree {
                         .prefix(parts::small(IconName::Search).text_color(palette.text_3))
                         .suffix(
                             parts::icon_button("schema-clear", IconName::Close, text::CLEAR)
-                                .on_click(
-                                    cx.listener(|tree, _, window, cx| tree.leave(window, cx)),
-                                ),
+                                .on_click(cx.listener(|tree, _, window, cx| {
+                                    tree.leave(window, cx);
+                                    // The button has gone too.
+                                    tree.be_still(window);
+                                })),
                         ),
                     px(26.),
                 ))
@@ -1164,8 +1206,9 @@ impl Render for Tree {
             }))
             .on_action(cx.listener(|tree, _: &Undo, window, cx| {
                 match tree.undo(cx) {
+                    true if tree.focus.is_focused(window) => {}
                     // The button that offered it may have had the focus.
-                    true => tree.focus.focus(window, cx),
+                    true => tree.rest(window, cx),
                     false => cx.propagate(),
                 }
             }))

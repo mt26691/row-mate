@@ -16,18 +16,18 @@
 //! | `find` | what the filter of the list finds |
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
-//! | `forms` | the forms in which sources are added and changed, and the page for a new agent |
+//! | `forms` | the forms in which sources are added and changed, and the pages about agents |
 //! | `split` | the two sides of the window |
 //! | `cover` | the question that covers what is on top |
 //! | `removing` | the questions before a source is removed, and what came of it |
-//! | `letting` | the question before agents see a source of production |
+//! | `agents` | the questions before agents get more, and the line that they no longer see a source |
 //! | `unstored` | says that the keychain did not take a password |
 
+mod agents;
 mod bar;
 mod cover;
 mod fit;
 mod forms;
-mod letting;
 mod list;
 mod marks;
 mod menu;
@@ -47,10 +47,12 @@ use crate::{
     commands::tabs as commands,
     desk::Desk,
     errors::foreign,
+    grid::ShowMasked,
     parts::menu::OpenMenu,
     sources::{Edit, Found, Start, StartEvent},
     strings::tabs as text,
 };
+use agents::{Asking, Seen};
 use bar::BarEvent;
 use cover::Covers;
 use forms::{FormId, OpenForm};
@@ -59,7 +61,6 @@ use gpui_kit::{
     ParentElement, Render, Styled, Subscription, Window,
     component::{menu::ShowContextMenu, v_flex},
 };
-use letting::Letting;
 use list::{List, ListEvent};
 use marks::{Mark, Unseen};
 use names::Name;
@@ -109,7 +110,8 @@ pub struct Tabs {
     connecting: Option<Entity<Connect>>,
     covers: Covers,
     removing: Removing,
-    letting: Option<Letting>,
+    asking: Option<Asking>,
+    seen_by_agents: Seen,
     unstored: Unstored,
     list: Option<OpenList>,
     menu: Option<OpenMenu>,
@@ -164,7 +166,8 @@ impl Tabs {
             connecting: None,
             covers: Covers::default(),
             removing: Removing::default(),
-            letting: None,
+            asking: None,
+            seen_by_agents: Seen::new(cx),
             unstored: Unstored::default(),
             list: None,
             menu: None,
@@ -268,7 +271,7 @@ impl Tabs {
                 let had_focus = self.drop_forms_of(*source, window, cx);
                 self.follow(window, cx);
                 if had_focus {
-                    self.take_focus(window, cx);
+                    self.rest(window, cx);
                 }
             }
             Event::LayoutChanged => {
@@ -292,11 +295,12 @@ impl Tabs {
         }
     }
 
-    /// Makes of the workspace what is here. Nothing happens when it is called once more. Somebody else can have brought
-    /// another tab up, and then the focus goes there instead of staying where nobody sees it.
+    /// Makes of the workspace what is here. Nothing happens when it is called once more. Somebody can have brought another
+    /// tab up in another way than here, and then the focus goes there instead of staying where nobody sees it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tops = self.tops(cx);
-        let mut out_of_sight = self.focus_went_with_a_side(window, cx);
+        let mut went = self.focus_went_with_a_side(window, cx);
+        let mut is_elsewhere = false;
         let workspace = self.desk.read(cx).workspace();
         self.names = names::of_open(workspace);
         self.unseen.keep(|tab| workspace.tab(tab).is_some());
@@ -305,27 +309,38 @@ impl Tabs {
             tab.is_some_and(|tab| tab.source == *source)
         });
         self.panes.retain(|tab, pane| {
+            let is_open = workspace.tab(*tab).is_some();
             // Before its view goes, because afterwards nobody can ask.
-            out_of_sight |=
-                !tops.contains(&Place::Tab(*tab)) && pane.read(cx).has_focus(window, cx);
-            workspace.tab(*tab).is_some()
+            if !tops.contains(&Place::Tab(*tab)) && pane.read(cx).has_focus(window, cx) {
+                went |= !is_open;
+                is_elsewhere = is_open;
+            }
+            is_open
         });
         self.look_at_top(window, cx);
         self.follow_questions(window, cx);
         self.follow_unstored(window, cx);
-        if out_of_sight {
+        self.follow_seen(window, cx);
+        if is_elsewhere {
             self.take_focus(window, cx);
+        } else if went {
+            self.rest(window, cx);
         }
         cx.notify();
     }
 
     /// What follows from a tab being on top, however it got there.
     fn look_at_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for place in self.tops(cx) {
-            if let Place::Tab(top) = place {
+        let tops = self.tops(cx);
+        for place in &tops {
+            if let Place::Tab(top) = *place {
                 self.unseen.see(top);
                 self.pane(top, window, cx);
             }
+        }
+        for (tab, pane) in &self.panes {
+            let is_seen = tops.contains(&Place::Tab(*tab));
+            pane.update(cx, |pane, cx| pane.be_seen(is_seen, cx));
         }
         let Place::Tab(top) = self.top(cx) else {
             return;
@@ -375,6 +390,11 @@ impl Tabs {
             return pane.clone();
         }
         let pane = cx.new(|cx| Pane::new(self.desk.clone(), tab, window, cx));
+        cx.subscribe_in(&pane, window, |tabs, _, ShowMasked(source), window, cx| {
+            tabs.show_masked(*source, window, cx)
+        })
+        // Ends with the pane.
+        .detach();
         self.panes.insert(tab, pane.clone());
         pane
     }
@@ -672,6 +692,25 @@ impl Tabs {
         self.focus_handle(cx).focus(window, cx);
     }
 
+    /// For what has gone with the focus. What is on top gets it, and there something on which a second Enter does nothing.
+    pub(crate) fn rest(&self, window: &mut Window, cx: &mut App) {
+        let top = self.top(cx);
+        if let Some((_, question)) = self.question_at(top, cx) {
+            return question.around.focus(window, cx);
+        }
+        let pane = |tab| self.panes.get(&tab).map(|pane| pane.read(cx).resting(cx));
+        let to = match top {
+            Place::Form(form) => return self.rest_in_form(form, window, cx),
+            Place::Tab(top) => pane(top),
+            Place::Nothing | Place::Start => None,
+        };
+        let to = to.unwrap_or_else(|| match top {
+            Place::Start => self.start.focus_handle(cx),
+            _ => self.nothing.read(cx).around(),
+        });
+        to.focus(window, cx);
+    }
+
     /// Goes that many tabs further on this side, and from the last one to the first.
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let places = self.places(self.side(cx), cx);
@@ -688,12 +727,12 @@ impl Tabs {
 
     /// Closes it, or asks first if something in it would be lost for good.
     fn close(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let in_bar = self.in_bar(window, cx).is_some();
         if let Place::Form(form) = place
-            && self.ask_to_close(form, in_bar, window, cx)
+            && self.ask_to_close(form, window, cx)
         {
             return;
         }
+        let in_bar = self.in_bar(window, cx).is_some();
         self.close_now(place, in_bar, window, cx);
     }
 
@@ -860,7 +899,8 @@ impl Tabs {
         };
         // A press somewhere else may have taken it along.
         let has_it = open.list.focus_handle(cx).contains_focused(window, cx);
-        match open.before.filter(|_| has_it) {
+        let before = open.before.filter(|before| before.is_rendered(window));
+        match before.filter(|_| has_it) {
             Some(before) => before.focus(window, cx),
             None if has_it || window.focused(cx).is_none() => self.take_focus(window, cx),
             None => {}
