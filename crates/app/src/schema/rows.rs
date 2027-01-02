@@ -31,6 +31,8 @@ pub(crate) struct Branch {
     pub view: Arc<CatalogView>,
     /// What is up with it besides its schema.
     pub up: Option<mark::Mark>,
+    /// Agents see it.
+    pub is_seen: bool,
 }
 
 impl Branch {
@@ -272,7 +274,7 @@ impl Row {
                 schema_of(relation),
                 Thing::Column(
                     relation.relation.name.clone(),
-                    relation.columns[*at].name.clone(),
+                    relation.known_columns()[*at].name.clone(),
                 ),
             ),
             What::Key(relation, at) => within(
@@ -360,7 +362,7 @@ impl Row {
             What::Relation(relation, _) => written_out(&relation.relation.name).into(),
             What::Part(_, Part::Partitions) => text::PARTITIONS.into(),
             What::Part(_, Part::KeysAndIndexes) => text::KEYS_AND_INDEXES.into(),
-            What::Column(relation, at) => written_out(&relation.columns[*at].name).into(),
+            What::Column(relation, at) => written_out(&relation.known_columns()[*at].name).into(),
             What::Key(relation, at) => written_out(&relation.keys[*at].name).into(),
             What::Index(relation, at) => written_out(&relation.indexes[*at].name).into(),
             What::Partition(partition) => written_out(&partition.relation.name).into(),
@@ -757,7 +759,7 @@ impl<'a> List<'a> {
         let all = schemas.len() + usize::from(!of_system.is_empty());
         let mut has_tables = false;
         for (at, info) in schemas.iter().enumerate() {
-            has_tables |= self.schema(branch, info, below, (at + 1, all)) > 0;
+            has_tables |= self.schema(branch, info, below, (at + 1, all));
         }
         if !has_tables {
             self.message(below, about, message::empty(branch));
@@ -786,14 +788,14 @@ impl<'a> List<'a> {
         self.push(below, what, place, Some(open))
     }
 
-    /// Answers how many tables it has.
+    /// Answers whether it has tables, as far as anybody knows.
     fn schema(
         &mut self,
         branch: &Branch,
         info: &SchemaInfo,
         below: Below,
         place: (usize, usize),
-    ) -> u64 {
+    ) -> bool {
         let id = branch.source.id;
         let cached = branch.view.contents.get(&info.name);
         let within = self.turned.within(id, &info.name);
@@ -805,7 +807,9 @@ impl<'a> List<'a> {
             Some(Reading::UnderWay { so_far }) => so_far.as_ref(),
             _ => None,
         };
-        let tables = known.map_or(info.tables, |known| count_tables(&known.content));
+        let tables = known.map(|known| count_tables(&known.content));
+        let tables = tables.or(info.tables);
+        let has_tables = tables != Some(0);
         let is_lost = cached.is_some_and(is_connection);
         let mark = match reading {
             Some(Reading::UnderWay { .. }) => Mark::Reading,
@@ -818,7 +822,7 @@ impl<'a> List<'a> {
                 so_far.map_or(End::Nothing, |so_far| End::SoFar(count_tables(so_far)))
             }
             (None, Some(Reading::Failed(_))) => End::Nothing,
-            _ => End::Tables(tables),
+            _ => tables.map_or(End::Nothing, End::Tables),
         };
         let open = info
             .no_access
@@ -832,7 +836,7 @@ impl<'a> List<'a> {
         };
         let at = self.push(below, What::Schema(Box::new(row)), place, open);
         if open != Some(true) {
-            return tables;
+            return has_tables;
         }
         let below = below.deeper(at);
         let about = Key::In(id, info.name.clone(), Thing::Schema);
@@ -843,7 +847,7 @@ impl<'a> List<'a> {
             }
             None | Some(Reading::Idle) if known.is_none() => {
                 self.message(below, about, message::not_read(branch, &info.name));
-                return tables;
+                return has_tables;
             }
             Some(Reading::UnderWay { .. }) if known.is_none() && so_far.is_none() => {
                 let words = match branch.waits() {
@@ -851,14 +855,14 @@ impl<'a> List<'a> {
                     false => text::reading(&written_out(&info.name)),
                 };
                 self.quiet(below, about, words);
-                return tables;
+                return has_tables;
             }
             _ => {}
         }
         if let Some(content) = known.map(|known| &known.content).or(so_far) {
             self.content(branch, content, within, known.is_some(), below);
         }
-        tables
+        has_tables
     }
 
     /// `is_all` says that nothing is missing in it.
@@ -1009,7 +1013,12 @@ impl<'a> List<'a> {
     fn parts(&mut self, relation: &Arc<Relation>, within: Option<&InSchema>, below: Below) {
         let name = &relation.relation.name;
         let is_open = |thing: &Thing| within.is_some_and(|schema| schema.has(thing));
-        let columns = relation.columns.len();
+        if relation.columns.is_none() {
+            let schema = schema_of(relation).to_owned();
+            let about = Key::In(below.source, schema, Thing::Relation(name.clone()));
+            return self.quiet(below, about, text::COLUMNS_NOT_READ);
+        }
+        let columns = relation.known_columns().len();
         for at in 0..columns {
             let what = What::Column(relation.clone(), at);
             self.push(below, what, (at + 1, columns), None);

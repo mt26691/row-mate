@@ -6,7 +6,9 @@ use gpui_kit::{Role, TestAppContext, test::TestWindowExt};
 use std::time::Duration;
 use tandem_app::sources::TEST_ENDS_AFTER;
 use tandem_core::{CloudRefusal, ConnectCause, ConnectError, Environment, TlsMode};
-use tandem_runtime::{SourceDraft, SourceReport, TlsReport};
+use tandem_runtime::{
+    BigQueryReport, DatabaseReport, Findings, SourceDraft, SourceReport, TlsReport,
+};
 use tandem_testkit::{Gate, connect_error, script};
 
 fn test(opened: &Opened, cx: &mut TestAppContext) {
@@ -26,9 +28,16 @@ fn fails_with(cause: ConnectCause) -> Given {
     given
 }
 
-fn report() -> SourceReport {
+/// A server of a database that the test got to.
+fn found(report: DatabaseReport) -> SourceReport {
     SourceReport {
         took: Duration::ZERO,
+        found: Findings::Database(report),
+    }
+}
+
+fn report() -> DatabaseReport {
+    DatabaseReport {
         server: "PostgreSQL 16.4".into(),
         tls: Some(TlsReport {
             version: "TLS 1.3".into(),
@@ -133,7 +142,7 @@ fn every_other_failure_is_told_in_the_words_of_the_server(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_success_says_what_was_reached_and_what_the_role_may_do(cx: &mut TestAppContext) {
     let given = Given::new();
-    given.connector.set_report(report());
+    given.connector.set_report(found(report()));
     given
         .connector
         .on_connect(script().wait(Duration::from_millis(42)));
@@ -165,7 +174,9 @@ fn a_connection_that_is_not_safe_is_not_called_so(cx: &mut TestAppContext) {
         (None, "not encrypted"),
     ] {
         let given = Given::new();
-        given.connector.set_report(SourceReport { tls, ..report() });
+        given
+            .connector
+            .set_report(found(DatabaseReport { tls, ..report() }));
         let opened = filled(given, cx);
         test(&opened, cx);
         let connected = says(&opened, cx, "form-connected").unwrap();
@@ -343,10 +354,7 @@ fn an_unknown_authority_can_be_trusted_by_its_file(cx: &mut TestAppContext) {
         "Trusts only the authority in /srv/certificates/root.crt"
     );
     opened.look(cx, |window, cx| {
-        assert!(
-            has_focus(window, "form-test"),
-            "testing again is the next step"
-        );
+        assert!(has_focus(window, "form-tls-row"), "its button is gone");
         window.click("form-save", cx);
     });
     let stored = super::sources(&opened, cx).remove(0);
@@ -371,4 +379,22 @@ fn a_source_can_be_saved_after_a_failed_test_and_while_one_runs(cx: &mut TestApp
         assert_eq!(super::sources(&opened, cx).len(), 1);
         cx.quit();
     }
+}
+
+/// The runtime asks the connector that belongs to the source, so this is a fault of ours. It must not look like success.
+#[gpui_kit::test]
+fn the_answer_of_another_kind_of_server_is_no_success(cx: &mut TestAppContext) {
+    let given = Given::new();
+    given.connector.set_report(SourceReport {
+        took: Duration::ZERO,
+        found: Findings::BigQuery(BigQueryReport {
+            datasets: Ok(3),
+            queries: Ok(()),
+        }),
+    });
+    let opened = filled(given, cx);
+    test(&opened, cx);
+    assert_eq!(says(&opened, cx, "form-connected"), None);
+    let failed = says(&opened, cx, "form-server").unwrap();
+    assert!(failed.contains("no PostgreSQL server"), "{failed}");
 }

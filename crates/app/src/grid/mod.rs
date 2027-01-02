@@ -9,6 +9,7 @@
 //! | `widths` | how wide a column is at first |
 //! | `scroll` | slow scrolling far down in a long result |
 //! | `bar` | the bar above the rows, and what its button does |
+//! | `gets` | what agents get of the rows: the word in the bar, its card, and the marks in the header |
 //!
 //! **Rows never seem to belong to another run.** [`Grid::follow`] is the only one that listens to the desk. It takes the
 //! run and its rows in one go and gives both to the bar and the table, before anything is drawn. Rows that are still
@@ -19,8 +20,11 @@
 
 mod bar;
 mod draw;
+mod gets;
 mod scroll;
 mod table;
+#[cfg(test)]
+mod tests;
 mod time;
 mod value;
 mod widths;
@@ -39,15 +43,18 @@ use crate::{
     },
 };
 use bar::{Bar, Place};
+use gets::{Gets, GetsEvent};
 use gpui_kit::{
-    App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Subscription, TestSupportExt, Window, component::v_flex, div,
-    prelude::FluentBuilder, px, relative,
+    App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, TestSupportExt, Window,
+    component::v_flex, div, prelude::FluentBuilder, px, relative,
 };
 use std::sync::Arc;
-use table::Table;
-use tandem_core::{Event, Extent, Run, RunEnd, RunId, RunState, TabId, Workspace};
+use table::{Seen, Table};
+use tandem_core::{
+    Command, Event, Extent, Run, RunEnd, RunId, RunState, Selection, SourceId, TabId, Workspace,
+};
 use tandem_runtime::ResultRows;
 
 /// The two lines in the place of rows.
@@ -60,11 +67,17 @@ pub struct Grid {
     /// Stands here while there are no rows, and below them if the run has failed.
     progress: Entity<Progress>,
     bar: Entity<Bar>,
+    gets: Entity<Gets>,
     table: Entity<Table>,
     /// Around all of them. Has the focus while nothing else here can have it.
     around: FocusHandle,
-    _events: [Subscription; 2],
+    _events: [Subscription; 4],
 }
+
+/// The human wants to see which columns of this source are masked.
+pub(crate) struct ShowMasked(pub SourceId);
+
+impl EventEmitter<ShowMasked> for Grid {}
 
 /// What fills the lower half.
 #[derive(Clone, PartialEq, Eq)]
@@ -99,6 +112,8 @@ impl Grid {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let table = cx.new(|cx| Table::new(window, cx));
+        let gets = cx.new(|cx| Gets::new(desk.clone(), editor.clone(), tab, window, cx));
         let events = [
             cx.subscribe_in(&desk, window, |grid, _, event, window, cx| match event {
                 // On another source there is no run any more.
@@ -107,18 +122,26 @@ impl Grid {
                 }
                 // Whether the rows are still those of the text.
                 Event::TabEdited { tab, .. } if *tab == grid.tab => grid.follow_text(window, cx),
+                // What agents may see, and which columns are masked.
+                Event::SourceChanged(_) | Event::AgentsChanged => grid.follow_agents(window, cx),
                 _ => {}
             }),
             // Whether their statement can run again.
             cx.subscribe_in(&editor, window, |grid, _, _: &PlaceChanged, window, cx| {
                 grid.follow_text(window, cx);
             }),
+            cx.subscribe_in(&gets, window, |grid, _, event, window, cx| match event {
+                GetsEvent::Closed => grid.take_focus(window, cx),
+                GetsEvent::ShowMasked(source) => cx.emit(ShowMasked(*source)),
+            }),
+            cx.subscribe(&table, |grid: &mut Self, _, seen, cx| grid.tell(seen, cx)),
         ];
         let mut grid = Self {
             shown: Shown::Progress,
             progress: cx.new(|cx| Progress::new(desk.clone(), editor.clone(), tab, window, cx)),
-            bar: cx.new(|cx| Bar::new(desk.clone(), editor, tab, cx)),
-            table: cx.new(|cx| Table::new(window, cx)),
+            bar: cx.new(|cx| Bar::new(desk.clone(), editor, gets.clone(), tab, cx)),
+            gets,
+            table,
             around: cx.focus_handle(),
             desk,
             tab,
@@ -162,15 +185,64 @@ impl Grid {
             self.shown = shown;
             cx.notify();
         }
+        let lost = self.look_at_agents(window, cx) || lost;
         if inside && (other || lost) {
             self.take_focus(window, cx);
         }
+    }
+
+    /// What agents get of the rows can change, and the rows stay as they are.
+    fn follow_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.look_at_agents(window, cx) {
+            self.take_focus(window, cx);
+        }
+    }
+
+    /// Answers whether the focus was in the card and that is gone.
+    fn look_at_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let run = match &self.shown {
+            Shown::Rows(run) | Shown::Before(run) => Some(*run),
+            Shown::Progress | Shown::Words(_) | Shown::Nothing(_) => None,
+        };
+        let table = self.table.clone();
+        let (lost, marks) = self.gets.update(cx, |gets, cx| {
+            let lost = gets.follow(run, |cx| table.read(cx).names(cx), window, cx);
+            (lost, gets.marks())
+        });
+        self.table.update(cx, |table, cx| table.mark(&marks, cx));
+        lost
+    }
+
+    /// Whether the tab is on top.
+    pub fn be_seen(&self, is_seen: bool, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |table, cx| table.be_seen(is_seen, cx));
+    }
+
+    /// Tells the workspace what the person has before them, also while no agent may know it: one of them may in a moment.
+    fn tell(&mut self, seen: &Seen, cx: &mut Context<Self>) {
+        let newest = self.desk.read(cx).workspace().tab(self.tab);
+        let newest = newest.and_then(|tab| tab.run);
+        // Rows of an earlier run are nothing that an agent could read.
+        let visible = seen.visible.clone();
+        let visible = visible.filter(|rows| newest == Some(rows.run));
+        let tab = self.tab;
+        self.desk.update(cx, |desk, cx| {
+            // Refused only if something newer has come in between, and then the next look tells it.
+            let _ = desk.send(Command::ViewportChanged { tab, visible }, cx);
+            if let Some((run, cells)) = seen.chosen.clone().filter(|(run, _)| newest == Some(*run))
+            {
+                let selection = Selection::Cells { run, cells };
+                let _ = desk.send(Command::SelectionChanged { tab, selection }, cx);
+            }
+        });
     }
 
     /// The run is the same, and the text beside it another.
     fn follow_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.shown.place();
         let lost = self.bar.update(cx, |bar, cx| bar.follow(place, window, cx));
+        let lost = self.look_at_agents(window, cx) || lost;
         if lost {
             self.take_focus(window, cx);
         }

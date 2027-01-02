@@ -3,9 +3,14 @@
 use super::{
     key::{Folder, Key, Part, Thing, Turned},
     rows::{self, Branch, End, Mark, Row, What},
+    says,
 };
 use crate::support::config;
-use std::{collections::HashSet, sync::Arc, time::SystemTime};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::SystemTime,
+};
 use tandem_core::{
     ConnectCause, Environment, GroupName, PasswordState, RelationRef, RunError, Source,
     SourceConfig, SourceId,
@@ -68,8 +73,10 @@ fn branch(schemas: Vec<Schema>) -> Branch {
         view: Arc::new(CatalogView {
             schemas: known(list),
             contents: contents.map(|one| (one.name.clone(), known(one))).collect(),
+            relations: BTreeMap::new(),
         }),
         up: None,
+        is_seen: false,
     }
 }
 
@@ -120,6 +127,54 @@ fn nothing_is_shown_as_empty_that_was_only_not_read() {
         drawn(&rows::all(&[orders], 0, &unfolded(&[]))),
         ["v orders-dev", "  Not connected"]
     );
+}
+
+/// BigQuery tells the names of all tables at once, and how many there are and what is in them only one by one.
+#[test]
+fn what_a_server_did_not_tell_is_not_shown_as_none() {
+    let listed = Relation {
+        columns: None,
+        ..table("public", "events", &[])
+    };
+    let empty = table("public", "nothing", &[]);
+    let mut orders = branch(vec![schema("public", vec![listed, empty])]);
+    change(&mut orders, |view| {
+        let list = &mut view.schemas.known.as_mut().unwrap().content;
+        Arc::make_mut(list).schemas[0].tables = None;
+    });
+    let turned = unfolded(&["events", "nothing"].map(|name| Thing::Relation(name.into())));
+    let rows = rows::all(&[orders.clone()], 0, &turned);
+    assert_eq!(
+        drawn(&rows),
+        [
+            "v orders-dev",
+            "  v public",
+            "    v events",
+            "      The columns are not read yet.",
+            "    v nothing",
+        ]
+    );
+    assert_told_apart(&rows);
+    for row in &rows {
+        let end = format!("{:?}", says::at_end(row, false));
+        let mut words = says::tip(row, None, &says::Seen::ALL, false);
+        words.extend([says::read_out(row, false, false), end]);
+        assert!(!words.concat().contains('0'), "{words:?}");
+    }
+
+    // And before anybody has opened the schema.
+    change(&mut orders, |view| view.contents.clear());
+    let rows = rows::all(&[orders], 0, &unfolded(&[]));
+    let drawn = drawn(&rows);
+    assert_eq!(
+        drawn,
+        ["v orders-dev", "  v public", "    public is not read yet"],
+        "nobody knows that the database is empty"
+    );
+    let Some(What::Schema(public)) = rows.get(1).map(|row| &row.what) else {
+        panic!("no schema");
+    };
+    assert_eq!(public.end, End::Nothing);
 }
 
 #[test]

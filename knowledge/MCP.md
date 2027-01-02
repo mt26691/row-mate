@@ -6,7 +6,7 @@ Status: proposal, reviewed independently on 2027-01-01. Requirements are in `BRI
 
 - `mcp` holds the server and the tools. It knows `AgentView` from `runtime` and nothing else. `AgentView` checks, masks, limits and records every call, see `SECURITY.md`.
 - Built on `rmcp` 3.17.1, without sessions for every protocol version.
-- Our own HTTP layer runs before `rmcp`: first `Host` and `Origin`, then the token. It puts the `ClientId` in the request. Tools take the client from there, never from arguments.
+- Our own HTTP layer runs before `rmcp`: first `Host` and `Origin`, then the token. It puts the `Visitor` in the request, which is the client and the token that it came with. Tools take it from there, never from arguments, and `AgentView` asks again before an answer leaves whether that token still opens anything.
 
 ## `tandem mcp`
 
@@ -62,7 +62,18 @@ All tools return structured content plus the same JSON as text for older clients
 
 ## Size
 
-Build the answer in order of value and stop at 16 KB: status, columns, sample rows, then more rows. Cells are cut at 200 characters with the original length noted. When something is left out, the answer says what and which call returns it.
+Build the answer in order of value and stop at 16 KB: status, columns, sample rows, then more rows. Cells, names, titles and comments are cut at 200 characters with the original length noted. When something is left out, the answer says what and which call returns it.
+
+The 16 KB are the JSON of the answer. A client gets it twice, as structured content and as text, so a message can have a little over 32 KB, and more where JSON inside JSON needs backslashes.
+
+## What an answer looks like
+
+- **What is not from Tandem is marked.** An object with a name, a title, a comment or a text in it begins with `"untrusted": true`. The closest object around it has the mark, so an agent sees which words are data and no instruction.
+- **`left_out`** is a list of `{ "what", "count", "how" }`, and is missing if nothing is missing.
+- **A long name** is `{ "untrusted": true, "beginning", "characters" }` in place of a text.
+- **`tab_read` takes `from`,** the first character that the agent wants. The answer has `text`, `characters` of the whole text, `from`, and `next` if there is more: the `from` of the next call.
+- **`schema_search`** finds relations, columns, functions and types by a part of the name, with the schema in front if somebody writes it. It reads nothing from the database: `nothing_read` and `schemas_not_searched` say what Tandem has not read yet and why. What is masked in a name is not found. Ten words count; more are in `left_out` as "words of the text".
+- **Too many calls:** `rate_limited`, and the hint says in how many seconds the next one comes through.
 
 A statement an agent wants to run may be 100 KB long. A longer one is refused before it is parsed, because parsing it would delay the human.
 

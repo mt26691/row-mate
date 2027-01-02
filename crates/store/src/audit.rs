@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rusqlite::{Connection, Row, params};
-use tandem_core::{AuditEntry, AuditLog, ClientId, SourceId, StoreError, Timestamp};
+use tandem_core::{
+    AuditEntry, AuditLog, CallId, ClientId, Conclusion, SourceId, StoreError, Timestamp,
+};
 
 use crate::Store;
 use crate::rows::not_json;
 
 impl AuditLog for Store {
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError> {
         // Each field has its column here. A new one does not compile before it has one too.
         let AuditEntry {
             at,
@@ -28,7 +30,6 @@ impl AuditLog for Store {
             tracing::error!("there is no place for a statement in the log of agents yet");
             return Err(StoreError::NotBuilt);
         }
-        let took = i64::try_from(took.as_micros()).unwrap_or(i64::MAX);
         self.database.write(|data| {
             let class = class.as_ref().map(serde_json::to_string).transpose();
             data.prepare_cached(
@@ -43,7 +44,28 @@ impl AuditLog for Store {
                 source.map(|source| source.number().cast_signed()),
                 class.map_err(not_json)?,
                 serde_json::to_string(decision).map_err(not_json)?,
-                took,
+                micros(*took),
+            ])?;
+            Ok(CallId::new(data.last_insert_rowid().cast_unsigned()))
+        })
+    }
+
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError> {
+        let Conclusion {
+            class,
+            decision,
+            took,
+        } = conclusion;
+        self.database.write(|data| {
+            let class = class.as_ref().map(serde_json::to_string).transpose();
+            data.prepare_cached(
+                "INSERT INTO agent_answer (call, class, decision, took) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                call.number().cast_signed(),
+                class.map_err(not_json)?,
+                serde_json::to_string(decision).map_err(not_json)?,
+                micros(*took),
             ])
             .map(drop)
         })
@@ -53,7 +75,13 @@ impl AuditLog for Store {
         let most = i64::try_from(most).unwrap_or(i64::MAX);
         let found = self.database.read(|data| {
             data.prepare_cached(
-                "SELECT * FROM agent_call WHERE client = ?1 ORDER BY at DESC, id DESC LIMIT ?2",
+                "SELECT at, client, name, asked, source,
+                    iif(answer.id IS NULL, agent_call.class, answer.class) AS class,
+                    iif(answer.id IS NULL, agent_call.decision, answer.decision) AS decision,
+                    iif(answer.id IS NULL, agent_call.took, answer.took) AS took
+                FROM agent_call LEFT JOIN agent_answer AS answer ON answer.id =
+                    (SELECT max(id) FROM agent_answer WHERE call = agent_call.id)
+                WHERE client = ?1 ORDER BY at DESC, agent_call.id DESC LIMIT ?2",
             )?
             .query_map([client.number().cast_signed(), most], |row| Ok(entry(row)))?
             .collect::<rusqlite::Result<Option<Vec<_>>>>()
@@ -73,6 +101,10 @@ impl AuditLog for Store {
                 })
         })
     }
+}
+
+fn micros(took: Duration) -> i64 {
+    i64::try_from(took.as_micros()).unwrap_or(i64::MAX)
 }
 
 /// `None` if this version does not understand it.
@@ -95,6 +127,8 @@ fn entry(row: &Row<'_>) -> Option<AuditEntry> {
 
 /// When each agent has called last, also one that was revoked.
 pub fn last_call_of_each(data: &Connection) -> rusqlite::Result<BTreeMap<ClientId, Timestamp>> {
+    // An error if it is not there. Then no answer could be recorded, and agents must not start.
+    data.prepare("SELECT 1 FROM agent_answer")?;
     // From one client to the next in the index. `GROUP BY` would read every call there ever was.
     data.prepare(
         "WITH RECURSIVE each(client) AS (

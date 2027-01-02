@@ -1,6 +1,6 @@
 //! What is said about the source and its password once it was added.
 
-use super::{fill, filled, says, sources, value};
+use super::{fill, filled, says, sources, tab_to, value};
 use crate::{
     support::{Given, Opened, has_focus},
     tabs::{choose, there},
@@ -128,7 +128,8 @@ fn a_keychain_that_refuses_is_told_and_can_be_asked_again(cx: &mut TestAppContex
         "{told}"
     );
     opened.store.lock_keychain(false);
-    opened.look(cx, |window, cx| window.click("form-store", cx));
+    opened.look(cx, |window, cx| tab_to("form-store", window, cx));
+    opened.press("enter", cx);
     opened.settle(cx);
     assert_eq!(
         says(&opened, cx, "form-password-place").unwrap(),
@@ -136,7 +137,7 @@ fn a_keychain_that_refuses_is_told_and_can_be_asked_again(cx: &mut TestAppContex
     );
     opened.look(cx, |window, _| {
         assert!(window.try_find("form-store").is_none());
-        assert!(has_focus(window, "form-open"), "its button is gone");
+        assert!(has_focus(window, "form-password-row"), "its button is gone");
     });
 }
 

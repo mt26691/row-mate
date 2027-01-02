@@ -26,16 +26,15 @@ fn column(number: u32) -> Column {
         nullable: true,
         default: Some(ColumnDefault::Expression(MARKER.into())),
         comment: Some(MARKER.into()),
+        fields: Vec::new(),
     }
 }
 
 fn table(name: &str) -> Relation {
     Relation {
-        relation: relation_ref(name),
-        kind: RelationKind::Table,
         rows: Some(8_600_000),
         comment: Some(MARKER.into()),
-        columns: (1..=20).map(column).collect(),
+        columns: Some((1..=20).map(column).collect()),
         keys: vec![Key {
             name: format!("{name}_customer_fkey"),
             columns: vec!["column_2".into()],
@@ -55,8 +54,7 @@ fn table(name: &str) -> Relation {
             condition: Some(MARKER.into()),
             valid: true,
         }],
-        partitions: None,
-        extension: None,
+        ..Relation::new(relation_ref(name), RelationKind::Table)
     }
 }
 
@@ -194,6 +192,55 @@ fn database_error() -> DatabaseError {
     }
 }
 
+/// The name of a table decides whether it is one of many, so nothing may pass for a day that is none.
+#[test]
+fn a_name_ends_in_a_day_only_if_the_calendar_has_it() {
+    let day = |year, month, day| Day::new(year, month, day).unwrap();
+    for (name, prefix, expected) in [
+        ("events_20270101", "events_", day(2027, 1, 1)),
+        ("events_20240229", "events_", day(2024, 2, 29)),
+        ("20261231", "", day(2026, 12, 31)),
+        ("đơn hàng 20261231", "đơn hàng ", day(2026, 12, 31)),
+    ] {
+        assert_eq!(Day::at_end_of(name), Some((prefix, expected)), "{name}");
+        let days = Days {
+            prefix: prefix.to_owned(),
+            all: vec![expected],
+        };
+        assert_eq!(days.name_of(expected), name);
+    }
+    for name in [
+        "",
+        "events",
+        "2027010",
+        "events_20270229",
+        "events_19000229",
+        "events_20270431",
+        "events_20271301",
+        "events_20270100",
+        "events_00000101",
+        "order_120270101",
+        "events_2027010１",
+        "ế2027010",
+        "events_+2027011",
+    ] {
+        assert_eq!(Day::at_end_of(name), None, "{name}");
+    }
+    assert!(day(2026, 12, 31) < day(2027, 1, 1));
+}
+
+/// Somebody who forgets to ask would otherwise say that a table has no columns.
+#[test]
+fn a_table_of_which_only_the_name_is_known_is_not_one_without_columns() {
+    let listed = Relation::new(relation_ref("events"), RelationKind::Table);
+    let empty = Relation {
+        columns: Some(Vec::new()),
+        ..listed.clone()
+    };
+    assert_ne!(listed, empty);
+    assert_eq!(listed.columns, None);
+}
+
 /// Names of things may be logged. Comments, defaults, conditions, bounds and what the server said may not.
 #[test]
 fn nothing_that_can_hold_a_value_is_shown() {
@@ -201,7 +248,7 @@ fn nothing_that_can_hold_a_value_is_shown() {
         schemas: vec![SchemaInfo {
             name: "audit".into(),
             is_system: false,
-            tables: 3,
+            tables: Some(3),
             comment: Some(MARKER.into()),
             no_access: Some(NoAccess {
                 role: MARKER.into(),

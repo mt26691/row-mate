@@ -160,6 +160,13 @@ impl<'t> View<'t> {
         self.at.push(at);
     }
 
+    /// What stands in a [`PIECE`] like `["password"]`, which is a list, or the name of an element.
+    pub fn element(&self, sign: usize) -> Option<&'t str> {
+        let piece = self.text.get(self.range(sign..sign + 1))?;
+        let name = piece.strip_prefix("[\"")?.strip_suffix("\"]")?;
+        (!name.contains('"')).then_some(name)
+    }
+
     /// The part of the text that these signs stand for, which is at least one sign.
     pub fn range(&self, signs: Range<usize>) -> Range<usize> {
         if self.at.is_empty() {

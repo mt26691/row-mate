@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use tandem_core::{
-    AgentStore, AuditLog, ClientId, ColumnRule, KnownTables, MaskRule, Masks, NameRule,
+    AgentStore, AuditLog, ClientId, ColumnRule, Conclusion, KnownTables, MaskRule, Masks, NameRule,
     SourcePolicy, SourceStore, StoredWorkspace, Tab, WorkspaceStore,
 };
 
@@ -101,9 +101,12 @@ const FILL: &str = r#"
     WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
     INSERT INTO agent_call (at, client, name, asked, source, decision, took)
     SELECT i, 5 + i % 2, 'claude in the terminal',
-        '{"TabRead":{"tab":4294967296,"name":"orders of this week"}}', 4294967297,
-        '{"Allowed":{"by":"Rules","sent":{"rows_loaded":0,"rows":0,"things":1,"masked":[]}}}', 900
+        '{"TabRead":{"tab":4294967296,"name":"orders of this week"}}', 4294967297, '"NotAnswered"', 0
     FROM n"#;
+
+const ANSWER: &str = r#"INSERT INTO agent_answer (call, decision, took)
+    SELECT id, '{"Allowed":{"by":"Rules","sent":{"rows_loaded":0,"rows":0,"things":1,"masked":[]}}}', 900
+    FROM agent_call ORDER BY id"#;
 
 /// Nothing is ever deleted there, so the last of these is what a year or two leave behind.
 #[test]
@@ -114,6 +117,8 @@ fn speed_of_the_log_of_agents() {
         let place = Place::new();
         let store = leniently(&place.data()).unwrap();
         let filled = store.database.write(|data| data.execute(FILL, [calls]));
+        assert_eq!(filled, Ok(calls as usize));
+        let filled = store.database.write(|data| data.execute(ANSWER, []));
         assert_eq!(filled, Ok(calls as usize));
         drop(store);
 
@@ -128,13 +133,20 @@ fn speed_of_the_log_of_agents() {
 
         let record = |more| {
             let start = Instant::now();
-            store.record(&call(one, calls + more)).unwrap();
+            let call = call(one, calls + more);
+            let number = store.record(&call).unwrap();
+            let end = Conclusion {
+                class: None,
+                decision: call.decision,
+                took: call.took,
+            };
+            store.conclude(number, &end).unwrap();
             start.elapsed()
         };
         let mut each: Vec<_> = (0..200).map(record).collect();
         each.sort();
         let (middle, longest) = (each[100], each[199]);
-        println!("  recording one: {middle:?}, at most {longest:?}");
+        println!("  recording one and its answer: {middle:?}, at most {longest:?}");
         let start = Instant::now();
         store.last_calls(other, 50).unwrap();
         let last = start.elapsed();

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tandem_connector_api::{Capabilities, Connector};
 use tandem_core::{
     CancelReason, Command, DatabaseCause, DatabaseError, Extent, RunEnd, RunState, RunTarget, Tally,
 };
-use tandem_runtime::CANCEL_PATIENCE;
 use tandem_testkit::{FakeConnector, Gate, Script, database_error, script};
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep};
@@ -91,13 +91,45 @@ async fn a_server_that_never_answers_loses_its_session() {
     let end = app.until_over(run).await;
     let abandoned = RunEnd::Abandoned(Some(CancelReason::ByHuman));
     assert_eq!(end, abandoned, "nobody knows whether it has stopped");
-    assert_eq!(start.elapsed().as_secs(), CANCEL_PATIENCE.as_secs());
+    let patience = fake.capabilities().cancel.unwrap();
+    assert_eq!(start.elapsed().as_secs(), patience.as_secs());
     assert!(fake.cancels() > 1, "one that comes too early does nothing");
     assert_eq!(app.rows(run), 3);
 
     let next = second(&mut app);
     assert_eq!(app.until_over(next).await, ALL);
     assert_eq!((fake.connections(), fake.open_sessions()), (2, 1));
+}
+
+/// A request to Google is a program that has to start, and then travels. PostgreSQL needs a moment.
+#[tokio::test(start_paused = true)]
+async fn a_connector_says_how_long_its_cancel_may_take() {
+    const LONG: Duration = Duration::from_secs(30);
+    let slow = script().rows(3).deaf().wait(Duration::from_secs(20));
+    let cancelled = DatabaseError {
+        cause: Some(DatabaseCause::Cancelled),
+        ..database_error("stopped", "Job execution was cancelled")
+    };
+    let abandoned = RunEnd::Abandoned(Some(CancelReason::ByHuman));
+    for (cancel, answer, end, after) in [
+        (Some(LONG), slow.clone().fail(cancelled), CANCELLED, 20),
+        (Some(LONG), slow.hang(), abandoned.clone(), 30),
+        (None, script().rows(3).hang(), abandoned, 5),
+    ] {
+        let fake = fake(answer);
+        fake.set_capabilities(Capabilities {
+            cancel,
+            ..fake.capabilities()
+        });
+        let mut app = App::new(&fake);
+        let run = first(&mut app);
+        app.until_state(run, RunState::Streaming).await;
+        let start = Instant::now();
+        app.cancel(run);
+        assert_eq!(app.until_over(run).await, end, "{cancel:?}");
+        assert_eq!(start.elapsed().as_secs(), after, "{cancel:?}");
+        assert_eq!(app.rows(run), 3);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -118,7 +150,10 @@ async fn an_error_that_came_before_the_cancel_is_told() {
         cause: Some(DatabaseCause::TimeLimit { after: None }),
         ..database_error("57014", "canceling statement due to statement timeout")
     };
-    for error in [database_error("22012", "division by zero"), too_slow] {
+    // So does an administrator who ends the statement, and a connector names no cause then.
+    let by_somebody_else = database_error("57014", "canceling statement due to user request");
+    let by_zero = database_error("22012", "division by zero");
+    for error in [by_zero, too_slow, by_somebody_else] {
         let late = script().deaf().wait(Duration::from_secs(1));
         let fake = fake(late.fail(error.clone()));
         let mut app = App::new(&fake);

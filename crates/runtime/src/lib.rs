@@ -56,22 +56,22 @@ mod statement;
 mod workers;
 
 pub use agent::{
-    AgentError, AgentView, Answer, Call, Content, Count, Flag, Retry, Words, new_token,
+    AgentError, AgentView, Answer, Call, Content, Count, Flag, Retry, Visitor, Words, new_token,
 };
 pub use answers::Answers;
 pub use catalog::{Catalogs, Found, FoundIn, Hit, Missing, Sought, Thing, Unread, WhyNot};
 pub use ids::Ids;
 pub use pending::Pending;
 pub use results::{Cell, HumanResults, MEMORY_CAP, ResultRows};
-pub use run::CANCEL_PATIENCE;
 pub use runtime::{Closer, DataStore, Parts, Runtime};
 pub use workers::Workers;
 
 // `app` may not know `connector-api`, so it takes from here what passes through.
 pub use tandem_connector_api::{
-    AddressError, Cached, Capabilities, CatalogScope, CatalogView, Column, ColumnDefault,
-    ColumnKind, ColumnMeta, FoundSource, FoundSources, Function, IgnoredFile, IgnoredWhy, Index,
-    Key, KeyKind, KeyPart, Known, Language, LineState, Listed, NoAccess, Partition, Partitions,
-    Reading, Relation, RelationKind, Schema, SchemaInfo, SchemaList, SourceDraft, SourceReport,
-    StatementSpan, StatementWish, Syntax, TlsReport, TypeKind, UserType, statement_at,
+    AddressError, BigQueryReport, Cached, Capabilities, CatalogScope, CatalogView, Column,
+    ColumnDefault, ColumnKind, ColumnMeta, DatabaseReport, Day, Days, Findings, FoundSource,
+    FoundSources, Function, IgnoredFile, IgnoredWhy, Index, Key, KeyKind, KeyPart, Known, Language,
+    LineState, Listed, NoAccess, Partition, PartitionColumn, Partitions, Reading, Relation,
+    RelationKind, Schema, SchemaInfo, SchemaList, SourceDraft, SourceReport, StatementSpan,
+    StatementWish, Syntax, TlsReport, TypeKind, UserType, statement_at,
 };

@@ -175,6 +175,13 @@ impl Nothing {
     }
 }
 
+impl Nothing {
+    /// Has the focus for what has gone.
+    pub fn around(&self) -> FocusHandle {
+        self.around.clone()
+    }
+}
+
 impl Focusable for Nothing {
     /// The button, so that Enter is enough.
     fn focus_handle(&self, _: &App) -> FocusHandle {

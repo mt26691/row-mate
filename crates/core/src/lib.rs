@@ -32,7 +32,9 @@ mod tab;
 mod time;
 mod workspace;
 
-pub use audit::{AuditEntry, AuditLog, DecidedBy, Decision, Request, Sent};
+pub use audit::{
+    AuditEntry, AuditLog, Conclusion, DecidedBy, Decision, Masked, Noted, Request, Sent,
+};
 pub use characters::{is_hidden, read_as};
 pub use client::{
     AgentStore, AgentsState, Caller, Client, ComesBack, Forgotten, StoredAgents, Strangers,
@@ -44,7 +46,8 @@ pub use cloud::{
     NotPostgres, Presence, Searched, SilentRegions, Way, WhyProxy,
 };
 pub use command::{
-    Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,
+    Actor, Applied, Command, Effect, Envelope, Event, Forget, Progress, Rejection, Reply,
+    SourceChange,
 };
 pub use error::{ConnectCause, ConnectError, DatabaseCause, DatabaseError, Refusal, RunError};
 pub use facts::{
@@ -53,12 +56,12 @@ pub use facts::{
 };
 pub use group::{BadGroupName, GroupName};
 pub use hidden::{Hidden, Secret};
-pub use ids::{ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
+pub use ids::{CallId, ClientId, CommandId, RunId, SourceId, TabId, WorkspaceId};
 pub use layout::{Fills, Layout, Panel, Side, WindowPlace, Within};
 pub use look::{Cells, Look, Selection, VisibleRows};
 pub use masks::{
     ColumnRule, CopiedBy, FoundColumns, MaskList, MaskReason, MaskRule, MaskWish, MaskedColumn,
-    MaskedColumns, Masks, NameRule,
+    MaskedColumns, Masks, NameRule, OpenColumns,
 };
 pub use policy::{
     AgentMode, Code, ColumnMask, Concern, GivenFor, KnownTables, MaskPlan, PolicyGate, Reason,

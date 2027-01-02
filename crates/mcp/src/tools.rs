@@ -9,7 +9,8 @@ use rmcp::{ErrorData, RoleServer};
 /// What a client talks to after its token was accepted.
 ///
 /// There is no tool yet, and a client sees that in the empty list. T307 adds the first ones. Each of them finds the
-/// [`ClientId`](tandem_core::ClientId) in the `http::request::Parts` of its request.
+/// [`Visitor`](tandem_runtime::Visitor) in the `http::request::Parts` of its request, and gives it to
+/// [`AgentView::call`](tandem_runtime::AgentView::call).
 #[derive(Clone)]
 pub(crate) struct Tools;
 

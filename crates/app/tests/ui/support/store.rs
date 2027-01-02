@@ -8,9 +8,9 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    AgentStore, AuditEntry, AuditLog, ClientId, GroupName, Secret, Source, SourceConfig, SourceId,
-    SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace, Timestamp, WorkspaceId,
-    WorkspaceStore,
+    AgentStore, AuditEntry, AuditLog, CallId, ClientId, Conclusion, GroupName, Secret, Source,
+    SourceConfig, SourceId, SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace,
+    Timestamp, WorkspaceId, WorkspaceStore,
 };
 
 /// Keeps what it gets as long as the test runs. Clones are the same store.
@@ -127,6 +127,22 @@ impl MemoryStore {
         let kept = self.kept();
         let mut passwords = kept.passwords.iter();
         passwords.any(|(other, _, kept)| *other == source && kept.expose() == password)
+    }
+
+    /// Whether the keychain would hand one out for this login.
+    #[allow(dead_code, reason = "only the tests about passwords need it")]
+    pub fn has_password_for(&self, source: SourceId, login: &SourceConfig) -> bool {
+        self.find_password(source, login).is_some()
+    }
+
+    fn find_password(&self, source: SourceId, login: &SourceConfig) -> Option<Secret> {
+        let kept = self.kept();
+        let found = kept.passwords.iter().find(|(other, given_for, _)| {
+            let given_for = given_for.as_ref();
+            *other == source
+                && given_for.is_none_or(|one| one.password_login() == login.password_login())
+        });
+        found.map(|(.., password)| password.clone())
     }
 
     pub fn has_any_password(&self, source: SourceId) -> bool {
@@ -248,13 +264,7 @@ impl SourceStore for MemoryStore {
         if self.keychain_is_locked.load(Ordering::Relaxed) {
             return Err(StoreError::KeychainRefused);
         }
-        let kept = self.kept();
-        let found = kept.passwords.iter().find(|(other, given_for, _)| {
-            let given_for = given_for.as_ref();
-            *other == source
-                && given_for.is_none_or(|one| one.password_login() == login.password_login())
-        });
-        Ok(found.map(|(.., password)| password.clone()))
+        Ok(self.find_password(source, login))
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
@@ -323,11 +333,23 @@ impl AgentStore for MemoryStore {
 }
 
 impl AuditLog for MemoryStore {
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError> {
         if self.disk_is_full.load(Ordering::Relaxed) {
             return Err(StoreError::DiskFull);
         }
-        self.kept().calls.push(entry.clone());
+        let calls = &mut self.kept().calls;
+        calls.push(entry.clone());
+        Ok(CallId::new(calls.len() as u64 - 1))
+    }
+
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError> {
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::DiskFull);
+        }
+        let call = &mut self.kept().calls[call.number() as usize];
+        call.class = conclusion.class;
+        call.decision = conclusion.decision.clone();
+        call.took = conclusion.took;
         Ok(())
     }
 

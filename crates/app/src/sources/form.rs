@@ -25,10 +25,12 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    Command, ConnectError, Environment, Event, GroupName, PasswordChange, PasswordState,
-    PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
+    Command, ConnectCause, ConnectError, Environment, Event, GroupName, PasswordChange,
+    PasswordState, PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
 };
-use tandem_runtime::{AddressError, FoundSource, SourceDraft, SourceReport};
+use tandem_runtime::{
+    AddressError, DatabaseReport, Findings, FoundSource, SourceDraft, SourceReport,
+};
 
 /// How long a test may take before it counts as failed. A connector gives up earlier by itself. This is for one that
 /// does not, and for a worker that broke, which never answers.
@@ -95,7 +97,12 @@ impl EventEmitter<FormEvent> for SourceForm {}
 
 /// Places that the focus is given to when the one that had it disappears, or that show it.
 struct Buttons {
-    /// Around all of them.
+    /// Around everything. Like the two below, it has the focus when a button there has gone: the next key can be a second
+    /// Enter, and nothing happens on it.
+    form: FocusHandle,
+    password_row: FocusHandle,
+    tls_row: FocusHandle,
+    /// Around all environments.
     environment: FocusHandle,
     tls: FocusHandle,
     test: FocusHandle,
@@ -122,7 +129,8 @@ enum Test {
         seconds: u64,
         _tasks: [Task<()>; 2],
     },
-    Passed(SourceReport),
+    /// After this time.
+    Passed(Duration, DatabaseReport),
     /// No field, if it could be anything.
     Failed(Option<Field>, Problem),
 }
@@ -235,6 +243,9 @@ impl SourceForm {
             left: Vec::new(),
             picking: None,
             buttons: Buttons {
+                form: cx.focus_handle(),
+                password_row: cx.focus_handle(),
+                tls_row: cx.focus_handle(),
                 environment: cx.focus_handle(),
                 tls: cx.focus_handle(),
                 test: cx.focus_handle(),
@@ -756,11 +767,8 @@ impl SourceForm {
     }
 
     fn trust(&mut self, authority: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        // The button that was pressed is gone now.
-        match authority {
-            Some(_) => self.buttons.test.focus(window, cx),
-            None => self.buttons.tls.focus(window, cx),
-        }
+        // The button that was pressed is gone now, or opens the dialog once more.
+        self.buttons.tls_row.focus(window, cx);
         self.authority = authority;
         let mode = self.tls_mode(cx);
         self.choose_tls(mode, cx);
@@ -845,8 +853,17 @@ impl SourceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let answer = answer.and_then(|report| match report.found {
+            Findings::Database(found) => Ok((report.took, found)),
+            // What BigQuery answers belongs into a form of its own (T2113). This one asks for a PostgreSQL server.
+            Findings::BigQuery(_) => Err(ConnectError {
+                cause: ConnectCause::Other,
+                code: None,
+                message: text::ANOTHER_KIND.into(),
+            }),
+        });
         self.test = match answer {
-            Ok(report) => Test::Passed(report),
+            Ok((took, found)) => Test::Passed(took, found),
             Err(error) => {
                 let (field, problem) = blame(&error, &asked.config, &asked.tried);
                 // Who has gone somewhere else in the meantime would write into the wrong field.
@@ -923,16 +940,11 @@ impl SourceForm {
                     }
                     self.source = Some(id);
                     self.was_added = true;
-                    self.buttons.open.focus(window, cx);
                     cx.emit(FormEvent::Added);
                 } else {
                     self.was_saved = true;
                     self.has_forgotten = forgets;
                     self.was_read = false;
-                    if self.buttons.main.is_focused(window) {
-                        // It is off now, and a disabled button hears no key.
-                        self.buttons.test.focus(window, cx);
-                    }
                 }
                 if let Some(source) = self.source {
                     self.save_group(source, group, window, cx);
@@ -979,6 +991,13 @@ impl SourceForm {
             Test::Failed(Some(at), problem) if *at == field => Some(problem),
             _ => self.problems.get(&field),
         }
+    }
+}
+
+impl SourceForm {
+    /// Has the focus for what has gone.
+    pub fn around(&self) -> FocusHandle {
+        self.buttons.form.clone()
     }
 }
 

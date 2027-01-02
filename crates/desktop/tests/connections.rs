@@ -15,8 +15,8 @@ use tandem_runtime::{Answers, CatalogScope, CatalogView, Cell, Ids, Parts, Runti
 use tandem_store::Store;
 use tandem_testkit::connector_api::{PostgresConfig, Secret, SourceConfig, TlsMode};
 use tandem_testkit::core::{
-    Actor, AgentStore, AuditEntry, AuditLog, CancelReason, ClientId, Command, ConnectCause,
-    Environment, Extent, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed,
+    Actor, AgentStore, AuditEntry, AuditLog, CallId, CancelReason, ClientId, Command, Conclusion,
+    ConnectCause, Environment, Extent, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed,
     PasswordQuestion, PasswordState, Reply, RunEnd, RunError, RunId, RunLimits, RunState,
     RunTarget, Source, SourceId, SourceStore, StoreError, StoredAgents, StoredSources,
     StoredWorkspace, TabId, Timestamp, Workspace, WorkspaceId, WorkspaceStore,
@@ -113,8 +113,12 @@ impl AgentStore for Kept {
 }
 
 impl AuditLog for Kept {
-    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+    fn record(&self, entry: &AuditEntry) -> Result<CallId, StoreError> {
         self.store.record(entry)
+    }
+
+    fn conclude(&self, call: CallId, conclusion: &Conclusion) -> Result<(), StoreError> {
+        self.store.conclude(call, conclusion)
     }
 
     fn last_calls(&self, client: ClientId, most: usize) -> Result<Vec<AuditEntry>, StoreError> {

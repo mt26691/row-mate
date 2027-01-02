@@ -40,7 +40,11 @@ pub mod editor;
 mod errors;
 pub mod grid;
 mod groups;
+mod looks;
+mod masks;
 pub mod parts;
+#[cfg(test)]
+mod played;
 mod schema;
 pub mod shell;
 pub mod sidebar;

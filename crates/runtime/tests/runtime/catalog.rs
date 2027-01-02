@@ -21,6 +21,8 @@ use tokio::time::{Instant, sleep};
 use crate::odd::{Odd, Way};
 use crate::support::{App, FakeStore, Lock, Mood, config, limits, stored};
 
+mod one_by_one;
+
 const HOUR: Duration = Duration::from_secs(3600);
 
 fn of(name: &str) -> CatalogScope {
@@ -88,9 +90,11 @@ impl Look for App {
 }
 
 fn is_quiet(view: &CatalogView) -> bool {
-    let quiet = |is: &Reading<Schema>| !matches!(is, Reading::UnderWay { .. });
-    !matches!(view.schemas.reading, Reading::UnderWay { .. })
-        && view.contents.values().all(|one| quiet(&one.reading))
+    fn quiet<T>(one: &Cached<T>) -> bool {
+        !matches!(one.reading, Reading::UnderWay { .. })
+    }
+    let relations = view.relations.values().flat_map(|all| all.values());
+    quiet(&view.schemas) && view.contents.values().all(quiet) && relations.into_iter().all(quiet)
 }
 
 /// Until nothing is read any more.

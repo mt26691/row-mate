@@ -81,10 +81,13 @@ impl Rename {
     /// Gives the focus back if it is still in the field.
     pub fn give_back(&self, window: &mut Window, cx: &mut App) -> bool {
         let has_it = self.state.focus_handle(cx).is_focused(window);
-        if let Some(before) = self.before.as_ref().filter(|_| has_it) {
+        // It can have gone while the name was written.
+        let before = self.before.as_ref();
+        let before = before.filter(|before| before.is_rendered(window));
+        if let Some(before) = before.filter(|_| has_it) {
             before.focus(window, cx);
         }
-        has_it && self.before.is_none()
+        has_it && before.is_none()
     }
 }
 

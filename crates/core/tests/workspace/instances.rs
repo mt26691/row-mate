@@ -351,6 +351,7 @@ fn an_address_that_was_typed_before_loses_its_password_to_google_too() {
     assert!(applied.effects.contains(&Effect::ForgetPassword {
         source: ONE,
         may_be_stored: true,
+        when: Forget::OnceSaved,
     }));
 }
 
@@ -482,6 +483,7 @@ fn whoever_types_an_address_cannot_say_that_it_is_from_google() {
         assert!(applied.effects.contains(&Effect::ForgetPassword {
             source: ONE,
             may_be_stored: true,
+            when: Forget::OnceSaved,
         }));
         // Nor by typing the old one again.
         desk.human(change(postgres(OLD, claimed))).unwrap();

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::{Workspace, done};
@@ -60,6 +60,28 @@ impl Workspace {
         there.cloned().unwrap_or(group)
     }
 
+    /// What the start has spelled like the rest of its group goes to the disk with the first command. Otherwise the name
+    /// of the group changes by itself once the source whose spelling it is has left, because the next start sees only the
+    /// others.
+    pub(super) fn spellings_to_save(&mut self) -> Option<Effect> {
+        if self.respelled.is_empty() {
+            return None;
+        }
+        // One that is being removed would be there again.
+        let (later, now) = std::mem::take(&mut self.respelled)
+            .into_iter()
+            .partition(|id| self.not_going(*id).is_err());
+        self.respelled = later;
+        let now: BTreeSet<SourceId> = now;
+        let readable = self.sources.values().filter(|one| now.contains(&one.id));
+        let unreadable = self.unreadable.iter().filter(|one| now.contains(&one.id));
+        let changed = StoredSources {
+            readable: readable.map(|one| Source::clone(one)).collect(),
+            unreadable: unreadable.cloned().collect(),
+        };
+        (changed != StoredSources::default()).then_some(Effect::SaveSources(changed))
+    }
+
     fn put_into(&mut self, sources: &[SourceId], group: Option<GroupName>) -> Applied {
         let mut changed = StoredSources::default();
         for (id, source) in &mut self.sources {
@@ -85,14 +107,23 @@ impl Workspace {
     }
 }
 
-/// Gives all sources of a group the spelling of the first one. Only a damaged file, or another version, writes one group
-/// in two ways, and then nobody could undo a change of it exactly.
-pub(super) fn with_one_spelling(sources: &mut StoredSources) {
+/// Gives all sources of a group the spelling of the first one, or nobody could undo a change of it exactly. Returns those
+/// that had another one. The disk has two if it refused a new name, and took one of the sources later, and nobody saved
+/// the others. So does a damaged file, and one of another version.
+pub(super) fn with_one_spelling(sources: &mut StoredSources) -> BTreeSet<SourceId> {
+    let mut respelled = BTreeSet::new();
     let mut first: BTreeMap<String, GroupName> = BTreeMap::new();
-    let readable = sources.readable.iter_mut().map(|one| &mut one.group);
-    let unreadable = sources.unreadable.iter_mut().map(|one| &mut one.group);
-    for group in readable.chain(unreadable).flatten() {
+    let readable = sources.readable.iter_mut();
+    let readable = readable.map(|one| (one.id, &mut one.group));
+    let unreadable = sources.unreadable.iter_mut();
+    let unreadable = unreadable.map(|one| (one.id, &mut one.group));
+    for (id, group) in readable.chain(unreadable) {
+        let Some(group) = group else { continue };
         let spelled = first.entry(group.key()).or_insert_with(|| group.clone());
-        group.clone_from(spelled);
+        if group != spelled {
+            group.clone_from(spelled);
+            respelled.insert(id);
+        }
     }
+    respelled
 }

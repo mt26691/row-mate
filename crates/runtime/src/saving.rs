@@ -140,6 +140,9 @@ pub(crate) struct Saving<T> {
     /// The same for the interface, if it wants to know it, and an error takes nothing back: it changes nothing in the
     /// file.
     on_disk: Option<watch::Sender<OnDisk<T>>>,
+    /// Whether something else can be saved that the interface does not tell apart from this. Told from here too, or "it
+    /// works" of the one would hide the trouble of the other.
+    beside: watch::Receiver<StorageState>,
     /// When to save next.
     due: Option<Instant>,
     /// Those who get their answer from the next try, or when patience with this one ends.
@@ -165,9 +168,15 @@ struct Save<T> {
 }
 
 impl<T: Saved> Saving<T> {
-    pub fn new(store: Arc<dyn DataStore>, on_disk: Option<watch::Sender<OnDisk<T>>>) -> Self {
+    pub fn new(
+        store: Arc<dyn DataStore>,
+        on_disk: Option<watch::Sender<OnDisk<T>>>,
+        beside: Option<watch::Receiver<StorageState>>,
+    ) -> Self {
+        let nothing = || watch::channel(StorageState::Works).1;
         Self {
             store,
+            beside: beside.unwrap_or_else(nothing),
             newest: None,
             stored: None,
             on_disk,
@@ -184,6 +193,7 @@ impl<T: Saved> Saving<T> {
     /// one is for the log: nobody can do anything about it then.
     pub async fn work(mut self, mut asked: UnboundedReceiver<Ask<T>>, reply: Reply) {
         let mut open = true;
+        let mut beside = self.beside.clone();
         while open || self.running.is_some() || self.due.is_some() {
             let due = self.due.filter(|_| self.running.is_none());
             let late = self.running.as_ref().and_then(|save| save.late);
@@ -208,12 +218,14 @@ impl<T: Saved> Saving<T> {
                 () = until(due) => self.start(),
                 saved = end(&mut self.running) => self.ended(saved, open),
                 () = until(late) => self.is_late(),
+                // Looks again whether there are news. An error means that nothing else comes from there.
+                Ok(()) = beside.changed() => {}
                 // Not by waiting for it: an interface that does not listen must not keep a text from the disk.
                 room = reply.room(), if self.has_news() => {
                     // What was saved comes first: "it works again" is the end of what could still come back.
                     let news = self.untold.take().unwrap_or_else(|| {
-                        self.told = self.state;
-                        T::tell(self.state)
+                        self.told = self.state_of_both();
+                        T::tell(self.told)
                     });
                     if let Some(room) = room {
                         room.send(reply.envelope(news));
@@ -235,7 +247,14 @@ impl<T: Saved> Saving<T> {
     }
 
     fn has_news(&self) -> bool {
-        self.untold.is_some() || self.told != self.state
+        self.untold.is_some() || self.told != self.state_of_both()
+    }
+
+    fn state_of_both(&self) -> StorageState {
+        match self.state {
+            StorageState::Works => *self.beside.borrow(),
+            trouble => trouble,
+        }
     }
 
     fn try_again(&mut self, answer: oneshot::Sender<StorageState>) {

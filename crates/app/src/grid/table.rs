@@ -2,28 +2,30 @@
 
 use super::{
     draw::{Drawn, EDGE, Faces, Ink, PADDING},
+    gets::Mark,
     scroll::{self, Rest},
     value::{self, Look, Text},
     widths,
 };
 use crate::{
     commands::grid as actions,
-    strings::{grid as words, progress::Said},
+    looks::{Looks, Ways},
+    strings::{gets, grid as words, progress::Said},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Render, ScrollStrategy, SharedString, Styled, Subscription,
-    TestSupportExt, Window,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollStrategy, SharedString, Styled,
+    Subscription, TestSupportExt, WeakEntity, Window,
     component::{
-        Sizable, Size,
+        Sizable, Size, h_flex,
         table::{self, DataTable, TableDelegate, TableEvent, TableState},
         v_flex,
     },
     div, point, px,
 };
 use std::ops::Range;
-use tandem_core::{Run, RunId, RunState};
+use tandem_core::{Cells, Run, RunId, RunState, VisibleRows};
 use tandem_runtime::{Cell, ColumnKind, ColumnMeta, ResultRows};
 
 const HEADER: Pixels = px(36.);
@@ -32,6 +34,8 @@ const STEP: Pixels = px(24.);
 /// Room for the numbers of the rows while nobody knows how many there will be.
 const MOST_DIGITS: usize = 7;
 const NUMBER_PADDING: Pixels = px(8.);
+/// Between the type of a column and the word behind it.
+const GAP: Pixels = px(6.);
 /// How many characters of its name a column needs at most, at the smallest letters.
 const NAME: usize = 600;
 
@@ -44,6 +48,8 @@ pub struct Column {
     /// For a screen reader.
     spoken: SharedString,
     nameless: bool,
+    /// Said in the header and nowhere else: the human sees every value as it is.
+    mark: Mark,
 }
 
 impl Column {
@@ -63,12 +69,29 @@ impl Column {
             type_name,
             kind: meta.kind,
             nameless,
+            mark: Mark::None,
+        }
+    }
+
+    fn says(&self) -> SharedString {
+        match words_of(self.mark) {
+            Some((mark, _)) => format!("{}, {mark}", self.spoken).into(),
+            None => self.spoken.clone(),
         }
     }
 
     /// The last digits of numbers stand below each other.
     fn right(&self) -> bool {
         matches!(self.kind, ColumnKind::Integer | ColumnKind::Number)
+    }
+}
+
+/// What the header says for agents, and the same where that does not fit.
+fn words_of(mark: Mark) -> Option<(&'static str, &'static str)> {
+    match mark {
+        Mark::None => None,
+        Mark::Part => Some((gets::PARTLY_FOR_AGENTS, gets::PARTLY_SHORT)),
+        Mark::All => Some((gets::FOR_AGENTS, gets::SHORT)),
     }
 }
 
@@ -87,8 +110,12 @@ pub struct Rows {
     numbers: Pixels,
     faces: Faces,
     active: Option<(usize, usize)>,
+    /// Whether a person went to it. At first it is the first cell, which nobody has chosen.
+    chosen: bool,
     focused: bool,
     visible: Range<usize>,
+    /// Wants to know when other rows are seen.
+    table: WeakEntity<Table>,
     /// In the place of the rows if there are none.
     empty: Said,
 }
@@ -97,8 +124,29 @@ pub struct Table {
     state: Entity<TableState<Rows>>,
     run: Option<RunId>,
     rest: Rest,
-    _events: Subscription,
+    /// Whether the tab is on top. Nobody sees rows in one that is not.
+    is_seen: bool,
+    looks: Looks<Seen>,
+    _events: [Subscription; 2],
 }
+
+/// The cells on the screen, and those that a person has chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Seen {
+    pub visible: Option<VisibleRows>,
+    pub chosen: Option<(RunId, Option<Cells>)>,
+}
+
+impl EventEmitter<Seen> for Table {}
+
+const WAYS: Ways<Table, Seen> = Ways {
+    slot: |table| &mut table.looks,
+    now: |table, cx| table.seen(cx),
+    tell: |_, seen, cx| {
+        cx.emit(seen.clone());
+        true
+    },
+};
 
 impl Table {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -112,8 +160,10 @@ impl Table {
             numbers: px(0.),
             faces: Faces::of(cx),
             active: None,
+            chosen: false,
             focused: false,
             visible: 0..0,
+            table: cx.weak_entity(),
             empty: Said::default(),
         };
         let state = cx.new(|cx| {
@@ -127,10 +177,74 @@ impl Table {
                 .loop_selection(false)
         });
         Self {
-            _events: cx.subscribe(&state, |table, _, event, cx| table.on_event(event, cx)),
+            _events: [
+                cx.subscribe(&state, |table, _, event, cx| table.on_event(event, cx)),
+                // Scrolled, or another cell.
+                cx.observe(&state, |table, _, cx| Looks::moved(table, WAYS, cx)),
+            ],
             state,
             run: None,
             rest: Rest::default(),
+            is_seen: true,
+            looks: Looks::default(),
+        }
+    }
+
+    /// How the columns of these rows are called.
+    pub fn names(&self, cx: &App) -> Vec<String> {
+        let columns = self.state.read(cx).delegate().metas.iter();
+        columns.map(|meta| String::clone(&meta.name)).collect()
+    }
+
+    /// What the header of each column says for agents. None says anything if there are no `marks`.
+    pub fn mark(&mut self, marks: &[Mark], cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let columns = state.delegate_mut().columns.iter_mut().enumerate();
+            let mut is_other = false;
+            for (at, column) in columns {
+                let mark = marks.get(at).copied().unwrap_or(Mark::None);
+                is_other |= std::mem::replace(&mut column.mark, mark) != mark;
+            }
+            if is_other {
+                state.refresh(cx);
+            }
+        });
+    }
+
+    /// Whether this tab is on top.
+    pub fn be_seen(&mut self, is_seen: bool, cx: &mut Context<Self>) {
+        if self.is_seen != is_seen {
+            self.is_seen = is_seen;
+            Looks::moved(self, WAYS, cx);
+        }
+    }
+
+    fn seen(&self, cx: &App) -> Seen {
+        let Some(run) = self.run else {
+            return Seen::default();
+        };
+        let state = self.state.read(cx);
+        let rows = state.delegate();
+        let numbers = |range: Range<usize>| range.map(|row| row as u64);
+        let visible = rows.visible.start..rows.visible.end.min(rows.count);
+        let visible = (self.is_seen && !visible.is_empty()).then(|| VisibleRows {
+            run,
+            cells: Cells::new(
+                numbers(visible.clone()),
+                visible_columns(state),
+                visible.len() as u64,
+            ),
+        });
+        let chosen = state.selected_cells().filter(|_| rows.chosen);
+        let chosen = chosen.map(|(rows, columns)| {
+            // Ours begin at 1.
+            let columns = columns.start.max(1) - 1..columns.end.max(1) - 1;
+            let count = rows.len() as u64;
+            Cells::new(numbers(rows), columns, count)
+        });
+        Seen {
+            visible,
+            chosen: Some((run, chosen)),
         }
     }
 
@@ -171,6 +285,7 @@ impl Table {
         if self.run.take().is_none() {
             return;
         }
+        Looks::moved(self, WAYS, cx);
         self.state.update(cx, |state, cx| {
             let table = state.delegate_mut();
             table.rows = None;
@@ -182,7 +297,10 @@ impl Table {
     fn on_event(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
         match event {
             &TableEvent::SelectCell(row, column) => self.state.update(cx, |state, cx| {
-                let before = state.delegate_mut().active.replace((row, column));
+                let table = state.delegate_mut();
+                let before = table.active.replace((row, column));
+                // The first one of a run is where the table begins, and not where somebody went.
+                table.chosen = before.is_some();
                 if before.is_some_and(|before| before != (row, column)) {
                     // The kit would put the row into the middle, and nobody finds the place again.
                     let handle = &state.vertical_scroll_handle;
@@ -194,9 +312,10 @@ impl Table {
             // Without an active cell most keys of the kit do nothing.
             TableEvent::ClearSelection => self.state.update(cx, |state, cx| {
                 let table = state.delegate_mut();
-                match table.active.filter(|(row, _)| *row < table.count) {
-                    Some((row, column)) => state.set_selected_cell(row, column, cx),
-                    None => table.active = None,
+                let count = table.count;
+                table.chosen = false;
+                if let Some((row, column)) = table.active.take().filter(|(row, _)| *row < count) {
+                    state.set_selected_cell(row, column, cx);
                 }
             }),
             TableEvent::ColumnWidthsChanged(widths) => self.state.update(cx, |state, cx| {
@@ -258,6 +377,7 @@ impl Rows {
     fn settle(&mut self, rows: &ResultRows, count: usize, over: bool, window: &Window, cx: &App) {
         self.faces = Faces::of(cx);
         self.active = None;
+        self.chosen = false;
         let known = self.metas == rows.columns();
         if !known {
             self.metas = rows.columns().to_vec();
@@ -324,6 +444,48 @@ impl Rows {
         };
         [line(&column.name, name), line(&column.type_name, type_name)]
     }
+
+    /// Behind the type of a column. In full if there is room for both, or for it alone, and short otherwise.
+    fn mark(
+        &self,
+        column: &Column,
+        type_name: &Drawn,
+        room: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(Drawn, bool)> {
+        let (full, short) = words_of(column.mark)?;
+        let palette = theme::palette(cx);
+        let ink = Ink {
+            font: self.faces.label.clone(),
+            size: tokens::size::META,
+            color: palette.agent.into(),
+        };
+        let line = |text| Drawn::plain(Text::plain(text), ink.clone(), &self.faces, palette);
+        let (type_name, full) = (type_name.width(window), line(full));
+        let width = full.width(window);
+        Some(match width {
+            width if type_name + GAP + width <= room => (full, true),
+            width if width <= room => (full.right(column.right()), false),
+            _ => (line(short).right(column.right()), false),
+        })
+    }
+}
+
+/// Those that have at least one pixel on the screen, without the numbers of the rows.
+fn visible_columns(state: &TableState<Rows>) -> Range<usize> {
+    let across = &state.horizontal_scroll_handle;
+    let (left, width) = (-across.offset().x, across.bounds().size.width);
+    let (mut from, mut first, mut end) = (px(0.), None, 0);
+    for (at, column) in state.delegate().widths.iter().enumerate() {
+        let to = from + *column;
+        if to > left && from < left + width {
+            first.get_or_insert(at);
+            end = at + 1;
+        }
+        from = to;
+    }
+    first.unwrap_or(0)..end
 }
 
 impl TableDelegate for Rows {
@@ -348,15 +510,12 @@ impl TableDelegate for Rows {
                 .movable(false);
         };
         let column = self.columns.get(at);
-        table::Column::new(
-            key,
-            column.map_or("".into(), |column| column.spoken.clone()),
-        )
-        .width(self.widths.get(at).copied().unwrap_or(widths::NARROWEST))
-        .min_width(widths::NARROWEST)
-        .max_width(widths::WIDEST)
-        .p_0()
-        .movable(false)
+        table::Column::new(key, column.map_or("".into(), Column::says))
+            .width(self.widths.get(at).copied().unwrap_or(widths::NARROWEST))
+            .min_width(widths::NARROWEST)
+            .max_width(widths::WIDEST)
+            .p_0()
+            .movable(false)
     }
 
     /// As wide as what is on the screen needs.
@@ -367,8 +526,12 @@ impl TableDelegate for Rows {
         cx: &mut Context<TableState<Self>>,
     ) -> Option<Pixels> {
         let at = at.checked_sub(1)?;
-        let header = self.header(self.columns.get(at)?, cx);
-        let header = header.map(|line| line.width(window) + PADDING * 2. + EDGE);
+        let column = self.columns.get(at)?;
+        let [name, type_name] = self.header(column, cx);
+        let mark = self.mark(column, &type_name, widths::WIDEST, window, cx);
+        let mark = mark.map_or(px(0.), |(mark, _)| mark.width(window) + GAP);
+        let header = [name.width(window), type_name.width(window) + mark];
+        let header = header.map(|line| line + PADDING * 2. + EDGE);
         let rows = self.visible.start..self.visible.end.min(self.count);
         rows.filter_map(|row| self.value(row, at, widths::WIDEST, cx))
             .map(|value| value.width(window))
@@ -380,19 +543,48 @@ impl TableDelegate for Rows {
         &mut self,
         visible: Range<usize>,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) {
         self.visible = visible;
+        // Also in a window that was made larger. This comes while it is drawn.
+        let table = self.table.clone();
+        cx.defer(move |cx| {
+            // The only error is that the tab is gone.
+            let _ = table.update(cx, |table, cx| Looks::moved(table, WAYS, cx));
+        });
     }
 
     fn render_th(
         &mut self,
         at: usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let column = at.checked_sub(1).and_then(|at| self.columns.get(at));
-        let lines = column.map(|column| self.header(column, cx));
+        let place = at.checked_sub(1);
+        let column = place.and_then(|at| self.columns.get(at));
+        let width = place.and_then(|at| self.widths.get(at)).copied();
+        let room = width.unwrap_or(px(0.)) - PADDING * 2. - EDGE;
+        let lines = column.map(|column| {
+            let [name, type_name] = self.header(column, cx);
+            let mark = self.mark(column, &type_name, room, window, cx);
+            let below = h_flex().size_full().gap(GAP);
+            let below = match mark {
+                None => below.child(type_name),
+                Some((mark, false)) => below.child(mark),
+                Some((mark, true)) => {
+                    let widths = [type_name.width(window), mark.width(window)];
+                    let pieces = [type_name, mark].into_iter().zip(widths);
+                    let pieces = pieces
+                        .map(|(piece, width)| div().flex_none().w(width).h_full().child(piece));
+                    match column.right() {
+                        true => below.justify_end(),
+                        false => below,
+                    }
+                    .children(pieces)
+                }
+            };
+            [name.into_any_element(), below.into_any_element()]
+        });
         // The kit keeps 8 pixels free on the right, for an arrow that says how a column is sorted.
         v_flex()
             .size_full()

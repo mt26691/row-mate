@@ -15,8 +15,8 @@ pub use store::MemoryStore;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Decorations, ElementId, Entity, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, Render, TestAppContext, Tiling, VisualTestContext, Window,
-    test::TestWindowExt,
+    Keystroke, Modifiers, Render, Role, TestAppContext, Tiling, VisualTestContext, Window,
+    test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use std::{
     cell::Cell,
@@ -65,8 +65,8 @@ impl Given {
 
     /// The file says something about agents that this version does not understand.
     pub fn agents_not_readable(mut self) -> Self {
-        self.store.damage_agents();
         self.agents = Err(StoreError::NotReadable);
+        self.store.damage_agents();
         self
     }
 
@@ -175,6 +175,13 @@ impl Given {
             closed_at: (SystemTime::now() - ago).into(),
             index: 0,
         });
+        self
+    }
+
+    /// The first of the [`Self::agents`] has opened the tab that was given last.
+    pub fn opened_by_agent(mut self) -> Self {
+        let tab = self.stored.tabs.last_mut().unwrap();
+        Arc::make_mut(tab).opened_by = Some(ClientId::new(1));
         self
     }
 
@@ -475,6 +482,11 @@ impl Opened {
         VisualTestContext::from_window(self.window, cx).deactivate_window();
     }
 
+    pub fn come_back(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+    }
+
     /// Lets happen whatever can happen without waiting. An answer can lead to the next question, so more than once.
     pub fn settle(&self, cx: &mut TestAppContext) {
         for _ in 0..5 {
@@ -510,9 +522,19 @@ pub fn config(host: &str) -> PostgresConfig {
     }
 }
 
-/// Whether the next key goes to this element.
+/// Whether the next key goes to this element. Of a frame the kit says so too if something in it has the focus.
 pub fn has_focus(window: &Window, id: impl Into<ElementId>) -> bool {
-    window.find(id).focused() == Some(true)
+    let this = window.find(id);
+    let is_frame = matches!(
+        this.role(),
+        Some(Role::Group | Role::Form | Role::Dialog | Role::AlertDialog)
+    );
+    let elements = window.elements();
+    let mut others = elements.iter().filter(|other| {
+        other.path().len() > this.path().len() && other.path().starts_with(this.path())
+    });
+    let is_in = |other: &ElementSnapshot| other.try_focused() == Ok(Some(true));
+    this.focused() == Some(true) && !(is_frame && others.any(is_in))
 }
 
 /// Whether the next key goes to this row of the schema tree. The tree has the focus, and a row in it is selected.

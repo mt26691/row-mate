@@ -349,7 +349,8 @@ impl App {
     }
 
     fn who_has(&self, token: &Secret) -> Option<ClientId> {
-        self.runtime.agent_view().identify(token).ok()
+        let visitor = self.runtime.agent_view().identify(token).ok()?;
+        Some(visitor.client())
     }
 
     /// Saves what is not saved yet.

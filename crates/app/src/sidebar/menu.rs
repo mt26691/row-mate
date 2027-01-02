@@ -95,6 +95,7 @@ impl Tree {
             |side, source, window, cx| side.ask_to_remove(source, window, cx),
         );
         let read = self.read_again(source, None, cx);
+        let agents = self.agents_part(source, cx);
         let menu = OpenMenu::open(
             Some(at),
             |side: &mut Self| &mut side.menu,
@@ -105,6 +106,10 @@ impl Tree {
                     .item(new)
                     .when_some(read, PopupMenu::item)
                     .separator()
+                    .when(!agents.is_empty(), |menu| {
+                        let menu = agents.into_iter().fold(menu, PopupMenu::item);
+                        menu.separator()
+                    })
                     .item(edit)
                     .item(copy)
                     .item(group)

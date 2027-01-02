@@ -29,6 +29,7 @@ fn a_source_is_there_at_once_and_its_password_is_on_the_way() {
             Effect::SavePassword {
                 source: id,
                 password: Secret::new("pass"),
+                may_be_stored: false,
             },
         ]
     );
@@ -61,6 +62,7 @@ fn what_the_keychain_said_is_shown_and_stored() {
         [Effect::SavePassword {
             source: id,
             password: Secret::new("pass"),
+            may_be_stored: false,
         }]
     );
 
@@ -385,6 +387,37 @@ fn the_rows_before_stay_when_the_new_run_gets_no_answer() {
         assert!(desk.run(old).unwrap().evicted);
         assert_eq!(desk.run(old).unwrap().tally, tally(3), "the record stays");
     }
+}
+
+/// The newest run waits at its limit without a row, and then its source is removed. That ends it, and the tab shows an
+/// empty result: that is its answer. Rows of the run before would look like rows of this one, and nobody could get more.
+#[test]
+fn a_tab_without_its_source_shows_no_rows_of_an_earlier_run() {
+    let (mut desk, tab, old, new) = rows_and_a_newer_run();
+    assert_eq!(before(&desk, tab), Some(old));
+    let waits = Progress::Paused {
+        tally: tally(0),
+        left: SECOND,
+    };
+    desk.report(new, waits).unwrap();
+    let source = desk.tab(tab).unwrap().source;
+    let remove = Command::RemoveSource {
+        source,
+        leave_password: false,
+    };
+    desk.human(remove).unwrap();
+    let change = SourceChange::Removed(Ok(()));
+    desk.system(Command::SourceChanged { source, change })
+        .unwrap();
+    assert!(desk.source(source).is_none());
+    let shown = desk.run(desk.tab(tab).unwrap().run.unwrap()).unwrap();
+    assert_eq!((shown.id, shown.tally.rows), (new, 0));
+    assert_eq!(
+        shown.state,
+        RunState::Finished(RunEnd::Succeeded(Extent::Limit))
+    );
+    assert_eq!(before(&desk, tab), None);
+    assert!(desk.run(old).unwrap().evicted);
 }
 
 #[test]

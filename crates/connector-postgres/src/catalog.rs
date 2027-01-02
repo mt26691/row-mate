@@ -62,6 +62,14 @@ pub(crate) async fn read(
             found.take(CatalogPart::Schemas(list));
         }),
         CatalogScope::Schema(name) => Reading::of(&asker, name).carry_out(found).await,
+        // Nobody has to ask for one here, because all of them come with their schema. Whoever does gets the same one.
+        CatalogScope::Relation { schema, name } => {
+            let reading = Reading {
+                only: Some(name),
+                ..Reading::of(&asker, schema)
+            };
+            reading.carry_out(found).await
+        }
     };
     let took = began.elapsed();
     match &end {
@@ -87,6 +95,8 @@ const AHEAD: usize = 2;
 struct Reading<'a> {
     asker: &'a Asker<'a>,
     schema: &'a str,
+    /// Nothing else in it is wanted.
+    only: Option<&'a str>,
     /// The last one that was handed over. All names up to this one are done.
     last: Option<String>,
     /// All that were handed over, so that one that gets another name meanwhile does not come twice.
@@ -137,6 +147,7 @@ impl<'a> Reading<'a> {
         Self {
             asker,
             schema,
+            only: None,
             last: None,
             done: HashSet::new(),
             next: Size::Tables(FIRST),
@@ -179,7 +190,7 @@ impl<'a> Reading<'a> {
                 to_ask = later;
                 self.next = size.larger();
             }
-            if to_ask.is_empty() && rest.is_none() {
+            if to_ask.is_empty() && rest.is_none() && self.only.is_none() {
                 rest = Some(code::ask(self.asker, opened.number).await?);
             }
             let Some((size, page)) = asked.pop_front() else {
@@ -204,6 +215,12 @@ impl<'a> Reading<'a> {
     /// With the tables that are still to come.
     async fn open(&self) -> Result<Opened, RunError> {
         let mut opened = schemas::open(self.asker, self.schema).await?;
+        if let Some(only) = self.only {
+            opened.tables.retain(|one| one.name == only);
+            if opened.tables.is_empty() && self.last.is_none() {
+                return Err(schemas::no_such_relation(self.schema, only));
+            }
+        }
         opened.tables.retain(|one| {
             let is_later = self.last.as_ref().is_none_or(|last| one.name > *last);
             is_later && !self.done.contains(&one.number)
@@ -235,7 +252,7 @@ fn may_work_later(error: &RunError) -> bool {
     }
 }
 
-/// By somebody, and not by a limit of the server. Both have the same code.
+/// By us or by somebody else, and not by a limit of the server. All of them have the same code.
 fn is_cancelled(said: &DatabaseError) -> bool {
     said.code == "57014" && !matches!(said.cause, Some(DatabaseCause::TimeLimit { .. }))
 }

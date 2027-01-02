@@ -203,10 +203,9 @@ fn a_source_is_added_with_the_keyboard_alone_and_without_a_test(cx: &mut TestApp
     };
     assert_eq!(*stored, config("db.example.com"));
     opened.look(cx, |window, cx| {
-        assert!(
-            has_focus(window, "form-open"),
-            "the next step is one key away"
-        );
+        assert!(has_focus(window, "form-save"), "greyed, and once is enough");
+        window.press("enter", cx);
+        tab_to("form-open", window, cx);
         window.press("enter", cx);
     });
     opened.look(cx, |window, _| {
@@ -500,7 +499,7 @@ fn closing_the_form_goes_back_to_where_it_was_opened(cx: &mut TestAppContext) {
         window.click("form-close", cx);
     });
     opened.look(cx, |window, _| {
-        assert!(has_focus(window, "editor"));
+        assert!(has_focus(window, "pane"));
         assert!(window.try_find(("tab-form", 1_u64)).is_none());
     });
 }

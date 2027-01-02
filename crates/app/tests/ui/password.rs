@@ -507,7 +507,7 @@ fn a_keychain_that_does_not_take_it_is_told_and_asked_again(cx: &mut TestAppCont
     opened.settle(cx);
     assert!(says(&opened, "unstored", cx).is_none());
     assert!(opened.store.has_password(SOURCE, PASSWORD));
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
 }
 
 #[gpui_kit::test]
@@ -521,7 +521,7 @@ fn the_line_about_the_keychain_can_be_hidden(cx: &mut TestAppContext) {
     go_to("unstored-hide", "tab", &opened, cx);
     opened.press("enter", cx);
     assert!(says(&opened, "unstored", cx).is_none());
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
 }
 
 #[gpui_kit::test]

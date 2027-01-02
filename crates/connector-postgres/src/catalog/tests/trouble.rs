@@ -9,6 +9,9 @@ use tokio::time::{sleep, timeout};
 
 use super::*;
 
+/// What the server says to a cancel of ours.
+const CANCELLED: (&str, Option<DatabaseCause>) = ("57014", Some(DatabaseCause::Cancelled));
+
 /// Calls something when the first relations arrive, while the connector waits for it. Needs a runtime with several
 /// threads.
 struct AtFirst<F> {
@@ -62,7 +65,7 @@ async fn tables(db: &Database, count: usize) {
 }
 
 fn defaults(whole: &Whole, name: &str) -> Vec<Option<String>> {
-    let columns = whole.relation(name).columns.iter();
+    let columns = whole.relation(name).known_columns().iter();
     let text = |one: &ColumnDefault| match one {
         ColumnDefault::Expression(text) | ColumnDefault::Generated(text) => (**text).clone(),
         ColumnDefault::Counter => "++".to_owned(),
@@ -303,7 +306,7 @@ async fn after_a_cancel_nothing_more_arrives() {
                 session.cancel().await;
             });
             let error = said(read_into(&session, "public", &mut found).await);
-            assert_eq!((error.code.as_str(), error.cause), ("57014", None));
+            assert_eq!((error.code.as_str(), error.cause), CANCELLED);
             assert_eq!(found.pieces.0.len(), 1, "after {before} ms");
             still_works(&session, "a cancel").await;
         }
@@ -334,7 +337,7 @@ async fn a_cancel_at_any_time_leaves_a_session_that_works() {
                 }
                 Err(RunError::Database(error)) => {
                     cancelled += 1;
-                    assert_eq!(error.code, "57014");
+                    assert_eq!((error.code.as_str(), error.cause), CANCELLED);
                 }
                 Err(other) => panic!("expected a cancel, and got {other:?}"),
             }
@@ -366,7 +369,7 @@ async fn a_reading_that_waits_can_be_cancelled_and_lost() {
                 assert!(early.is_err(), "{table}: {early:?}");
                 let (end, ()) = tokio::join!(reading, session.cancel());
                 let error = said(end);
-                assert_eq!((error.code.as_str(), error.cause), ("57014", None));
+                assert_eq!((error.code.as_str(), error.cause), CANCELLED);
             }
             drop(blocker);
             still_works(&session, "a cancel").await;

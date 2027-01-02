@@ -38,6 +38,8 @@ struct World {
     keychain: BTreeMap<SourceId, Keychain>,
     /// What the file says of these is from before the last end of the app, and the keychain knows better.
     older: BTreeSet<SourceId>,
+    /// Those whose group the disk still spells in another way than the start did.
+    respelled: BTreeSet<SourceId>,
     now: i64,
     next: u64,
     /// Ids that created something which is still there, and those of agents that were revoked.
@@ -70,7 +72,9 @@ impl World {
             group: GroupName::new("prod").ok(),
             why: Unreadable::Config,
         };
+        // Spelled in another way, so every play has to put that right.
         let first = Source {
+            group: GroupName::new("Prod").ok(),
             password: PasswordState::InKeychain,
             ..source(1)
         };
@@ -97,6 +101,7 @@ impl World {
             not_stored: BTreeSet::new(),
             keychain,
             older: BTreeSet::new(),
+            respelled: [SourceId::new(2)].into(),
             now: 0,
             next: FIRST_ID,
             used: [1, 2, CLIENT.number()].into(),
@@ -544,10 +549,14 @@ impl World {
                     runs: &runs,
                     not_stored: (&not_stored, &self.not_stored),
                     on_disk: self.disk.agents(),
+                    respelled: &self.respelled,
                     envelope: &envelope,
                     applied,
                 }
                 .check();
+                let after = &self.workspace;
+                let waits = |id: &SourceId| after.removal(*id) == Some(Removal::UnderWay);
+                self.respelled.retain(waits);
                 self.save(&envelope, applied);
             }
             Err(rejection) => {
@@ -589,8 +598,11 @@ impl World {
         } = what
         {
             let source = self.busy(source, Keychain::has_work);
+            let sources = self.slow.disk.stored().sources.readable;
+            let on_disk = sources.iter().find(|one| one.id == source).map(login_of);
+            let here = self.workspace.source(source).map(|one| login_of(one));
             if let Some(keychain) = self.keychain.get_mut(&source) {
-                keychain.work(*agrees, *disk_works);
+                keychain.work(*agrees, *disk_works, on_disk == here);
             }
             self.check_passwords();
         }
@@ -853,6 +865,13 @@ impl World {
     fn check_disk(&self) {
         let now = &self.workspace;
         let loaded = Workspace::new(self.disk.stored());
+        // Nobody saves one that is being removed, so the spelling of its group stays as it was there.
+        let spelled = |id: SourceId, group: &Option<GroupName>| match group {
+            Some(group) if self.respelled.contains(&id) => {
+                Some(name(&group.as_str().to_lowercase()))
+            }
+            group => group.clone(),
+        };
         let after_a_start = |source: &Source| {
             let gone = self.disk.is_going(source.id);
             let state = now.source(source.id).map(|source| source.password);
@@ -866,6 +885,7 @@ impl World {
             };
             Source {
                 password,
+                group: spelled(source.id, &source.group),
                 ..source.clone()
             }
         };
@@ -873,7 +893,15 @@ impl World {
             workspace.sources().map(|one| after_a_start(one)).collect()
         };
         assert_eq!(sources(now), sources(&loaded));
-        assert_eq!(now.unreadable_sources(), loaded.unreadable_sources());
+        let unreadable = |workspace: &Workspace| -> Vec<_> {
+            let all = workspace.unreadable_sources().iter();
+            let all = all.map(|one| UnreadableSource {
+                group: spelled(one.id, &one.group),
+                ..one.clone()
+            });
+            all.collect()
+        };
+        assert_eq!(unreadable(now), unreadable(&loaded));
         let tabs = now.tabs().iter().map(|tab| Tab {
             run: None,
             no_run: match tab.run {
@@ -958,8 +986,16 @@ impl World {
             },
         );
         self.slow = Slow::new(self.disk.clone());
+        let readable = stored.sources.readable.iter();
+        let unreadable = stored.sources.unreadable.iter();
+        let spelled = readable.map(|one| (one.id, one.group.clone()));
+        let spelled = spelled.chain(unreadable.map(|one| (one.id, one.group.clone())));
+        let spelled: Vec<_> = spelled.collect();
         self.workspace = Workspace::new(stored);
         let workspace = &self.workspace;
+        let now = groups(workspace);
+        let other = spelled.iter().filter(|(id, group)| now[id] != *group);
+        self.respelled = other.map(|(id, _)| *id).collect();
         self.used = groups(workspace)
             .into_keys()
             .map(SourceId::number)

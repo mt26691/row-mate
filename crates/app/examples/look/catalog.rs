@@ -23,16 +23,33 @@ const BILLING: [&str; 12] = [
     "vouchers",
 ];
 
+/// What a statement about `customers` gives.
+pub const CUSTOMERS: [(&str, &str); 8] = [
+    ("id", "int8"),
+    ("full_name", "text"),
+    ("email", "text"),
+    ("phone", "text"),
+    ("city", "text"),
+    ("created_at", "timestamptz"),
+    ("email_domain", "text"),
+    ("settings", "jsonb"),
+];
+
 /// - `many-tables`: `public` has 5,000, and they come slowly.
 /// - `no-tables`: there is only an empty `public`.
 /// - `no-billing`, `no-functions`: what could not be read.
 /// - `slow-schema`: no schema comes before half a minute.
-pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
+/// - `columns-later`: the schemas tell only the names of their tables, as BigQuery does.
+pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) -> Vec<Schema> {
     let of = |name: &str| CatalogScope::Schema(name.into());
+    if asked("columns-later") {
+        connector.tell_columns_later();
+    }
     if asked("no-tables") {
         let public = Schema::new("public");
         let list = schema_list(std::slice::from_ref(&public));
-        return connector.set_catalog(list, vec![public]);
+        connector.set_catalog(list, vec![public]);
+        return Vec::new();
     }
     let many = asked("many-tables");
     let mut billing = schema("billing", tables("billing", &BILLING));
@@ -45,7 +62,11 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
     }
     let system = [information_schema(), pg_catalog()];
     let all = vec![billing, public(many), reporting()].into_iter();
-    let all: Vec<_> = all.chain(system).collect();
+    let mut all: Vec<_> = all.chain(system).collect();
+    let relations = all.iter_mut().flat_map(|schema| &mut schema.relations);
+    for (number, relation) in (16_400..).zip(relations) {
+        Arc::make_mut(relation).relation.number = Some(number);
+    }
     let mut list = schema_list(&all);
     for schema in &mut list.schemas {
         schema.is_system = ["information_schema", "pg_catalog"].contains(&&*schema.name);
@@ -53,7 +74,7 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
     list.schemas.push(SchemaInfo {
         name: "pg_toast".into(),
         is_system: true,
-        tables: 38,
+        tables: Some(38),
         comment: None,
         no_access: None,
     });
@@ -61,7 +82,7 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
         list.schemas.push(SchemaInfo {
             name: name.into(),
             is_system: false,
-            tables: 7,
+            tables: Some(7),
             comment: None,
             no_access: Some(NoAccess {
                 role: "linh_ro".to_owned().into(),
@@ -72,7 +93,7 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
     }
     list.schemas.sort_by(|one, other| one.name.cmp(&other.name));
     list.path = vec!["public".into()];
-    connector.set_catalog(list, all);
+    connector.set_catalog(list, all.clone());
     if many {
         let pause = Duration::from_millis(500);
         let slowly = (0..10).fold(script(), |script, _| script.rows(400).wait(pause));
@@ -93,6 +114,7 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
         };
         connector.on_catalog(of("billing"), script().fail(error));
     }
+    all
 }
 
 fn schema(name: &str, relations: Vec<Relation>) -> Schema {
@@ -153,10 +175,8 @@ fn a_type(name: &str, kind: TypeKind, extension: Option<&str>) -> UserType {
 }
 
 fn public(many: bool) -> Schema {
-    const NAMES: [(&str, u64); 15] = [
+    const NAMES: [(&str, u64); 12] = [
         ("account_notes", 88_000),
-        ("address_book", 1_100_000),
-        ("customers", 1_200_000),
         ("payment_audit_2019", 33_000_000),
         ("payment_audit_2020", 38_000_000),
         ("payment_audit_2021", 41_000_000),
@@ -166,11 +186,46 @@ fn public(many: bool) -> Schema {
         ("payment_provider_callback_errors", 2_300_000),
         ("payments", 8_600_000),
         ("refunds", 212_000),
-        ("webhook_events", 19_000_000),
         ("đơn hoàn", 3_100),
         ("Đối soát", 77_000),
     ];
-    let mut all = vec![orders(), attempts()];
+    let with = |name: &str, rows, columns: &[(&str, &str)]| Relation {
+        rows: Some(rows),
+        ..table("public", name, columns)
+    };
+    let id = ("id", "int8");
+    let mut all = vec![
+        orders(),
+        attempts(),
+        with("customers", 1_200_000, &CUSTOMERS),
+        with("address_book", 1_100_000, &[id, ("reach_at", "text")]),
+        with(
+            "webhook_events",
+            19_000_000,
+            &[id, ("body", "provider_payload")],
+        ),
+        Relation {
+            kind: RelationKind::View,
+            rows: None,
+            ..with(
+                "customer_contact",
+                0,
+                &[
+                    ("customer_id", "int8"),
+                    ("mail", "text"),
+                    ("reach_at", "text"),
+                ],
+            )
+        },
+        Relation {
+            kind: RelationKind::MaterializedView,
+            ..with(
+                "customers_by_city",
+                640,
+                &[("city", "text"), ("first_contact", "text")],
+            )
+        },
+    ];
     for (name, rows) in NAMES {
         all.extend(tables("public", &[name]).into_iter().map(|one| Relation {
             rows: Some(rows),

@@ -694,7 +694,14 @@ impl<'n> Names<'n> {
 ///
 /// The answer is `true` for a name in quotes, as JSON has it. What is whole JSON was read before this, so here is JSON that
 /// is cut off or stands in the value of something else. Nobody knows where the value of its key ends.
-pub(super) fn named<'n>(signs: &[u8], names: &mut Names<'n>, finds: &mut Vec<Find<'n>>) -> bool {
+///
+/// `element` says what stands in a [`PIECE`] that can be the name of an element.
+pub(super) fn named<'n, 't>(
+    signs: &[u8],
+    names: &mut Names<'n>,
+    element: impl Fn(usize) -> Option<&'t str>,
+    finds: &mut Vec<Find<'n>>,
+) -> bool {
     let object = signs.iter().position(|sign| *sign == b'{');
     let mut ends = Ends::new(signs);
     for (at, separator) in signs.iter().enumerate() {
@@ -710,10 +717,21 @@ pub(super) fn named<'n>(signs: &[u8], names: &mut Names<'n>, finds: &mut Vec<Fin
             _ => (*separator == b'=', at + 1),
         };
         let name_ends = back(signs, at.saturating_sub(MOST_GAPS), at, is_gap);
+        // `config["password"] = …` and `config['password'] = …`. The first has a piece of JSON in it.
+        let piece = name_ends.checked_sub(1);
+        let piece = piece.filter(|at| sign(signs, *at) == Some(PIECE));
+        let in_piece = piece
+            .and_then(&element)
+            .and_then(|name| names.rule.word_in(name));
+        let is_written = name_ends >= 2
+            && sign(signs, name_ends - 1) == Some(b']')
+            && sign(signs, name_ends - 2).is_some_and(is_quote);
+        let is_element = in_piece.is_some() || is_written;
+        let name_ends = name_ends - usize::from(is_written);
         // JSON in JSON has a backslash in front of each quote.
         let quoted = back(signs, 0, name_ends, |sign| is_quote(sign) || sign == b'\\');
         let between = signs.get(quoted..name_ends).unwrap_or_default();
-        let is_quoted = between.iter().any(|sign| is_quote(*sign));
+        let is_quoted = in_piece.is_some() || between.iter().any(|sign| is_quote(*sign));
         let is_address =
             *separator == b':' && behind == Some(b'/') && sign(signs, at + 2) == Some(b'/');
         if is_address && !is_quoted {
@@ -727,7 +745,8 @@ pub(super) fn named<'n>(signs: &[u8], names: &mut Names<'n>, finds: &mut Vec<Fin
             }
             false => back(signs, quoted.saturating_sub(64), quoted, is_in_name)..quoted,
         };
-        let Some(word) = names.word_in(signs.get(name).unwrap_or_default()) else {
+        let word = in_piece.or_else(|| names.word_in(signs.get(name).unwrap_or_default()));
+        let Some(word) = word else {
             continue;
         };
         let value = ahead(signs, value, |sign| is_gap(sign) || sign == b'\\');
@@ -743,21 +762,28 @@ pub(super) fn named<'n>(signs: &[u8], names: &mut Names<'n>, finds: &mut Vec<Fin
         if is_boolean {
             continue;
         }
-        let quote = quote_at(signs, value);
+        let begins = Begins::at(signs, value);
         let is_open = matches!(first, b'{' | b'[' | b'(');
         let is_json =
-            quote.is_some() || is_open || first.is_ascii_digit() || matches!(first, b'-' | PIECE);
+            begins.is_some() || is_open || first.is_ascii_digit() || matches!(first, b'-' | PIECE);
+        // In front of a colon an element is no key, as in `no such fields ["email"]: 3 errors`.
         if is_quoted
-            && (*separator == b':' || behind == Some(b'>'))
+            && (*separator == b':' && !is_element || behind == Some(b'>'))
             && (is_json || object.is_some_and(|object| object < at))
         {
             return true;
         }
-        let is_shut = quote.is_some() || is_open || first == PIECE;
+        let is_shut = begins.is_some() || is_open || first == PIECE;
         if !is_assigned && !is_shut {
             continue;
         }
-        let end = ends.of_value(value, quote);
+        let mut end = ends.of_value(value, begins);
+        if NUMBERS.contains(&word) && sign(signs, end - 1).is_some_and(is_in_number) {
+            end = end_of_number(signs, end);
+        }
+        if word == "iban" {
+            end = end.max(end_of_iban(signs, value).unwrap_or(end));
+        }
         if value < end {
             finds.push((value..end, word));
         }
@@ -795,9 +821,11 @@ impl<'s> Ends<'s> {
         }
     }
 
-    /// `quote` is where a quote stands that this value could begin with.
-    fn of_value(&mut self, value: usize, quote: Option<(usize, u8)>) -> usize {
-        let quoted = quote.map(|(start, quote)| self.of_quoted(start, quote));
+    fn of_value(&mut self, value: usize, begins: Option<Begins>) -> usize {
+        let quoted = begins.map(|begins| match begins {
+            Begins::Quote(start, quote) => self.of_quoted(start, quote),
+            Begins::Wrapper(start, depth) => self.of_wrapper(start, depth),
+        });
         let other = match sign(self.signs, value) {
             Some(b'{' | b'[' | b'(') => Some(self.of_bracket(value)),
             Some(b'<') => Some((self.angle.behind(value) + 1).min(self.signs.len())),
@@ -823,6 +851,28 @@ impl<'s> Ends<'s> {
         ends.into_iter().fold(0, usize::max)
     }
 
+    /// Behind the last bracket that closes, if there is nothing between them but texts in quotes and commas. `start` is the
+    /// first quote, and it stands in so many brackets.
+    fn of_wrapper(&mut self, start: usize, mut open: usize) -> usize {
+        let signs = self.signs;
+        let is_between = |sign: u8| is_gap(sign) || sign == b',';
+        let mut next = sign(signs, start).map(|quote| (start, quote));
+        for _ in 0..MOST_TEXTS {
+            let Some((start, quote)) = next else { break };
+            let mut at = ahead(signs, self.of_quoted(start, quote), is_between);
+            while matches!(sign(signs, at), Some(b')' | b']' | b'}')) {
+                open -= 1;
+                at += 1;
+                if open == 0 {
+                    return self.plain.behind(at);
+                }
+                at = ahead(signs, at, is_between);
+            }
+            next = quote_at(signs, at);
+        }
+        signs.len()
+    }
+
     /// What is whole JSON is one piece by now. In anything else with brackets in it, or with quotes, nobody knows which
     /// closes what, so it goes on to the end of the text.
     fn of_bracket(&mut self, start: usize) -> usize {
@@ -830,9 +880,11 @@ impl<'s> Ends<'s> {
             let is_bracket = matches!(sign, b'{' | b'}' | b'[' | b']' | b'(' | b')' | PIECE);
             !is_quote(sign) && !is_bracket
         };
-        let end = ahead(self.signs, start + 1, |sign| {
-            is_clear(sign) && sign != PIECE
-        });
+        let mut end = ahead(self.signs, start + 1, is_clear);
+        // In a setting of ODBC a `}` of the value is written twice.
+        while sign(self.signs, start) == Some(b'{') && is_pair(self.signs, end, b'}') {
+            end = ahead(self.signs, end + 2, is_clear);
+        }
         let pair = (sign(self.signs, start), sign(self.signs, end));
         match pair {
             (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']')) | (Some(b'('), Some(b')')) => {
@@ -913,8 +965,115 @@ fn is_in_value(sign: u8) -> bool {
         )
 }
 
+fn is_pair(signs: &[u8], at: usize, of: u8) -> bool {
+    sign(signs, at) == Some(of) && sign(signs, at + 1) == Some(of)
+}
+
 /// How far a name and its value can be from the sign between them. In a file of settings they stand in columns.
 const MOST_GAPS: usize = 64;
+
+/// Texts in one wrapper. Behind more of them, everything is taken for a part of the value.
+const MOST_TEXTS: usize = 64;
+
+/// Of the words of the standard rule, those for a number that people write in groups.
+const NUMBERS: [&str; 15] = [
+    "cardnumber",
+    "cccd",
+    "cellphone",
+    "cmnd",
+    "dienthoai",
+    "iban",
+    "medicare",
+    "mobile",
+    "nationalid",
+    "phone",
+    "sdt",
+    "ssn",
+    "taxid",
+    "telephone",
+    "tfn",
+];
+
+fn is_in_number(sign: u8) -> bool {
+    sign.is_ascii_digit() || matches!(sign, b'-' | b'.' | b'+' | b'(' | b')')
+}
+
+/// Behind the last digit of a number whose first group ends at `from`, as in `(555) 123-4567`. Not on the next line, which
+/// often begins with a date.
+fn end_of_number(signs: &[u8], from: usize) -> usize {
+    let end = ahead(signs, from, |sign| {
+        is_in_number(sign) || matches!(sign, b' ' | b'\t')
+    });
+    back(signs, from, end, |sign| !sign.is_ascii_digit())
+}
+
+/// The longest one, and nobody has one as long as this yet. (ISO 13616)
+const LONGEST_IBAN: usize = 34;
+
+/// Behind the last group of the number of an account that begins here. It begins with two letters for the country and two
+/// digits, and the name of the bank can be the next group, as in `GB82 WEST 1234 5698 7654 32`.
+fn end_of_iban(signs: &[u8], start: usize) -> Option<usize> {
+    let [first, second, tens, ones] = *signs.get(start..)?.first_chunk()?;
+    let is_country = first.is_ascii_alphabetic() && second.is_ascii_alphabetic();
+    if !is_country || !tens.is_ascii_digit() || !ones.is_ascii_digit() {
+        return None;
+    }
+    let (mut end, mut length, mut next) = (None, 0, start);
+    loop {
+        let group_ends = ahead(signs, next, |sign| sign.is_ascii_alphanumeric());
+        let group = signs.get(next..group_ends).unwrap_or_default();
+        length += group.len();
+        let is_bank = |sign: &u8| {
+            sign.is_ascii_alphabetic() && sign.is_ascii_uppercase() == first.is_ascii_uppercase()
+        };
+        let belongs = group.iter().any(u8::is_ascii_digit)
+            || group.len() <= 4 && !group.is_empty() && group.iter().all(is_bank);
+        // `paid=5` and `2027-01-01` are something else.
+        let behind = ahead(signs, group_ends, |sign| sign == b'.');
+        let is_whole = sign(signs, behind).is_none_or(|sign| !is_in_value(sign));
+        if !belongs || !is_whole || length > LONGEST_IBAN {
+            return end;
+        }
+        end = Some(group_ends);
+        next = ahead(signs, group_ends, |sign| matches!(sign, b' ' | b'\t'));
+    }
+}
+
+/// What a value without brackets of its own can begin with.
+#[derive(Clone, Copy)]
+enum Begins {
+    /// Where, and which one.
+    Quote(usize, u8),
+    /// A word, a bracket and then a text, as in `Some("…")`, `ARRAY['…']` and `[]string{"…"}`: where the quote stands, and
+    /// in how many brackets.
+    Wrapper(usize, usize),
+}
+
+impl Begins {
+    fn at(signs: &[u8], value: usize) -> Option<Self> {
+        if let Some((at, quote)) = quote_at(signs, value) {
+            return Some(Self::Quote(at, quote));
+        }
+        let (mut open, mut is_behind_bracket) = (0_usize, false);
+        let rest = signs.get(value..).unwrap_or_default();
+        for (at, sign) in rest.iter().enumerate().take(MOST_GAPS) {
+            match sign {
+                b'(' | b'[' | b'{' => (open, is_behind_bracket) = (open + 1, true),
+                b')' | b']' | b'}' => (open, is_behind_bracket) = (open.checked_sub(1)?, false),
+                sign if is_gap(*sign) && is_behind_bracket => {}
+                b'_' | b':' | b'.' | b'<' | b'>' | b'&' | b'*' | &PIECE => {
+                    is_behind_bracket = false
+                }
+                sign if is_word(*sign) => is_behind_bracket = false,
+                sign if is_quote(*sign) && is_behind_bracket => {
+                    return Some(Self::Wrapper(value + at, open));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+}
 
 /// The quote that a value could begin with. In some languages a letter or two stand in front of it, as in `E'…'` and
 /// `b"…"`. In `"mobile=no"` it ends something else.

@@ -14,14 +14,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tandem_connector_api::{CatalogScope, CatalogView, Schema, StatementClass};
-use tandem_core::{Command, Run, RunEnd, Source, SourceId, TextRange};
+use tandem_core::{Command, Reason, Run, RunEnd, SharedSource, Source, SourceId, TextRange};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 pub use self::names::{Missing, Sought};
 pub(crate) use self::reader::{Order, Reader};
+pub(crate) use self::search::FoundColumn;
 pub use self::search::{Found, FoundIn, Hit, Thing, Unread, WhyNot};
 pub(crate) use self::state::Wish;
 use self::state::{State, Why};
@@ -46,6 +47,14 @@ const LET_GO_AFTER: Duration = Duration::from_secs(1);
 /// then on, what a statement in Tandem changes is read again, and so is what a statement did not find.
 #[derive(Clone)]
 pub struct Catalogs(Arc<Shared>);
+
+/// What an agent gets of a search.
+pub(crate) struct FoundForAgent {
+    pub found: Found,
+    pub columns: Vec<FoundColumn>,
+    /// How many words of its text did not count, because there were too many.
+    pub words_left_out: usize,
+}
 
 struct Shared {
     state: Mutex<State>,
@@ -95,8 +104,8 @@ impl Catalogs {
     ///
     /// Finds tables, views, functions and types whose names have every word of the text, in any order and without
     /// regard to capitals. `doi soat` finds `Đối soát`, and `đối` does not find `doi`. A table is also found by its
-    /// partitions. `sales.ord` finds `orders` in the schema `Sales`. Columns are not searched. A text without words
-    /// finds nothing.
+    /// partitions. `sales.ord` finds `orders` in the schema `Sales`. Columns are not searched, so it does not
+    /// matter whether they were read. A text without words finds nothing.
     ///
     /// Drop the last answer before you ask for another one.
     pub fn search(&self, sources: &[Arc<Source>], text: &str) -> Pending<Vec<Found>> {
@@ -110,13 +119,37 @@ impl Catalogs {
             let found = blocking(move || {
                 // Until the end of the work, also if nobody waits for it any more.
                 let _turn = turn;
-                let wanted = search::Wanted::new(&text);
+                let wanted = search::Wanted::by_human(&text);
                 let found = views
                     .iter()
                     .map(|(source, view)| search::search(*source, view, &wanted));
                 found.collect()
             });
             found.await.unwrap_or_default()
+        })
+    }
+
+    /// The same for an agent, and its columns too. What is masked in a name is not found. The thread of the caller does the
+    /// work, and the human never waits for it: their searches take their turns among themselves. At `until` it is not worth
+    /// anything any more, so it ends.
+    pub(crate) fn search_for_agent(
+        &self,
+        source: &SharedSource,
+        text: &str,
+        until: Instant,
+    ) -> Result<FoundForAgent, Reason> {
+        let view = self.look(|state| state.view_for_agent(source));
+        let (wanted, words_left_out) =
+            search::Wanted::by_agent(text, source.masks().names(), until);
+        let found = search::search(source.id(), &view, &wanted);
+        let columns = search::columns(&found, &wanted);
+        if Instant::now() >= until {
+            return Err(Reason::TookTooLong);
+        }
+        Ok(FoundForAgent {
+            found,
+            columns,
+            words_left_out,
         })
     }
 

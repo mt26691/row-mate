@@ -114,7 +114,7 @@ fn a_new_source_that_is_not_saved_asks_however_it_is_closed(cx: &mut TestAppCont
     opened.press("secondary-w", cx);
     opened.click("leave-without-saving", cx);
     assert!(!is_there(&opened, cx));
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
     assert_eq!(sources(&opened, cx).len(), 1, "nothing was saved");
 }
 
@@ -228,7 +228,7 @@ fn a_form_that_is_not_on_top_comes_there_to_ask(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn with_the_keys_of_the_bar_the_focus_stays_in_the_bar(cx: &mut TestAppContext) {
+fn with_the_keys_of_the_bar_it_asks_too(cx: &mut TestAppContext) {
     let opened = form(given(), cx);
     fill(&opened, cx, "form-host", "db.example.com");
     let in_bar =
@@ -243,9 +243,8 @@ fn with_the_keys_of_the_bar_the_focus_stays_in_the_bar(cx: &mut TestAppContext) 
     assert!(asks(&opened, cx).is_some());
     opened.press("shift-tab enter", cx);
     assert!(!is_there(&opened, cx));
-    opened.look(cx, |window, _| {
-        assert!(window.find(("tab-close", 1001_u64)).visible());
-    });
+    // In the bar, one more Enter would go into the text.
+    assert_focus(&opened, "pane", cx);
 }
 
 #[gpui_kit::test]
@@ -270,7 +269,7 @@ fn a_question_that_comes_later_takes_its_place(cx: &mut TestAppContext) {
     opened.send(cx, gone).unwrap();
     opened.settle(cx);
     assert!(!is_there(&opened, cx));
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
 }
 
 /// Somebody else moves the source to another group while the question stands.

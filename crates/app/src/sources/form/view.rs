@@ -11,9 +11,9 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    App, Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    TestSupportExt, Window,
+    AnyElement, App, Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, TestSupportExt, Window,
     assets::IconName,
     component::{
         ActiveTheme, Disableable,
@@ -29,8 +29,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative,
 };
+use std::time::Duration;
 use tandem_core::{Environment, PasswordState, TlsMode};
-use tandem_runtime::SourceReport;
+use tandem_runtime::DatabaseReport;
 use tokens::{Color, Palette};
 
 /// As wide as the column is in the design's window of 1440 px.
@@ -46,8 +47,8 @@ impl SourceForm {
         };
         let news = match (&self.test, &self.address) {
             (Test::Running { .. }, _) => text::testing(0),
-            (Test::Passed(report), _) => {
-                let (connected, rights) = passed(report);
+            (Test::Passed(took, found), _) => {
+                let (connected, rights) = passed(*took, found);
                 format!("{connected} {}", rights.concat())
             }
             (Test::Failed(_, problem), _) => of(problem),
@@ -321,7 +322,7 @@ impl SourceForm {
         )
     }
 
-    fn password_row(&self, cx: &mut Context<Self>) -> Div {
+    fn password_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let typed = self.password(cx).is_some();
         let kept = self.kept(cx);
@@ -355,7 +356,7 @@ impl SourceForm {
                     .text_color(palette.text_3)
             }))
             .children(forget);
-        row(
+        let fields = row(
             text::PASSWORD,
             palette,
             column()
@@ -390,7 +391,14 @@ impl SourceForm {
                         ),
                     )
                 }),
-        )
+        );
+        fields
+            .id("form-password-row")
+            .role(Role::Group)
+            .aria_label(text::PASSWORD)
+            .test_support()
+            .track_focus(&self.buttons.password_row)
+            .into_any_element()
     }
 
     /// The line above the form.
@@ -444,7 +452,7 @@ impl SourceForm {
         ))
     }
 
-    fn tls_row(&self, cx: &mut Context<Self>) -> Div {
+    fn tls_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let mode = self.tls_mode(cx);
         let problem = self.problem(Field::Tls);
@@ -505,7 +513,7 @@ impl SourceForm {
                     )
                 })
         });
-        row(
+        let fields = row(
             text::TLS,
             palette,
             column()
@@ -514,7 +522,14 @@ impl SourceForm {
                 .children(trusts)
                 .children(self.at(Field::Tls, cx))
                 .children(certificate),
-        )
+        );
+        fields
+            .id("form-tls-row")
+            .role(Role::Group)
+            .aria_label(text::TLS)
+            .test_support()
+            .track_focus(&self.buttons.tls_row)
+            .into_any_element()
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
@@ -525,7 +540,7 @@ impl SourceForm {
         let test = match &self.test {
             Test::Running { .. } => text::STOP_TEST,
             Test::Failed(..) => text::TEST_AGAIN,
-            Test::None | Test::Passed(_) => text::TEST,
+            Test::None | Test::Passed(..) => text::TEST,
         };
         let close = match self.is_changed(cx) {
             true => text::DISCARD,
@@ -576,8 +591,8 @@ impl SourceForm {
             Test::Running { seconds, .. } => {
                 list.child(quiet("form-testing", text::testing(*seconds), palette))
             }
-            Test::Passed(report) => {
-                let (connected, rights) = passed(report);
+            Test::Passed(took, found) => {
+                let (connected, rights) = passed(*took, found);
                 let role = rights[0].len()..rights[0].len() + rights[1].len();
                 let mono = cx.theme().mono_font_family.clone();
                 let rights = rights.concat();
@@ -662,6 +677,7 @@ impl Render for SourceForm {
             .role(Role::Form)
             .aria_label(text::TITLE)
             .test_support()
+            .track_focus(&self.buttons.form)
             .flex_1()
             .min_h_0()
             .border_l(px(3.))
@@ -729,11 +745,11 @@ fn tls_choice(mode: TlsMode, palette: &Palette) -> Div {
 }
 
 /// That it works, and what the role may do, cut where the font changes.
-fn passed(report: &SourceReport) -> (String, [String; 3]) {
-    let tls = report.tls.as_ref();
+fn passed(took: Duration, found: &DatabaseReport) -> (String, [String; 3]) {
+    let tls = found.tls.as_ref();
     let tls = tls.map(|tls| (tls.version.as_str(), tls.verified));
     (
-        text::connected(report.took, &report.server, tls),
-        text::rights(&report.role, report.readable_tables, report.writable_tables),
+        text::connected(took, &found.server, tls),
+        text::rights(&found.role, found.readable_tables, found.writable_tables),
     )
 }

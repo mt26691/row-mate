@@ -1,8 +1,8 @@
 //! Agents: connecting one, and what they can see. Parts between ` are code, and those between ** stand out.
 
-use super::form::Words;
+use super::{form::Words, numbers::count};
 use crate::agents::Kind;
-use tandem_core::StoreError;
+use tandem_core::{AgentMode, StoreError};
 
 // The title bar.
 
@@ -174,9 +174,11 @@ pub fn is_connected(name: &str) -> String {
     format!("{name} is connected")
 }
 
+/// A program that keeps what is copied cannot be told that this is a secret.
 pub fn copied(ago: &str) -> String {
     format!(
-        "Copied {ago}. The full token cannot be copied again. If you lost it, make a new one. The old one stops working then."
+        "Copied {ago}. The full token is in your clipboard now, and a clipboard manager may keep it. It cannot be copied \
+         again. If you lost it, make a new one. The old one stops working then."
     )
 }
 
@@ -252,8 +254,9 @@ pub const TO_TABS: &str = "Go to your tabs";
 
 pub const SEEN: &str = "What agents can see";
 pub const SEEN_MEANS: &str = "Every source is off until you choose it. An agent does not even learn its name. Your choice holds for \
-                              every agent. They get the results that you load from then on, with masked columns replaced. But \
-                              **the text of your tabs is sent as you typed it**: an address in `'a@example.com'` reaches them.";
+                              every agent, and you can change it later in the menu of a source. They get the results that you load \
+                              from then on, with masked columns replaced. But **the text of your tabs is sent as you typed it**: an \
+                              address in `'a@example.com'` reaches them.";
 pub const NO_SOURCES: &str = "There is no source yet. Each one that you add starts at Off.";
 
 pub const OFF: &str = "Off";
@@ -281,12 +284,55 @@ pub fn read_again(name: &str) -> String {
     format!("Read the columns of {name} again")
 }
 
-pub fn off_again(name: &str) -> Words {
+/// `are_masked_again` is whether the human had unmasked columns, and they went with what had let agents in: another label or
+/// another address of the source.
+pub fn off_again(name: &str, are_masked_again: bool) -> Words {
+    let masks = match are_masked_again {
+        true => "The columns that you had unmasked are masked again. ",
+        false => "",
+    };
     (
         format!("Agents no longer see {name}."),
-        "What they have received cannot be taken back.".into(),
+        format!("{masks}What they have received cannot be taken back."),
     )
 }
+
+/// Agents did not see it before either, so nothing has changed for them.
+pub fn masked_again(name: &str) -> Words {
+    (
+        format!("The columns that you had unmasked in {name} are masked again."),
+        "Its environment or its address has changed. Agents do not see it.".into(),
+    )
+}
+
+// In the menu of a source, and behind its name in the tree.
+
+pub const IN_MENU: &str = "What agents can do here";
+/// What a mode is called, and what it means.
+pub const fn mode(mode: AgentMode) -> (&'static str, &'static str) {
+    match mode {
+        AgentMode::Off => (OFF, "They do not know this source"),
+        // No later one can be chosen yet.
+        AgentMode::Draft | AgentMode::Read | AgentMode::WriteWithApproval => {
+            (DRAFT, "See your tabs and results, run nothing")
+        }
+    }
+}
+pub const DRAFT: &str = "Draft";
+pub const HIDE_WORK: &str = "Hide my tabs and results";
+pub const LEAVES_SCHEMA: &str = "schema only";
+/// Hiding does not reach these.
+pub const THEIR_TABS: &str =
+    "An agent goes on reading the tabs that it has opened, also what you type there.";
+pub const CHOSEN: &str = "chosen";
+pub const ON: &str = "on";
+/// One that is chosen, for a screen reader.
+pub fn is(what: &str, state: &str) -> String {
+    format!("{what}, {state}")
+}
+
+/// For a screen reader, behind the name of a source.
+pub const SEEN_IN_DRAFT: &str = "agents see it";
 
 // The log of the server.
 
@@ -304,12 +350,18 @@ pub fn asks(name: &str) -> String {
 
 pub const EVERY_AGENT: &str = "Every agent, from now on. They run nothing. They see:";
 
-/// What they see of it, and how. `role` is the one that Tandem logs in with.
-pub fn what_they_see(role: &str) -> [Words; 4] {
+/// What they see of it, and how. `role` is the one that Tandem logs in with, and `masked` how many columns are masked as
+/// far as somebody has looked already.
+pub fn what_they_see(role: &str, masked: Option<usize>) -> [Words; 4] {
+    let masked = match masked {
+        None | Some(0) => "Masked columns are replaced".to_owned(),
+        Some(1) => "1 column is masked".to_owned(),
+        Some(masked) => format!("{} columns are masked", count(masked as u64)),
+    };
     [
         (
             "Results you load".into(),
-            "Masked columns are replaced, the rest has its real values".into(),
+            format!("{masked}, the rest has its real values"),
         ),
         (
             "Your tabs here".into(),
@@ -331,4 +383,5 @@ pub fn for_good() -> Words {
 }
 
 pub const DO_LET_IN: &str = "Let agents see it";
+pub const SHOW_MASKED: &str = "Masked columns…";
 pub const KEEP_OFF: &str = "Keep it off";

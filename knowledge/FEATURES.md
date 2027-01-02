@@ -626,7 +626,7 @@ The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must
 
 ### SAFE-1 Masking rules (Phase 2)
 
-- **Rules:** Each source lists its masked columns and why: name, added by hand, or as a copy of a masked column: view, partition, generated column, or filled by an approved write. The human can add a column or log field, and unmask a false hit after reading that the agent will see real values. New columns are checked when the catalog is read. A renamed column keeps its mask†. Checks of the value for emails, tokens, keys and cards always stay on†.
+- **Rules:** Each source lists its masked columns and why: name, added by hand, or as a copy of a masked column: view, partition, generated column, or filled by an approved write. The human can add a column or log field, and unmask a false hit after reading that the agent will see real values, and which copies open with it. Before the columns were read for the first time nobody could say which, so nothing can be unmasked. New columns are checked when the catalog is read. A renamed column keeps its mask†. Checks of the value for emails, tokens, keys and cards always stay on†.
 - **Agent:** Sees that a column is masked.
 - **Check:** Every masking case in `SECURITY.md`. Add `phone_2` by DDL: masked without any action.
 
@@ -639,7 +639,7 @@ The agent asks for `substr(email, 1, 3)`. This is not a write, and the card must
 
 "What did it do yesterday?" in one minute.
 
-- **Rules:** One entry per agent call with the fields in `SECURITY.md`. Each day opens with counts: reads, writes by outcome, refusals, rows received, masked columns touched; then writes and refusals, then the rest. Filter by agent, source and decision. Export as JSON Lines warns about literals. Kept until the human deletes up to a date, which is itself recorded†.
+- **Rules:** One entry per agent call with the fields in `SECURITY.md`. Each day opens with counts: reads, writes by outcome, refusals, rows received, masked columns touched; then writes and refusals, then the rest. Filter by agent, source and decision. Export as JSON Lines warns that it holds names and words: of tables and columns, and what an agent has searched for. It holds no values of statements. Kept until the human deletes up to a date, which is itself recorded†.
 - **Fails:** Not writable: "Agent activity cannot be recorded, so agents are stopped", with the reason and Try again. The human's work continues.
 - **Check:** Make the file read-only: agent runs are refused, human runs work, and agents work after the fix without a restart. For a scripted day, counts and export agree.
 
@@ -720,7 +720,7 @@ What a project has in Cloud Logging, read with a filter. LOG-1 to LOG-6, LOG-9 a
 - **The list:** Time, severity, service and message, newest first. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type†. An entry without a message shows its first payload fields. **A line with date and zone stands wherever the day changes,** because after midnight half of the entries are of yesterday. Any other field can become a column, trace and log name too, kept per tab.
 - **Details:** Each field as Google sent it, so times there are in UTC with a `Z`. A text of several lines keeps them, so a stack trace can be read.
 - **From an entry:** Copy a value, or the whole entry as JSON. "Open around this time" makes a new tab with the same filter and a range of 5 minutes† on both sides. It does not run, because the condition that hides the cause has to go first. It is off, with the reason, if the filter sets `timestamp`. LOG-7 will do all of it in one step.
-- **Older entries:** "Load older" brings 1,000 more into the same run and the same range, also hours later, by time and without duplicates or gaps. The bar says "Loaded back to 02:11:57", or "916 entries, all loaded". Never how many Google has.
+- **Older entries:** "Load older" brings up to 1,000 more into the same run and the same range, also hours later, by time and without duplicates or gaps. The bar says "Loaded back to 02:11:57", or "916 entries, all loaded". Never how many Google has.
 - **Fails:** An entry that cannot be read is shown raw, and the others stay. If loading older ones fails or is cancelled, everything that is there stays, with the reason and how far back it goes. That run is over; going on means running again.
 - **Agent:** In L2, if the user decides so: `result_read`, masked by field and value.
 - **Keys:** → and ← expand and collapse. ⌘C copies the value of a field, and on an entry the entry as JSON†.

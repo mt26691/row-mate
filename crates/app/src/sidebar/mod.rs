@@ -4,9 +4,11 @@
 //! | --- | --- |
 //! | `mark` | what stands in the place of a source's icon while something is up with it |
 //! | `menu` | the menu of a source |
+//! | `agents` | the part of it that says what agents can do there |
 //!
 //! The rows are drawn by `schema`, the ones of the sources too.
 
+mod agents;
 pub(crate) mod mark;
 mod menu;
 
@@ -50,7 +52,7 @@ impl Sidebar {
             if let Event::SourceAdded(_) | Event::SourceRemoved(_) = event {
                 // The tree goes with its last row.
                 if !side.has_rows(cx) && side.has_focus(window, cx) {
-                    side.add.focus(window, cx);
+                    side.rest(window, cx);
                 }
                 cx.notify();
             }
@@ -69,6 +71,11 @@ impl Sidebar {
         self.around.contains_focused(window, cx)
     }
 
+    /// Around everything here.
+    pub fn around(&self) -> FocusHandle {
+        self.around.clone()
+    }
+
     /// To the row that is selected.
     pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let to = match self.has_rows(cx) {
@@ -77,6 +84,14 @@ impl Sidebar {
         };
         to.focus(window, cx);
         cx.notify();
+    }
+
+    /// For what has gone with the focus here.
+    pub fn rest(&self, window: &mut Window, cx: &mut App) {
+        match self.has_rows(cx) {
+            true => self.tree.update(cx, |tree, cx| tree.rest(window, cx)),
+            false => self.around.focus(window, cx),
+        }
     }
 
     fn has_sources(&self, cx: &App) -> bool {
@@ -97,6 +112,8 @@ impl Render for Sidebar {
         let (has_sources, has_rows) = (self.has_sources(cx), self.has_rows(cx));
         v_flex()
             .id("sidebar")
+            .role(Role::Group)
+            .aria_label(text::SOURCES)
             .test_support()
             .track_focus(&self.around)
             // A press beside the sources means the sidebar too.

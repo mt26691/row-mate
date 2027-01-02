@@ -674,6 +674,8 @@ fn the_keys_of_the_tab_work_when_a_focused_button_goes(cx: &mut TestAppContext) 
     press(&opened, &["enter"], cx);
     opened.settle(cx);
     opened.look(cx, |window, _| assert!(has_focus(window, "run")));
+    press(&opened, &["enter", "space"], cx);
+    assert_eq!(opened.connector.statements().len(), 2);
     assert_eq!(able(&opened, cx), (false, true));
     press(&opened, &["secondary-."], cx);
     opened.settle(cx);

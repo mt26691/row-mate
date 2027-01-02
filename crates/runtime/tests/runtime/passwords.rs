@@ -75,6 +75,95 @@ async fn a_password_that_the_keychain_refuses_works_until_the_end() {
             assert_eq!(run_in(&mut app, source).await, ALL);
         }
         assert_eq!(*store.asked.lock().unwrap(), 0);
+        assert!(!app.workspace.has_left_password(source), "there was none");
+    }
+}
+
+/// The one before stays in there, and nobody reads it again.
+#[tokio::test(start_paused = true)]
+async fn a_keychain_that_refuses_a_newer_password_keeps_the_older_one_and_that_is_told() {
+    let right = || Secret::new("right");
+    for what in [
+        "typed in its form",
+        "typed in the question",
+        "from this session",
+    ] {
+        let (fake, source) = (demanding(), stored(7, PasswordState::InKeychain));
+        let store = Arc::new(FakeStore::holding(source.clone()));
+        store.put_password(source.id, "old");
+        let mut app = app(&fake, &store);
+        let source = match what {
+            "from this session" => add(&mut app, Some("old")),
+            _ => source.id,
+        };
+        app.until(|app| password_of(app, source) == PasswordState::InKeychain)
+            .await;
+        store.set_keychain(Mood::Refuses);
+        if what == "typed in the question" {
+            let tab = app.tab_of(source, "SELECT 1");
+            app.run(tab);
+            let question = app.until_asked(source).await;
+            assert_eq!(question.why, PasswordNeed::NotHandedOver);
+            let keep = KeepPassword::InKeychain;
+            let password = right();
+            app.answer(source, PasswordAnswer::Use { password, keep });
+        } else {
+            let password = right();
+            app.press(Command::SetPassword { source, password });
+        }
+        app.until(|app| password_of(app, source) == PasswordState::OnlyThisSession)
+            .await;
+        app.until(|app| app.workspace.has_left_password(source))
+            .await;
+        assert_eq!(store.stored_password(source), Some(Secret::new("old")));
+
+        store.set_keychain(Mood::Works);
+        app.press(Command::StorePassword { source });
+        app.until(|app| password_of(app, source) == PasswordState::InKeychain)
+            .await;
+        assert!(!app.workspace.has_left_password(source), "{what}");
+        assert_eq!(store.stored_password(source), Some(right()));
+    }
+}
+
+/// The newer one was given up before the keychain got to it, and nobody says what to do with the older one.
+#[tokio::test(start_paused = true)]
+async fn an_older_one_is_told_too_if_the_newer_one_was_given_up() {
+    for then in ["nothing more", "only now"] {
+        let (fake, source) = (demanding(), stored(7, PasswordState::InKeychain));
+        let store = Arc::new(FakeStore::holding(source.clone()));
+        store.put_password(source.id, "old");
+        let human = Arc::new(Lock::default());
+        store.set_keychain(Mood::WaitsFor(human.clone()));
+        let mut app = app(&fake, &store);
+        let tab = app.tab_of(source.id, "SELECT 1");
+        app.run(tab);
+        human.reached().await;
+        let only_now = |password| PasswordAnswer::Use {
+            password: Secret::new(password),
+            keep: KeepPassword::ThisSession,
+        };
+        app.press(Command::SetPassword {
+            source: source.id,
+            password: Secret::new("wrong"),
+        });
+        app.until_asked(source.id).await;
+        app.answer(source.id, only_now("wrong too"));
+        app.until_asked(source.id).await;
+        human.open();
+        app.until(|app| app.workspace.has_left_password(source.id))
+            .await;
+        assert_eq!(password_of(&app, source.id), PasswordState::NotGiven);
+        assert_eq!(store.stored_password(source.id), Some(Secret::new("old")));
+        if then == "only now" {
+            app.answer(source.id, only_now("right"));
+            app.until(|app| password_of(app, source.id) == PasswordState::OnlyThisSessionByChoice)
+                .await;
+            app.runtime().closer().close().await;
+            while app.hear().await.is_some() {}
+            assert_eq!(store.stored_password(source.id), None);
+            assert!(!app.workspace.has_left_password(source.id));
+        }
     }
 }
 

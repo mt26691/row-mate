@@ -123,11 +123,8 @@ const agents = {
     'New token': agentsShell(agentsHead + clients(1) + server(), `<div class="r">${P}<h2 class="grow">New token for Payments terminal</h2></div>
       ${amber('Copy it now', 'Once you leave this page the token cannot be shown again.')}
       <div><div class="r" style="margin-bottom:6px"><span class="seg"><span class="on">Claude Code</span><span>Other client, JSON</span></span><span class="grow"></span>${btn('Copy command', { c: 'main' })}</div>
-      <pre class="codeb">claude mcp remove tandem
-claude mcp add --transport http tandem \\
-  http://127.0.0.1:7433/mcp \\
-  --header "Authorization: Bearer tdm_••••••••9c1e"</pre><p class="dim sm" style="margin-top:6px">The copied command contains the full token.</p></div>
-      <p class="mid">The old token stopped working at 10:45. Run this in the terminal where Payments terminal works.</p><div class="r">${ic('clock')}<span class="grow">Waiting for the first call with the new token</span>${btn('Done')}</div>`),
+      <pre class="codeb f-line">claude mcp remove tandem -s local; claude mcp add --transport http tandem http://127.0.0.1:7433/mcp --header "Authorization: Bearer tdm_••••••••••••"</pre><p class="dim sm" style="margin-top:6px">The copied command contains the full token.</p></div>
+      <p class="mid">The old token stopped working at 10:45. Run this in a terminal, in the folder where Payments terminal works.</p><div class="r">${ic('clock')}<span class="grow">Waiting for the first call with the new token</span>${btn('Done')}</div>`),
     'Wrong tokens': agentsShell(agentsHead + amber('Wrong token, 10 times', 'Between 10:43 and 10:44, from a program on this Mac. Further ones are slowed down. Agents with a valid token are not.', btn('Dismiss')) + clients(0) + `<div class="g-pad g-frame"><b>What to check</b><ul class="checks"><li>1.<span>Did you make a new token or revoke an agent? Then a terminal still uses the old one.</span></li><li>2.<span>If not, another program is guessing. Turn the server off and look at what runs.</span></li></ul></div>` + server(), agentDetail('', `<div class="r" style="margin-top:6px">${btn('Revoke…', { c: 'big' })}<span class="mid">Ends its work at once and refuses its next call.</span></div>`)),
     'Port taken': agentsShell(agentsHead + clients(-1, '10:44') + server(`<div class="rowf"><span>Port</span><span class="r"><input id="g-port2" aria-label="Port" class="field mono" value="7434" style="width:84px">${btn('Use this port', { c: 'main' })}${btn('Try 7433 again')}</span></div>
       <p style="color:var(--error)">7433 is used by another program.</p>`, 2), `<h2>After you change the port</h2><p class="mid">Agents that were set up with the address need the new one. The ${m('tandem mcp')} bridge finds the port by itself.</p>
@@ -137,15 +134,15 @@ claude mcp add --transport http tandem \\
 };
 
 /* ---- SAFE-1 masking rules ---- */
-const unmaskBox = `<tr class="open flat"><td colspan="4"><div class="g-lines" style="gap:10px;max-width:640px"><div class="r">${ic('warn').replace('<svg', '<svg style="color:var(--warning)"')}<b>Show the real values of customers.email_verified to agents?</b></div>
-  <p>Every agent on prod-replica will receive them, also from results that are already open. What an agent has received cannot be taken back.</p>
-  <p class="mid">Type boolean. Comment in the database: “Set when the customer opens the link”.</p>
-  <div class="r">${btn('Unmask email_verified')}${btn('Keep it masked', { c: 'focus', k: 'Esc' })}</div></div></td></tr>`;
+const unmaskBox = `<tr class="open flat"><td colspan="4"><div class="g-lines" style="gap:10px;max-width:640px"><div class="r">${ic('warn').replace('<svg', '<svg style="color:var(--warning)"')}<b>Unmask customers.email_domain for agents?</b></div>
+  <p>Every agent on prod-replica will receive its values, also from results that are already open. What looks like an email address in them stays masked. What an agent has received cannot be taken back.</p>
+  <p class="mid">Type text. Comment in the database: “Only what follows the @”.</p>
+  <div class="r">${btn('Unmask email_domain')}${btn('Keep it masked', { c: 'focus', k: 'Esc' })}</div></div></td></tr>`;
 const addBox = `<div class="g-frame" style="overflow:visible;position:relative"><div class="g-pad"><label class="b" for="g-add">Mask another column</label><div class="r"><input id="g-add" class="field mono" value="customers.no" style="max-width:420px">${btn('Mask customers.note', { c: 'main' })}${btn('Do not mask')}</div>
   <p class="mid">Applies from the next call, also to results that are already open.</p></div><ul class="pop" style="left:16px;top:73px;width:420px"><li class="on"><span class="mono">customers.note</span><span class="end">text</span></li><li><span class="mono">customers.no_show_count</span><span class="end">int4</span></li></ul></div>`;
 const maskRows = (open) => [
   ['customers.email', 'Name contains “email”', '[masked:email]', 'Unmask…'],
-  ['customers.email_verified', 'Name contains “email”', '[masked:email]', 'Unmask…', open],
+  ['customers.email_domain', 'Name contains “email”', '[masked:email]', 'Unmask…', open],
   ['customers.phone', 'Name contains “phone”', '[masked:phone]', 'Unmask…'],
   ['customers.phone_2', '<b>New today, 10:05.</b> Name contains “phone”', '[masked:phone]', 'Unmask…'],
   ['api_clients.secret_hash', 'Name contains “secret”', '[masked:secret]', 'Unmask…'],
@@ -419,9 +416,7 @@ const setup = sheet('agent-setup', 'Letting an agent in', 'Connecting an agent a
   t('First call arrived', 'AGT-1', back('Claude Code is connected', `<p class="r">${ic('ok')}<span>First call at 10:26. It asked which sources it may use.</span></p>
     <label class="rowf" for="g-n1"><span>Name</span><input id="g-n1" class="field" value="Claude Code"></label><p class="mid">Name it after the terminal or folder, if you will connect more than one.</p>`, `<span class="grow"></span>${btn('Connect another')}${btn('Go to your tabs', { c: 'main' })}`)),
   t('No call after 2 minutes', 'AGT-1', back('No call from Claude Code yet', steps([`Did the command run without an error? ${m('claude mcp list')} should show ${m('tandem')}.`, 'Start Claude Code again. It looks for servers when it starts.', 'Ask it something about your database. It calls only when it needs to.']), `<span class="grow">Still waiting, 2:14</span>${btn('Make a new token')}`)),
-  t('Token no longer shown', 'AGT-1, AGT-2', back('The token cannot be shown again', `<pre class="codeb">claude mcp add --transport http tandem \\
-  http://127.0.0.1:7433/mcp \\
-  --header "Authorization: Bearer <span class="dim">hidden</span>"</pre><p>Tandem keeps only its hash. If you lost the command, make a new token. The old one stops working then.</p>`, `<span class="grow"></span>${btn('Make a new token', { c: 'main' })}`)),
+  t('Token no longer shown', 'AGT-1, AGT-2', back('The token cannot be shown again', `<pre class="codeb f-line">claude mcp add --transport http tandem http://127.0.0.1:7433/mcp --header "Authorization: Bearer <span class="dim">hidden</span>"</pre><p>Tandem keeps only its hash. If you lost the command, make a new token. The old one stops working then.</p>`, `<span class="grow"></span>${btn('Make a new token', { c: 'main' })}`)),
   t('Two agents with the same initial', 'AGT-2, AGT-7', `${tabs(tab('a', 'attempts for 8841', { on: 1 }), tab('a', 'retry queue')).replace(A, Cl).replace(A, Co)}<div class="g-pad"><div class="g-frame soft">${table([['Agent'], ['Last call', '90px']], [row([`${Cl}<b>Claude Code</b>`, '10:44']), row([`${Co}<b>Code review</b>`, '10:41'])], 'tight')}</div><p class="mid">Both marks get their second letter, in every place at once. A single Claude Code stays C.</p></div>`),
   t('What masking does not cover', 'AGT-12', back('What Claude Code will see', `<ul class="checks"><li>${ic('ok')}<span><b>Results, errors, values and notes:</b> masked columns are replaced before they leave.</span></li><li><span style="color:var(--warning)">${ic('warn')}</span><span><b>Your SQL text:</b> sent as you typed it, because it has to edit it. An address in ${m("'a@example.com'")} reaches it.</span></li></ul><p class="mid">Put sensitive values in a parameter compared with a masked column. Then they are masked too.</p>`, '')),
   t('Server switched off', 'AGT-3', mid('The MCP server is off', 'Agents cannot call. Their tokens, tabs and notes stay. Your own work does not need it.', btn('Turn on', { c: 'main' }))),

@@ -60,15 +60,33 @@ fn a_source_stays_hidden_while_it_is_found_and_tested() {
     };
     let report = SourceReport {
         took: Duration::from_millis(42),
-        server: "PostgreSQL 16.4".into(),
-        tls: None,
-        role: MARKER.into(),
-        readable_tables: 18,
-        writable_tables: 0,
+        found: Findings::Database(DatabaseReport {
+            server: "PostgreSQL 16.4".into(),
+            tls: None,
+            role: MARKER.into(),
+            readable_tables: 18,
+            writable_tables: 0,
+        }),
+    };
+    // Google names the account and the project in what it says.
+    let refused = ConnectError {
+        cause: ConnectCause::Cloud(CloudRefusal::NoPermission {
+            said: MARKER.into(),
+        }),
+        code: None,
+        message: MARKER.into(),
+    };
+    let of_big_query = SourceReport {
+        took: Duration::from_millis(42),
+        found: Findings::BigQuery(BigQueryReport {
+            datasets: Err(refused.clone()),
+            queries: Err(refused),
+        }),
     };
     assert_clean("a draft", format!("{draft:?}"));
     assert_clean("found sources", format!("{found:?}"));
     assert_clean("a report", format!("{report:?}"));
+    assert_clean("a report of BigQuery", format!("{of_big_query:?}"));
 }
 
 #[test]

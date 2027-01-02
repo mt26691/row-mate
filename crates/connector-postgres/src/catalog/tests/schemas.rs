@@ -23,7 +23,7 @@ async fn every_schema_says_what_it_is() {
 
         let shop = info(&list, "shop").unwrap();
         // The partition is no table of its own here, and the view none at all.
-        assert_eq!((shop.tables, shop.is_system), (2, false));
+        assert_eq!((shop.tables, shop.is_system), (Some(2), false));
         assert_eq!(shop.no_access, None);
         assert_eq!(
             shop.comment.as_deref().map(String::as_str),
@@ -117,7 +117,7 @@ async fn temporary_tables_of_others_are_not_there() {
             .iter()
             .find(|one| one.name.starts_with("pg_temp"));
         let own = own.expect("the session that made it sees it");
-        assert_eq!((own.tables, own.is_system), (1, false));
+        assert_eq!((own.tables, own.is_system), (Some(1), false));
         assert_eq!(read(&other, &own.name).await.names(), ["basket"]);
         assert_eq!(refused(&session, &own.name).await.code, "3F000");
     })
@@ -148,7 +148,7 @@ async fn a_database_in_another_encoding_is_read_like_others() {
         assert_eq!(end, Ok(()));
         let whole = Whole::of(found);
         assert_eq!(whole.names(), ["ß"]);
-        assert_eq!(whole.relations[0].columns[0].name, "é");
+        assert_eq!(whole.relations[0].known_columns()[0].name, "é");
         assert_eq!(said(missing).cause, Some(DatabaseCause::DoesNotExist));
         assert!(is_idle);
     })

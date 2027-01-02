@@ -12,8 +12,8 @@ use tandem_connector_api::{
     ColumnMeta, Connector, Extent, Flow, RowBatch, RowSink, RunSummary, Statement, StatementClass,
 };
 use tandem_core::{
-    CancelReason, Command, DatabaseError, Envelope, Progress, Run, RunEnd, RunError, RunId, Tally,
-    TextRange,
+    CancelReason, Command, DatabaseCause, DatabaseError, Envelope, Progress, Run, RunEnd, RunError,
+    RunId, Tally, TextRange,
 };
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
@@ -29,9 +29,14 @@ use crate::results::{Parcel, Rows, Store, Writer};
 use crate::sessions::{InUse, Link, Seat};
 use crate::statement;
 
-/// A session that does not end its run in this time after it was asked to is given up (RUN-1). Connectors are tested
-/// for being faster, see `contract` in `testkit`.
-pub const CANCEL_PATIENCE: Duration = Duration::from_secs(5);
+/// For a connector that cannot cancel. Somebody can still close the tab, and then the run may end by itself so long.
+const WITHOUT_A_CANCEL: Duration = Duration::from_secs(5);
+
+/// A session that does not end its run in this time after it was asked to is given up (RUN-1). The connector says it, and
+/// is tested for being faster, see `contract` in `testkit`.
+pub(crate) fn cancel_patience(connector: &dyn Connector) -> Duration {
+    connector.capabilities().cancel.unwrap_or(WITHOUT_A_CANCEL)
+}
 
 /// A cancel that reaches the server before the statement does nothing, so it is repeated.
 const ASK_AGAIN: Duration = Duration::from_millis(500);
@@ -101,6 +106,7 @@ impl Job {
             Err(why) => return Ended::early(why.into()),
         };
 
+        let patience = cancel_patience(&*self.connector);
         let class = class(self.connector, self.run.clone(), place);
         let (to_us, from_connector) = mpsc::channel(1);
         let work = work(
@@ -127,6 +133,7 @@ impl Job {
             arriving: None,
             stopped: None,
             reason: None,
+            patience,
             give_up_at: None,
             ask_at: None,
             asking: None,
@@ -147,6 +154,7 @@ impl Job {
             tally,
             used: known.then_some(Used {
                 session,
+                patience,
                 asking,
                 orders: self.orders,
             }),
@@ -178,6 +186,8 @@ fn broken() -> RunEnd {
 /// A session after its run.
 struct Used {
     session: InUse,
+    /// See [`cancel_patience`].
+    patience: Duration,
     asking: Option<Asking>,
     orders: UnboundedReceiver<Order>,
 }
@@ -192,7 +202,7 @@ impl Used {
                 _ = cancelled(&mut self.orders) => false,
                 // Then there is no next statement, and nobody waits for a connection that has to go.
                 () = self.session.is_unwanted() => false,
-                arrived = timeout_at(Instant::now() + CANCEL_PATIENCE, asking) => arrived == Ok(Ok(())),
+                arrived = timeout_at(Instant::now() + self.patience, asking) => arrived == Ok(Ok(())),
             };
             if !arrived {
                 return;
@@ -268,6 +278,8 @@ struct Live {
 
     /// Somebody cancelled the run.
     reason: Option<CancelReason>,
+    /// See [`cancel_patience`].
+    patience: Duration,
     /// It has to end, and nobody waits longer than this.
     give_up_at: Option<Instant>,
     ask_at: Option<Instant>,
@@ -341,7 +353,7 @@ impl Live {
     /// Returns whether the run was waiting at its limit, and so ends by itself now.
     fn stop(&mut self) -> bool {
         self.give_up_at
-            .get_or_insert_with(|| Instant::now() + CANCEL_PATIENCE);
+            .get_or_insert_with(|| Instant::now() + self.patience);
         let question = self.question.take();
         question.is_some_and(|question| question.send(Flow::Stop).is_ok())
     }
@@ -385,7 +397,7 @@ impl Live {
             self.leave_out();
             let _ = answer.send(Flow::Stop);
             self.give_up_at
-                .get_or_insert_with(|| Instant::now() + CANCEL_PATIENCE);
+                .get_or_insert_with(|| Instant::now() + self.patience);
         }
     }
 
@@ -463,10 +475,9 @@ impl Live {
     }
 }
 
-/// What PostgreSQL says to a statement that was cancelled. With a cause it was something else, such as the time limit
-/// of the server, and any other error came before the cancel did. Both are worth knowing.
+/// Any other error came before the cancel did, and is worth knowing.
 fn is_our_cancel(error: &DatabaseError) -> bool {
-    error.code == "57014" && error.cause.is_none()
+    error.cause == Some(DatabaseCause::Cancelled)
 }
 
 /// Never, if there is no time.

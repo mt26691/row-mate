@@ -12,10 +12,15 @@ const MOST: usize = 100;
 ///
 /// This is no parser. It can be wrong about a name, and nothing but the name of a tab depends on it.
 pub(crate) fn named_by(text: &Rope) -> Option<Hidden<String>> {
+    let name = all_of_the_name(text)?;
+    Some(name.chars().take(MOST).collect::<String>().into())
+}
+
+/// As [`named_by`], before it is cut.
+pub(crate) fn all_of_the_name(text: &Rope) -> Option<String> {
     let end = text.floor_char_boundary(LOOK_AT.min(text.len()));
     let start = text.slice(..end).to_string();
-    let name = comment_at_the_top(&start).or_else(|| main_table(&start, end < text.len()))?;
-    Some(name.chars().take(MOST).collect::<String>().into())
+    comment_at_the_top(&start).or_else(|| main_table(&start, end < text.len()))
 }
 
 /// The first line that says something in the comments before the first statement.

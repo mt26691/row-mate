@@ -321,6 +321,16 @@ pub enum Reason {
     OlderRun,
     /// What we could not vouch for.
     NotKnown(BTreeSet<UnknownPart>),
+    /// A name or a text in the call is longer than any that could help, or there are too many of them.
+    AsksTooMuch,
+    TooManyCalls {
+        /// How many were refused for it, until a minute after the first one. They have one entry together. Until then, and
+        /// if Tandem ends before, it says 1.
+        times: u32,
+    },
+    TookTooLong,
+    /// A fault of Tandem.
+    Broken,
 }
 
 impl Reason {
@@ -328,11 +338,15 @@ impl Reason {
         match self {
             // Whoever says that the mode is the reason says that there is a source.
             Self::NoSuchThing | Self::Mode(AgentMode::Off) => Code::NotFound,
-            Self::UnknownClient | Self::Mode(_) | Self::NotBuilt | Self::NotKnown(_) => {
-                Code::NotAllowed
-            }
+            Self::UnknownClient
+            | Self::Mode(_)
+            | Self::NotBuilt
+            | Self::NotKnown(_)
+            | Self::AsksTooMuch => Code::NotAllowed,
             Self::Paused => Code::PausedByHuman,
-            Self::Stopped | Self::ColumnsNotKnown => Code::SourceUnavailable,
+            Self::TooManyCalls { .. } => Code::RateLimited,
+            Self::TookTooLong => Code::Timeout,
+            Self::Stopped | Self::ColumnsNotKnown | Self::Broken => Code::SourceUnavailable,
             Self::WorkIsHidden | Self::LoadedBefore | Self::CheckFailed => Code::NotShared,
             Self::BeingChecked => Code::NotCheckedYet,
             Self::RowsGone | Self::TabClosed | Self::OlderRun => Code::StaleResult,

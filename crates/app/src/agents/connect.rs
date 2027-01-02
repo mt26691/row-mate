@@ -5,12 +5,13 @@
 
 use super::{
     marked,
+    seen::RowButtons,
     setup::{Kind, Token},
 };
 use crate::{
     desk::Desk,
     errors::foreign,
-    parts::{self, Tone, note, quiet, said},
+    parts::{self, Tone, note, quiet, rest::Back, said},
     sources::Choices,
     strings::{
         agents as text,
@@ -43,6 +44,8 @@ use gpui_kit::{
     px, relative,
 };
 use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -61,7 +64,7 @@ const SLOWLY: Duration = Duration::from_secs(30);
 
 pub(crate) enum ConnectEvent {
     /// The human wants agents to see this source of production, and is asked first.
-    LetIn(SourceId),
+    LetIn(SourceId, Back),
     Another,
     ToTabs,
 }
@@ -82,6 +85,10 @@ pub(crate) struct Connect {
     /// Of the button that makes another token.
     again: FocusHandle,
     pub(super) copy_grants: FocusHandle,
+    /// The buttons of each source. Made when it is drawn first.
+    pub(super) rows: RefCell<HashMap<SourceId, RowButtons>>,
+    /// Somebody has pressed "Try again" there, and the columns are being read since.
+    pub(super) tries: BTreeSet<SourceId>,
     _events: [Subscription; 2],
 }
 
@@ -147,7 +154,10 @@ impl Connect {
                     Event::SourceAdded(_)
                     | Event::SourceChanged(_)
                     | Event::SourceRemoved(_)
-                    | Event::StorageChanged => cx.notify(),
+                    | Event::StorageChanged => {
+                        page.follow_tries(cx);
+                        cx.notify();
+                    }
                     _ => {}
                 };
             }),
@@ -164,6 +174,8 @@ impl Connect {
             kinds: cx.focus_handle(),
             again: cx.focus_handle(),
             copy_grants: cx.focus_handle(),
+            rows: RefCell::default(),
+            tries: BTreeSet::new(),
             _events: events,
         }
     }
@@ -192,6 +204,11 @@ impl Connect {
                 Now::Waiting(client, now.saturating_duration_since(copied.since))
             }
         }
+    }
+
+    /// Has the focus for what has gone.
+    pub fn around(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -546,19 +563,11 @@ fn is_taken(name: &str, workspace: &Workspace) -> bool {
     names.any(|one| one == name)
 }
 
-pub(super) fn refusal(why: &Rejection) -> Words {
+pub(crate) fn refusal(why: &Rejection) -> Words {
     match why {
         Rejection::AgentsNotKnown => text::not_readable(),
         _ => text::refused(),
     }
-}
-
-fn draw_again_in(pause: Duration, cx: &Context<Connect>) -> Task<()> {
-    cx.spawn(async move |page, cx| {
-        cx.background_executor().timer(pause).await;
-        // The only error is that the page is gone.
-        let _ = page.update(cx, |_, cx| cx.notify());
-    })
 }
 
 /// What can be copied as it stands there, apart from the part that is dim.
@@ -645,8 +654,8 @@ impl Render for Connect {
         let now = self.now(cx);
         self.clock = match &now {
             Now::Nobody => None,
-            Now::Waiting(..) => Some(draw_again_in(SECOND, cx)),
-            Now::Connected(_) => Some(draw_again_in(SLOWLY, cx)),
+            Now::Waiting(..) => Some(parts::draw_again_in(SECOND, cx)),
+            Now::Connected(_) => Some(parts::draw_again_in(SLOWLY, cx)),
         };
         let has_others = self.has_others(cx);
         let (title, says) = match &now {

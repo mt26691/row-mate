@@ -1,6 +1,7 @@
 //! A value can have a megabyte, and whoever writes it can choose every sign.
 
 use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use crate::open;
 use crate::planted::base64;
@@ -120,6 +121,21 @@ const PATTERNS: &[&str] = &[
     "%2F\\/*token%3D\\u003d*/",
     "token=(",
     "token=()",
+    "token=f(",
+    "token=f('",
+    "token=f('a'",
+    "token=f('a',",
+    "token=f('a')",
+    "token=f(\"token=f(\",",
+    "token=f((((((((('a')",
+    "token=[]",
+    "token={}}",
+    "token={a}}",
+    "phone=(1) ",
+    "phone=1 ",
+    "phone=( ",
+    "[\"token\"] = ",
+    "[\"token\"] ",
     "token=[a] ",
     "token=<a",
     "token=token",
@@ -182,9 +198,27 @@ fn long(pattern: &str, bytes: usize) -> String {
 }
 
 fn took(value: &str) -> Duration {
-    let start = Instant::now();
-    std::hint::black_box(open(value));
-    start.elapsed()
+    worked(|| {
+        std::hint::black_box(open(value));
+    })
+}
+
+/// What this thread has computed for it, without what the machine did for others: on a busy one a long text is interrupted
+/// more often than a short one. Only Linux counts that, and elsewhere it is the time on the clock.
+fn worked(work: impl FnOnce()) -> Duration {
+    let counted = || {
+        // The number is brought up to date when a thread gives its core away.
+        thread::yield_now();
+        let counted = fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+        let worked = counted.split(' ').next()?.parse().ok()?;
+        Some(Duration::from_nanos(worked))
+    };
+    let (clock, before) = (Instant::now(), counted());
+    work();
+    match (before, counted()) {
+        (Some(before), Some(after)) => after - before,
+        _ => clock.elapsed(),
+    }
 }
 
 /// A value of sixteen times the length takes about sixteen times as long. If some sign made us go over the others again, it
@@ -231,6 +265,8 @@ fn nobody_can_make_the_ways_to_read_multiply() {
         value = format!("{half}/*x*/%41%41%41%41\\n{half}");
     }
     let plain = "nothing to see here at all, and no end of it".repeat(value.len() / 44);
+    // What nobody has read by then does not leave. The second half comes last.
+    assert!(!open(&value).contains(&value[value.len() - 100..]));
     // Measured by what a text takes that is read once. Tried again if that looks bad, because this machine has other work too.
     let is_bounded = (0..5).any(|_| took(&value) < took(&plain) * 130);
     assert!(is_bounded);

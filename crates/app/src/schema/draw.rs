@@ -12,7 +12,10 @@ use super::{
 use crate::{
     parts,
     sidebar::mark,
-    strings::sources,
+    strings::{
+        agents::{DRAFT, SEEN_IN_DRAFT},
+        sources,
+    },
     theme::{
         self,
         tokens::{self, Palette},
@@ -45,7 +48,9 @@ const FUNCTION: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="14" h
 #[derive(Clone, Copy)]
 pub(super) struct Look {
     pub selected: bool,
-    /// The next key is for it.
+    /// The next key is for it, if the rows have the focus.
+    pub is_meant: bool,
+    /// The next key is for it, and it is drawn so.
     pub has_keys: bool,
     /// Too narrow for words that the icon says too.
     pub narrow: bool,
@@ -139,6 +144,7 @@ impl Tree {
                 .children(icon(row, palette))
                 .child(name)
                 .children(production(row, palette))
+                .children(self.seen_by_agents(row, look.narrow, palette))
                 .children(end);
             let seen = Seen {
                 name: name_as_drawn,
@@ -175,21 +181,49 @@ impl Tree {
             .into_any_element()
     }
 
+    /// At the end of a source that agents see.
+    fn seen_by_agents(&self, row: &Row, narrow: bool, palette: &Palette) -> Option<AnyElement> {
+        let What::Source(_, mark) = &row.what else {
+            return None;
+        };
+        let is_seen = self.branch_of(row).is_some_and(|branch| branch.is_seen);
+        if !is_seen || *mark == Mark::Removing {
+            return None;
+        }
+        let draft = h_flex()
+            .flex_none()
+            .ml_auto()
+            .gap(px(5.))
+            .text_size(tokens::size::META)
+            .text_color(palette.agent)
+            .child(div().size(px(6.)).bg(palette.agent))
+            .children((!narrow).then_some(DRAFT));
+        Some(draft.into_any_element())
+    }
+
     pub(super) fn accessible(
         &self,
         line: gpui_kit::Stateful<Div>,
         row: &Row,
         look: Look,
     ) -> gpui_kit::Stateful<Div> {
-        let is_lost = self.branch_of(row).is_some_and(|branch| branch.is_lost());
+        let branch = self.branch_of(row);
+        let is_lost = branch.is_some_and(|branch| branch.is_lost());
+        let is_seen = branch.is_some_and(|branch| branch.is_seen);
+        let says = says::read_out(row, is_lost, look.filtering);
         line.role(Role::TreeItem)
-            .aria_label(says::read_out(row, is_lost, look.filtering))
+            .aria_label(match (&row.what, is_seen) {
+                (What::Source(_, mark), true) if *mark != Mark::Removing => {
+                    format!("{says}, {SEEN_IN_DRAFT}")
+                }
+                _ => says,
+            })
             .aria_level(row.level)
             .aria_position_in_set(row.place.0)
             .aria_size_of_set(row.place.1)
             .aria_selected(look.selected)
             .when_some(row.open, |line, open| line.aria_expanded(open))
-            .when(look.selected, |line| line.aria_active_descendant())
+            .when(look.is_meant, |line| line.aria_active_descendant())
     }
 
     /// The place before the name. Free if there is nothing to unfold, and not there for a column.
@@ -250,7 +284,7 @@ impl Tree {
             .aria_position_in_set(row.place.0)
             .aria_size_of_set(row.place.1)
             .aria_selected(look.selected)
-            .when(look.selected, |element| element.aria_active_descendant())
+            .when(look.is_meant, |element| element.aria_active_descendant())
             .test_support()
             .w_full()
             .items_start()

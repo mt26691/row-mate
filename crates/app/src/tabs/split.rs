@@ -133,6 +133,12 @@ impl Tabs {
         !split && (self.divider.is_focused(window) || on_the_right)
     }
 
+    /// Whether this is the frame around a side or below its bar. Only what is in there can use the focus.
+    pub(crate) fn passes_on(&self, frame: &FocusHandle) -> bool {
+        let mut halves = self.halves.iter();
+        halves.any(|half| half.around == *frame || half.below == *frame)
+    }
+
     pub(super) fn focus_is_on_the_other_side(&self, window: &Window, cx: &App) -> bool {
         let other = self.half(self.side(cx).other());
         other.around.contains_focused(window, cx)

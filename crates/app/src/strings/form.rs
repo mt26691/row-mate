@@ -314,6 +314,8 @@ pub fn rights(role: &str, readable: u64, writable: u64) -> [String; 3] {
 }
 
 pub const TEST_FAILED: &str = "The test failed. You can save the source anyway.";
+/// The form for a database got the answer of something else. A fault of ours.
+pub const ANOTHER_KIND: &str = "What answered is no PostgreSQL server.";
 /// Nobody has typed a password.
 pub const LOGIN_REFUSED: &str =
     "Login refused. You can save the source anyway, then Tandem asks when you use it.";

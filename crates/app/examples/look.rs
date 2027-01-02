@@ -20,12 +20,14 @@
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow-keychain`: it takes ten seconds to delete a password, as if somebody was asked.
 //! - `not-understood`: two of the `sources` are from a newer version.
-//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`: what the schemas contain and how they
-//!   come, see `look/catalog.rs`.
+//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`, `columns-later`: what the schemas contain
+//!   and how they come, see `look/catalog.rs`.
 //! - `listens`: agents can call on port 7433, and nobody does. `calls`: each one that is connected calls three seconds
 //!   later, which the example plays. `stranger`: somebody else calls instead, with a token that nobody has. `agents`: two
 //!   were connected before the start, and without `listens` they cannot call any more. `no-rules`: what was decided about
 //!   agents cannot be read.
+//! - `reads`: the example plays that the masked columns are found and that results are checked. Without it, Tandem says
+//!   that it cannot do either yet. With `reads-once` the columns of a source are found the first time and never again.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -46,6 +48,8 @@
 //! | `wrong` | an error without a place and a cause |
 //! | `broken` | Tandem itself has a fault |
 //! | `orders` | 34 rows of several types |
+//! | `customers` | 34 rows with five columns that `reads` masks, one of them in part |
+//! | `contacts` | 12 rows that come from columns under other names |
 //! | `difficult` | values that a careless grid shows alike |
 //! | `directions` | numbers and marks in text that goes from right to left |
 //! | `signs` | signs that look like a hyphen, a comma, a point, a colon or an apostrophe |
@@ -73,6 +77,10 @@ mod catalog;
 #[path = "look/calls.rs"]
 mod calls;
 
+#[cfg(feature = "driver")]
+#[path = "look/checks.rs"]
+mod checks;
+
 use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
 use std::{
     env,
@@ -90,8 +98,8 @@ use tandem_core::{
     StoredSources, StoredWorkspace, Tab, TabId, TlsMode, TokenHash, Unreadable, UnreadableSource,
 };
 use tandem_runtime::{
-    ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
-    SourceDraft, SourceReport, TlsReport, Workers,
+    ColumnKind, DatabaseReport, Findings, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy,
+    Parts, Runtime, SourceDraft, SourceReport, TlsReport, Workers,
 };
 use tandem_testkit::{
     FakeConnector, Script, column, database_error, policy::Gate, records, script,
@@ -138,6 +146,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             () if has("gone") => script().wait(pause).lose_connection(),
             () if has("deaf") => script().rows(400).deaf().hang(),
             () if has("broken") => script().panic(),
+            () if has("customers") => customers(),
+            () if has("contacts") => contacts(),
             () if has("orders") => orders(),
             () if has("difficult") => difficult(),
             () if has("directions") => directions(),
@@ -165,18 +175,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             password: Some(Secret::new("secret")),
         },
     );
-    catalog::give(&connector, &asked);
+    let schemas = catalog::give(&connector, &asked);
     connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,
-        server: "PostgreSQL 16.4".into(),
-        tls: Some(TlsReport {
-            version: "TLS 1.3".into(),
-            verified: true,
+        found: Findings::Database(DatabaseReport {
+            server: "PostgreSQL 16.4".into(),
+            tls: Some(TlsReport {
+                version: "TLS 1.3".into(),
+                verified: true,
+            }),
+            role: "linh_ro".into(),
+            readable_tables: 18,
+            writable_tables: 0,
         }),
-        role: "linh_ro".into(),
-        readable_tables: 18,
-        writable_tables: 0,
     });
     if asked("found") {
         connector.set_found(found());
@@ -250,11 +262,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let before_exit = move || workers.finish(&closer);
     #[cfg(feature = "driver")]
-    if let Some(who) = calls::Who::asked_for(&asked) {
-        let play = move |desk: &_, cx: &mut _| calls::follow(who, desk, cx);
+    {
+        let once = asked("reads-once");
+        let (who, reads) = (calls::Who::asked_for(&asked), once || asked("reads"));
+        let play = move |desk: &_, cx: &mut _| {
+            if let Some(who) = who {
+                calls::follow(who, desk, cx);
+            }
+            if reads {
+                checks::follow(schemas, once, desk, cx);
+            }
+        };
         tandem_app::run_and_play(opening, before_exit, play)?;
-        return Ok(());
     }
+    #[cfg(not(feature = "driver"))]
+    drop(schemas);
+    #[cfg(not(feature = "driver"))]
     tandem_app::run_with(opening, pending(), async || pending().await, before_exit)?;
     Ok(())
 }
@@ -451,6 +474,61 @@ fn orders() -> Script {
             Arc::new(StringArray::from_iter(
                 rows.clone().map(|row| notes[row as usize % 5]),
             )),
+        ])
+    })
+}
+
+/// Nobody of them is real.
+fn customers() -> Script {
+    let names = [
+        "Nguyễn Thị Hằng",
+        "Trần Quốc Bảo",
+        "Lê Ngọc Ánh",
+        "Phạm Hữu Đức",
+        "Hoàng Thuỳ Dương",
+    ];
+    let cities = ["Đà Nẵng", "Huế", "Cần Thơ"];
+    let kind = |type_name: &str| match type_name {
+        "int8" => ColumnKind::Integer,
+        "timestamptz" => ColumnKind::TimestampTz,
+        "jsonb" => ColumnKind::Json,
+        _ => ColumnKind::Text,
+    };
+    let columns =
+        catalog::CUSTOMERS.map(|(name, type_name)| column(name, type_name, kind(type_name)));
+    script().made(columns.to_vec(), 34, move |rows| {
+        let at = |of: &dyn Fn(usize) -> String| -> ArrayRef {
+            let all = rows.clone().map(|row| of(row as usize));
+            Arc::new(StringArray::from_iter_values(all))
+        };
+        let moments = rows
+            .clone()
+            .map(|row| 1_798_773_423_120_000 - row as i64 * 86_400_000_000);
+        records(vec![
+            Arc::new(Int64Array::from_iter_values(
+                rows.clone().map(|row| 20_431 + row as i64),
+            )),
+            at(&|row| names[row % 5].into()),
+            at(&|row| format!("customer{}@example.com", 20_431 + row)),
+            at(&|row| format!("+84 900 000 {row:03}")),
+            at(&|row| cities[row % 3].into()),
+            Arc::new(TimestampMicrosecondArray::from_iter_values(moments).with_timezone("UTC")),
+            at(&|_| "example.com".into()),
+            at(&|row| format!(r#"{{"language": "vi", "newsletter": {}}}"#, row % 2 == 0)),
+        ])
+    })
+}
+
+fn contacts() -> Script {
+    let columns = ["id", "contact", "label"].map(|name| column(name, "text", ColumnKind::Text));
+    script().made(columns.to_vec(), 12, |rows| {
+        let of = |of: &dyn Fn(u64) -> String| -> ArrayRef {
+            Arc::new(StringArray::from_iter_values(rows.clone().map(of)))
+        };
+        records(vec![
+            of(&|row| (20_431 + row).to_string()),
+            of(&|row| format!("customer{}@example.com", 20_431 + row)),
+            of(&|row| format!("No. {row}")),
         ])
     })
 }

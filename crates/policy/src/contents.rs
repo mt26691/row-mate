@@ -185,7 +185,7 @@ fn pieces<'n>(text: &str, names: &'n NameRule) -> Vec<Json<'n>> {
 fn look(view: &View<'_>, names: &mut Names<'_>, changes: &mut Vec<Change>) -> bool {
     let signs = &view.signs;
     let mut finds = Vec::new();
-    if find::named(signs, names, &mut finds) {
+    if find::named(signs, names, |at| view.element(at), &mut finds) {
         return false;
     }
     let passwords = find::passwords_in_addresses(signs, &mut finds);

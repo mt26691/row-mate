@@ -480,6 +480,16 @@ fn the_first_call_changes_the_page(cx: &mut TestAppContext) {
     assert_says(&opened, STATE, "Claude Code sees no source", cx);
     opened.press("tab enter", cx);
     assert!(!there(&opened, "agents-connect", cx), "it goes to the tabs");
+    let text = |opened: &Opened, cx: &TestAppContext| {
+        opened.desk.read_with(cx, |desk, _| {
+            let tabs = desk.workspace().tabs();
+            tabs[0].text.to_string()
+        })
+    };
+    let before = text(&opened, cx);
+    opened.press("enter", cx);
+    assert_eq!(text(&opened, cx), before, "the second Enter is for nothing");
+    opened.press("down", cx);
     opened.look(cx, |window, _| assert!(has_focus(window, "editor")));
 }
 
@@ -539,7 +549,10 @@ fn a_page_that_waits_is_the_same_when_it_is_opened_again(cx: &mut TestAppContext
     assert_says(&opened, STATE, "Claude Code 2 sees no source, 2 agents", cx);
     opened.click("agents-another", cx);
     assert_says(&opened, "agents-title", text::CONNECT_ANOTHER, cx);
-    assert_focus(&opened, "agents-name", cx);
+    // In the field for the name, Enter would connect it at once.
+    assert_focus(&opened, "agents-connect", cx);
+    opened.press("enter space", cx);
+    assert_eq!(clients(&opened, cx).len(), 2);
 }
 
 #[gpui_kit::test]
@@ -630,7 +643,25 @@ fn production_asks_first_and_no_is_the_first_answer(cx: &mut TestAppContext) {
     opened.click("agents-let-in", cx);
     assert!(!there(&opened, "agents-question", cx));
     assert_eq!(mode(&opened, PRODUCTION, cx), AgentMode::Draft);
-    assert_focus(&opened, turn, cx);
+    assert_focus(&opened, ("agents-row", 1_u64), cx);
+    opened.press("enter space", cx);
+    assert_eq!(mode(&opened, PRODUCTION, cx), AgentMode::Draft);
+}
+
+/// The button does the opposite as soon as it is pressed. Agents must not come and go with a key that is pressed twice.
+#[gpui_kit::test]
+fn a_second_enter_changes_nothing_about_what_agents_see(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    let (turn, row) = (("agents-turn", 2_u64), ("agents-row", 2_u64));
+    for to in [AgentMode::Draft, AgentMode::Off] {
+        walk_to(&opened, turn, cx);
+        opened.press("enter", cx);
+        assert_eq!(mode(&opened, STAGING, cx), to);
+        assert_focus(&opened, row, cx);
+        opened.press("enter space", cx);
+        assert_eq!(mode(&opened, STAGING, cx), to);
+        assert_focus(&opened, row, cx);
+    }
 }
 
 #[gpui_kit::test]
@@ -738,6 +769,73 @@ fn without_the_columns_agents_get_nothing_and_somebody_can_try_again(cx: &mut Te
         Some(text::SEE_YOUR_WORK)
     );
     assert!(!there(&opened, ("agents-read-again", 2_u64), cx));
+}
+
+/// The button waits until the columns are there and goes with them, or as soon as somebody else has them read.
+#[gpui_kit::test]
+fn whoever_reads_the_columns_again_stays_at_that_source(cx: &mut TestAppContext) {
+    let (again, row) = (("agents-read-again", 2_u64), ("agents-row", 2_u64));
+    for by_key in [true, false] {
+        let opened = page(given(), cx);
+        opened.click(("agents-turn", 2_u64), cx);
+        walk_to(&opened, again, cx);
+        opened.without_runtime(cx, |cx, opened| {
+            if by_key {
+                for _ in 0..3 {
+                    opened.press("enter", cx);
+                    assert_focus(opened, again, cx);
+                    assert_eq!(mode(opened, STAGING, cx), AgentMode::Draft);
+                }
+                let is_off = opened.look(cx, |window, _| window.find(again).disabled());
+                assert_eq!(is_off, Some(true));
+                columns_are_read(opened, STAGING, cx);
+            } else {
+                let command = Command::FindMasked { source: STAGING };
+                opened.send(cx, command).unwrap();
+            }
+            assert!(!there(opened, again, cx));
+            assert_focus(opened, row, cx);
+            opened.press("enter space", cx);
+            assert_eq!(mode(opened, STAGING, cx), AgentMode::Draft);
+        });
+        opened.close_window(cx);
+    }
+}
+
+/// It fails once more, and whoever has pressed it can do so again at once.
+#[gpui_kit::test]
+fn the_columns_can_be_read_again_and_again_with_enter(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    opened.click(("agents-turn", 2_u64), cx);
+    let again = ("agents-read-again", 2_u64);
+    walk_to(&opened, again, cx);
+    for _ in 0..3 {
+        opened.press("enter", cx);
+        opened.settle(cx);
+        assert_focus(&opened, again, cx);
+        assert_eq!(mode(&opened, STAGING, cx), AgentMode::Draft);
+    }
+}
+
+/// Nobody has thought of each button that can go while somebody stands on it. Then the page itself has the keyboard, and the
+/// shortcuts work.
+#[gpui_kit::test]
+fn what_goes_without_a_word_leaves_the_keyboard_to_the_page(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    opened.click(("agents-turn", 2_u64), cx);
+    walk_to(&opened, "agents-copy-grants", cx);
+    let off = Command::SetAgentMode {
+        source: STAGING,
+        mode: AgentMode::Off,
+        for_production: false,
+    };
+    opened.send(cx, off).unwrap();
+    opened.settle(cx);
+    assert!(!there(&opened, "agents-copy-grants", cx));
+    opened.press("enter space", cx);
+    assert_eq!(mode(&opened, STAGING, cx), AgentMode::Off);
+    opened.press("secondary-w", cx);
+    assert!(!there(&opened, "agents-connect", cx));
 }
 
 #[gpui_kit::test]

@@ -161,7 +161,7 @@ fn describe(one: &Relation, all: &mut Described) {
         RelationKind::ForeignTable => "foreign table",
     };
     let mut found = vec![kind.to_owned()];
-    for column in &one.columns {
+    for column in one.known_columns() {
         let default = match &column.default {
             None => String::new(),
             Some(ColumnDefault::Expression(text)) => (**text).clone(),

@@ -437,16 +437,19 @@ async fn sch_1_and_sch_3_a_view_of_postgresql_opens_from_the_tree() {
         app.drive("click id:nothing-found/1");
         app.until("label:\"pg_stat_activity, view\"");
         app.photograph(&format!("sch-1-system-found-pg{pg}"));
+        // The button has gone with its message, and one more Enter for it does nothing. An arrow key chooses a row first.
         app.drive("key enter");
+        assert_eq!(app.says("id:run-state"), None);
+        app.drive("key down enter");
         // The server itself has some sessions, and so have we.
         app.until_says("id:run-state", " rows, all loaded");
         let expected = "SELECT * FROM pg_catalog.pg_stat_activity;";
         assert_eq!(text(&mut app), expected);
 
-        // And without a filter.
+        // And without a filter. The view stays chosen, so its schema is open, far below the first row.
         app.drive("key secondary-1");
         app.drive("key escape");
-        app.drive("key right end right");
+        app.drive("key home");
         app.photograph(&format!("sch-1-system-open-pg{pg}"));
         let rows = elements(&mut app, "role:treeitem");
         let has = |row: &str| rows.iter().any(|one| label(one).starts_with(row));

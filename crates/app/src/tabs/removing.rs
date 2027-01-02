@@ -6,7 +6,7 @@
 use super::{Place, Tabs};
 use crate::{
     errors::foreign,
-    parts::{Tone, copy::Copy, line::Line, question::Focus},
+    parts::{Tone, copy::Copy, line::Line, question::Focus, rest::Back},
     sources::{Failed, Remove, RemoveEvent, Unreadable, UnreadableEvent},
     strings::{
         removing::{self as text, Gone, Password},
@@ -36,8 +36,7 @@ struct Open {
     view: AnyView,
     focus: Focus,
     at: Place,
-    /// What had the focus before.
-    back: Option<FocusHandle>,
+    back: Option<Back>,
     _events: Subscription,
 }
 
@@ -50,7 +49,7 @@ struct Going {
     /// Agents saw it until somebody wanted to remove it.
     is_closed: bool,
     side: Side,
-    back: Option<FocusHandle>,
+    back: Option<Back>,
 }
 
 struct Left {
@@ -98,11 +97,11 @@ impl Removing {
 }
 
 impl Tabs {
-    /// Asks whether this source may go. `back` has the focus again if it stays.
-    pub fn ask_to_remove(
+    /// Asks whether this source may go.
+    pub(crate) fn ask_to_remove(
         &mut self,
         source: SourceId,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -117,9 +116,9 @@ impl Tabs {
     }
 
     /// Goes to the list of the sources that this version cannot use.
-    pub fn show_unreadable(
+    pub(crate) fn show_unreadable(
         &mut self,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -128,7 +127,7 @@ impl Tabs {
         let events = cx.subscribe_in(&list, window, |tabs, _, event, window, cx| match event {
             UnreadableEvent::Close => tabs.leave_question(None, window, cx),
             UnreadableEvent::Remove(source, button) => {
-                tabs.ask_to_remove(*source, Some(button.clone()), window, cx);
+                tabs.ask_to_remove(*source, Some(Back::only(button.clone())), window, cx);
             }
         });
         self.open_question(None, None, (list, focus), events, back, cx);
@@ -139,7 +138,7 @@ impl Tabs {
         &mut self,
         source: SourceId,
         failed: Option<Failed>,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -168,7 +167,7 @@ impl Tabs {
         failed: Option<Failed>,
         (view, focus): (impl Into<AnyView>, Focus),
         events: Subscription,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         cx: &mut Context<Self>,
     ) {
         self.list = None;
@@ -197,7 +196,7 @@ impl Tabs {
         cx: &mut Context<Self>,
     ) {
         if let Some(open) = self.removing.drop_question(source) {
-            self.go_back(open, window, cx);
+            self.leave_removal(open, true, window, cx);
             cx.notify();
         }
     }
@@ -237,22 +236,21 @@ impl Tabs {
             };
             self.removing.going.insert(source, going);
         }
-        self.go_back(open, window, cx);
+        self.leave_removal(open, false, window, cx);
         cx.notify();
     }
 
-    /// The focus goes to where it was before a question came, if that is still there.
-    fn go_back(&self, from: Open, window: &mut Window, cx: &mut App) {
+    /// `kept` is whether nothing is removed.
+    fn leave_removal(&self, from: Open, kept: bool, window: &mut Window, cx: &mut App) {
         let (top, workspace) = (self.top(cx), self.desk.read(cx).workspace());
         let now = self.removing.questions.iter().rfind(|open| open.at == top);
         let list = now.is_some_and(|open| open.source.is_none());
         let in_list = |source| workspace.source(source).is_none();
-        // The list was not drawn as long as the question lay over it.
         let in_list = list && from.source.is_some_and(in_list);
-        let back = from.back;
-        match back.filter(|back| in_list || back.is_rendered(window)) {
-            Some(back) => back.focus(window, cx),
-            None => self.take_focus(window, cx),
+        match from.back {
+            // The list was not drawn as long as the question lay over it. Its button waits there until the source is gone.
+            Some(back) if in_list => back.to.focus(window, cx),
+            back => self.go_back(back, kept, window, cx),
         }
     }
 
@@ -294,7 +292,7 @@ impl Tabs {
         }
         for (source, failed, back) in failed {
             // Whoever has gone on since then stays where they are now.
-            let back = back.filter(|back| back.is_focused(window));
+            let back = back.filter(|back| back.to.is_focused(window));
             self.ask_removal(source, Some(failed), back, window, cx);
         }
 
@@ -327,7 +325,7 @@ impl Tabs {
             return;
         };
         if self.removing.left.remove(at).has_focus(window) {
-            self.take_focus(window, cx);
+            self.rest(window, cx);
         }
         cx.notify();
     }

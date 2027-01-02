@@ -314,6 +314,16 @@ pub enum Command {
     AgentStorageChanged(StorageState),
 }
 
+/// When [`Effect::ForgetPassword`] takes the password out of the keychain. Nobody uses it in the meantime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forget {
+    /// The human wants it gone, whatever the disk does.
+    Now,
+    /// As soon as the disk has the source with its new server or role. Until then the next start would have the old one,
+    /// and look for its password. That can be never.
+    OnceSaved,
+}
+
 /// What the runtime learned about a source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceChange {
@@ -321,8 +331,8 @@ pub enum SourceChange {
     /// [`Effect::ForgetPassword`] has arrived. Once for each, and at once, whatever the keychain then says. Everything
     /// that was told before is about a password that is not wanted any more, so none of it is believed until this comes.
     Forgotten,
-    /// The keychain did not let go of a password that nobody uses any more. It is never read again, and it goes when
-    /// another one is stored or the source is removed. Comes right before [`Self::Removed`] if the source goes without it.
+    /// The keychain has kept a password that nobody uses any more. It is never read again, and it goes when another one is
+    /// stored or the source is removed. Comes right before [`Self::Removed`] if the source goes without it.
     PasswordLeftBehind,
     /// What came of [`Effect::SaveSource`] or [`Effect::SaveSources`].
     Saved(bool),
@@ -416,7 +426,13 @@ pub enum Effect {
     /// [`SourceStore::save_sources`]: crate::SourceStore::save_sources
     SaveSources(StoredSources),
     /// Hold it for this session, try the keychain, and answer with [`SourceChange::Password`] either way.
-    SavePassword { source: SourceId, password: Secret },
+    SavePassword {
+        source: SourceId,
+        password: Secret,
+        /// Whether the keychain has an older one, as far as is known. If so, and it refuses this one, say
+        /// [`SourceChange::PasswordLeftBehind`] too.
+        may_be_stored: bool,
+    },
     /// Try the keychain again with the one that is held, and answer as before.
     StorePassword { source: SourceId },
     /// Go on with everything that waits for this source, or end it. Answer with [`SourceChange::Question`]: none if it
@@ -437,6 +453,7 @@ pub enum Effect {
         source: SourceId,
         /// As far as is known. If so, and the keychain refuses, say [`SourceChange::PasswordLeftBehind`].
         may_be_stored: bool,
+        when: Forget,
     },
     /// Take the password out of the keychain, then the source off the disk, then forget everything that is held for
     /// it: its password, its catalog and the session for that. Answer with [`SourceChange::Removed`]. If the first step
