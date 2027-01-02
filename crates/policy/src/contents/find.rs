@@ -1,8 +1,13 @@
 //! What gives itself away in a text, whatever stands around it.
 //!
 //! Each search goes over the signs once. Where it has to look back or ahead, it looks at a limited number of signs, or at
-//! signs that no other look goes over again. So a long value takes longer in proportion and no more, whatever it holds.
+//! signs that no other look goes over again, or it [remembers](Next) what it saw. So a long value takes longer in proportion
+//! and no more, whatever it holds.
+//!
+//! A search also looks into what it has found already. Where a value ends is often a guess, and the next name can stand in
+//! what was taken for the value of this one.
 
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use tandem_core::NameRule;
@@ -201,12 +206,11 @@ fn is_part_of_a_fraction(signs: &[u8], digits: &Range<usize>) -> bool {
 pub(super) fn emails(signs: &[u8], passwords: &[usize], finds: &mut Vec<Find<'_>>) {
     let is_local =
         |sign: u8| is_word(sign) || matches!(sign, b'.' | b'_' | b'%' | b'+' | b'-' | b'\'');
-    let mut free = 0;
     for (at, _) in signs.iter().enumerate().filter(|(_, sign)| **sign == b'@') {
-        if at < free || passwords.binary_search(&at).is_ok() {
+        if passwords.binary_search(&at).is_ok() {
             continue;
         }
-        let from = back(signs, free, at, is_local);
+        let from = back(signs, 0, at, is_local);
         let from = ahead(signs, from, |sign| {
             matches!(sign, b'\'' | b'.' | b'-' | b'%')
         });
@@ -224,7 +228,6 @@ pub(super) fn emails(signs: &[u8], passwords: &[usize], finds: &mut Vec<Find<'_>
             .any(|label| label.len() > 1 && label.first().is_some_and(|sign| is_letter(*sign)));
         if from < at && has_host && has_country {
             finds.push((from..to, "email"));
-            free = to;
         }
     }
 }
@@ -316,18 +319,21 @@ fn end_of_key(signs: &[u8], from: usize) -> usize {
 }
 
 pub(super) fn keys(signs: &[u8], finds: &mut Vec<Find<'_>>) {
-    let begins: [bool; 256] = {
-        let mut begins = [false; 256];
-        for first in FORMS.iter().filter_map(|form| form.begins.bytes().next()) {
-            if let Some(begins) = begins.get_mut(usize::from(first)) {
-                *begins = true;
-            }
+    // For each first sign, which second ones can follow. Few words get past this, and it is asked at every sign.
+    let second = |sign: u8| 1_u64 << (sign % 64);
+    let mut begins = [0; 256];
+    for form in FORMS {
+        if let [first, next, ..] = form.begins.as_bytes()
+            && let Some(begins) = begins.get_mut(usize::from(*first))
+        {
+            *begins |= second(*next);
         }
-        begins
-    };
+    }
     let mut free = 0;
-    for (at, first) in signs.iter().enumerate() {
-        if at < free || begins.get(usize::from(*first)) != Some(&true) {
+    for (at, two) in signs.windows(2).enumerate() {
+        let [first, next] = two else { continue };
+        let begins = begins.get(usize::from(*first)).copied();
+        if at < free || begins.unwrap_or(0) & second(*next) == 0 {
             continue;
         }
         let rest = signs.get(at..).unwrap_or_default();
@@ -646,15 +652,53 @@ pub(super) fn passwords_in_addresses(signs: &[u8], finds: &mut Vec<Find<'_>>) ->
 /// Names that say so in an address. As the name of a column they would not.
 const SIGNATURES: [&str; 2] = ["sig", "signature"];
 
+/// Which names are sensitive. A log has the same few in every line, and each way to read it has them again.
+pub(super) struct Names<'n> {
+    pub rule: &'n NameRule,
+    known: HashMap<Vec<u8>, Option<&'n str>>,
+}
+
+impl<'n> Names<'n> {
+    pub fn new(rule: &'n NameRule) -> Self {
+        Self {
+            rule,
+            known: HashMap::new(),
+        }
+    }
+
+    fn word_in(&mut self, signs: &[u8]) -> Option<&'n str> {
+        if let Some(word) = self.known.get(signs) {
+            return *word;
+        }
+        let name = signs.iter().map(|sign| match sign.is_ascii() {
+            true => char::from(*sign),
+            false => char::REPLACEMENT_CHARACTER,
+        });
+        let name: String = name.collect();
+        let is_signature = || {
+            let word = name.rsplit(['-', '_', '[', '.']).next().unwrap_or_default();
+            SIGNATURES
+                .into_iter()
+                .find(|name| word.trim_end_matches(']').eq_ignore_ascii_case(name))
+        };
+        let word = self.rule.word_in(&name).or_else(is_signature);
+        // Whoever writes a text can write more names than anybody wants to remember.
+        if self.known.len() < 256 {
+            self.known.insert(signs.to_vec(), word);
+        }
+        word
+    }
+}
+
 /// The value behind a sensitive name, as in `?token=…`, `password='…'` and `email: "…"`.
 ///
 /// The answer is `true` for a name in quotes, as JSON has it. What is whole JSON was read before this, so here is JSON that
 /// is cut off or stands in the value of something else. Nobody knows where the value of its key ends.
-pub(super) fn named<'n>(signs: &[u8], names: &'n NameRule, finds: &mut Vec<Find<'n>>) -> bool {
+pub(super) fn named<'n>(signs: &[u8], names: &mut Names<'n>, finds: &mut Vec<Find<'n>>) -> bool {
     let object = signs.iter().position(|sign| *sign == b'{');
-    let mut free = 0;
+    let mut ends = Ends::new(signs);
     for (at, separator) in signs.iter().enumerate() {
-        if at < free || !matches!(separator, b'=' | b':') {
+        if !matches!(separator, b'=' | b':') {
             continue;
         }
         let before = at.checked_sub(1).and_then(|at| sign(signs, at));
@@ -665,12 +709,9 @@ pub(super) fn named<'n>(signs: &[u8], names: &'n NameRule, finds: &mut Vec<Find<
             (b'=', _, Some(b'>')) | (b':', _, Some(b'=')) => (true, at + 2),
             _ => (*separator == b'=', at + 1),
         };
-        let near = at.saturating_sub(MOST_GAPS).max(free);
-        let name_ends = back(signs, near, at, is_gap);
+        let name_ends = back(signs, at.saturating_sub(MOST_GAPS), at, is_gap);
         // JSON in JSON has a backslash in front of each quote.
-        let quoted = back(signs, free, name_ends, |sign| {
-            is_quote(sign) || sign == b'\\'
-        });
+        let quoted = back(signs, 0, name_ends, |sign| is_quote(sign) || sign == b'\\');
         let between = signs.get(quoted..name_ends).unwrap_or_default();
         let is_quoted = between.iter().any(|sign| is_quote(*sign));
         let is_address =
@@ -686,22 +727,7 @@ pub(super) fn named<'n>(signs: &[u8], names: &'n NameRule, finds: &mut Vec<Find<
             }
             false => back(signs, quoted.saturating_sub(64), quoted, is_in_name)..quoted,
         };
-        let name: String = signs
-            .get(name.clone())
-            .unwrap_or_default()
-            .iter()
-            .map(|sign| match sign.is_ascii() {
-                true => char::from(*sign),
-                false => char::REPLACEMENT_CHARACTER,
-            })
-            .collect();
-        let is_signature = || {
-            let word = name.rsplit(['-', '_', '[', '.']).next().unwrap_or_default();
-            SIGNATURES
-                .into_iter()
-                .find(|name| word.trim_end_matches(']').eq_ignore_ascii_case(name))
-        };
-        let Some(word) = names.word_in(&name).or_else(is_signature) else {
+        let Some(word) = names.word_in(signs.get(name).unwrap_or_default()) else {
             continue;
         };
         let value = ahead(signs, value, |sign| is_gap(sign) || sign == b'\\');
@@ -718,7 +744,6 @@ pub(super) fn named<'n>(signs: &[u8], names: &'n NameRule, finds: &mut Vec<Find<
             continue;
         }
         let quote = quote_at(signs, value);
-        // What is whole JSON is one piece by now, so nobody knows where this ends.
         let is_open = matches!(first, b'{' | b'[' | b'(');
         let is_json =
             quote.is_some() || is_open || first.is_ascii_digit() || matches!(first, b'-' | PIECE);
@@ -732,18 +757,150 @@ pub(super) fn named<'n>(signs: &[u8], names: &'n NameRule, finds: &mut Vec<Find<
         if !is_assigned && !is_shut {
             continue;
         }
-        let end = match (quote, first) {
-            (Some((start, quote)), _) => end_of_quoted(signs, start, quote),
-            (None, _) if is_open => signs.len(),
-            (None, b'<') => position(signs, value, b">").map_or(signs.len(), |end| end + 1),
-            (None, _) => ahead(signs, value, is_in_value),
-        };
+        let end = ends.of_value(value, quote);
         if value < end {
             finds.push((value..end, word));
-            free = end;
         }
     }
     false
+}
+
+/// Where values end. Each answer is the farthest of all that could be meant.
+struct Ends<'s> {
+    signs: &'s [u8],
+    /// Of a value without quotes.
+    plain: Next<'s>,
+    /// Of one that begins with `<`.
+    angle: Next<'s>,
+    /// For each kind of quote and each way to end: where a text ends that goes on at this sign.
+    quoted: BTreeMap<(u8, Closing), Vec<usize>>,
+}
+
+/// What ends a text in quotes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Closing {
+    /// The next quote that stands alone. Two in a row are a part of the text.
+    Single,
+    /// The same, and one behind a backslash is a part of the text too.
+    Bare,
+}
+
+impl<'s> Ends<'s> {
+    fn new(signs: &'s [u8]) -> Self {
+        Self {
+            signs,
+            plain: Next::new(signs, |sign| !is_in_value(sign)),
+            angle: Next::new(signs, |sign| sign == b'>'),
+            quoted: BTreeMap::new(),
+        }
+    }
+
+    /// `quote` is where a quote stands that this value could begin with.
+    fn of_value(&mut self, value: usize, quote: Option<(usize, u8)>) -> usize {
+        let quoted = quote.map(|(start, quote)| self.of_quoted(start, quote));
+        let other = match sign(self.signs, value) {
+            Some(b'{' | b'[' | b'(') => Some(self.of_bracket(value)),
+            Some(b'<') => Some((self.angle.behind(value) + 1).min(self.signs.len())),
+            Some(b'$') => of_dollars(self.signs, value),
+            _ => None,
+        };
+        let plain = self.plain.behind(value);
+        plain.max(quoted.unwrap_or(0)).max(other.unwrap_or(0))
+    }
+
+    /// Behind the closing quote, and the end of everything if there is none. With two ways to close, the farther one.
+    fn of_quoted(&mut self, start: usize, quote: u8) -> usize {
+        let signs = self.signs;
+        let ends = [Closing::Single, Closing::Bare].map(|closing| {
+            // Most are short. If one is not, the next ones can be as long, and nobody may go over the same signs for each.
+            if let Some(end) = end_nearby(signs, start, quote, closing) {
+                return end;
+            }
+            let ends = self.quoted.entry((quote, closing));
+            let ends = ends.or_insert_with(|| ends_of_quoted(signs, quote, closing));
+            ends.get(start + 1).copied().unwrap_or(signs.len())
+        });
+        ends.into_iter().fold(0, usize::max)
+    }
+
+    /// What is whole JSON is one piece by now. In anything else with brackets in it, or with quotes, nobody knows which
+    /// closes what, so it goes on to the end of the text.
+    fn of_bracket(&mut self, start: usize) -> usize {
+        let is_clear = |sign: u8| {
+            let is_bracket = matches!(sign, b'{' | b'}' | b'[' | b']' | b'(' | b')' | PIECE);
+            !is_quote(sign) && !is_bracket
+        };
+        let end = ahead(self.signs, start + 1, |sign| {
+            is_clear(sign) && sign != PIECE
+        });
+        let pair = (sign(self.signs, start), sign(self.signs, end));
+        match pair {
+            (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']')) | (Some(b'('), Some(b')')) => {
+                self.plain.behind(end + 1)
+            }
+            _ => self.signs.len(),
+        }
+    }
+}
+
+/// Where a text goes on behind this sign of it. `None` if it ends there.
+fn next_in_quoted(signs: &[u8], at: usize, quote: u8, closing: Closing) -> Option<usize> {
+    let here = sign(signs, at);
+    let is_quote = here == Some(quote);
+    let is_pair = is_quote && sign(signs, at + 1) == Some(quote);
+    match closing {
+        Closing::Bare if here == Some(b'\\') => Some(at + 2),
+        _ if is_pair => Some(at + 2),
+        _ => (!is_quote).then_some(at + 1),
+    }
+}
+
+fn end_nearby(signs: &[u8], start: usize, quote: u8, closing: Closing) -> Option<usize> {
+    let mut at = start + 1;
+    for _ in 0..64 {
+        match next_in_quoted(signs, at, quote, closing) {
+            Some(next) => at = next,
+            None => return Some(at + 1),
+        }
+    }
+    None
+}
+
+/// From the last sign to the first, so that each is looked at once.
+fn ends_of_quoted(signs: &[u8], quote: u8, closing: Closing) -> Vec<usize> {
+    let mut ends = vec![signs.len(); signs.len()];
+    for at in (0..signs.len()).rev() {
+        let end = match next_in_quoted(signs, at, quote, closing) {
+            Some(next) => ends.get(next).copied().unwrap_or(signs.len()),
+            None => at + 1,
+        };
+        if let Some(place) = ends.get_mut(at) {
+            *place = end;
+        }
+    }
+    ends
+}
+
+/// Behind `$$…$$` or `$tag$…$tag$`, as PostgreSQL writes a text without quotes. `None` if there is no such text, or if
+/// its end is so far away that it is hardly a password.
+fn of_dollars(signs: &[u8], start: usize) -> Option<usize> {
+    let tag = dollar_tag(signs, start)?;
+    let rest = signs.get(start + tag.len()..)?;
+    let rest = rest.get(..1_024).unwrap_or(rest);
+    let end = position(rest, 0, tag)?;
+    Some(start + tag.len() + end + tag.len())
+}
+
+fn dollar_tag(signs: &[u8], start: usize) -> Option<&[u8]> {
+    let is_in_tag = |sign: u8| is_word(sign) || sign == b'_';
+    let rest = signs.get(start..)?;
+    let (b'$', behind) = rest.split_first()? else {
+        return None;
+    };
+    let name = behind.iter().take(64).take_while(|sign| is_in_tag(**sign));
+    let length = name.count();
+    let is_name = !behind.first()?.is_ascii_digit() && behind.get(length) == Some(&b'$');
+    is_name.then(|| rest.get(..length + 2))?
 }
 
 /// Whether a value without quotes goes on with this.
@@ -759,7 +916,8 @@ fn is_in_value(sign: u8) -> bool {
 /// How far a name and its value can be from the sign between them. In a file of settings they stand in columns.
 const MOST_GAPS: usize = 64;
 
-/// The quote that a value begins with. In some languages a letter or two stand in front of it, as in `E'…'` and `b"…"`.
+/// The quote that a value could begin with. In some languages a letter or two stand in front of it, as in `E'…'` and
+/// `b"…"`. In `"mobile=no"` it ends something else.
 fn quote_at(signs: &[u8], value: usize) -> Option<(usize, u8)> {
     let at = ahead(signs, value, |sign| {
         sign.is_ascii_alphabetic() || matches!(sign, b'@' | b'$')
@@ -768,22 +926,34 @@ fn quote_at(signs: &[u8], value: usize) -> Option<(usize, u8)> {
     (at - value <= 2).then_some((at, quote))
 }
 
-/// `PASSWORD '…'` and `IDENTIFIED BY '…'` in SQL.
+/// `PASSWORD '…'` and `IDENTIFIED BY '…'` in SQL, with everything that PostgreSQL takes for a text: `E'…'`, `U&'…'` and
+/// `$$…$$`.
 pub(super) fn passwords_in_sql(signs: &[u8], finds: &mut Vec<Find<'_>>) {
-    let mut free = 0;
-    for (at, sign) in signs.iter().enumerate() {
-        if at < free || !is_quote(*sign) {
+    let mut ends = Ends::new(signs);
+    for (quote, here) in signs.iter().enumerate() {
+        let is_dollar = *here == b'$' && dollar_tag(signs, quote).is_some();
+        if !is_quote(*here) && !is_dollar {
             continue;
         }
-        let gap = back(signs, at.saturating_sub(MOST_GAPS).max(free), at, is_gap);
+        let prefix = back(signs, quote.saturating_sub(3), quote, |sign| {
+            sign.is_ascii_alphabetic() || sign == b'&'
+        });
+        let at = match signs.get(prefix..quote) {
+            Some(b"E" | b"e" | b"U&" | b"u&") if !is_dollar => prefix,
+            _ => quote,
+        };
+        let gap = back(signs, at.saturating_sub(MOST_GAPS), at, is_gap);
         let says = |words: &[u8]| {
             let before = gap.checked_sub(words.len());
             let before = before.and_then(|from| signs.get(from..gap));
             before.is_some_and(|before| before.eq_ignore_ascii_case(words))
         };
         if gap < at && (says(b"password") || says(b"identified by")) {
-            free = end_of_quoted(signs, at, *sign);
-            finds.push((at..free, "password"));
+            let end = match is_dollar {
+                true => of_dollars(signs, quote).unwrap_or(signs.len()),
+                false => ends.of_quoted(quote, *here),
+            };
+            finds.push((at..end, "password"));
         }
     }
 }
@@ -798,12 +968,13 @@ struct Next<'s> {
 
 impl<'s> Next<'s> {
     fn new(signs: &'s [u8], is: fn(u8) -> bool) -> Self {
-        let at = ahead(signs, 0, |sign| !is(sign));
+        // In front of this nothing was looked at, which is everywhere.
+        let from = usize::MAX;
         Self {
             signs,
             is,
-            from: 0,
-            at,
+            from,
+            at: from,
         }
     }
 
@@ -830,106 +1001,157 @@ const KEY_HEADERS: [&[u8]; 9] = [
     b"x-vault-token",
 ];
 
-/// `X-Api-Key: …`, `Cookie: …` and `Authorization: Token …`. In a sentence, what stands behind a colon is no value.
-pub(super) fn headers(signs: &[u8], finds: &mut Vec<Find<'_>>) {
-    let mut line_end = Next::new(signs, |sign| matches!(sign, b'\n' | b'\r'));
-    let mut gap = Next::new(signs, is_gap);
-    let mut equals = Next::new(signs, |sign| sign == b'=');
-    let mut digit = Next::new(signs, |sign| sign.is_ascii_digit());
-    let mut free = 0;
-    for (at, colon) in signs.iter().enumerate() {
-        if at < free || *colon != b':' {
-            continue;
-        }
-        let name = back(signs, at.saturating_sub(32).max(free), at, |sign| {
-            is_word(sign) || sign == b'-'
-        });
-        let header = signs.get(name..at).unwrap_or_default();
-        let is = |wanted: &[u8]| header.eq_ignore_ascii_case(wanted);
-        let is_key = KEY_HEADERS.into_iter().any(is);
-        let is_cookie = is(b"cookie") || is(b"set-cookie");
-        if !is_key && !is_cookie && !is(b"authorization") && !is(b"proxy-authorization") {
-            continue;
-        }
-        let quote = name.checked_sub(1).and_then(|at| sign(signs, at));
-        let quote = quote.filter(|sign| is_quote(*sign));
-        let is_blank = |sign: u8| matches!(sign, b' ' | b'\t');
-        let value = ahead(signs, at + 1, is_blank);
-        let line_ends = line_end.behind(value);
-        // The next header in such a quote begins behind its end, so this is read once too.
-        let line_ends = match quote {
-            Some(quote) => ahead(signs, value, |sign| sign != quote).min(line_ends),
-            None => line_ends,
-        };
-        let word_ends = gap.behind(value).min(line_ends);
-        let (found, what) = if is_key {
-            (value..word_ends, "key")
-        } else if is_cookie {
-            if equals.behind(value) >= line_ends {
-                continue;
-            }
-            (value..line_ends, "cookie")
-        } else {
-            let found = authorization(signs, value..word_ends, line_ends, &mut digit);
-            let Some(found) = found else {
-                continue;
-            };
-            found
-        };
-        if !found.is_empty() {
-            free = found.end;
-            finds.push((found, what));
+/// A header of HTTP with a secret in it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Header {
+    Key,
+    Cookie,
+    Login,
+}
+
+impl Header {
+    pub fn named(name: &[u8]) -> Option<Self> {
+        let is = |wanted: &[u8]| name.eq_ignore_ascii_case(wanted);
+        match () {
+            () if KEY_HEADERS.into_iter().any(is) => Some(Self::Key),
+            () if is(b"cookie") || is(b"set-cookie") => Some(Self::Cookie),
+            () if is(b"authorization") || is(b"proxy-authorization") => Some(Self::Login),
+            () => None,
         }
     }
 }
 
-/// Behind the name of the header: the way to log in, and what somebody logs in with.
-fn authorization(
-    signs: &[u8],
-    first: Range<usize>,
-    ends: usize,
-    digit: &mut Next<'_>,
-) -> Option<Find<'static>> {
-    let way = signs.get(first.clone())?;
-    let mut has_digit = |part: Range<usize>| digit.behind(part.start) < part.end;
-    let secret = ahead(signs, first.end, is_gap).min(ends);
-    if secret == ends {
-        return has_digit(first.clone()).then_some((first, "token"));
+/// `X-Api-Key: …`, `Cookie: …` and `Authorization: Token …`. In a sentence, what stands behind a colon is no value.
+pub(super) fn headers(signs: &[u8], finds: &mut Vec<Find<'_>>) {
+    let mut line_end = Next::new(signs, |sign| matches!(sign, b'\n' | b'\r'));
+    let mut ends = Ends::new(signs);
+    let mut values = Values::new(signs);
+    for (at, _) in signs.iter().enumerate().filter(|(_, sign)| **sign == b':') {
+        // As programs print a list of headers, each name is in quotes, and so is each value.
+        let name_ends = back(signs, at.saturating_sub(MOST_GAPS), at, |sign| {
+            is_quote(sign) || is_gap(sign) || sign == b'\\'
+        });
+        let between = signs.get(name_ends..at).unwrap_or_default();
+        let is_quoted = between.iter().any(|sign| is_quote(*sign));
+        if !is_quoted && name_ends < at {
+            continue;
+        }
+        let name = back(signs, name_ends.saturating_sub(32), name_ends, |sign| {
+            is_word(sign) || sign == b'-'
+        });
+        let Some(header) = Header::named(signs.get(name..name_ends).unwrap_or_default()) else {
+            continue;
+        };
+        let is_blank = |sign: u8| matches!(sign, b' ' | b'\t');
+        let value = ahead(signs, at + 1, is_blank);
+        let quote = match is_quoted {
+            true => Some(ahead(signs, value, |sign| sign == b'\\')),
+            false => name.checked_sub(1),
+        };
+        let quote = quote.and_then(|at| Some((at, sign(signs, at)?)));
+        let Some((at, quote)) = quote.filter(|(_, sign)| is_quote(*sign)) else {
+            let line_ends = line_end.behind(value);
+            finds.extend(values.secret(header, value..line_ends));
+            continue;
+        };
+        // JSON in a cell of CSV has each quote twice, so an empty text can be the beginning of one that is not.
+        let last = match is_quoted {
+            true => ahead(signs, at, |sign| sign == quote || sign == b'\\') - 1,
+            false => at,
+        };
+        for at in [at, last].into_iter().take(if at < last { 2 } else { 1 }) {
+            let value = if is_quoted { at + 1 } else { value };
+            let line_ends = line_end.behind(value);
+            let end = ends.of_quoted(at, quote);
+            let is_closed = end > at + 1 && sign(signs, end - 1) == Some(quote);
+            let end = (end - usize::from(is_closed)).min(line_ends);
+            finds.extend(values.secret(header, value..end));
+        }
     }
-    let is = |wanted: &[u8]| way.eq_ignore_ascii_case(wanted);
-    if is(b"bearer") || is(b"basic") {
-        let end = ahead(signs, secret, |sign| !is_gap(sign)).min(ends);
-        let what = if is(b"basic") { "password" } else { "token" };
-        return Some((secret..end, what));
+}
+
+/// The same for the value alone, if something else than a colon says that it belongs to this header.
+pub(super) fn behind_header(signs: &[u8], header: Header) -> Option<Find<'static>> {
+    Values::new(signs).secret(header, 0..signs.len())
+}
+
+/// Reads the values of headers, from the first to the last. A list of values can hold anything, so it counts as what is
+/// looked for.
+struct Values<'s> {
+    signs: &'s [u8],
+    gap: Next<'s>,
+    equals: Next<'s>,
+    digit: Next<'s>,
+}
+
+fn is_list(sign: u8) -> bool {
+    matches!(sign, b'[' | b'{' | PIECE)
+}
+
+impl<'s> Values<'s> {
+    fn new(signs: &'s [u8]) -> Self {
+        Self {
+            signs,
+            gap: Next::new(signs, is_gap),
+            equals: Next::new(signs, |sign| sign == b'=' || is_list(sign)),
+            digit: Next::new(signs, |sign| sign.is_ascii_digit() || is_list(sign)),
+        }
     }
-    let is_way = [&b"token"[..], b"apikey", b"api-key", b"digest", b"key"]
-        .into_iter()
-        .any(is);
-    (is_way || has_digit(secret..ends)).then_some((secret..ends, "token"))
+
+    fn secret(&mut self, header: Header, value: Range<usize>) -> Option<Find<'static>> {
+        let word = value.start..self.gap.behind(value.start).min(value.end);
+        let (found, what) = match header {
+            Header::Key => (word, "key"),
+            Header::Cookie if self.equals.behind(value.start) < value.end => (value, "cookie"),
+            Header::Cookie => return None,
+            Header::Login => self.login(word, value.end)?,
+        };
+        (!found.is_empty()).then_some((found, what))
+    }
+
+    /// The first word is the way to log in, and behind it is what somebody logs in with. Or the first word is that already,
+    /// and behind it is something else.
+    fn login(&mut self, first: Range<usize>, ends: usize) -> Option<Find<'static>> {
+        let way = self.signs.get(first.clone())?;
+        let secret = ahead(self.signs, first.end, is_gap).min(ends);
+        let is = |wanted: &[u8]| way.eq_ignore_ascii_case(wanted);
+        if secret < ends && (is(b"bearer") || is(b"basic")) {
+            let end = ahead(self.signs, secret, |sign| !is_gap(sign)).min(ends);
+            let what = if is(b"basic") { "password" } else { "token" };
+            return Some((secret..end, what));
+        }
+        let is_way = [&b"token"[..], b"apikey", b"api-key", b"digest", b"key"]
+            .into_iter()
+            .any(is);
+        let mut has_digit = |part: Range<usize>| self.digit.behind(part.start) < part.end;
+        let is_first = has_digit(first.clone());
+        let is_second = secret < ends && (is_way || has_digit(secret..ends));
+        let start = if is_first { first.start } else { secret };
+        let end = if is_second { ends } else { first.end };
+        (is_first || is_second).then_some((start..end, "token"))
+    }
 }
 
 /// What becomes of a password before it is stored. Weak ones can be guessed from it. `$2b$…`, `$argon2id$…` and what
 /// PostgreSQL has.
 pub(super) fn hashes(signs: &[u8], finds: &mut Vec<Find<'_>>) {
     const SCRAM: &[u8] = b"SCRAM-SHA-256";
-    let mut free = 0;
+    fn is_hash(sign: u8) -> bool {
+        is_base64(sign) || matches!(sign, b'$' | b'.' | b'=')
+    }
+    let mut crypt = Next::new(signs, |sign| !is_hash(sign));
+    let mut scram = Next::new(signs, |sign| !is_hash(sign) && sign != b':');
+    let mut argon = Next::new(signs, |sign| !is_hash(sign) && sign != b',');
     for (at, _) in signs.iter().enumerate().filter(|(_, sign)| **sign == b'$') {
-        if at < free {
-            continue;
-        }
-        let scram = at.checked_sub(SCRAM.len()).filter(|from| *from >= free);
-        let scram = scram.filter(|from| signs.get(*from..at) == Some(SCRAM));
-        let (from, others): (_, &[u8]) = match (scram, signs.get(at + 1..).unwrap_or_default()) {
-            (Some(from), _) => (from, b":"),
-            (_, [b'2', b'a' | b'b' | b'x' | b'y', b'$', ..]) => (at, b""),
-            (_, [b'1' | b'5' | b'6', b'$', ..]) => (at, b""),
-            (_, rest) if rest.starts_with(b"argon2") => (at, b","),
+        let from = at.checked_sub(SCRAM.len());
+        let from = from.filter(|from| signs.get(*from..at) == Some(SCRAM));
+        let (from, end) = match (from, signs.get(at + 1..).unwrap_or_default()) {
+            (Some(from), _) => (from, scram.behind(at)),
+            (_, [b'2', b'a' | b'b' | b'x' | b'y', b'$', ..]) => (at, crypt.behind(at)),
+            (_, [b'1' | b'5' | b'6', b'$', ..]) => (at, crypt.behind(at)),
+            (_, rest) if rest.starts_with(b"argon2") => (at, argon.behind(at)),
             _ => continue,
         };
-        let end = ahead(signs, at, |sign| {
-            is_base64(sign) || matches!(sign, b'$' | b'.' | b'=') || others.contains(&sign)
-        });
-        free = end;
         if end - from >= 28 {
             finds.push((from..end, "hash"));
         }
@@ -938,18 +1160,4 @@ pub(super) fn hashes(signs: &[u8], finds: &mut Vec<Find<'_>>) {
 
 fn is_in_name(sign: u8) -> bool {
     is_word(sign) || matches!(sign, b'_' | b'-' | b'.' | b'[' | b']' | PIECE)
-}
-
-/// Behind the closing quote. Two of them in a row, or one behind a backslash, are a part of the value.
-fn end_of_quoted(signs: &[u8], start: usize, quote: u8) -> usize {
-    let mut at = start + 1;
-    loop {
-        match sign(signs, at) {
-            None => return signs.len(),
-            Some(b'\\') => at += 2,
-            Some(here) if here == quote && sign(signs, at + 1) == Some(quote) => at += 2,
-            Some(here) if here == quote => return at + 1,
-            Some(_) => at += 1,
-        }
-    }
 }

@@ -809,7 +809,9 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T317:** mask off the thread of the interface, row by row, and stop when the answer is full.
 - **For T313 and T314:** a column of booleans is never masked because of its name, and only the connector knows the type. Ask `Masks::reason_of_boolean` instead of `Masks::reason`, and `NameRule::word_in` not at all, also for a field of a composite type.
 - **For T310:** the words beside the switch must not promise that every column with `token` in its name is masked: `input_tokens` is open.
-- **Cost,** optimised: a megabyte of log lines, JSON or pictures in base64 takes 0.11 to 0.16 s, and the worst that we could make up 1.3 s (`ﷺ`, which stands for 18 letters). Time grows with the length for each of about 110 hostile patterns, also inside JSON and as bytes.
+- **Cost,** optimised, on a busy machine: a megabyte of log lines, JSON or pictures in base64 takes 0.02 to 0.08 s, a log with addresses, comments and backslashes in every line 0.6 s, because it is read in up to 18 ways, and the worst that we could make up about 2 s (a text that is packed again and again so that each way to read it shows another one, and that is masked as a whole in the end). Time grows with the length for each of about 140 hostile patterns, also inside JSON and as bytes.
+- **After the third review:** a text is read in every way that somebody could mean, and everything that any of them finds is masked. Whoever adds a way to read, or ends a value elsewhere, adds the cases to `policy/tests/values/reviewed.rs`; no line leaves it without a word about who decided that.
+- **For T317 and S6:** the numbers of tokens that some services send are still masked where the name is singular, as `promptTokenCount` of Gemini and `input_token_count`, because only `token_count` itself was decided. A rule by hand opens them.
 
 **T303 · The server's statement tree is fetched and read strictly** · `todo`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
