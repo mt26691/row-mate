@@ -155,8 +155,8 @@ REFRESH MATERIALIZED VIEW user_report; REFRESH MATERIALIZED VIEW m1; REFRESH MAT
 REFRESH MATERIALIZED VIEW mv_named; REFRESH MATERIALIZED VIEW mv_part;";
 
 /// Somebody who counts emails that begin with an `a`, as the view `v_count` does, finds one in both. The order is the
-/// other way round, and the lengths differ.
-const VALUES: [[(&str, &str); 10]; 2] = [
+/// other way round in the second, and the lengths differ.
+const VALUES: [[(&str, &str); 10]; 3] = [
     [
         ("{e1}", "vip@example.com"),
         ("{e2}", "ann@example.com"),
@@ -181,6 +181,18 @@ const VALUES: [[(&str, &str); 10]; 2] = [
         ("{b1}", "false"),
         ("{b2}", "true"),
     ],
+    [
+        ("{e1}", "uwe@mail.example"),
+        ("{e2}", "abe@mail.example"),
+        ("{e3}", "lea@mail.example"),
+        ("{e4}", "yan@mail.example"),
+        ("{p1}", "4441111"),
+        ("{p2}", "4440001"),
+        ("{p3}", "4449990"),
+        ("{p4}", "4442222"),
+        ("{b1}", "true"),
+        ("{b2}", "false"),
+    ],
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -192,6 +204,8 @@ pub(super) enum Twin {
     Shuffled(u64),
     /// Other masked values.
     Other,
+    /// Others again, but of any two the same one is the greater. The rows stand as in `Turned`.
+    SameOrder,
     /// The same, except for JSON that is kept as a text.
     OtherButTexts,
 }
@@ -200,14 +214,15 @@ pub(super) enum Twin {
 pub(super) fn rows(twin: Twin) -> String {
     let mut all = String::new();
     for (table, rows) in TABLES {
-        let is_first = match twin {
-            Twin::First | Twin::Turned | Twin::Shuffled(_) => true,
-            Twin::Other => false,
-            Twin::OtherButTexts => table.starts_with("hook"),
+        let values = match twin {
+            Twin::First | Twin::Turned | Twin::Shuffled(_) => 0,
+            Twin::OtherButTexts if table.starts_with("hook") => 0,
+            Twin::Other | Twin::OtherButTexts => 1,
+            Twin::SameOrder => 2,
         };
         let mut rows = rows.to_vec();
         match twin {
-            Twin::Turned => rows.reverse(),
+            Twin::Turned | Twin::SameOrder => rows.reverse(),
             Twin::Shuffled(number) => {
                 let mut dice = Dice::new(number);
                 for at in (1..rows.len()).rev() {
@@ -218,7 +233,7 @@ pub(super) fn rows(twin: Twin) -> String {
         }
         for row in rows {
             let mut row = row.to_owned();
-            for (name, value) in VALUES[usize::from(!is_first)] {
+            for (name, value) in VALUES[values] {
                 row = row.replace(name, value);
             }
             all += &format!("INSERT INTO {table} VALUES ({row});\n");

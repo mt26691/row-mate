@@ -1,11 +1,10 @@
 //! Who goes first on the one thread that parses.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
-use crate::language::{later, parser::tokens};
+use crate::language::later;
+use crate::language::parser::{Queue, Turn, tokens};
 
 /// Keeps the thread busy until the sender is dropped. The receiver says when it has begun.
 fn block() -> (Sender<()>, Receiver<()>) {
@@ -18,40 +17,26 @@ fn block() -> (Sender<()>, Receiver<()>) {
     (go_on, has_begun)
 }
 
-#[tokio::test]
-async fn a_person_does_not_wait_behind_an_agent() {
-    let (go_on, has_begun) = block();
-    tokio::task::spawn_blocking(move || has_begun.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    let order = Arc::new(Mutex::new(Vec::new()));
-    let agents = (0..40).map(|_| {
-        let order = order.clone();
-        tokio::spawn(later(move || order.lock().unwrap().push("agent")))
-    });
-    let agents: Vec<_> = agents.collect();
-    // They are asked for only once they run.
-    tokio::task::yield_now().await;
-    let person = {
-        let order = order.clone();
-        thread::spawn(move || {
-            let tokens = tokens("select 1").map(|tokens| tokens.len());
-            order.lock().unwrap().push("person");
-            tokens
-        })
-    };
-    thread::sleep(Duration::from_millis(50));
-    drop(go_on);
-    let tokens = tokio::task::spawn_blocking(move || person.join().unwrap());
-    assert_eq!(tokens.await.unwrap(), Some(2));
-    for agent in agents {
-        assert!(agent.await.unwrap().is_some());
+#[test]
+fn a_person_does_not_wait_behind_an_agent() {
+    let queue = Queue::new();
+    let (did, done) = channel();
+    for (who, turn) in [
+        ("agent 1", Turn::Later),
+        ("agent 2", Turn::Later),
+        ("person 1", Turn::First),
+        ("agent 3", Turn::Later),
+        ("person 2", Turn::First),
+    ] {
+        let did = did.clone();
+        queue.add(turn, move || did.send(who).unwrap());
     }
-    let order = order.lock().unwrap();
-    let place = order.iter().position(|who| *who == "person").unwrap();
-    // It hears of its answer a little after the thread has gone on.
-    assert!(order.len() == 41 && place < 35, "{place}");
+    for _ in 0..5 {
+        queue.next()();
+    }
+    let order: Vec<_> = done.try_iter().collect();
+    let expected = ["person 1", "person 2", "agent 1", "agent 2", "agent 3"];
+    assert_eq!(order, expected);
 }
 
 #[tokio::test]

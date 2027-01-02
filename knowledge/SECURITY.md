@@ -120,11 +120,11 @@ The human can unmask each of these. Unmasking an original takes its copies with 
   - a parameter whose value we know and that passes the same test.
 
   Anything computed asks, also when it comes through a subquery, a CTE, `UNION`, `VALUES` or `CASE`. The same holds for `IN`, `@>`, `NULLIF`, `CASE x WHEN`, `IS DISTINCT FROM` and the comparison of rows.
-- **Grouped,** by `GROUP BY`, `DISTINCT`, `UNION`, `INTERSECT`, `EXCEPT`, `PARTITION BY` or `count(DISTINCT …)`: free if every value that can stand there is stored or passes that test. If the statement adds a guess of its own, equal ones fall together **[v]**.
+- **Grouped,** as a text, by `GROUP BY`, `DISTINCT`, `UNION`, `INTERSECT`, `EXCEPT`, `PARTITION BY` or `count(DISTINCT …)`: free if every value that can stand there is stored or passes that test. If the statement adds a guess of its own, equal ones fall together **[v]**.
 - **Every order asks:** `<`, `ORDER BY`, also in a window or an aggregate, `DISTINCT ON`, `min`, `max`, `greatest`, `rank()`.
 - **Casts** are free to `text`, `json` and `jsonb`, and to types that cannot hold an object, such as a number, a time or an enum. `name`, `varchar(n)` and `char(n)` ask: they cut the text, and then nobody finds the key any more **[v]**.
 - **Equal by somebody's own rules asks.** A collation that a user created can call two different texts the same.
-- **Everything else asks:** `=` between two `jsonb` values, also in `meta = '{}'`, `LIKE`, `lower`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
+- **Everything else asks:** `=` between two `jsonb` values, also in `meta = '{}'`, a group of them, `LIKE`, `lower`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
 - **In a database that is not UTF-8,** a constant with a byte above 127 is not known. Our words are Unicode, and the server compares its own bytes.
 
 ### Results the human loaded
@@ -155,7 +155,7 @@ The agent reads them too, and nobody approved them for it. So:
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - After the text has begun to run, we look at it once more. That does not see a function or a schema that somebody changes and changes back in the moment between: only tables and views are locked. Who can do that has rights of their own on the database.
 - Whether a masked key is there, and whether its value is `NULL`, can show, as it does for a column: `jsonb_strip_nulls`, or the keys of a value that is shown.
-- The order of groups, and of rows that the statement itself does not order, can depend on masked values: the server sorts to find the equal ones. So `GROUP BY meta->'user'` and `row_number() OVER (PARTITION BY meta->'user')` can show which of two stored values sorts first. Nothing that the statement made up can stand among them.
+- **Groups come out sorted, and that is an order too.** `SELECT id, count(*) OVER (PARTITION BY meta->>'user') FROM orders` gives the ids in the order of the emails in `user`, and so does `GROUP BY meta->>'user'` with a `count(DISTINCT id)` **[v]**. Nothing that the statement made up can stand among them, so nobody can search for a value this way, only rank the stored ones. Asking here would also ask for `GROUP BY meta->>'src'`. Mask the whole column if that matters.
 - A materialized view keeps its rows when a view below it is replaced. If that one showed an email before and does not any more, the rows still hold it until the next `REFRESH`, and the definition no longer says so **[v]**. Mask the column by hand if that matters.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.

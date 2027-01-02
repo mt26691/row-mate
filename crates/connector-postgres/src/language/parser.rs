@@ -28,25 +28,21 @@ const STACK: usize = 4 << 20;
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// What waits for the thread.
-struct Waiting {
+#[derive(Clone, Copy)]
+pub(super) enum Turn {
     /// A person sits in front of it.
-    first: VecDeque<Job>,
-    later: VecDeque<Job>,
+    First,
+    Later,
 }
 
-struct Queue {
-    waiting: Mutex<Waiting>,
+/// What waits for the thread.
+pub(super) struct Queue {
+    /// Those that go first, and the others.
+    waiting: Mutex<(VecDeque<Job>, VecDeque<Job>)>,
     has_more: Condvar,
 }
 
-static QUEUE: Queue = Queue {
-    waiting: Mutex::new(Waiting {
-        first: VecDeque::new(),
-        later: VecDeque::new(),
-    }),
-    has_more: Condvar::new(),
-};
+static QUEUE: Queue = Queue::new();
 
 /// `false` if the system gives us no thread.
 static HAS_PARSER: LazyLock<bool> = LazyLock::new(|| {
@@ -72,18 +68,29 @@ fn queue() -> Option<&'static Queue> {
 }
 
 impl Queue {
-    fn add(&self, job: Job, in_which: fn(&mut Waiting) -> &mut VecDeque<Job>) {
+    pub(super) const fn new() -> Self {
+        Self {
+            waiting: Mutex::new((VecDeque::new(), VecDeque::new())),
+            has_more: Condvar::new(),
+        }
+    }
+
+    pub(super) fn add(&self, turn: Turn, job: impl FnOnce() + Send + 'static) {
         // Nothing can be half done in there, whatever happened to somebody who held it.
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        in_which(&mut waiting).push_back(job);
+        match turn {
+            Turn::First => waiting.0.push_back(Box::new(job)),
+            Turn::Later => waiting.1.push_back(Box::new(job)),
+        }
         self.has_more.notify_one();
     }
 
-    fn next(&self) -> Job {
+    /// Waits until there is one.
+    pub(super) fn next(&self) -> Job {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            let first = waiting.first.pop_front();
-            if let Some(job) = first.or_else(|| waiting.later.pop_front()) {
+            let first = waiting.0.pop_front();
+            if let Some(job) = first.or_else(|| waiting.1.pop_front()) {
                 return job;
             }
             let woken = self.has_more.wait(waiting);
@@ -107,7 +114,7 @@ pub(crate) async fn later<T: Send + 'static>(
             let _ = answer.send(work());
         }
     };
-    queue()?.add(Box::new(job), |waiting| &mut waiting.later);
+    queue()?.add(Turn::Later, job);
     result.await.ok()
 }
 
@@ -150,7 +157,7 @@ fn first<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option
         // Whoever asked stands still until this is there.
         let _ = answer.send(work());
     };
-    queue()?.add(Box::new(job), |waiting| &mut waiting.first);
+    queue()?.add(Turn::First, job);
     result.recv().ok()
 }
 

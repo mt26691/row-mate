@@ -28,8 +28,9 @@ struct Twins {
     turned: (PostgresSession, Database),
     other: (PostgresSession, Database),
     other_but_texts: (PostgresSession, Database),
-    /// Empty until something differs.
+    /// Empty until something differs, as the next one.
     shuffled: Vec<(PostgresSession, Database)>,
+    same_order: Option<(PostgresSession, Database)>,
 }
 
 async fn twin(version: u16, twin: Twin) -> (PostgresSession, Database) {
@@ -37,11 +38,14 @@ async fn twin(version: u16, twin: Twin) -> (PostgresSession, Database) {
     let login = proof::schema(&db).await;
     db.execute(&rows(twin)).await;
     let session = session(&login).await;
-    // What the server promises nobody is different here.
-    let settings = if twin == Twin::Turned {
-        "SET enable_hashagg = off; SET enable_hashjoin = off; SET enable_mergejoin = off"
-    } else {
-        ""
+    // What the server promises nobody is different here. It finds equal values by sorting or by hashing, and the rows
+    // come out in another order.
+    let settings = match twin {
+        Twin::Turned | Twin::SameOrder | Twin::Shuffled(1 | 4 | 7 | 10) => {
+            "SET enable_hashagg = off; SET enable_hashjoin = off; SET enable_mergejoin = off"
+        }
+        Twin::Shuffled(2 | 5 | 8 | 11) => "SET enable_sort = off; SET enable_nestloop = off",
+        _ => "",
     };
     ask(&session, settings).await;
     ready(&session).await;
@@ -66,7 +70,13 @@ enum Found {
     /// Not even the same database says the same twice.
     Unsteady,
     Alike,
-    Different(Sight, Sight),
+    Different {
+        mine: Sight,
+        theirs: Sight,
+        /// It is the same again with other masked values that sort alike. The order of groups, which nobody promises, can
+        /// do that too, see "Known limits" in `SECURITY.md`. Mostly that shows as [`Found::Unsteady`], but not always.
+        is_only_order: bool,
+    },
 }
 
 impl Twins {
@@ -90,6 +100,7 @@ impl Twins {
             other,
             other_but_texts,
             shuffled: Vec::new(),
+            same_order: None,
         }
     }
 
@@ -146,9 +157,9 @@ impl Twins {
                 return Found::Unsteady;
             }
         }
-        // Equal rows come in the order that sorting leaves them in, and that depends on all values. So a few of these
-        // have to agree.
-        for number in 0..6 {
+        // Equal rows come in the order that sorting leaves them in, and that depends on all values. So all of these have
+        // to agree.
+        for number in 0..12 {
             if self.shuffled.len() == number {
                 let order = Twin::Shuffled(number as u64 + 1);
                 self.shuffled.push(twin(self.version, order).await);
@@ -157,7 +168,15 @@ impl Twins {
                 return Found::Unsteady;
             }
         }
-        Found::Different(mine, theirs)
+        if self.same_order.is_none() {
+            self.same_order = Some(twin(self.version, Twin::SameOrder).await);
+        }
+        let alike = self.same_order.as_ref().unwrap();
+        Found::Different {
+            is_only_order: sight(&alike.0, text, Some(outputs)).await == mine,
+            mine,
+            theirs,
+        }
     }
 }
 
@@ -308,7 +327,12 @@ async fn the_twins_show_what_a_statement_gives_away() {
         let facts = twins.desk.look(text).await.unwrap();
         let clean = vec![Output::Clean; outputs(&facts).len()];
         let found = twins.look(text, &clean).await;
-        assert!(matches!(found, Found::Different(..)), "{found:?}: {text}");
+        let Found::Different { is_only_order, .. } = found else {
+            panic!("{found:?}: {text}");
+        };
+        let is_sorted = ["(id order by", "over (order by", "distinct on"];
+        let is_sorted = is_sorted.iter().any(|by| text.contains(by));
+        assert_eq!(is_only_order, is_sorted, "{text}");
     }
     for text in [
         "select meta->>'src', count(*) from orders group by 1",
@@ -330,6 +354,7 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
         let now = UNIX_EPOCH.elapsed().unwrap();
         now.as_secs() << 20
     };
+    let mut all_found = 0;
     for version in versions() {
         let mut twins = Twins::on(version).await;
         let grammar = grammar::Grammar::of(&twins.desk.session).await;
@@ -359,9 +384,16 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
                 Found::Asks => 2,
                 Found::Unsteady => 3,
                 Found::Alike => 4,
-                Found::Different(mine, theirs) => {
+                Found::Different {
+                    mine,
+                    theirs,
+                    is_only_order,
+                } => {
                     found += 1;
-                    println!("{version} {seed}: {text}\n    {mine:.200?}\n    {theirs:.200?}");
+                    let why = if is_only_order { "order" } else { "VALUE" };
+                    println!(
+                        "{version} {seed} {why}: {text}\n    {mine:.200?}\n    {theirs:.200?}"
+                    );
                     5
                 }
             };
@@ -370,6 +402,7 @@ async fn whatever_runs_freely_looks_the_same_with_other_masked_values() {
         println!(
             "{version}: {made} made; refused, same, asks, unsteady, alike, different: {counts:?}, by grammar and from cases"
         );
-        assert_eq!(found, 0, "{version}: see above");
+        all_found += found;
     }
+    assert_eq!(all_found, 0, "see above");
 }
