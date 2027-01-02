@@ -1001,10 +1001,13 @@ Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every stat
 - **Done when:** random worlds of entries, read with random page sizes, give each entry once and in order. 2,500 entries with 1,200 on one timestamp are 2,500. It asks up to and with the oldest timestamp, drops what it had, and asks with a higher limit if a full page brought nothing new. Fewer entries than asked for, with exit code 0, mean that the range is complete.
 - **Careful:** `…59.12Z` and `…59.120Z` are the same moment. An entry is known by log name, timestamp and `insertId`, and never by its text: two equal lines are two entries. An entry that Google receives late, older than what is loaded, is missing until the next run. Say that in the documentation, not in the app.
 
-**T2206 · Each project has its budget** · `todo`
+**T2206 · Each project has its budget** · `review`
 `connector-gcloud`, module `budget` · LOG-9 · waits for nothing
 - **Done when,** with a clock of the test: 40 requests in any 60 s for one project, over all its sources. One is reserved for each 1,000 entries. Who finds none learns the second in which one is free. The 41st waits. If Google says that its limit is reached, nothing is left until the next minute. Of 21 requests of agents in a minute the last is refused, and the human still has 20.
 - **Careful:** what a run really costs is known neither before nor after. gcloud asks on by itself when pages are short or empty, and five times when Google says that the quota is used up. So the number in the status bar is ours and not Google's. Agents have no caller before S5; the rule for them is here because it is the same table.
+- **Decided here:** after Google's word nothing is left for 60 s from that moment, not until the clock shows a new minute. A call that costs more than a whole budget gets a whole one, or it would wait forever. Agents get at most 20, and only what the human leaves.
+- **For T2209:** `take` gives the moment in which to ask again. It keeps no place in a queue, so ask again then, and not before.
+- **For T2208:** `left` answers from memory, for a human or an agent.
 
 **T2207 · A call hands its output on as it arrives** · `todo`
 `google`, module `call` · LOG-5, LOG-10 · after T2005, T2201
