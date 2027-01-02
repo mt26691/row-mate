@@ -25,6 +25,8 @@ pub struct MemoryStore {
     pub tabs_gate: Gate,
     pub keychain_gate: Gate,
     tab_saves: Arc<AtomicUsize>,
+    /// Each password that the keychain ever took, one after the other.
+    stored: Arc<Mutex<Vec<(SourceId, Secret)>>>,
 }
 
 /// Before a part of the store that can hang.
@@ -124,6 +126,13 @@ impl MemoryStore {
             .any(|(other, ..)| *other == source)
     }
 
+    /// The passwords that the keychain took after the first so many.
+    #[allow(dead_code, reason = "only the tests about passwords need it")]
+    pub fn stored_after(&self, count: usize) -> Vec<(SourceId, Secret)> {
+        let stored = self.stored.lock().expect("nobody panics with it");
+        stored[count..].to_vec()
+    }
+
     /// A source as it is on the disk now.
     pub fn saved_source(&self, source: SourceId) -> Option<Source> {
         let kept = self.kept();
@@ -211,6 +220,8 @@ impl SourceStore for MemoryStore {
         kept.passwords.retain(|(other, ..)| *other != source);
         let entry = (source, Some(login.clone()), password.clone());
         kept.passwords.push(entry);
+        let mut stored = self.stored.lock().expect("nobody panics with it");
+        stored.push((source, password.clone()));
         Ok(())
     }
 
@@ -243,7 +254,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
-        if self.disk_is_full.load(Ordering::Relaxed) {
+        if !self.has_room() {
             return Err(StoreError::NotWritable);
         }
         self.kept().sources.retain(|other| other.id != source);
