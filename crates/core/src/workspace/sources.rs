@@ -1,12 +1,12 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use super::{Workspace, done, note};
 use crate::{
     AgentMode, Applied, CancelReason, Effect, Environment, Event, Forget, GivenFor, Hidden,
-    PasswordAnswer, PasswordChange, PasswordQuestion, PasswordState, Rejection, Removal, Reply,
-    Secret, SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, StoredSources,
-    Timestamp,
+    InstanceAddress, PasswordAnswer, PasswordChange, PasswordQuestion, PasswordState, Rejection,
+    Removal, Reply, Secret, SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError,
+    StoredSources, Timestamp,
 };
 
 impl Workspace {
@@ -55,55 +55,125 @@ impl Workspace {
         password: PasswordChange,
     ) -> Result<Applied, Rejection> {
         let old = self.usable(id)?.clone();
-        let goes_elsewhere = old.config != config;
-        let is_same_login = old.config.is_same_login(&config);
-        let forgets = password == PasswordChange::Forget || !is_same_login;
-        let source = Arc::new(Source {
+        let password = match (&old.config, &config) {
+            (SourceConfig::Postgres(_), SourceConfig::Postgres(_)) => password,
+            (SourceConfig::BigQuery(_), SourceConfig::BigQuery(_)) => match password {
+                PasswordChange::Keep | PasswordChange::Forget => PasswordChange::Keep,
+                PasswordChange::New(_) => return Err(Rejection::NeedsNoPassword),
+            },
+            (SourceConfig::Postgres(_), SourceConfig::BigQuery(_))
+            | (SourceConfig::BigQuery(_), SourceConfig::Postgres(_)) => {
+                return Err(Rejection::OtherKind);
+            }
+        };
+        let config = old.config.typed_over(config);
+        let mut applied = done(None, None);
+        let now = Source {
             id,
             name,
             environment,
             config,
+            password: old.password,
+            group: old.group.clone(),
+        };
+        if let Some(source) = self.becomes(&old, now, password, &mut applied) {
+            applied.effects.insert(0, Effect::SaveSource(source));
+        }
+        Ok(applied)
+    }
+
+    /// Checks all of them first, so that all are changed or none.
+    pub(super) fn follow_instances(
+        &mut self,
+        to: &[InstanceAddress],
+    ) -> Result<Applied, Rejection> {
+        for to in to {
+            self.followed(to)?;
+        }
+        let mut applied = done(None, None);
+        let mut saved = BTreeSet::new();
+        for to in to {
+            let (old, config) = self.followed(to)?;
+            let now = Source {
+                config,
+                ..Source::clone(&old)
+            };
+            let source = self.becomes(&old, now, PasswordChange::Keep, &mut applied);
+            saved.extend(source.map(|source| source.id));
+        }
+        if !saved.is_empty() {
+            let saved = saved.iter().map(|id| Source::clone(&self.sources[id]));
+            let saved: Vec<_> = saved.collect();
+            applied.effects.insert(0, Effect::SaveSources(saved.into()));
+        }
+        Ok(applied)
+    }
+
+    fn followed(&self, to: &InstanceAddress) -> Result<(Arc<Source>, SourceConfig), Rejection> {
+        let source = self.usable(to.source)?;
+        let config = match &source.config {
+            SourceConfig::Postgres(config) => config.followed(to),
+            // Its account and project are its place, and nobody moves them.
+            SourceConfig::BigQuery(_) => None,
+        };
+        let config = config.ok_or(Rejection::OtherInstance)?;
+        Ok((source.clone(), SourceConfig::Postgres(config)))
+    }
+
+    /// What follows from a change of `old`, except for saving it: returns the source for that, if it is wanted. The
+    /// state of its password comes from `password`, and its kind is the same.
+    fn becomes(
+        &mut self,
+        old: &Arc<Source>,
+        now: Source,
+        password: PasswordChange,
+        applied: &mut Applied,
+    ) -> Option<Arc<Source>> {
+        let id = old.id;
+        let goes_elsewhere = !old.config.is_same_place(&now.config);
+        let is_same_login = old.config.is_same_login(&now.config);
+        let needs_none = old.password == PasswordState::NotNeeded;
+        let stays = needs_none || password == PasswordChange::Keep && is_same_login;
+        let forgets = !needs_none && (password == PasswordChange::Forget || !is_same_login);
+        let source = Arc::new(Source {
             password: match password {
+                _ if stays => old.password,
                 PasswordChange::New(_) => PasswordState::Saving,
-                PasswordChange::Keep if is_same_login => old.password,
                 PasswordChange::Keep | PasswordChange::Forget => PasswordState::NotGiven,
             },
-            group: old.group.clone(),
+            ..now
         });
         let before = old.password;
-        let mut applied = done(None, None);
-        let is_different = source != old;
+        let is_different = source != *old;
         if is_different {
             self.sources.insert(id, source.clone());
-            applied.events.push(Event::SourceChanged(id));
+            note(applied, Event::SourceChanged(id));
         }
         // What the disk refused can be tried again as it is.
-        if is_different || !self.is_saved(id) {
-            applied.effects.push(Effect::SaveSource(source));
-        }
+        let to_save = (is_different || !self.is_saved(id)).then_some(source);
         if goes_elsewhere {
             // Whoever answers now has read the new host in the form, and the run would still go to the old one.
-            self.do_not_connect(id, &mut applied);
+            self.do_not_connect(id, applied);
             let on_it = self.tabs.iter().filter(|tab| tab.source == id);
             self.behind.extend(on_it.map(|tab| tab.id));
         }
         if goes_elsewhere || password != PasswordChange::Keep {
-            self.sessions_are_outdated(id, &mut applied);
+            self.sessions_are_outdated(id, applied);
         }
         if forgets {
             let when = match password {
                 PasswordChange::Forget => Forget::Now,
                 PasswordChange::Keep | PasswordChange::New(_) => Forget::OnceSaved,
             };
-            self.forget_password(id, before, when, &mut applied);
+            self.forget_password(id, before, when, applied);
         }
         if let PasswordChange::New(password) = password {
             // What is known of the one before, the runtime has just heard.
             let may_be_stored = !forgets && self.may_be_stored(id, before);
-            self.save_password(id, password, may_be_stored, &mut applied);
+            self.save_password(id, password, may_be_stored, applied);
         }
-        self.adjust_to(id, (old.environment, &old.config), &mut applied);
-        Ok(applied)
+        self.adjust_to(id, (old.environment, &old.config), applied);
+        to_save
     }
 
     /// Also if there seems to be none: one can be on its way, and what is told about it must not count for the next one.
@@ -152,6 +222,7 @@ impl Workspace {
     ) -> Result<Applied, Rejection> {
         let before = self.usable(id)?.password;
         let may_be_stored = self.may_be_stored(id, before);
+        // First, because it refuses a source that needs none.
         let mut applied = done(self.set_password_state(id, PasswordState::Saving)?, None);
         self.save_password(id, password, may_be_stored, &mut applied);
         Ok(applied)
@@ -190,6 +261,7 @@ impl Workspace {
             }
             PasswordState::Saving | PasswordState::InKeychain => Ok(done(None, None)),
             PasswordState::NotGiven => Err(Rejection::TooLate),
+            PasswordState::NotNeeded => Err(Rejection::NeedsNoPassword),
         }
     }
 
@@ -226,7 +298,8 @@ impl Workspace {
         }
     }
 
-    /// Returns the event if this is news.
+    /// Returns the event if this is news. A source that needs no password never learns of one, and no other source ever
+    /// needs none.
     fn set_password_state(
         &mut self,
         id: SourceId,
@@ -235,6 +308,10 @@ impl Workspace {
         let source = self.sources.get_mut(&id).ok_or(Rejection::UnknownSource)?;
         if source.password == state {
             return Ok(None);
+        }
+        let needs_none = |state| state == PasswordState::NotNeeded;
+        if needs_none(state) || needs_none(source.password) {
+            return Err(Rejection::NeedsNoPassword);
         }
         Arc::make_mut(source).password = state;
         Ok(Some(Event::SourceChanged(id)))
@@ -274,9 +351,11 @@ impl Workspace {
         applied
             .effects
             .extend(tabs.map(|tab| Effect::EndSession { tab: tab.id }));
+        // Where there never was one, a keychain that refuses must not keep the source.
+        let needs_none = |source: &Arc<Source>| source.password == PasswordState::NotNeeded;
         applied.effects.push(Effect::RemoveSource {
             source: id,
-            leave_password,
+            leave_password: leave_password || self.source(id).is_some_and(needs_none),
         });
         Ok(applied)
     }
@@ -332,6 +411,13 @@ impl Workspace {
             }
             SourceChange::Password(state) => self.password_is(id, state),
             SourceChange::Forgotten => self.password_is_forgotten(id),
+            SourceChange::PasswordLeftBehind
+                if self
+                    .source(id)
+                    .is_some_and(|source| source.password == PasswordState::NotNeeded) =>
+            {
+                Err(Rejection::NeedsNoPassword)
+            }
             SourceChange::PasswordLeftBehind => {
                 if self.removal(id) == Some(Removal::UnderWay) {
                     self.going_without.insert(id);
@@ -357,9 +443,10 @@ impl Workspace {
             PasswordState::InKeychain => true,
             // The runtime takes it out now, and says so if it stays once more.
             PasswordState::OnlyThisSessionByChoice => true,
-            PasswordState::NotGiven | PasswordState::Saving | PasswordState::OnlyThisSession => {
-                false
-            }
+            PasswordState::NotGiven
+            | PasswordState::Saving
+            | PasswordState::OnlyThisSession
+            | PasswordState::NotNeeded => false,
         };
         if is_tried_again && self.left_passwords.remove(&id) {
             note(&mut applied, Event::SourceChanged(id));

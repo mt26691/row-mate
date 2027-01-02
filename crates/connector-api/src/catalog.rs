@@ -18,8 +18,12 @@ use crate::{DatabaseError, Hidden, RelationRef, RunError, Timestamp};
 pub enum CatalogScope {
     /// Which schemas there are. Small enough to be read before anyone opens one.
     Schemas,
-    /// Everything in the schema with this name, and nothing that has to be read later.
+    /// Everything in the schema with this name. What the server tells only table by table is not in it, see
+    /// [`Relation::columns`].
     Schema(String),
+    /// One of [`Schema::relations`] with all that can be known about it, so not a partition. For those whose columns did
+    /// not come with their schema.
+    Relation { schema: String, name: String },
 }
 
 /// A piece of a scope, in the order in which they come. So the human can use the first tables while the others are still
@@ -28,7 +32,8 @@ pub enum CatalogScope {
 pub enum CatalogPart {
     /// All there is for [`CatalogScope::Schemas`]. From here on everything is for [`CatalogScope::Schema`].
     Schemas(SchemaList),
-    /// Some more of them, each one complete. All together in the order of their names, and none twice.
+    /// Some more of them, each one as complete as this scope has it. All together in the order of their names, and none
+    /// twice. For [`CatalogScope::Relation`] it is that one, with its columns, and nothing else comes.
     Relations(Vec<Relation>),
     /// All of them. Comes once, also if there are none.
     Functions(Listed<Function>),
@@ -59,9 +64,9 @@ pub struct SchemaInfo {
     pub name: String,
     /// It belongs to the server itself, so the tree hides it at first.
     pub is_system: bool,
-    /// How many tables it has, with foreign ones, and without partitions and what an extension brought. This is known
-    /// before anyone opens it.
-    pub tables: u64,
+    /// How many tables it has, with foreign ones, and without partitions and what an extension brought. `None` if the
+    /// server does not say so before the schema is read.
+    pub tables: Option<u64>,
     pub comment: Option<Hidden<String>>,
     /// `None` if the role may look into it.
     pub no_access: Option<NoAccess>,
@@ -126,19 +131,141 @@ pub struct Relation {
     /// What the server believes, which can be old. `None` if it has never counted, and for a view. Of a table with
     /// partitions it is the sum of theirs, and `None` if one of them is not known.
     pub rows: Option<u64>,
+    /// What its rows take where the server keeps them, in bytes. `None` if nobody knows, or if the server does not say.
+    pub size: Option<u64>,
     pub comment: Option<Hidden<String>>,
-    /// In the order of the table.
-    pub columns: Vec<Column>,
+    /// In the order of the table. `None` while nobody has read them, which is no table without columns. Then `rows`,
+    /// `size`, `comment`, `keys` and `indexes` are not known either, and [`CatalogScope::Relation`] brings all of them.
+    pub columns: Option<Vec<Column>>,
     /// The primary key first.
     pub keys: Vec<Key>,
     /// Without those that only serve a key, which would be listed twice otherwise.
     pub indexes: Vec<Index>,
     /// `None` if it is no partitioned table. One that has no partitions yet has an empty list.
     pub partitions: Option<Partitions>,
+    /// The column that decides which parts of the table a statement reads, where the server keeps the parts to itself.
+    /// Where it shows them, see [`Self::partitions`].
+    pub partition_column: Option<PartitionColumn>,
+    /// The columns by which the rows lie together, the first one first. Empty if there are none.
+    pub clustering: Vec<String>,
+    /// If it stands for many tables whose names differ only in the date at their end. Its own name ends in `*` then.
+    pub days: Option<Days>,
     /// The name of the extension that brought it along, such as `postgis` for `spatial_ref_sys`. `None` if somebody here
     /// made it, and also if the role may not know. An extension can bring hundreds of things, so the tree puts them into
     /// one row, and a search finds them all the same.
     pub extension: Option<String>,
+}
+
+impl Relation {
+    /// One of which only its name and its kind are known.
+    pub fn new(relation: RelationRef, kind: RelationKind) -> Self {
+        Self {
+            relation,
+            kind,
+            rows: None,
+            size: None,
+            comment: None,
+            columns: None,
+            keys: Vec::new(),
+            indexes: Vec::new(),
+            partitions: None,
+            partition_column: None,
+            clustering: Vec::new(),
+            days: None,
+            extension: None,
+        }
+    }
+
+    /// Those that are known. Ask [`Self::columns`] before saying that there are none.
+    pub fn known_columns(&self) -> &[Column] {
+        self.columns.as_deref().unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartitionColumn {
+    /// Can be one that is not in [`Relation::columns`], if the server adds it itself.
+    pub name: String,
+    /// The server refuses every statement that has no condition on it.
+    pub needs_filter: bool,
+}
+
+/// Tables with the same name but for the date at its end, such as `events_20270101`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Days {
+    /// What all their names begin with, such as `events_`.
+    pub prefix: String,
+    /// The newest first, and none twice. Never empty.
+    pub all: Vec<Day>,
+}
+
+impl Days {
+    /// The name of the table for this day.
+    pub fn name_of(&self, day: Day) -> String {
+        format!("{}{day}", self.prefix)
+    }
+}
+
+/// A day of the calendar. [`fmt::Display`] writes it as such names do: `20270101`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Day {
+    year: u16,
+    month: u8,
+    day: u8,
+}
+
+impl Day {
+    /// `None` if the calendar does not have it.
+    pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
+        let is_leap =
+            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        let days = match month {
+            2 if is_leap => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1..=12 => 31,
+            _ => return None,
+        };
+        let is_there = (1..=9999).contains(&year) && (1..=days).contains(&day);
+        is_there.then_some(Self { year, month, day })
+    }
+
+    /// Splits a name that ends in the eight digits of a day, such as `events_20270101`, into what stands before it and
+    /// the day. More digits are another number, and no day.
+    pub fn at_end_of(name: &str) -> Option<(&str, Self)> {
+        let (prefix, digits) = name.split_at_checked(name.len().checked_sub(8)?)?;
+        if prefix.ends_with(|last: char| last.is_ascii_digit())
+            || !digits.bytes().all(|digit| digit.is_ascii_digit())
+        {
+            return None;
+        }
+        let day = Self::new(
+            digits[..4].parse().ok()?,
+            digits[4..6].parse().ok()?,
+            digits[6..].parse().ok()?,
+        )?;
+        Some((prefix, day))
+    }
+
+    pub fn year(self) -> u16 {
+        self.year
+    }
+
+    /// From 1.
+    pub fn month(self) -> u8 {
+        self.month
+    }
+
+    /// From 1.
+    pub fn day(self) -> u8 {
+        self.day
+    }
+}
+
+impl fmt::Display for Day {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04}{:02}{:02}", self.year, self.month, self.day)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -162,6 +289,9 @@ pub struct Column {
     /// Where its value comes from if nobody gives one. `None` means NULL.
     pub default: Option<ColumnDefault>,
     pub comment: Option<Hidden<String>>,
+    /// What one value, or each element of a list, consists of. Empty for a column without fields, and for one whose
+    /// server has them as a type of its own, see [`TypeKind::Composite`].
+    pub fields: Vec<Column>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,6 +407,15 @@ pub struct CatalogView {
     pub schemas: Cached<SchemaList>,
     /// By name. One that is missing was never asked for, which is not the same as empty.
     pub contents: BTreeMap<String, Cached<Schema>>,
+    /// Relations that were read one by one, by their schema and name. What stands here counts for what the one in
+    /// [`Schema::relations`] does not know. One that is missing was never asked for.
+    pub relations: BTreeMap<String, BTreeMap<String, Cached<Relation>>>,
+}
+
+impl CatalogView {
+    pub fn relation(&self, schema: &str, name: &str) -> Option<&Cached<Relation>> {
+        self.relations.get(schema)?.get(name)
+    }
 }
 
 /// One scope: what was read last, and what is going on with it.

@@ -20,8 +20,12 @@
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow-keychain`: it takes ten seconds to delete a password, as if somebody was asked.
 //! - `not-understood`: two of the `sources` are from a newer version.
-//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`: what the schemas contain and how they
-//!   come, see `look/catalog.rs`.
+//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`, `columns-later`: what the schemas contain
+//!   and how they come, see `look/catalog.rs`.
+//! - `listens`: agents can call on port 7433, and nobody does. `calls`: each one that is connected calls three seconds
+//!   later, which the example plays. `stranger`: somebody else calls instead, with a token that nobody has. `agents`: two
+//!   were connected before the start, and without `listens` they cannot call any more. `no-rules`: what was decided about
+//!   agents cannot be read.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -65,6 +69,10 @@ mod store;
 #[path = "look/catalog.rs"]
 mod catalog;
 
+#[cfg(feature = "driver")]
+#[path = "look/calls.rs"]
+mod calls;
+
 use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
 use std::{
     env,
@@ -74,16 +82,16 @@ use std::{
     time::{Duration, SystemTime},
 };
 use store::MemoryStore;
-use tandem_app::desk::{NoWiring, Trouble, Wiring};
+use tandem_app::desk::{ForAgents, NoWiring, Trouble, Wiring};
 use tandem_core::{
-    ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, GroupName,
-    NoRun, PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source,
-    SourceConfig, SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId, TlsMode,
-    Unreadable, UnreadableSource,
+    Client, ClientId, ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError,
+    Environment, GroupName, NoRun, PasswordState, PostgresConfig, Revision, RunId, Secret,
+    SetAside, Side, Source, SourceConfig, SourceId, StoreError, Stored, StoredAgents,
+    StoredSources, StoredWorkspace, Tab, TabId, TlsMode, TokenHash, Unreadable, UnreadableSource,
 };
 use tandem_runtime::{
-    ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
-    SourceDraft, SourceReport, TlsReport, Workers,
+    ColumnKind, DatabaseReport, Findings, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy,
+    Parts, Runtime, SourceDraft, SourceReport, TlsReport, Workers,
 };
 use tandem_testkit::{
     FakeConnector, Script, column, database_error, policy::Gate, records, script,
@@ -161,14 +169,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,
-        server: "PostgreSQL 16.4".into(),
-        tls: Some(TlsReport {
-            version: "TLS 1.3".into(),
-            verified: true,
+        found: Findings::Database(DatabaseReport {
+            server: "PostgreSQL 16.4".into(),
+            tls: Some(TlsReport {
+                version: "TLS 1.3".into(),
+                verified: true,
+            }),
+            role: "linh_ro".into(),
+            readable_tables: 18,
+            writable_tables: 0,
         }),
-        role: "linh_ro".into(),
-        readable_tables: 18,
-        writable_tables: 0,
     });
     if asked("found") {
         connector.set_found(found());
@@ -211,6 +221,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 path: "/home/user/.local/share/tandem/tandem-damaged-1.db".into(),
                 last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
             }),
+            agents: match asked("no-rules") {
+                true => Err(StoreError::NotReadable),
+                false => Ok(agents(asked("agents"))),
+            },
             ..Stored::default()
         },
         runtime,
@@ -218,6 +232,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         ids,
         gate: Box::new(Gate),
         account: Box::new(|source| format!("3f00c9/{source}")),
+        for_agents: asked("listens").then(|| ForAgents {
+            port: 7433,
+            program: Some("/opt/tandem/bin/tandem".into()),
+        }),
     };
     let (slow, trouble) = (asked("slow"), trouble(&asked));
     let opening = async move {
@@ -232,13 +250,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             None => Ok(wiring),
         }
     };
-    tandem_app::run_with(
-        opening,
-        pending(),
-        async || pending().await,
-        move || workers.finish(&closer),
-    )?;
+    let before_exit = move || workers.finish(&closer);
+    #[cfg(feature = "driver")]
+    if let Some(who) = calls::Who::asked_for(&asked) {
+        let play = move |desk: &_, cx: &mut _| calls::follow(who, desk, cx);
+        tandem_app::run_and_play(opening, before_exit, play)?;
+        return Ok(());
+    }
+    tandem_app::run_with(opening, pending(), async || pending().await, before_exit)?;
     Ok(())
+}
+
+fn agents(known: bool) -> StoredAgents {
+    let yesterday = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+    let names = ["Claude Code", "Payments terminal"].into_iter().zip(1_u8..);
+    let clients = names.filter(|_| known).map(|(name, number)| {
+        let id = ClientId::new(number.into());
+        let client = Client {
+            id,
+            name: name.into(),
+            token: TokenHash::new([number; 32]),
+            token_since: yesterday.into(),
+        };
+        (id, client.into())
+    });
+    StoredAgents {
+        clients: clients.collect(),
+        ..StoredAgents::default()
+    }
 }
 
 /// Names that do not fit, and one in Vietnamese.
@@ -538,6 +577,7 @@ fn postgres(host: &str, database: &str, role: &str) -> SourceConfig {
         schema: None,
         tls: TlsMode::at_first(host),
         authority: None,
+        instance: None,
     })
 }
 

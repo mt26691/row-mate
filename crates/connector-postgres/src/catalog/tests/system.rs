@@ -23,7 +23,7 @@ async fn every_table_and_view_of_postgresql_opens_with_the_columns_that_the_tree
                 assert!(end.is_ok(), "{text} {end:?}");
                 let shown = rows.columns().unwrap().iter();
                 let shown: Vec<_> = shown.map(|column| column.name.as_str()).collect();
-                let known = relation.columns.iter();
+                let known = relation.known_columns().iter();
                 let known: Vec<_> = known.map(|column| column.name.as_str()).collect();
                 assert_eq!(shown, known, "{text}");
             }

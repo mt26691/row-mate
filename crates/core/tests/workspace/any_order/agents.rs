@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tandem_core::*;
 
 use super::World;
+use super::keychain::login_of;
 use crate::desk::{CLIENT, Judge, column, relation};
 
 /// What all sources in these tests start with.
@@ -62,6 +63,26 @@ fn same_name(one: &ColumnRef, other: &ColumnRef) -> bool {
 
 fn about(source: &Source) -> (Environment, SourceConfig) {
     (source.environment, source.config.clone())
+}
+
+/// These tests change nothing but the address, and all that Google has named is one instance.
+fn is_same_database(one: &SourceConfig, other: &SourceConfig) -> bool {
+    let address = |config: &SourceConfig| match config {
+        SourceConfig::Postgres(config) => config.host.to_string(),
+        SourceConfig::BigQuery(config) => config.project.to_string(),
+    };
+    address(one) == address(other) || (is_from_google(one) && is_from_google(other))
+}
+
+/// Google has named the address that is there.
+pub fn is_from_google(config: &SourceConfig) -> bool {
+    match config {
+        SourceConfig::Postgres(config) => {
+            let way = config.instance.as_ref().map(|instance| instance.way);
+            way.is_some_and(|way| way != Way::ByHand)
+        }
+        SourceConfig::BigQuery(_) => false,
+    }
 }
 
 fn numbers(column: &ColumnRef) -> (u32, u32) {
@@ -141,14 +162,20 @@ impl Agents {
                 let (old, new) = (before.source(*source), after.source(*source));
                 let (old, new) = (old.unwrap(), new.unwrap());
                 let said = self.said(*source);
-                let production = Environment::Production;
-                if new.environment == production && old.environment != production {
-                    said.draft = false;
-                }
-                if old.config != new.config {
-                    // These tests change nothing but the host.
+                if old.environment != new.environment || !is_same_database(&old.config, &new.config)
+                {
                     said.draft = false;
                     said.shown.clear();
+                }
+            }
+            Command::FollowInstances(all) => {
+                for id in all.iter().map(|to| to.source) {
+                    let (old, new) = (before.source(id), after.source(id));
+                    if !is_same_database(&old.unwrap().config, &new.unwrap().config) {
+                        let said = self.said(id);
+                        said.draft = false;
+                        said.shown.clear();
+                    }
                 }
             }
             Command::ClientSeen(Caller::Client { id, token, .. }) => {
@@ -167,11 +194,17 @@ impl Agents {
         }
     }
 
-    /// What was written down about a source holds only for the same label and the same address.
+    /// What was written down about a source holds only for the same label and the same database.
     pub fn restarted(&mut self, workspace: &Workspace, mut said: BTreeMap<SourceId, Said>) {
         for (id, said) in &mut said {
             let now = workspace.source(*id).map(|now| about(now));
-            if said.about.take() != now {
+            let same = match (said.about.take(), now) {
+                (Some((then, before)), Some((now, after))) => {
+                    then == now && is_same_database(&before, &after)
+                }
+                (then, now) => then == now,
+            };
+            if !same {
                 said.draft = false;
                 said.shown.clear();
             }
@@ -238,6 +271,7 @@ impl World {
             let said = said.unwrap_or_default();
             let mode = workspace.agent_mode(source.id);
             assert_eq!(mode == AgentMode::Draft, said.draft);
+            assert!(mode == AgentMode::Off || login_of(source).is_some());
             let policy = workspace.policy(source.id);
             assert!(!policy.for_production || source.environment == Environment::Production);
         }

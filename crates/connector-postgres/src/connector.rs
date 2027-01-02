@@ -3,14 +3,18 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tandem_connector_api::{
-    AddressError, Capabilities, ConnectError, Connector, FoundSources, Language, PostgresConfig,
-    Secret, Session, SourceConfig, SourceDraft, SourceReport,
+    AddressError, Capabilities, ConnectCause, ConnectError, Connector, DatabaseReport, Findings,
+    FoundSources, Language, PostgresConfig, Secret, Session, SourceConfig, SourceDraft,
+    SourceReport,
 };
 
 use crate::connect::{Deadline, LIMIT, look_around, open};
 use crate::language::PostgresLanguage;
 use crate::session::PostgresSession;
 use crate::sources::{self, Places};
+
+/// RUN-1. A server that is well ends a statement within a second (RUN-2).
+const CANCEL: Duration = Duration::from_secs(5);
 
 /// PostgreSQL, for all sources of the app.
 pub struct PostgresConnector {
@@ -53,11 +57,14 @@ impl Connector for PostgresConnector {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             transactions: false,
-            cancel: true,
+            cancel: Some(CANCEL),
             explain: false,
             time_range: false,
             follow: false,
             editable_rows: false,
+            password: true,
+            estimate: false,
+            rows_later: false,
         }
     }
 
@@ -78,7 +85,7 @@ impl Connector for PostgresConnector {
         to: &SourceConfig,
         password: Option<&Secret>,
     ) -> Result<SourceReport, ConnectError> {
-        let SourceConfig::Postgres(to) = to;
+        let to = postgres(to)?;
         let (mut session, took) = self.open(to, password).await?;
         let report = Deadline::after(self.limit)
             .keep(
@@ -90,11 +97,13 @@ impl Connector for PostgresConnector {
         session.leave().await;
         Ok(SourceReport {
             took,
-            server: report.server,
-            tls,
-            role: report.role,
-            readable_tables: report.readable_tables,
-            writable_tables: report.writable_tables,
+            found: Findings::Database(DatabaseReport {
+                server: report.server,
+                tls,
+                role: report.role,
+                readable_tables: report.readable_tables,
+                writable_tables: report.writable_tables,
+            }),
         })
     }
 
@@ -103,8 +112,20 @@ impl Connector for PostgresConnector {
         to: &SourceConfig,
         password: Option<&Secret>,
     ) -> Result<Arc<dyn Session>, ConnectError> {
-        let SourceConfig::Postgres(to) = to;
+        let to = postgres(to)?;
         let (session, _) = self.open(to, password).await?;
         Ok(Arc::new(session))
+    }
+}
+
+/// The runtime asks the connector of each kind, so the error is a fault of ours.
+fn postgres(to: &SourceConfig) -> Result<&PostgresConfig, ConnectError> {
+    match to {
+        SourceConfig::Postgres(to) => Ok(to),
+        SourceConfig::BigQuery(_) => Err(ConnectError {
+            cause: ConnectCause::Other,
+            code: None,
+            message: "This source is not a PostgreSQL server.".to_owned(),
+        }),
     }
 }

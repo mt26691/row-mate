@@ -72,9 +72,10 @@ pub use run::{
 };
 pub use snapshot::{SharedRun, SharedSource, SharedState, SharedTab, SharedWork, Snapshot};
 pub use source::{
-    Environment, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed, PasswordQuestion,
-    PasswordState, PostgresConfig, Removal, SessionState, Source, SourceConfig, SourceStore,
-    StoreError, StoredSources, TlsMode, Unreadable, UnreadableSource,
+    BigQueryConfig, CostLimits, Environment, InstanceAddress, KeepPassword, PasswordAnswer,
+    PasswordChange, PasswordLogin, PasswordNeed, PasswordQuestion, PasswordState, PostgresConfig,
+    Removal, SessionState, Source, SourceConfig, SourceStore, StoreError, StoredSources, TlsMode,
+    Unreadable, UnreadableSource,
 };
 pub use stored::{SetAside, StorageState, Stored, StoredWorkspace, WorkspaceStore};
 pub use tab::{ClosedTab, NoRun, Revision, Tab, TabText, TextEdit, TextRange};

@@ -5,11 +5,11 @@ use thiserror::Error;
 
 use crate::{
     AgentMode, Caller, CancelReason, CheckOrder, ClientId, ColumnRef, CommandId, Environment,
-    FoundColumns, GroupName, Hidden, Layout, MaskWish, PasswordAnswer, PasswordChange,
-    PasswordQuestion, PasswordState, Reason, Revision, Run, RunEnd, RunError, RunId, RunLimits,
-    RunTarget, Secret, Selection, Side, Source, SourceConfig, SourceId, StatementFacts,
-    StorageState, StoreError, StoredAgents, StoredSources, StoredWorkspace, TabId, TabText, Tally,
-    TextEdit, TextRange, Timestamp, TokenHash, VisibleRows,
+    FoundColumns, GroupName, Hidden, InstanceAddress, Layout, MaskWish, PasswordAnswer,
+    PasswordChange, PasswordQuestion, PasswordState, Reason, Revision, Run, RunEnd, RunError,
+    RunId, RunLimits, RunTarget, Secret, Selection, Side, Source, SourceConfig, SourceId,
+    StatementFacts, StorageState, StoreError, StoredAgents, StoredSources, StoredWorkspace, TabId,
+    TabText, Tally, TextEdit, TextRange, Timestamp, TokenHash, VisibleRows,
 };
 
 /// Who sends a command. `core` alone decides who may send what.
@@ -75,6 +75,9 @@ pub enum Command {
     /// [`Self::SetGroup`] has that, so that a form which was open for a while does not bring back a group that was
     /// renamed meanwhile. What the disk refused is saved once more, also if nothing is different.
     ///
+    /// Another host or port always counts as typed by hand, whatever `config` says about an instance of Google, see
+    /// [`PostgresConfig::typed_over`](crate::PostgresConfig::typed_over).
+    ///
     /// Copying a source needs no command of its own. It is [`Self::AddSource`] with what the human left in the form and
     /// with the group, but without the password, because that could go to another host.
     ChangeSource {
@@ -84,6 +87,13 @@ pub enum Command {
         config: SourceConfig,
         password: PasswordChange,
     },
+    /// The human has ticked these addresses in a list that Google has just given. The sources get them in one step, or none
+    /// of them does. The only command that brings an address of which Google says that the instance is still the same. So
+    /// the password stays, and what agents may do, unless the address before was typed by hand.
+    ///
+    /// The keychain keeps its entry for the old address until T2012 takes it along, see
+    /// [`PasswordLogin`](crate::PasswordLogin).
+    FollowInstances(Vec<InstanceAddress>),
     /// Puts these sources into the group, or takes them out of theirs, in one step or not at all. Also for those that this
     /// version cannot read. If any other source is in the group, its spelling stays.
     ///
@@ -409,7 +419,7 @@ pub enum Event {
 pub enum Effect {
     /// Answer with [`SourceChange::Saved`] either way, or the human believes that it will be there tomorrow.
     SaveSource(Arc<Source>),
-    /// The same for several whose group has changed, all or none, see [`SourceStore::save_sources`]. Keep it in order with
+    /// The same for several that have changed together, all or none, see [`SourceStore::save_sources`]. Keep it in order with
     /// [`Self::SaveSource`], because the last state of a source has to win. Answer for each of them, and also for those
     /// that this version cannot read.
     ///
@@ -448,7 +458,8 @@ pub enum Effect {
     /// Take the password out of the keychain, then the source off the disk, then forget everything that is held for
     /// it: its password, its catalog and the session for that. Answer with [`SourceChange::Removed`]. If the first step
     /// fails, leave the rest. With `leave_password` there is no first step: do not ask the keychain, and say
-    /// [`SourceChange::PasswordLeftBehind`] before the answer.
+    /// [`SourceChange::PasswordLeftBehind`] before the answer. Also for a source that needs none, and then that says
+    /// nothing to anybody.
     RemoveSource {
         source: SourceId,
         leave_password: bool,
@@ -524,9 +535,18 @@ pub enum Rejection {
     /// What agents may do could not be read, so nobody can change it, or what is stored would be lost.
     #[error("what agents may do is not known")]
     AgentsNotKnown,
-    /// This version does not have that mode yet.
+    /// This version does not have that mode yet, or agents never get anything of this kind of source.
     #[error("this mode cannot be chosen yet")]
     NotOffered,
+    /// A source stays what it is. For a server of another kind the human adds another one.
+    #[error("the source is of another kind")]
+    OtherKind,
+    /// A source of this kind has none.
+    #[error("the source needs no password")]
+    NeedsNoPassword,
+    /// Google has not named this address for the instance of the source, or nobody can tell whether it is the same one.
+    #[error("that is not the instance of the source")]
+    OtherInstance,
     /// It is a production source, and the human was not asked.
     #[error("the human has to be asked first")]
     AsksFirst,

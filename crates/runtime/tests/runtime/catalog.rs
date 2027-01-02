@@ -21,6 +21,8 @@ use tokio::time::{Instant, sleep};
 use crate::odd::{Odd, Way};
 use crate::support::{App, FakeStore, Lock, Mood, config, limits, stored};
 
+mod one_by_one;
+
 const HOUR: Duration = Duration::from_secs(3600);
 
 fn of(name: &str) -> CatalogScope {
@@ -88,9 +90,11 @@ impl Look for App {
 }
 
 fn is_quiet(view: &CatalogView) -> bool {
-    let quiet = |is: &Reading<Schema>| !matches!(is, Reading::UnderWay { .. });
-    !matches!(view.schemas.reading, Reading::UnderWay { .. })
-        && view.contents.values().all(|one| quiet(&one.reading))
+    fn quiet<T>(one: &Cached<T>) -> bool {
+        !matches!(one.reading, Reading::UnderWay { .. })
+    }
+    let relations = view.relations.values().flat_map(|all| all.values());
+    quiet(&view.schemas) && view.contents.values().all(quiet) && relations.into_iter().all(quiet)
 }
 
 /// Until nothing is read any more.
@@ -832,7 +836,9 @@ async fn the_interface_is_never_the_last_who_holds_a_catalog() {
 }
 
 fn change(app: &mut App, name: &str, host: &str) {
-    let SourceConfig::Postgres(other) = config();
+    let SourceConfig::Postgres(other) = config() else {
+        panic!("not PostgreSQL")
+    };
     app.press(Command::ChangeSource {
         source: app.source().id,
         name: name.to_owned().into(),
@@ -857,7 +863,9 @@ async fn another_host_has_another_catalog() {
 
     contains(&fake, vec![schema("other", &["things"])]);
     // Also for somebody who asks before we have heard of the change.
-    let SourceConfig::Postgres(other) = config();
+    let SourceConfig::Postgres(other) = config() else {
+        panic!("not PostgreSQL")
+    };
     let host = "db.example.com".into();
     let moved = Source {
         config: SourceConfig::Postgres(PostgresConfig { host, ..other }),

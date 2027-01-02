@@ -16,16 +16,18 @@
 //! | `find` | what the filter of the list finds |
 //! | `nothing` | stands in the window while no tab is open |
 //! | `pane` | the editor and the results of one tab |
-//! | `forms` | the forms in which sources are added and changed |
+//! | `forms` | the forms in which sources are added and changed, and the page for a new agent |
 //! | `split` | the two sides of the window |
 //! | `cover` | the question that covers what is on top |
 //! | `removing` | the questions before a source is removed, and what came of it |
+//! | `letting` | the question before agents see a source of production |
 //! | `unstored` | says that the keychain did not take a password |
 
 mod bar;
 mod cover;
 mod fit;
 mod forms;
+mod letting;
 mod list;
 mod marks;
 mod menu;
@@ -41,6 +43,7 @@ mod tests;
 mod unstored;
 
 use crate::{
+    agents::Connect,
     commands::tabs as commands,
     desk::Desk,
     errors::foreign,
@@ -56,6 +59,7 @@ use gpui_kit::{
     ParentElement, Render, Styled, Subscription, Window,
     component::{menu::ShowContextMenu, v_flex},
 };
+use letting::Letting;
 use list::{List, ListEvent};
 use marks::{Mark, Unseen};
 use names::Name;
@@ -101,8 +105,11 @@ pub struct Tabs {
     panes: BTreeMap<TabId, Entity<Pane>>,
     forms: Vec<OpenForm>,
     last_form: FormId,
+    /// The last page for an agent. It can still wait for the first call when its tab is closed.
+    connecting: Option<Entity<Connect>>,
     covers: Covers,
     removing: Removing,
+    letting: Option<Letting>,
     unstored: Unstored,
     list: Option<OpenList>,
     menu: Option<OpenMenu>,
@@ -154,8 +161,10 @@ impl Tabs {
             panes: BTreeMap::new(),
             forms: Vec::new(),
             last_form: FormId::default(),
+            connecting: None,
             covers: Covers::default(),
             removing: Removing::default(),
+            letting: None,
             unstored: Unstored::default(),
             list: None,
             menu: None,
@@ -207,7 +216,15 @@ impl Tabs {
     /// Whether what is seen now is a source that is not saved yet.
     pub fn shows_unsaved_source(&self, cx: &App) -> bool {
         match self.top(cx) {
-            Place::Form(form) => self.source_of(form, cx).is_none(),
+            Place::Form(form) => self.is_new_source(form, cx),
+            Place::Start | Place::Nothing | Place::Tab(_) => false,
+        }
+    }
+
+    /// Whether that is the page on which an agent is connected.
+    pub(crate) fn connects_agent(&self, cx: &App) -> bool {
+        match self.top(cx) {
+            Place::Form(form) => self.page(form).is_some_and(OpenForm::is_for_agent),
             Place::Start | Place::Nothing | Place::Tab(_) => false,
         }
     }
@@ -859,7 +876,7 @@ impl Focusable for Tabs {
         }
         let top = match self.top(cx) {
             Place::Tab(top) => self.panes.get(&top).map(|pane| pane.focus_handle(cx)),
-            Place::Form(form) => self.form(form).map(|form| form.focus_handle(cx)),
+            Place::Form(form) => self.page(form).map(|form| form.focus_handle(cx)),
             Place::Nothing => None,
             Place::Start => Some(self.start.focus_handle(cx)),
         };

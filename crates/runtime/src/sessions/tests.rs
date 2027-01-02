@@ -55,6 +55,7 @@ fn source() -> Source {
             schema: None,
             tls: TlsMode::Off,
             authority: None,
+            instance: None,
         }),
         password: PasswordState::NotGiven,
         group: None,

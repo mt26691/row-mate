@@ -110,6 +110,7 @@ impl Database {
                 schema: None,
                 tls: TlsMode::Off,
                 authority: None,
+                instance: None,
             }),
             password: None,
         }

@@ -5,7 +5,9 @@ use std::borrow::Cow;
 
 assets::icon_assets!(
     Ours,
-    [Braces, Database, Hash, Key, Package, PanelTop, Table2]
+    [
+        Braces, Clock, Database, Hash, Key, Package, PanelTop, Table2
+    ]
 );
 
 /// The whole Lucide catalogue weighs several megabytes, so only what is used goes into the program.

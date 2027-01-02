@@ -148,9 +148,11 @@ impl Workspace {
         let before = known(run);
         run.learn(progress, at);
         let event = (known(run) != before).then(|| changed(run));
-        let (tab, has_rows) = (run.tab, has_rows(run));
+        // Who waits at the limit has brought all that it was asked for, also if that is nothing.
+        let answered = has_rows(run) || matches!(run.state, RunState::Paused { .. });
+        let tab = run.tab;
         let mut applied = done(event, None);
-        if has_rows && self.shows(tab, id) {
+        if answered && self.shows(tab, id) {
             self.let_go_of_rows_before(tab, &mut applied);
         }
         Ok(applied)

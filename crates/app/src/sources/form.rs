@@ -12,7 +12,7 @@ use super::{
     rows::paste_password,
 };
 use crate::{desk::Desk, groups, strings::form as text};
-use existing::Before;
+use existing::{Before, postgres};
 use gpui_kit::{
     App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     PathPromptOptions, Subscription, Task, Window,
@@ -25,10 +25,12 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    Command, ConnectError, Environment, Event, GroupName, PasswordChange, PasswordState,
-    PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
+    Command, ConnectCause, ConnectError, Environment, Event, GroupName, PasswordChange,
+    PasswordState, PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
 };
-use tandem_runtime::{AddressError, FoundSource, SourceDraft, SourceReport};
+use tandem_runtime::{
+    AddressError, DatabaseReport, Findings, FoundSource, SourceDraft, SourceReport,
+};
 
 /// How long a test may take before it counts as failed. A connector gives up earlier by itself. This is for one that
 /// does not, and for a worker that broke, which never answers.
@@ -122,7 +124,8 @@ enum Test {
         seconds: u64,
         _tasks: [Task<()>; 2],
     },
-    Passed(SourceReport),
+    /// After this time.
+    Passed(Duration, DatabaseReport),
     /// No field, if it could be anything.
     Failed(Option<Field>, Problem),
 }
@@ -313,9 +316,8 @@ impl SourceForm {
     /// As it was before, if only the letters are larger or smaller: for a server that is the same name.
     fn host(&self, cx: &App) -> String {
         let host = self.value(Field::Host, cx);
-        let SourceConfig::Postgres(before) = match self.old(cx) {
-            Some(old) => &old.config,
-            None => return host,
+        let Some(before) = self.old(cx).and_then(|old| postgres(&old.config)) else {
+            return host;
         };
         let is_folder = host.starts_with('/');
         match !is_folder && before.host.eq_ignore_ascii_case(&host) {
@@ -331,7 +333,7 @@ impl SourceForm {
 
     fn config(&self, cx: &App) -> Option<PostgresConfig> {
         let schema = self.value(Field::Schema, cx);
-        Some(PostgresConfig {
+        let typed = PostgresConfig {
             host: self.host(cx),
             port: port(&self.value(Field::Port, cx))?,
             database: self.value(Field::Database, cx),
@@ -339,6 +341,15 @@ impl SourceForm {
             schema: (!schema.is_empty()).then_some(schema),
             tls: self.tls_mode(cx),
             authority: self.authority.clone(),
+            instance: None,
+        };
+        let from = match self.old(cx) {
+            Some(old) => postgres(&old.config),
+            None => self.before.as_ref().map(|before| &before.config),
+        };
+        Some(match from {
+            Some(from) => from.typed_over(typed),
+            None => typed,
         })
     }
 
@@ -392,7 +403,9 @@ impl SourceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let SourceConfig::Postgres(config) = draft.config;
+        let SourceConfig::Postgres(config) = draft.config else {
+            return;
+        };
         let host = self.value(Field::Host, cx);
         let other_host = !host.is_empty() && host != config.host;
         let named = [
@@ -673,7 +686,9 @@ impl SourceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let SourceConfig::Postgres(config) = &draft.config;
+        let Some(config) = postgres(&draft.config) else {
+            return;
+        };
         let had_a_password = draft.password.is_some();
         let shown = address::of(config, had_a_password || same_password);
         self.set(Field::Address, &shown, window, cx);
@@ -833,8 +848,17 @@ impl SourceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let answer = answer.and_then(|report| match report.found {
+            Findings::Database(found) => Ok((report.took, found)),
+            // What BigQuery answers belongs into a form of its own (T2113). This one asks for a PostgreSQL server.
+            Findings::BigQuery(_) => Err(ConnectError {
+                cause: ConnectCause::Other,
+                code: None,
+                message: text::ANOTHER_KIND.into(),
+            }),
+        });
         self.test = match answer {
-            Ok(report) => Test::Passed(report),
+            Ok((took, found)) => Test::Passed(took, found),
             Err(error) => {
                 let (field, problem) = blame(&error, &asked.config, &asked.tried);
                 // Who has gone somewhere else in the meantime would write into the wrong field.
@@ -884,7 +908,7 @@ impl SourceForm {
         let config = SourceConfig::Postgres(config);
         let password = self.password_change(cx);
         let had = self.old(cx).map(|old| old.password);
-        let had = had.is_some_and(|password| password != PasswordState::NotGiven);
+        let had = had.is_some_and(PasswordState::is_there);
         let forgets = had && self.kept(cx).is_none() && !matches!(password, PasswordChange::New(_));
         let command = match self.source {
             Some(source) => Command::ChangeSource {

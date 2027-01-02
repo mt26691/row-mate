@@ -370,7 +370,9 @@ async fn whoever_says_something_else_does_not_find_it_in_the_keychain() {
         password,
     };
     let elsewhere = || {
-        let SourceConfig::Postgres(mut config) = config();
+        let SourceConfig::Postgres(mut config) = config() else {
+            panic!("not PostgreSQL")
+        };
         config.host = "db.example.com".into();
         SourceConfig::Postgres(config)
     };

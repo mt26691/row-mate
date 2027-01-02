@@ -10,8 +10,8 @@ use crate::strings::{
 };
 use gpui_kit::SharedString;
 use tandem_core::{
-    ConnectCause, ConnectError, DatabaseCause, DatabaseError, PasswordState, PostgresConfig,
-    Refusal, Run, RunEnd, RunError, RunState, Source, SourceConfig,
+    ConnectCause, ConnectError, DatabaseCause, DatabaseError, PostgresConfig, Refusal, Run, RunEnd,
+    RunError, RunState, Source, SourceConfig,
 };
 
 /// Everything in it is ready to be drawn. Without `Debug`, because a server's text can hold whole rows.
@@ -31,6 +31,15 @@ pub(super) struct Told {
     pub copied: Option<String>,
 }
 
+/// What our words name of a source, and whether it has a password. `None` if it is no server of PostgreSQL, which our
+/// words are about.
+pub(super) fn asked(source: &Source) -> Option<(&PostgresConfig, bool)> {
+    match &source.config {
+        SourceConfig::Postgres(config) => Some((config, source.password.is_there())),
+        SourceConfig::BigQuery(_) => None,
+    }
+}
+
 impl Told {
     /// `None` for a run that has not failed.
     pub fn of(run: &Run, source: Option<&Source>) -> Option<Self> {
@@ -41,10 +50,7 @@ impl Told {
             || crate::strings::progress::THE_SOURCE.to_owned(),
             |source| foreign::name(&source.name),
         );
-        let asked = source.map(|source| {
-            let SourceConfig::Postgres(config) = &source.config;
-            (config, source.password != PasswordState::NotGiven)
-        });
+        let asked = source.and_then(asked);
         Some(match error {
             RunError::Database(error) => Self::by_server(error, asked.map(|(config, _)| config)),
             RunError::Connect(error) => Self::not_connected(error, asked),
@@ -71,8 +77,9 @@ impl Told {
 
     fn by_server(error: &DatabaseError, asked: Option<&PostgresConfig>) -> Self {
         let (plain, again) = match error.cause {
-            // The message of the server names it, and we know nothing more.
-            None | Some(DatabaseCause::DoesNotExist) => (None, false),
+            // The message of the server names it, and we know nothing more. A run that somebody cancelled is no failed
+            // one, so nobody gets here with that.
+            None | Some(DatabaseCause::DoesNotExist | DatabaseCause::Cancelled) => (None, false),
             Some(DatabaseCause::StoppedByReplica) => (Some(text::stopped_by_replica()), true),
             Some(DatabaseCause::TimeLimit { after }) => (Some(text::time_limit(after)), true),
             Some(DatabaseCause::NoFreeConnection) => (Some(text::no_free_connection()), true),
@@ -141,7 +148,10 @@ impl Told {
             }
             ConnectCause::UnknownDatabase => text::unknown_database(&of(|config| &config.database)),
             ConnectCause::NoFreeSlot => text::no_free_connection(),
-            ConnectCause::Other => text::no_connection(),
+            // What was said stands below. The form that chooses a project has words of its own for Google (T2010).
+            ConnectCause::NoAnswer | ConnectCause::Cloud(_) | ConnectCause::Other => {
+                text::no_connection()
+            }
         };
         // The connector knows what is wrong with a certificate, and its words already stand above.
         let is_said = matches!(
@@ -155,7 +165,13 @@ impl Told {
             said: (!is_said && !message.is_empty())
                 .then(|| (code.clone().map(Into::into), message.into())),
             again: Some(text::CONNECT_AND_RUN_AGAIN),
-            settings: !matches!(error.cause, ConnectCause::NoFreeSlot | ConnectCause::Other),
+            settings: !matches!(
+                error.cause,
+                ConnectCause::NoFreeSlot
+                    | ConnectCause::NoAnswer
+                    | ConnectCause::Cloud(_)
+                    | ConnectCause::Other
+            ),
             copied: (!whole.is_empty()).then(|| match code {
                 Some(code) => format!("{code}: {whole}"),
                 None => whole,

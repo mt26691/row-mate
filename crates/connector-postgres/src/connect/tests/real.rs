@@ -3,8 +3,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use tandem_connector_api::{
-    ConnectCause, Connector, Hidden, PostgresConfig, Secret, SourceConfig, SourceReport, TlsMode,
-    TlsReport,
+    ConnectCause, Connector, DatabaseReport, Findings, Hidden, PostgresConfig, Secret,
+    SourceConfig, SourceReport, TlsMode, TlsReport,
 };
 use tandem_testkit::{Database, DifficultServer, Login, on_each_version};
 use tokio::runtime::Handle;
@@ -26,16 +26,25 @@ fn connector() -> PostgresConnector {
 }
 
 fn with(mut login: Login, change: impl FnOnce(&mut PostgresConfig)) -> Login {
-    let SourceConfig::Postgres(config) = &mut login.config;
+    let SourceConfig::Postgres(config) = &mut login.config else {
+        panic!("not PostgreSQL")
+    };
     change(config);
     login
 }
 
-async fn report(login: &Login) -> SourceReport {
+async fn tested(login: &Login) -> SourceReport {
     connector()
         .test(&login.config, login.password.as_ref())
         .await
         .unwrap()
+}
+
+async fn report(login: &Login) -> DatabaseReport {
+    match tested(login).await.found {
+        Findings::Database(report) => report,
+        Findings::BigQuery(_) => panic!("not PostgreSQL"),
+    }
 }
 
 /// Testing a source must say what connecting to it will say.
@@ -49,7 +58,9 @@ async fn cause(login: &Login) -> ConnectCause {
 }
 
 async fn session(login: &Login) -> PostgresSession {
-    let SourceConfig::Postgres(config) = &login.config;
+    let SourceConfig::Postgres(config) = &login.config else {
+        panic!("not PostgreSQL")
+    };
     open(config, login.password.as_ref(), &nowhere(), LIMIT)
         .await
         .unwrap()
@@ -156,13 +167,14 @@ async fn every_version_gives_the_same_causes() {
 async fn the_report_says_how_the_connection_is_protected() {
     let server = DifficultServer::take().await;
     let login = server.login();
+    let took = tested(&login).await.took;
+    assert!(took > Duration::ZERO && took < LIMIT);
     let found = report(&login).await;
     assert!(
         found.server.starts_with("PostgreSQL 18."),
         "{}",
         found.server
     );
-    assert!(found.took > Duration::ZERO && found.took < LIMIT);
     assert_eq!(found.role, Hidden::from("shop"));
     let agreed = TlsReport {
         version: "TLS 1.3".into(),

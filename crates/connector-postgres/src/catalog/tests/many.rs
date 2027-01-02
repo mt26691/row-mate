@@ -27,7 +27,9 @@ impl Wire {
     async fn to(mut login: Login, way: Duration) -> Self {
         let texts = Arc::new(AtomicUsize::new(0));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let SourceConfig::Postgres(config) = &mut login.config;
+        let SourceConfig::Postgres(config) = &mut login.config else {
+            panic!("not PostgreSQL")
+        };
         let server = (config.host.clone(), config.port);
         config.port = listener.local_addr().unwrap().port();
         let counter = texts.clone();
@@ -266,7 +268,7 @@ async fn how_long_5_000_tables_take() {
                 );
                 let whole = timed.whole();
                 assert_eq!(whole.relations.len(), 5_000);
-                assert_eq!(whole.relations.iter().map(|one| one.columns.len()).sum::<usize>(), 99_965);
+                assert_eq!(whole.relations.iter().map(|one| one.known_columns().len()).sum::<usize>(), 99_965);
             }
         }
     })

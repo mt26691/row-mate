@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use tandem_connector_api::{
     Answer, CatalogPart, CatalogScope, CatalogSink, ColumnKind, ConnectCause, ConnectError,
-    Connector, DatabaseError, Extent, Language, PostgresConfig, Refusal, RunError, RunLimits,
-    RunSummary, Schema, Session, SourceConfig, SourceDraft, Statement, StatementClass,
-    StatementWish, TlsMode, statement_at,
+    Connector, DatabaseCause, DatabaseError, Extent, Language, PostgresConfig, Refusal, Relation,
+    RunError, RunLimits, RunSummary, Schema, Secret, Session, SourceConfig, SourceDraft, Statement,
+    StatementClass, StatementWish, TlsMode, statement_at,
 };
 use tandem_testkit::arrow::array::Int64Array;
 use tandem_testkit::{
@@ -31,6 +31,7 @@ fn anywhere() -> SourceConfig {
         schema: None,
         tls: TlsMode::VerifyFull,
         authority: None,
+        instance: None,
     })
 }
 
@@ -436,7 +437,10 @@ async fn a_catalog_arrives_as_the_test_says() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         session.cancel().await;
     });
-    assert!(matches!(end, Err(RunError::Database(_))), "{end:?}");
+    let Err(RunError::Database(error)) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(error.cause, Some(DatabaseCause::Cancelled));
     seen.lock().unwrap().clear();
     let end = session.catalog(&CatalogScope::Schemas, &mut names).await;
     assert_eq!(end, Ok(()), "the session goes on");
@@ -445,6 +449,83 @@ async fn a_catalog_arrives_as_the_test_says() {
         fake.catalogs(),
         [public.clone(), public, CatalogScope::Schemas]
     );
+}
+
+/// BigQuery has a request for the names in a dataset, and one for each table.
+#[tokio::test]
+async fn a_catalog_can_tell_the_columns_later() {
+    #[derive(Default)]
+    struct Parts(Vec<CatalogPart>);
+    impl CatalogSink for Parts {
+        fn take(&mut self, part: CatalogPart) {
+            self.0.push(part);
+        }
+    }
+    let fake = FakeConnector::new();
+    let orders = Relation {
+        rows: Some(7),
+        size: Some(1_024),
+        clustering: vec!["id".into()],
+        ..table("public", "orders", &[("id", "int8")])
+    };
+    let content = Schema {
+        relations: vec![orders.clone().into()],
+        ..Schema::new("public")
+    };
+    fake.set_catalog(schema_list(std::slice::from_ref(&content)), vec![content]);
+    fake.tell_columns_later();
+    let session = connect(&fake).await.unwrap();
+    let read = async |scope: CatalogScope| {
+        let mut parts = Parts::default();
+        let end = session.catalog(&scope, &mut parts).await;
+        end.map(|()| parts.0.remove(0))
+    };
+
+    let Ok(CatalogPart::Schemas(list)) = read(CatalogScope::Schemas).await else {
+        panic!("no list");
+    };
+    assert_eq!(list.schemas[0].tables, None);
+
+    let one = |name: &str| CatalogScope::Relation {
+        schema: "public".into(),
+        name: name.into(),
+    };
+    let listed = read(CatalogScope::Schema("public".into())).await.unwrap();
+    let CatalogPart::Relations(listed) = listed else {
+        panic!("no tables");
+    };
+    let known = (&listed[0].columns, listed[0].rows, listed[0].size);
+    assert_eq!(known, (&None, None, None));
+    assert_eq!(listed[0].clustering, ["id"]);
+    let alone = read(one("orders")).await;
+    assert_eq!(alone, Ok(CatalogPart::Relations(vec![orders])));
+    let Err(RunError::Database(error)) = read(one("customers")).await else {
+        panic!("there is no such table");
+    };
+    assert_eq!(error.cause, Some(DatabaseCause::DoesNotExist));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_databases_of_a_server_come_or_the_reason_why_not() {
+    let fake = FakeConnector::new();
+    fake.set_databases(&["shop", "billing"]);
+    fake.demand_password("right");
+    let (config, reach) = (anywhere(), Duration::from_secs(3));
+    let ask = async |password: &str| {
+        let password = Secret::new(password);
+        let found = fake.databases(&config, Some(&password), reach).await;
+        found.map_err(|error| error.cause)
+    };
+    assert_eq!(
+        ask("right").await,
+        Ok(vec!["shop".into(), "billing".into()])
+    );
+    assert_eq!(ask("wrong").await, Err(ConnectCause::WrongPassword));
+
+    fake.on_connect(script().hang());
+    let start = Instant::now();
+    assert_eq!(ask("right").await, Err(ConnectCause::NoAnswer));
+    assert_eq!(start.elapsed(), reach);
 }
 
 #[test]

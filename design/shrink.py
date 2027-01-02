@@ -6,7 +6,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import zopfli.png
 from PIL import Image
-BIG, LIMIT = 170_000, 11_500_000
+BIG, LIMIT = 170_000, 13_000_000
 
 def pack(f):
     with open(f, 'rb') as file: old = file.read()

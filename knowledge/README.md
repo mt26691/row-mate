@@ -38,6 +38,7 @@ What everyone who works on Tandem, human or agent, should know before changing c
 | 2027-01-01 | Tandem can query BigQuery (BQ-1 and on). The brief had it under "Not in v1". | user |
 | 2027-01-01 | Tandem finds the databases of a Google Cloud project: AlloyDB, Cloud SQL for PostgreSQL, BigQuery (GCP-1 and on) | user |
 | 2027-01-01 | Their order: finding databases (G1) right after S2, BigQuery (B1) right after S3. The user asked for both, so they do not wait for S6 as the product manager proposed. | Claude |
+| 2027-01-02 | BigQuery waits, and querying Google Cloud Logging takes its place: S3, G1, logs, then S4. What is built of BigQuery stays. | user |
 
 The ADRs are proposals until the user accepts them.
 

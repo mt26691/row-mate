@@ -353,9 +353,14 @@ impl State {
             return Some(NotConnected::Ended(CancelReason::NoPassword));
         }
         let waiting = self.waiting.get_mut(&number)?;
-        let place = self.place.as_ref();
-        if place.is_some_and(|place| !place.is_same_login(&waiting.source.config)) {
-            // Its password is forgotten, and the human would be asked about a server that the source does not name.
+        // Also if the password is still right there, because Google has named another address for the same instance.
+        let to = waiting.source.config.password_login();
+        if self
+            .place
+            .as_ref()
+            .is_some_and(|place| place.password_login() != to)
+        {
+            // Its password is forgotten, or the human would be asked about a server that the source does not name.
             return Some(NotConnected::Ended(CancelReason::SourceChanged));
         }
         waiting.end.take()
@@ -567,8 +572,9 @@ impl State {
 
     /// For a test of the source as it will be: a password only goes where it has been before.
     pub fn for_another_try(&self, of: &Source, to: &SourceConfig) -> Using {
-        let place = self.place.as_ref();
-        if !of.config.is_same_login(to) || place.is_some_and(|place| !place.is_same_login(to)) {
+        // What is held can be for the address that Google names now, while `of` and `to` still have the one before.
+        let is_left = |place: &SourceConfig| place.password_login() != to.password_login();
+        if !of.config.is_same_login(to) || self.place.as_ref().is_some_and(is_left) {
             return Using::Nothing;
         }
         match &self.held {

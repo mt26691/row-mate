@@ -2,6 +2,7 @@
 //!
 //! How to write them: "Words" in `design/DESIGN.md`.
 
+pub mod agents;
 pub mod editor;
 pub mod errors;
 pub mod form;

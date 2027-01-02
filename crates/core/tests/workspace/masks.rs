@@ -1,7 +1,9 @@
 //! Which columns are masked. A mask survives whatever happens to a name or a number, and an unmasked column never opens
 //! another one.
 
+use std::hint::black_box;
 use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use tandem_core::*;
 
@@ -251,6 +253,16 @@ fn a_name_that_only_says_something_about_a_secret_is_open() {
         "tokens_total",
         "total_input_tokens",
         "max_output_tokens",
+        "prompt_tokens",
+        "promptTokens",
+        "completion_tokens",
+        "cached_tokens",
+        "usage.max_tokens",
+        "usage.token_count",
+        "params[max_tokens]",
+        "llm/token_count",
+        "token_version",
+        "password_type",
         "email_verified",
         "emailVerified",
         "email_verified_at",
@@ -275,7 +287,32 @@ fn a_name_that_only_says_something_about_a_secret_is_open() {
         ("verified_email", "email"),
         ("input_token", "token"),
         ("output_token", "token"),
+        ("prompt_token", "token"),
+        ("cached_token", "token"),
         ("type_of_token", "token"),
+        // One that is counted is called `token_count` and nothing else.
+        ("--max-token", "token"),
+        ("min_token", "token"),
+        ("total_token", "token"),
+        ("token_total", "token"),
+        ("count_token", "token"),
+        ("old_token_count", "token"),
+        ("token_count_old", "token"),
+        // What something stands in says nothing about it.
+        ("params[count][token]", "token"),
+        ("max.token", "token"),
+        ("max.tokens", "token"),
+        ("tokens[count]", "token"),
+        ("token.count", "token"),
+        ("token/version", "token"),
+        ("password.changed_at", "password"),
+        ("max_tokens.value", "token"),
+        ("password_type[old]", "password"),
+        ("total:tokens", "token"),
+        // And takes nothing away from a word that goes over both.
+        ("api.key", "apikey"),
+        ("api[key]", "apikey"),
+        ("api.key_type", "apikey"),
         // These count tokens and nothing else.
         ("email_count_input", "email"),
         ("max_password", "password"),
@@ -292,7 +329,26 @@ fn a_name_that_only_says_something_about_a_secret_is_open() {
     }
 }
 
-/// A key in JSON has every length, and one of a megabyte must not stop anything.
+/// What this thread has computed for it, without what the machine did for others. Only Linux counts that, and elsewhere it
+/// is the time on the clock.
+fn worked(work: impl FnOnce()) -> Duration {
+    let counted = || {
+        // The number is brought up to date when a thread gives its core away.
+        thread::yield_now();
+        let counted = fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+        let worked = counted.split(' ').next()?.parse().ok()?;
+        Some(Duration::from_nanos(worked))
+    };
+    let (clock, before) = (Instant::now(), counted());
+    work();
+    match (before, counted()) {
+        (Some(before), Some(after)) => after - before,
+        _ => clock.elapsed(),
+    }
+}
+
+/// A key in JSON has every length, and one of a megabyte must not stop anything. Ten times the length takes about ten times
+/// as long, and would take a hundred times if each part made us go over the others again.
 #[test]
 fn a_long_name_takes_no_longer_than_its_length() {
     let rule = NameRule::default();
@@ -305,10 +361,15 @@ fn a_long_name_takes_no_longer_than_its_length() {
         "s_",
         "d.o.b",
     ] {
-        let start = Instant::now();
-        rule.word_in(&piece.repeat(30_000));
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(10), "{piece}: {took:?}");
+        let time = |many: usize| {
+            let name = piece.repeat(many);
+            worked(|| {
+                black_box(rule.word_in(&name));
+            })
+        };
+        // Tried again if it looks bad, because a core that two threads share is slower for both.
+        let is_linear = (0..10).any(|_| time(30_000) < time(3_000) * 40);
+        assert!(is_linear, "{piece}");
     }
 }
 

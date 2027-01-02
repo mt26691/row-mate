@@ -6,6 +6,8 @@ mod contents;
 mod everyday;
 mod json;
 mod planted;
+mod readings;
+mod reviewed;
 mod time;
 
 use tandem_core::{ColumnMask, NameRule};

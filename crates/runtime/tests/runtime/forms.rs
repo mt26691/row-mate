@@ -131,14 +131,16 @@ async fn the_editor_learns_where_the_statements_are() {
     assert_eq!(found.len(), 2);
     let second = statement_at(&found, 15).unwrap();
     assert_eq!(second.range, TextRange::new(14, 22));
-    assert!(app.runtime().capabilities(&config()).cancel);
+    assert!(app.runtime().capabilities(&config()).cancel.is_some());
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_broken_language_gives_the_editor_nothing_that_could_hurt_it() {
     for way in [Way::PanicsInSplit, Way::SplitsOutsideOfTheText] {
         let (_, app) = odd(way);
-        let SourceConfig::Postgres(_) = config();
+        let SourceConfig::Postgres(_) = config() else {
+            panic!("not PostgreSQL")
+        };
         let found = app.runtime().statements(&config(), &"SELECT 1".into());
         assert_eq!(found.await, []);
     }

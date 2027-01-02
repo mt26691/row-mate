@@ -8,6 +8,7 @@ mod catalog;
 mod closing;
 mod door;
 mod forms;
+mod instances;
 mod memory;
 mod numbers;
 mod odd;

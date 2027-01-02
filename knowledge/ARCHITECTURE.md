@@ -229,9 +229,9 @@ States added to the brief, and why:
 
 | What happened | The run | Its session |
 | --- | --- | --- |
-| Cancelled, and the server confirms it with `57014` and no other cause, or the read stops at its limit | `cancelled` | kept |
+| Cancelled, and the connector says that the server confirmed it (`DatabaseCause::Cancelled`), or the read stops at its limit | `cancelled` | kept |
 | Cancelled, but all rows or another error came first | `succeeded` or `failed`, because that is what happened | kept |
-| Cancelled, or stopped at the limit or for memory, and no end after 5 seconds | `abandoned`: it may still run on the server, and both the human and the agent are told | dropped |
+| Cancelled, or stopped at the limit or for memory, and no end in the time that `Capabilities::cancel` allows, 5 seconds for PostgreSQL | `abandoned`: it may still run on the server, and both the human and the agent are told | dropped |
 | The server reports an error | `failed` | kept |
 | The connection is lost | `failed` | dropped |
 | The connector panics or breaks its contract | `failed`, as a fault of ours | dropped |
@@ -359,7 +359,7 @@ pub struct StatementFacts {                                     // lives in `cor
 - `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` is always masked: `policy` does not know whether the source masks anything. Where it masks nothing, whoever collects the facts can say `Clean`.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
-- The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.
+- The Google Cloud connector always reports `Read`. An entry is one value of JSON, so masking by key and by content works as for a column of JSON. What a run costs in requests is not known, before or after. Its `Language` is the log filter's.
 
 ### What Google's databases change in it
 
@@ -368,7 +368,7 @@ Decided here, built by T2001 to T2003 (G1) and T2101 (B1). What changes existing
 ```rust
 // core
 pub enum SourceConfig { Postgres(PostgresConfig), BigQuery(BigQueryConfig) }
-pub struct InstanceLink {                     // PostgresConfig::instance: Option<InstanceLink>, see ADR 9
+pub struct InstanceLink {                     // PostgresConfig::instance: Option<Box<InstanceLink>>, see ADR 9
     pub name: InstanceName,                   // AlloyDb { project, region, cluster, instance } or CloudSql { project, region, instance }
     pub id: Option<String>,                   // None is never the same instance as another
     pub way: Way,                             // Private, Public, ByHand
@@ -412,15 +412,18 @@ pub trait Cloud {                             // `google` implements it, `runtim
 }
 ```
 
-- **`Capabilities`** says what `app` shows: new are `password`, `estimate` and `rows_later`. `cancel` becomes `Option<Duration>`, the time that a server has to answer one: 5 seconds for PostgreSQL, 30 for BigQuery. `databases`, `estimate` and `read` have a default body that reports a fault of ours: nobody calls the last two without their capability, and the first only for an instance that Google named.
-- **A cancel is recognised by its cause,** `DatabaseCause::Cancelled`, and no longer by the code `57014`.
+- **`Capabilities`** says what `app` shows: new are `password`, `estimate` and `rows_later`. `cancel` is an `Option<Duration>`, the time in which a run has to end after one: 5 seconds for PostgreSQL, 30 for BigQuery. Then `runtime` gives its session up. `databases`, `estimate` and `read` have a default body that reports a fault of ours: nobody calls the last two without their capability, and the first only for an instance that Google named.
+- **A cancel is recognised by its cause,** `DatabaseCause::Cancelled`, and no longer by the code `57014`. Only the connector knows whether it was ours: PostgreSQL uses the same code when an administrator or its own time limit ends a statement, and that is a failed run.
 - **What an instance is and what Google said about it is in `core`,** not only the link of a source, because `core` remembers a look and compares two of them. `connector-api` hands it on and adds the calls. Whether it is the same instance is asked with `InstanceLink::is_same_instance`, never with `==`: two unknown ids are equal and say nothing.
 - **`CloudRefusal`** is in `core`, one case for each text of GCP-6, and is also a cause of `ConnectError`. So an expired login reads the same in a list, in a test and in a run. `ConnectCause::NoAnswer` is new too: today silence is among the others.
 - **The password** of a source without one is `PasswordState::NotNeeded`. The runtime then asks neither the keychain nor the human.
 - **Two configs lead to the same place** if they differ only in `CostLimits`. Sessions, catalog and estimates compare the place, or a new price would throw the catalog away.
-- **The catalog has a third scope,** one relation. `Relation::columns` is `None` while nobody has read them, and `SchemaInfo::tables` is `None` while nobody knows. Search and completion find such a table by its name only. Nested fields are columns inside `Column::fields`. Tables with a date at the end of their names are one relation with `days`.
+- **What a human typed** goes through `SourceConfig::typed_over`, which keeps the instance and forgets that Google named the address if it is another one. `core` and `Runtime::test_change` do that whatever the form sent.
+- **An entry of the keychain belongs to `SourceConfig::password_login`:** host, port and role, also for a source that knows its instance, and nothing for BigQuery. A source never changes its kind, so no password is left for one that needs none.
+- **The catalog has a third scope,** `CatalogScope::Relation { schema, name }`. `Relation::columns` is `None` while nobody has read them, and `SchemaInfo::tables` is `None` while nobody knows. Search and completion find such a table by its name only. Nested fields are columns inside `Column::fields`. Tables with a date at the end of their names are one relation with `days`.
+- **What was read alone stands beside the schemas,** in `CatalogView::relations`, and not in `Schema::relations`: a schema never changes once it is read, and 50,000 tables would be copied for one. Whoever shows a table takes the one from there if `columns` of the other is `None`. With its schema it is read again and goes.
 - **`RelationRef::schema` is `project.dataset`** for BigQuery. `Language::build` takes it apart to quote it.
-- **`SourceReport`** says either what a database has (role, TLS, tables) or what BigQuery allows: see datasets, run queries, each with its own refusal.
+- **`SourceReport::found`** says either what a database has (role, TLS, tables) or what BigQuery allows: see datasets, run queries, each with its own refusal.
 - **No mode but Off for BigQuery** is a rule of `core`: `SetAgentMode` is refused, and `Workspace::agent_mode` answers Off whatever the disk says (BQ-11). So a tab that changes to such a source leaves the agents' view in the same `apply`.
 
 ## 8. PostgreSQL connector
@@ -481,11 +484,18 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 
 ### Logs
 
-- Each read is one call through `google`, so cancel ends its children too.
-- The JSON array is parsed as it arrives. Entries appear after the first page.
-- The exit code decides success. `[]` with a failed exit is an error, not an empty result.
-- **Request budget.** Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project.
-- Paging and follow mode share one rule: ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page shares one timestamp, ask again with a higher limit at that timestamp.
+Built in L1. What is measured is in `facts/gcloud.md`.
+
+- **Each read is one call through `google`,** whose output is handed on as it arrives. So entries appear after the first page, and cancel ends the children too. Its limit is a time without output. gcloud is also silent while Google searches and finds nothing, so the run says it after 60 seconds and ends only after 10 minutes.
+- **The filter goes in through the input** and not as an argument, where every user of the computer could read it.
+- **The exit code decides success.** `[]` with a failed exit is an error, not an empty result. So is a whole array with one, and its entries stay.
+- **A range is fixed when a run starts.** `core` calculates it from the time of the command, the run keeps it, and `Statement` hands it to the connector. If the filter sets `timestamp`, no range is added.
+- **Older entries belong to the same run.** After 1,000 entries the connector answers `limit_reached` and waits, for a day if need be, without a process. "Load more" then starts the next call. So an open result has one range, and `core` needs no result made of several runs. `rows_later` stays false.
+- **Paging and following share one rule:** ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. The next page asks for as many more as will come again, so each page brings something new, however many entries have one timestamp. Up to 100 that come again are not worth another request: then 1,000 are asked for, and 900 to 999 are new.
+  - What is not an entry has no id. The same bytes at the same border count as the one that we had, and for one that was too large the same size. So nothing comes twice, but the second of two equal ones may be missing.
+  - What Google receives late, and what is newer than the oldest entry we have, is missing until the next run.
+- **Request budget,** one for each project in `connector-gcloud`, over all its sources. Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. The run that met it is over and keeps its entries. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project. What is left is read from memory through `Connector::allowance`, and waiting is a `Stage` of the run.
+- **Columns that the human adds** are found in the entry by `runtime`. The connector sends the same columns for each run.
 
 ## 10. Results, and the agent's door
 
@@ -495,7 +505,7 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 - What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
-- **Rows never seem to belong to another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. The rows of an earlier run stay until the newest one has its first answer from the server: rows, a result without any, or an error of its own. Until then the bar above them says that they are from an earlier run, and how long ago that was. A failed connection, a cancelled run and a refused one are no answer. `Workspace::rows_before` says which run it is, so there are at most two results per tab. A run that needs their memory gets it.
+- **Rows never seem to belong to another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. The rows of an earlier run stay until the newest one has its first answer from the server: rows, a result without any, or an error of its own. Until then the bar above them says that they are from an earlier run, and how long ago that was. A failed connection, a cancelled run and a refused one are no answer, and neither is a log filter that Google refuses, because nothing was read. `Workspace::rows_before` says which run it is, so there are at most two results per tab. A run that needs their memory gets it.
 - "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
 - **`AgentView` is the only thing the `mcp` crate receives.** `identify` says whose token this is, and every call of a tool is one `Call` through one function, so there is no way around a step: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 

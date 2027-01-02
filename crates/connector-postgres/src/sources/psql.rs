@@ -361,6 +361,7 @@ async fn the_password_file_gives_the_same_password_as_to_psql() {
                 schema: None,
                 tls: TlsMode::Off,
                 authority: None,
+                instance: None,
             };
             let ours = look_up_password(&to, home.places()).await.password;
             let ours = ours.as_ref().map(|password| password.expose());

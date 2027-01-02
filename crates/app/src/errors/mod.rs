@@ -38,8 +38,8 @@ use gpui_kit::{
 use missing::Looked;
 use std::time::Duration;
 use tandem_core::{
-    ConnectError, Event, PasswordState, Run, RunEnd, RunId, RunLimits, RunState, Source,
-    SourceConfig, SourceId, TabId, Workspace,
+    ConnectError, Event, Run, RunEnd, RunId, RunLimits, RunState, Source, SourceId, TabId,
+    Workspace,
 };
 use told::Told;
 
@@ -103,9 +103,7 @@ pub(crate) fn not_connected(
     error: &ConnectError,
     source: &Source,
 ) -> (Words, Option<SharedString>) {
-    let SourceConfig::Postgres(config) = &source.config;
-    let has_password = source.password != PasswordState::NotGiven;
-    let told = Told::not_connected(error, Some((config, has_password)));
+    let told = Told::not_connected(error, told::asked(source));
     let said = told.said.map(|(_, message)| message);
     (told.plain.unwrap_or_default(), said)
 }

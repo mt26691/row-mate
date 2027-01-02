@@ -1,5 +1,5 @@
 //! What covers the content of a tab until somebody has answered: the question for a password, those of
-//! [`super::removing`], which lie above it, and above all of them whether a form may be closed.
+//! [`super::removing`] and [`super::letting`], which lie above it, and above all of them whether a form may be closed.
 //!
 //! The content below it is drawn, and nobody can get into it, neither with the mouse nor with Tab. Each side of the
 //! window shows the question of its own tab, and only the side that the person works on takes the keys.
@@ -35,6 +35,9 @@ impl Tabs {
         if let Some((view, focus)) = self.removing.at(place) {
             return Some((view.clone(), focus.clone()));
         }
+        if let Some(letting) = self.letting.as_ref().filter(|letting| letting.at == place) {
+            return Some(letting.question(cx));
+        }
         let mut asked = self.covers.values();
         let ask = &asked.find(|asked| asked.at == place)?.ask;
         Some((ask.clone().into(), ask.read(cx).focus(cx)))
@@ -57,6 +60,7 @@ impl Tabs {
         };
         let before = seen(self, cx);
         let mut lost = self.follow_removals(window, cx);
+        self.follow_letting(window, cx);
         lost |= self.follow_passwords(window, cx);
         let now = seen(self, cx);
         let is_new = now.is_some() && now != before;

@@ -3,8 +3,8 @@ use std::mem::take;
 use std::sync::Arc;
 
 use tandem_connector_api::{
-    CatalogScope, CatalogView, Known, Reading, Schema, SchemaList, StatementClass, Timestamp,
-    TransactionStep,
+    Cached, CatalogScope, CatalogView, Known, Reading, Relation, Schema, SchemaList,
+    StatementClass, Timestamp, TransactionStep,
 };
 use tandem_core::{
     DatabaseCause, DatabaseError, RunEnd, RunError, Source, SourceConfig, SourceId, TabId,
@@ -105,6 +105,24 @@ pub(super) enum Content {
         suspects: Vec<String>,
     },
     Schema(Arc<Schema>),
+    Relation(Arc<Relation>),
+}
+
+/// What is going on with a scope, whatever it contains.
+enum Now {
+    Idle,
+    UnderWay,
+    Failed(RunError),
+}
+
+impl<T> From<Now> for Reading<T> {
+    fn from(now: Now) -> Self {
+        match now {
+            Now::Idle => Self::Idle,
+            Now::UnderWay => Self::UnderWay { so_far: None },
+            Now::Failed(error) => Self::Failed(error),
+        }
+    }
 }
 
 impl State {
@@ -122,7 +140,7 @@ impl State {
 
     pub fn view(&self, source: &Source) -> Arc<CatalogView> {
         let entry = self.entries.get(&source.id);
-        let entry = entry.filter(|entry| entry.source.config == source.config);
+        let entry = entry.filter(|entry| entry.source.config.is_same_place(&source.config));
         entry.map(|entry| entry.view.clone()).unwrap_or_default()
     }
 
@@ -166,7 +184,7 @@ impl State {
 
     fn adopt(&mut self, source: &Arc<Source>) -> Option<Arc<CatalogView>> {
         let entry = self.entries.get_mut(&source.id)?;
-        if entry.source.config == source.config {
+        if entry.source.config.is_same_place(&source.config) {
             entry.source = source.clone();
             return None;
         }
@@ -190,7 +208,7 @@ impl State {
 
     pub fn after_run(&mut self, run: &AfterRun<'_>) {
         let has_changed = self.has_changed(run);
-        let fits = |entry: &Entry| entry.source.config == run.source.config;
+        let fits = |entry: &Entry| entry.source.config.is_same_place(&run.source.config);
         // Something that nobody has read cannot be old, and it is the human who decides when we connect.
         let Some(mut entry) = self.existing(run.source.id, fits) else {
             return;
@@ -255,7 +273,11 @@ impl State {
     /// A new one is empty. `None` if the source leads somewhere else by now.
     fn entry(&mut self, source: &Arc<Source>) -> Option<Open<'_>> {
         let now = self.leads_to.get(&source.id);
-        if now.is_some_and(|now| now.as_ref() != Some(&source.config)) {
+        let leads_there = |now: &Option<SourceConfig>| {
+            let now = now.as_ref();
+            now.is_some_and(|now| now.is_same_place(&source.config))
+        };
+        if now.is_some_and(|now| !leads_there(now)) {
             return None;
         }
         self.adopt(source);
@@ -292,7 +314,7 @@ impl State {
         entry.jobs.get_mut(scope)?.at_work = true;
         let not_found = match scope {
             CatalogScope::Schemas => take(&mut entry.not_found),
-            CatalogScope::Schema(_) => Vec::new(),
+            CatalogScope::Schema(_) | CatalogScope::Relation { .. } => Vec::new(),
         };
         Some(Started {
             before: entry.view.clone(),
@@ -330,21 +352,11 @@ impl State {
                     entry.want(&CatalogScope::Schema(name), Why::Changed);
                 }
             }
-            Ok(Content::Schema(schema)) => {
-                let cached = entry
-                    .change()
-                    .contents
-                    .entry(schema.name.clone())
-                    .or_default();
-                cached.known = Some(Known {
-                    content: schema,
-                    at,
-                });
-                cached.reading = Reading::Idle;
-            }
+            Ok(Content::Schema(schema)) => entry.learn_schema(schema, at),
+            Ok(Content::Relation(relation)) => entry.learn_relation(scope, relation, at),
             Err(NotConnected::Failed(error)) => entry.failed(scope, error),
             // Somebody did not want to connect, so nobody does it for a change that came meanwhile.
-            Err(NotConnected::Ended(_)) => return entry.was_not_read(scope),
+            Err(NotConnected::Ended(_)) => return entry.now(scope, Now::Idle),
         }
         if again {
             entry.want(scope, Why::Changed);
@@ -367,16 +379,26 @@ impl Entry {
     }
 
     fn was_never_asked_for(&self, scope: &CatalogScope) -> bool {
-        match scope {
-            CatalogScope::Schemas => {
-                let schemas = &self.view.schemas;
-                schemas.known.is_none() && matches!(schemas.reading, Reading::Idle)
-            }
-            CatalogScope::Schema(name) => self.view.contents.get(name).is_none_or(|cached| {
+        fn is_untouched<T>(cached: Option<&Cached<T>>) -> bool {
+            cached.is_none_or(|cached| {
                 cached.known.is_none() && matches!(cached.reading, Reading::Idle)
-            }),
+            })
+        }
+        match scope {
+            CatalogScope::Schemas => is_untouched(Some(&self.view.schemas)),
+            CatalogScope::Schema(name) => is_untouched(self.view.contents.get(name)),
+            CatalogScope::Relation { schema, name } => {
+                is_untouched(self.view.relation(schema, name))
+            }
         }
     }
+}
+
+/// Whether somebody has opened this. After a change that is not what nobody could read before.
+fn is_opened<T>(cached: &Cached<T>, why: Why) -> bool {
+    cached.known.is_some()
+        || why == Why::Asked
+        || matches!(cached.reading, Reading::UnderWay { .. })
 }
 
 /// An entry while it changes, with what that takes.
@@ -393,7 +415,25 @@ impl Open<'_> {
         Arc::make_mut(&mut self.entry.view)
     }
 
+    /// Where a schema leaves out the columns, those that were read one by one are as old as it is. So they come after it.
     fn want(&mut self, scope: &CatalogScope, why: Why) {
+        self.want_only(scope, why);
+        let CatalogScope::Schema(schema) = scope else {
+            return;
+        };
+        if why == Why::Opened {
+            return;
+        }
+        let read = self.entry.view.relations.get(schema).into_iter().flatten();
+        let opened = read.filter(|(_, one)| is_opened(one, why));
+        let opened: Vec<_> = opened.map(|(name, _)| name.clone()).collect();
+        for name in opened {
+            let schema = schema.clone();
+            self.want_only(&CatalogScope::Relation { schema, name }, why);
+        }
+    }
+
+    fn want_only(&mut self, scope: &CatalogScope, why: Why) {
         if let Some(job) = self.entry.jobs.get_mut(scope) {
             job.again |= job.at_work && why == Why::Changed;
             return;
@@ -405,14 +445,7 @@ impl Open<'_> {
             return;
         };
         self.entry.jobs.insert(scope.clone(), Job::default());
-        let view = self.change();
-        match scope {
-            CatalogScope::Schemas => view.schemas.reading = Reading::UnderWay { so_far: None },
-            CatalogScope::Schema(name) => {
-                let cached = view.contents.entry(name.clone()).or_default();
-                cached.reading = Reading::UnderWay { so_far: None };
-            }
-        }
+        self.now(scope, Now::UnderWay);
         let (source, number) = (self.entry.source.id, self.entry.number);
         let waiting = self.entry.waiting.take();
         // Nobody listens only when the program ends.
@@ -424,16 +457,12 @@ impl Open<'_> {
         }));
     }
 
-    /// Everything that somebody has opened. After a change that is not what nobody could read before.
+    /// Everything that somebody has opened.
     ///
     /// The schemas of the server come last: they are large, and only another version of the server changes them.
     fn want_contents(&mut self, why: Why) {
-        let opened = self.entry.view.contents.iter();
-        let wanted = opened.filter(|(_, one)| {
-            one.known.is_some()
-                || why == Why::Asked
-                || matches!(one.reading, Reading::UnderWay { .. })
-        });
+        let contents = self.entry.view.contents.iter();
+        let wanted = contents.filter(|(_, one)| is_opened(one, why));
         let mut names: Vec<_> = wanted.map(|(name, _)| name.clone()).collect();
         let known = self.entry.view.schemas.known.as_ref();
         let schemas = known.map_or(&[][..], |known| &known.content.schemas);
@@ -454,6 +483,14 @@ impl Open<'_> {
             .filter(|name| !names.contains(name.as_str()) && !wanted(name))
             .cloned()
             .collect();
+        let relations = self.entry.view.relations.keys();
+        let without: Vec<_> = relations
+            .filter(|schema| !names.contains(schema.as_str()))
+            .cloned()
+            .collect();
+        for schema in without {
+            self.keep_relations(&schema, |_| false);
+        }
         let view = self.change();
         for name in gone {
             view.contents.remove(&name);
@@ -465,39 +502,117 @@ impl Open<'_> {
         view.schemas.reading = Reading::Idle;
     }
 
-    fn was_not_read(&mut self, scope: &CatalogScope) {
+    fn learn_schema(&mut self, schema: Arc<Schema>, at: Timestamp) {
+        self.keep_relations(&schema.name, |name| has_relation(&schema, name));
+        let name = schema.name.clone();
+        let cached = self.change().contents.entry(name).or_default();
+        *cached = Cached {
+            known: Some(Known {
+                content: schema,
+                at,
+            }),
+            reading: Reading::Idle,
+        };
+    }
+
+    fn learn_relation(&mut self, scope: &CatalogScope, relation: Arc<Relation>, at: Timestamp) {
+        if let CatalogScope::Relation { schema, name } = scope {
+            *relation_of(self.change(), schema, name) = Cached {
+                known: Some(Known {
+                    content: relation,
+                    at,
+                }),
+                reading: Reading::Idle,
+            };
+        }
+    }
+
+    /// Of those that were read one by one in this schema. One that is still to be read stays until that is over.
+    fn keep_relations(&mut self, schema: &str, is_there: impl Fn(&str) -> bool) {
+        let read = self.entry.view.relations.get(schema).into_iter().flatten();
+        let names: Vec<_> = read.map(|(name, _)| name.clone()).collect();
+        for name in names.into_iter().filter(|name| !is_there(name)) {
+            let schema = schema.to_owned();
+            let scope = CatalogScope::Relation { schema, name };
+            if !self.entry.jobs.contains_key(&scope) {
+                self.forget_relation(&scope);
+            }
+        }
+    }
+
+    fn forget_relation(&mut self, scope: &CatalogScope) {
+        let CatalogScope::Relation { schema, name } = scope else {
+            return;
+        };
+        let relations = &mut self.change().relations;
+        if let Some(read) = relations.get_mut(schema) {
+            read.remove(name);
+            if read.is_empty() {
+                relations.remove(schema);
+            }
+        }
+    }
+
+    /// What is known stays.
+    fn now(&mut self, scope: &CatalogScope, now: Now) {
         let view = self.change();
         match scope {
-            CatalogScope::Schemas => view.schemas.reading = Reading::Idle,
+            CatalogScope::Schemas => view.schemas.reading = now.into(),
             CatalogScope::Schema(name) => {
-                let cached = view.contents.entry(name.clone()).or_default();
-                cached.reading = Reading::Idle;
+                view.contents.entry(name.clone()).or_default().reading = now.into();
+            }
+            CatalogScope::Relation { schema, name } => {
+                relation_of(view, schema, name).reading = now.into();
             }
         }
     }
 
     fn failed(&mut self, scope: &CatalogScope, error: RunError) {
-        let CatalogScope::Schema(name) = scope else {
-            self.change().schemas.reading = Reading::Failed(error);
-            return;
-        };
         let is_gone = matches!(&error, RunError::Database(error) if does_not_exist(error));
-        let listed = self.entry.view.schemas.known.as_ref();
-        let is_listed = listed.is_none_or(|list| {
-            let schemas = &list.content.schemas;
-            schemas.binary_search_by(|one| one.name.cmp(name)).is_ok()
-        });
-        if is_gone && !is_listed {
-            self.change().contents.remove(name);
-            return;
+        let view = &self.entry.view;
+        let is_listed = match scope {
+            CatalogScope::Schemas => true,
+            CatalogScope::Schema(name) => view.schemas.known.as_ref().is_none_or(|list| {
+                let schemas = &list.content.schemas;
+                schemas.binary_search_by(|one| one.name.cmp(name)).is_ok()
+            }),
+            CatalogScope::Relation { schema, name } => {
+                let known = view.contents.get(schema).and_then(|one| one.known.as_ref());
+                known.is_none_or(|known| has_relation(&known.content, name))
+            }
+        };
+        match scope {
+            CatalogScope::Schema(name) if is_gone && !is_listed => {
+                self.change().contents.remove(name);
+                return;
+            }
+            CatalogScope::Relation { .. } if is_gone && !is_listed => {
+                return self.forget_relation(scope);
+            }
+            _ => self.now(scope, Now::Failed(error)),
         }
-        let cached = self.change().contents.entry(name.clone()).or_default();
-        cached.reading = Reading::Failed(error);
-        if is_gone {
-            // The list does not know yet. This reads no schema again, so it does not go round in a circle.
+        if is_gone && matches!(scope, CatalogScope::Schema(_)) {
+            // The list does not know yet. This reads no schema again, so it does not go round in a circle. For a table
+            // it would: with its schema come the tables that were read one by one.
             self.want(&CatalogScope::Schemas, Why::Changed);
         }
     }
+}
+
+fn relation_of<'a>(
+    view: &'a mut CatalogView,
+    schema: &str,
+    name: &str,
+) -> &'a mut Cached<Relation> {
+    let read = view.relations.entry(schema.to_owned()).or_default();
+    read.entry(name.to_owned()).or_default()
+}
+
+fn has_relation(schema: &Schema, name: &str) -> bool {
+    let relations = &schema.relations;
+    relations
+        .binary_search_by(|one| one.relation.name.as_str().cmp(name))
+        .is_ok()
 }
 
 fn does_not_exist(error: &DatabaseError) -> bool {
@@ -525,6 +640,7 @@ mod tests {
                 schema: None,
                 tls: TlsMode::Off,
                 authority: None,
+                instance: None,
             }),
             password: PasswordState::NotGiven,
             group: None,

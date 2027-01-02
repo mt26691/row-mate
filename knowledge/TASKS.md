@@ -2,32 +2,34 @@
 
 The plan from which Tandem is built. The technical lead owns this file, the main session updates the statuses. Ids never change, also when a task moves to another slice.
 
-**Find your task:** T1xx is in slice S1, T2xx in S2, and so on. T20xx is in G1 and T21xx in B1. Read [what holds for every task](#what-holds-for-every-task) once, then only your task, its feature in `FEATURES.md` and what `CRATES.md` lists for your crate.
+**Find your task:** T1xx is in slice S1, T2xx in S2, and so on. T20xx is in G1, T21xx in B1, and T22xx in L1 and L2. Read [what holds for every task](#what-holds-for-every-task) once, then only your task, its feature in `FEATURES.md` and what `CRATES.md` lists for your crate.
 
 ## Slices
 
-A slice is finished and on `main` before the next one starts. Only what a slice names as built beside another one may start earlier. The dates only divide the time that is left. They are checkpoints, not estimates. G1 and B1 came in on 01-02, so all later ones moved, and S11 and S12 lost theirs.
+A slice is finished and on `main` before the next one starts. Only what a slice names as built beside another one may start earlier. The dates only divide the time that is left. They are checkpoints, not estimates. On 01-02 the user put logs in the place of BigQuery. Work is also slower than the first dates said, so S7 to S12 have none any more.
 
 | Slice | What a person can do afterwards | Features | On `main` by (UTC) | Status |
 | --- | --- | --- | --- | --- |
 | [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
 | [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `done` |
 | [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables, group sources | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, SRC-8, APP-1, APP-5, the colours of EDIT-1 | 01-02 02:30 | `doing` |
-| [G1](#g1-the-databases-of-a-google-cloud-project) | Pick a Google Cloud project, tick its AlloyDB and Cloud SQL databases, have them as sources | GCP-1 to GCP-6 | 01-02 08:00 | `todo` |
-| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 13:30 | `todo` |
-| [B1](#b1-bigquery-with-the-price-before-the-run) | Ask BigQuery, know the price before, never pay more than agreed | BQ-1 to BQ-11 | 01-02 19:30 | `todo` |
-| [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-03 01:00 | `todo` |
+| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 23:00 | `todo` |
 | | **Half of the time is gone at 01-03 02:15. See [if time runs out](#if-time-runs-out).** | | | |
-| [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-03 06:00 | `todo` |
-| [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-03 11:30 | `todo` |
-| [S7](#s7-write-without-fear) | Change data, with a transaction they control | SRC-3, RUN-4, RUN-5, RUN-6, RUN-7 | 01-03 17:30 | `todo` |
-| [S8](#s8-the-agent-asks-i-decide) | Approve, commit or refuse what the agent wants to write. **Phase 2 gate.** | APR-1 to APR-6 | 01-04 02:00 | `todo` |
-| [S9](#s9-find-keep-take-away) | Keep queries and results, export, explain. **Phase 1 gate.** | GRID-3, GRID-7, GRID-8, LIB-2, PLAN-1, APP-2 | 01-04 08:00 | `todo` |
-| [S10](#s10-talk-about-results) | Hand things to the agent, take notes, review its day | AGT-10, AGT-11, GRID-10, NOTE-1, SAFE-3 | 01-04 13:00 | `todo` |
-| [S11](#s11-know-the-database) | Look up definitions, follow keys, run scripts | SCH-2, GRID-6, GRID-9, EDIT-1, RUN-3, LIB-3, LIB-4 | only if an earlier one saves time | `todo` |
-| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4, APP-6, APP-7, APP-8, SRC-5, TAB-3 | the same | `todo` |
-| | The last four hours: all proofs, a release build, the pull request. No new slice starts after 01-04 09:00. | | 01-04 17:00 | |
-| [S13 to S19](#phases-3-and-4-in-outline) | Logs, pivots, then the finish | Phases 3 and 4 | later | outline |
+| [G1](#g1-the-databases-of-a-google-cloud-project) | Pick a Google Cloud project, tick its AlloyDB and Cloud SQL databases, have them as sources | GCP-1 to GCP-6 | 01-03 08:00 | `todo` |
+| [L1](#l1-ask-google-cloud-logging) | Write a filter, choose a range, read the entries and go back in time | LOG-1, LOG-2, LOG-3, LOG-5, LOG-9, LOG-10, the zone of APP-4 | 01-03 16:00 | `todo` |
+| [L2](#l2-from-one-entry-to-the-next-filter) | See when it happened, filter from a field, follow a trace, show entries to the agent. **Can be left out whole.** | LOG-4, LOG-6 without pivots, LOG-5 for agents | 01-03 20:00 | `todo` |
+| [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-04 02:00 | `todo` |
+| [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-04 07:30 | `todo` |
+| [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-04 13:00, and only if S5 is on `main` by 08:00 | `todo` |
+| | The last four hours: all proofs, a release build, the pull request. No new slice starts after 01-04 08:00. | | 01-04 17:00 | |
+| [S7](#s7-write-without-fear) | Change data, with a transaction they control | SRC-3, RUN-4, RUN-5, RUN-6, RUN-7 | later | `todo` |
+| [S8](#s8-the-agent-asks-i-decide) | Approve, commit or refuse what the agent wants to write. **Phase 2 gate.** | APR-1 to APR-6 | later | `todo` |
+| [S9](#s9-find-keep-take-away) | Keep queries and results, export, explain. **Phase 1 gate.** | GRID-3, GRID-7, GRID-8, LIB-2, PLAN-1, APP-2 | later | `todo` |
+| [S10](#s10-talk-about-results) | Hand things to the agent, take notes, review its day | AGT-10, AGT-11, GRID-10, NOTE-1, SAFE-3 | later | `todo` |
+| [S11](#s11-know-the-database) | Look up definitions, follow keys, run scripts | SCH-2, GRID-6, GRID-9, EDIT-1, RUN-3, LIB-3, LIB-4 | later | `todo` |
+| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4 without the zone, APP-6, APP-7, APP-8, SRC-5, TAB-3 | later | `todo` |
+| [B1](#b1-bigquery-with-the-price-before-the-run) | Ask BigQuery, know the price before, never pay more than agreed | BQ-1 to BQ-11 | when the user asks for it again | `paused` |
+| [S14 to S19](#phases-3-and-4-in-outline) | Pivots, more of logs, then the finish | Phases 3 and 4 | later | outline |
 | [G2, B2](#phases-3-and-4-in-outline) | Google's proxy without a terminal; parameters and drafts for BigQuery | GCP-7, GCP-8, BQ-12, BQ-13 | later | outline |
 
 **Gates.** The user said on 2027-01-01 to open pull requests and merge without waiting. At the gates after S8 and S9 the main session shows the result and continues.
@@ -36,15 +38,18 @@ A slice is finished and on `main` before the next one starts. Only what a slice 
 
 - **S1 and S2 come first** because the agent needs a workspace: tabs, a catalog and results.
 - **The agent comes third, in steps of growing risk:** it sees, it edits, it reads, it asks to write. Each step is useful alone and proves the protection the next one needs. Masking is tried first on results the human loaded, where an error hides too much instead of running something.
-- **G1 and B1 were asked for by the user on 01-01.** G1 comes right after S2, while the form and the groups are fresh, and builds what B1 needs as well. B1 comes after S3, which is the heart of the product. What of B1 has no screen is built beside S3.
+- **G1 and L1 were asked for by the user.** L1 took the place of B1 on 01-02. G1 comes first, because logs need its account, its project and its words for Google's refusals. What of L1 has no screen waits for nothing and is built beside S3 and G1.
+- **L2 is a slice of its own,** so that L1 is on `main` early. The histogram and the filter from a field are what somebody wants on the second day.
 - **No writing before S7, for the human either.** Until then every session starts read-only, and the status bar says "This version only reads". This is a default, not a sandbox. Phase 1 asks for a day of read-only work, and one write path then serves both of you.
 - **Moved behind the first agent features:** writing (RUN-3 to RUN-7, SRC-3), saved queries, export, plans, palette, object details, following keys, settings. All are Phase 1.
 
 ### If time runs out
 
-- **The first good place to stop is after S6.** It was due at half time. With G1 and B1 before it that is 01-03 11:30, and at half time `main` has S4. After S6, `main` is a read-only client that a person and an agent share, with masking and audit. No write path of ours exists, so none is half built. S7 and S8 are the next best pair, but S7 alone is fine too.
-- Cut from the back. S11 and S12 have no date any more: that is what G1 and B1 cost. With them go settings, keymaps, scripts, object details and following keys.
-- A late slice may drop one feature whole, never half: GCP-5 in G1, BQ-3 in B1, GRID-5 in S6, APR-5 in S8, GRID-7 in S9, AGT-10 in S10. The feature moves to the next slice and its entry points stay hidden.
+- **What fits before 01-04 17:00:** S3, G1, L1, S4 and S5 if nothing goes wrong, L2 with luck. S6 only if everything is on time, and nothing was so far: S2 was due at 02:30 and was still open at 11:00. If the work stays as slow, it is S3, G1, L1 and perhaps S4.
+- **What does not fit:** S7 to S12. So nobody writes through Tandem by then, there is no approval, no saved query, no export and no settings, and neither the gate of Phase 1 nor that of Phase 2 is reached.
+- **Good places to stop** are after L1 and after S5. After L1, a person reads databases and logs, and the agent sees the databases. After S5 the agent works there too. No write path of ours exists, so none is half built.
+- **Cut in this order:** S6, L2, S5. A slice that is not on `main` by 01-04 13:00 stays on its branch.
+- A late slice may drop one feature whole, never half: GCP-5 in G1, LOG-4 in L2, GRID-5 in S6, BQ-3 in B1, APR-5 in S8, GRID-7 in S9, AGT-10 in S10. The feature moves to the next slice and its entry points stay hidden. L1 has none to drop: without one of its six nobody can use the rest.
 - Never cut: a proof, the review, or a check about writes, masking or typed text.
 
 ## What holds for every task
@@ -93,6 +98,11 @@ Some checks need something that a later slice builds. They are due there.
 | Feature | What is still open | Due in |
 | --- | --- | --- |
 | Table "What a BigQuery source changes" | Each slice that builds a feature of it does what stands there | S4 to S12 |
+| LOG-5 | `result_read`, masked by field and by value | L2 |
+| LOG-2, LOG-9, LOG-10 | An agent runs a filter, if the user allows it after L2: its 20 requests, `rate_limited`, `source_unavailable` with the reason | S5 |
+| LOG-2 | Names of fields from loaded entries while typing | S6, with EDIT-2 |
+| Table "What a log source changes in other features" | Each slice that builds a feature of it does what stands there | S4 to S12 |
+| LOG-6 | The button for a pivot | S14 |
 | AGT-2, AGT-5 | Revoke and pause during a query | S5 |
 | AGT-4 | Mode Read, and Read as default on production | S5 |
 | AGT-13 | Twenty `query_status` calls add one line | S5 |
@@ -113,8 +123,11 @@ Some checks need something that a later slice builds. They are due there.
 | BQ-7, GRID-8 | "All rows" reads the finished job and runs nothing again | S9 |
 | TAB-1, AGT-12 | Notes return with a reopened tab, and reach the agent | S10 |
 | AGT-8 | A refused undo offers earlier versions | S12 |
-| GRID-1, BQ-8 | Switching the time zone | S12 |
-| APP-4, GRID-9 | The parts about logs | Phase 3 |
+| APP-4 | The history, and then the notes, follow the zone | S6, S10 |
+| BQ-8 | Switching the time zone | B1 |
+| GRID-9 | The parts about logs | S11 |
+
+While B1 is paused, a row that names BQ is due in B1 itself if its slice is on `main` before.
 
 RUN-5 works the other way round: its rule about text the agent changed is already built in S4, because the danger starts there.
 
@@ -129,7 +142,7 @@ None of these blocks a slice. Until they are done, the app is **not proven on a 
 | T113, T312 | One real source and the user's own Claude Code | Becomes tasks |
 | T2015 | A project with AlloyDB over the user's usual network, and the free commands of `facts/bigquery.md`. The commands need no Tandem and can run today. | Without a way to the address: G2 moves forward. If the log of `bq` looks different: ADR 8, its fallback, before B1 is built. |
 | T2119 | A BigQuery dataset of a few MiB, for less than one cent | Becomes tasks. Until then "not proven against Google". |
-| S13 | A Google Cloud project, to count requests with `--log-http` | Lower the budget |
+| T2221 | A Google Cloud project with logs. Its commands only read, need no Tandem and can run today. | Lower the budget, or other limits of time. If Google refuses what a stand-in took: another way for the filter. |
 | S19 | Apple signing certificate | No signed installer |
 
 The questions in `README.md` all have defaults. Number 1 (SSH) could move SRC-7 forward, number 7 (PgBouncer) changes the weight of T705.
@@ -279,7 +292,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `runtime` · RUN-1 · after T101, T108
 - **Done when:** each tab gets its own session on first run. A connector that panics fails only its run. A slow one never delays `apply`. Progress arrives at most 30 times a second. The first rows are published at once.
 - **How to use it** is at the top of `runtime/src/lib.rs`. Which end a run gets, and when its session is kept, is in `ARCHITECTURE.md`, section 6.
-- **For T105 and every connector:** report your own cancel as code `57014` without a `cause`, or return `Extent::Limit`. Anything else counts as the statement's real end. `cancel` is repeated every 500 ms until the run ends, and after 5 s (`CANCEL_PATIENCE`) the session is dropped. `run` may not return `Connect` or `Broken`: both count as a fault of the connector.
+- **For T105 and every connector:** report your own cancel with the cause `DatabaseCause::Cancelled` (since T2003, before it was the code `57014` without a cause), or return `Extent::Limit`. Anything else counts as the statement's real end. `cancel` is repeated every 500 ms until the run ends, and after the time in `Capabilities::cancel` the session is dropped. `run` may not return `Connect` or `Broken`: both count as a fault of the connector.
 - **For T109:** every form call is a `Pending` that always answers, after a minute at the latest, and dropping it gives it up. After a fault of our own, `test_source` says so and `find_sources` is empty, which looks like "nothing found". A double for `SourceStore` with a keychain that refuses, waits or panics is in `runtime/tests/runtime/support.rs`; move it to `testkit` when a second crate needs it.
 - **For T110 and T111:** ask `results().rows(run)` again at every `RunChanged`. It takes no lock and about 60 ns, so asking in every frame is fine too. Do not keep an old `ResultRows`, because it keeps its rows in memory. `Cell::Text` in a date column is `infinity` and the like.
 - **For T112:** open the store before `Ids::open`, because the store holds the lock of the folder. Set a panic hook before `Runtime::start`: ours calls the one it finds, except for panics that it stopped, whose text it never prints. A panic in a task that a connector started by itself does reach the usual hook, with its text. At the end call `Workers::finish`, which blocks for 2 s at most.
@@ -645,7 +658,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **An entry without a login,** as Tandem wrote it until now, belongs to nobody. Whoever tried a version before this one types each password once more.
 - **Two copies of one data folder** share their entries. If they lead to different hosts, each asks again after the other one has stored its password.
 - **For T2012 and T2013:** an instance that got another address keeps its password only if somebody takes it along. How is in [ADR 9](adr/0009-instance-by-name.md). It is work in `runtime/src/passwords/`, which neither of the two names yet.
-- **For a fake keychain in a test:** keep the login beside the password and ask `is_same_login`. Otherwise the test shows something that the real one does not do.
+- **For a fake keychain in a test:** keep the login beside the password and compare `password_login()` (since T2002, because `is_same_login` also knows instances). Otherwise the test shows something that the real one does not do.
 - **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
 - **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
 
@@ -667,7 +680,7 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 - **Where the password is, is written down later too.** If the disk refuses only that note, `save_sources_again` has it in its next round. It is still no reason to ask anybody when quitting.
 - **Not in `runtime`:** patience with a source that hangs is in `shell/storage.rs`. The runtime has one answer for each save. A second one, "late" and later "saved after all", could be taken for the answer to a newer save of the same source, because `SourceChange::Saved` does not say which one it means.
 
-**T221 · An older password is worth nothing once another was typed** · `review`
+**T221 · An older password is worth nothing once another was typed** · `done`
 `runtime`, module `passwords` · SRC-2 · after T220. Found in the review of T220, and older than it: the keychain asks its own question and keeps its thread, the server refuses the password that waits behind it, the human gives another one "until you quit", and then the older one went in. It stayed if somebody quit at once, if the server refused the other one too, or if the keychain did not give it back.
 - **Done when:** the keychain is free again and has nothing of it, in both places where it can have waited: behind another errand, and in the hands of the keychain. The source does not stay at "Saving". Tested with both answers, and with a server that takes, refuses, or has not answered when the app ends.
 - **How:** an answer notes the newest order to save as `given_up`, because nothing follows it until a server has taken the answer. `is_wanted` decides when the keychain gets to it. Then the source has no password, and not "only this session", or the interface would offer to store the one that the server has refused. It is not tried again either, because a server can count that.
@@ -688,22 +701,24 @@ tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables
 
 ## G1 The databases of a Google Cloud project
 
-`T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2007 | T2008 | T2009 → T2010 | T2012 → T2011 → T2013 → T2014 → T2015`
+`T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2008 | T2016 → T2010 → T2007 | T2009 | T2012 → T2011 → T2013 → T2014 → T2015`
 
 Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives and who starts a process is in architecture 9, the new types in architecture 7, the password in [ADR 9](adr/0009-instance-by-name.md). `scripts/worktree.sh T2001` works as always and calls the branch `s20/T2001`.
 
-**What everything waits for:** T301, T2003, T2009, T2010, T2011, T2014. T2001 and T2004 can start beside S2.
+**What L1 needs comes first:** T2002, T2003, T2008, T2016, T2010. After T2010 the rest of G1 and the tasks of L1 run beside each other: G1 is then in `connector-postgres`, `runtime/cloud` and `app/google`, L1 in `connector-gcloud` and `app/logs`. T2007, T2009 and T2012 may start earlier if a place is free, but never before one of the five.
+
+**What everything waits for:** T301, T2003, T2016, T2010, T2011, T2014. T2001 and T2004 can start beside S2.
 
 **Before everything else: T2001, T2002, T2003.** They change what existing code builds and takes apart, for B1 as well, so nobody meets it twice. T2001 only adds files and waits for nothing. T2002 and T2003 wait for T301, because all three change `core` and the headless `Workspace`, and for the last task of S2 that changes `app`. Three tasks of S3 read columns or `SourceConfig` and start after them: T304, T310, T314. T302, T305, T306 and T308 need not wait. What B1 adds comes in T2101: new variants and methods, for which a few places in `app` and `runtime` get a line.
 
-**Beside S3, without slowing it.** Until G1 is on `main` it has two of the four places, and one of the two that compile `app`. The other ones belong to S3.
+**Beside S3, without slowing it.** While S3 is open, G1 and L1 together have two of the four places, and one of the two that compile `app`. The other ones belong to S3, and if it needs one more, it gets it.
 
 | Both change | G1 | S3 | Kept apart by |
 | --- | --- | --- | --- |
 | `core`: sources, commands, `Stored` | T2002, T2008, T2012 | T301 | T301 is merged first. After it, no task of S3 names `core`. |
 | `connector-api`, `catalog.rs` | T2003 | T304, T314 | T2003 is merged before they start |
 | `store`, migrations | T2008 | T305 | Whoever is merged first takes the next number, the other one renumbers |
-| `runtime`: `Parts`, `effects.rs` | T2008, T2009 | T304, T315, T317 | Modules `cloud` and `agent`. In the shared files each adds lines. |
+| `runtime`: `Parts`, `effects.rs` | T2008, T2016, T2009 | T304, T315, T317 | Modules `cloud` and `agent`. In the shared files each adds lines. |
 | `connector-postgres` | T2007, module `connect` | T314 to T316, modules `catalog`, `read`, `facts` | Modules |
 | `app`, `sidebar/menu.rs` | T2013 | T310 | One after the other, T310 first if both are ready |
 
@@ -724,16 +739,31 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **`core`:** `InstanceName`, `InstanceLink`, `Way`, `GoogleCertificate`, `CloudRefusal`. **`connector-api`:** `Cloud` and what it returns: besides addresses, kind and state also labels, which regions were silent or that this cannot be known, how many instances Tandem cannot open, and why one needs a proxy.
 - **Careful:** nothing that exists changes here. `Debug` leaves out every name, address and account.
 
-**T2002 · A source is not always an address of PostgreSQL** · `todo`
+**T2002 · A source is not always an address of PostgreSQL** · `done`
 `core`, and every place that no longer compiles · GCP-3, GCP-5, BQ-1, BQ-11 · after T2001, T301, T213
 - **Brings:** `PostgresConfig::instance`, `SourceConfig::BigQuery`, `PasswordState::NotNeeded`, `ConnectCause::{Cloud, NoAnswer}`, the command `FollowInstances`, and the questions same login, same database, same place.
 - **Done when:** a table in the test has every pair of ADR 9: a new address from Google keeps password, mode and masks; one typed by hand, another role, the same name with another id and a missing id do not. A `ChangeSource` that claims Google's word for another host is stored as typed by hand. `FollowInstances` changes all its sources or none. Sources stored by today's version read as before. No command and no file gives a BigQuery source another mode than Off, and a tab that changes to one is not in the next `Snapshot`.
 - **Careful:** decide each place with a `match` that names both kinds, never with `_`, so that the next kind is an error again. Nobody can make a BigQuery source before B1. One that a newer version stored says "This version cannot open it".
+- **Three questions, and each place asks the one it means:** `is_same_login` (may the password stay), `is_same_database` (may what agents are allowed stay), `is_same_place` (do sessions and catalog still hold). `password_login` is what an entry of the keychain says: host, port and role, never the instance, and `None` for BigQuery.
+- **For every form (T2011, T2013):** what a human typed goes through `SourceConfig::typed_over` before it is compared, tested or sent. It keeps the instance and turns its way to `ByHand` if host or port differ. `core` and `Runtime::test_change` do it again, so a form that forgets it shows the wrong words and leaks nothing.
+- **A source never changes its kind.** `ChangeSource` to another one is `Rejection::OtherKind`, and a password for BigQuery `NeedsNoPassword`. `FollowInstances` for another instance, or with an address typed by hand, is `OtherInstance`.
+- **Until T2012 takes the password along,** a followed source says "in the keychain", the keychain hands out nothing for the new address, and Tandem asks once. What is held in memory goes to the new address at once. The test that changes then is `what_only_the_keychain_has_is_asked_for_once` in `runtime/tests/runtime/instances.rs`, and `moved_from` in the random orders of `core`. The random orders in `runtime/tests/runtime/restarts.rs` do not know `FollowInstances` yet, and T2012 adds it.
+- **For T2112:** two places are for the time without a connector, and both go: `can_be_opened` in `store/src/sources.rs`, which shows such a source as one that this version cannot use, and `runtime/src/connectors/not_built.rs`, in case one gets further.
+- **`ConnectCause::NoAnswer` and `Cloud`** have the words of "Tandem could not connect" with what was said below. Nothing reports them yet: T2007 is the first, and T2010 and T2115 give them their own.
 
-**T2003 · The contract fits a server without sessions** · `todo`
+**T2003 · The contract fits a server without sessions** · `review`
 `connector-api`, and every place that no longer compiles · GCP-3, BQ-2, BQ-6 · after T2001, T301, T213, beside T2002
 - **Brings:** `Connector::databases`, the three new `Capabilities`, `cancel` as a time that `runtime` then waits, `DatabaseCause::Cancelled`, `SourceReport` for both kinds, `CatalogScope::Relation`, columns and numbers of tables that are not known yet, nested fields, size, partition column, clustering and `days`.
 - **Done when:** nothing looks different: the pictures of S2 are the same, and a cancel on 15 to 19 ends as `Cancelled` while an administrator's `57014` does not. In the fake catalog a table with unread columns is found by its name, and nothing says that it has none.
+- **For everybody who reads columns (T304, T314, T310):** `Relation::columns` is an `Option`. `known_columns()` gives those that are known. Who decides something from "no such column" asks for `None` first, because that means "not read".
+- **Whoever makes a `Relation`** writes `..Relation::new(relation, kind)`, so the next field breaks nothing.
+- **A connector says itself that a run was cancelled,** with `DatabaseCause::Cancelled`, and only if Tandem asked for it. Without that the run counts as failed, and `contract::check` says so. `CANCEL_PATIENCE` is gone: the time is `Capabilities::cancel`.
+- **`Connector::databases`** answers a fault of ours until T2007 writes it for PostgreSQL. The fake has `set_databases`, for T2009.
+- **For the logs:** `cancel`, `password`, `test` and reading fit. Three things are missing, and each is small while nothing depends on it. A source cannot say that it has no catalog, so the tree would say "This database has no tables yet": that needs one more of `Capabilities`. `Findings` and `SourceConfig` need a third kind, and the compiler names each place. What a run costs in requests has no place in `RunLimits` and `RunSummary`, and the range of time none in `Statement`. Older entries are a run of their own with another range, and not `rows_later`.
+- **Written and tested, but nobody fills it before B1:** `Column::fields`, `Relation::{size, partition_column, clustering, days}`, `CatalogScope::Relation` and `Findings::BigQuery`. **Left for B1** is what the next three points name.
+- **For T2101:** nothing says yet that a dataset has more tables than the 50,000 of BQ-2. That is a field of `Schema`, and the tree needs words for it.
+- **For T2106 and T2112:** `contract::check_catalog` reads each table alone, compares it with the one in the list, and checks `days`. `FakeConnector::tell_columns_later` makes the fake such a server.
+- **For T2116:** unfolding a table whose columns are `None` has to ask for `CatalogScope::Relation`. Until then the tree says "The columns are not read yet.", and nobody can get there, because no connector has such tables. The search does not know `days`: `events_20270101` finds nothing while the row is called `events_*`.
 
 **T2004 · A fake `gcloud` records what it receives** · `done`
 `testkit`, folder `google` · GCP-1 to GCP-6 · waits for nothing
@@ -759,18 +789,24 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 **T2008 · A look at a project is remembered** · `todo`
 `core`, `store` · GCP-1, GCP-5 · after T2002
 - **Done when:** the chosen program, the last five projects and the look of each project are there after a restart. An answer with a silent region, or from one service only, takes nothing out of a look. If the table cannot be read, looks are empty and every source works. A file of today's version is taken over.
+- **Careful:** `instance` is a new field inside `given_for` of the table of policies, so the migration counts for that too (architecture 11). Nobody can find an instance before T2011. `BigQuery` never stands in there, because nothing can be decided about agents for such a source.
+- **Until then** an older version that changes the settings of a linked source loses the link without a word (ran). With the migration it refuses the file.
+
+**T2016 · The runtime lists accounts and projects** · `todo`
+`runtime`, module `cloud`; `Parts` and its one line in `desktop` · GCP-1, GCP-6 · after T2003
+- **Done when,** with the fake: accounts and projects reach the one who asked, and each refusal as its own `CloudRefusal`. Closing the tab ends the call and its children. Starting Tandem starts no process. This was a part of T2009. Logs need no more of Google's lists.
 
 **T2009 · The runtime looks and signs in** · `todo`
-`runtime`, module `cloud`; `Parts` and its one line in `desktop` · GCP-2, GCP-3, GCP-4 · after T2003
-- **Done when,** with the fakes: one service is refused and the other one's list is there. Of ten ticked instances at most 8 are signed in to at once. What fails before the password leads from the private to the public address, a refused password does not. Instances that are missing are asked for by name. Closing the tab ends every call and every login. The password is in no log and in nothing that outlives the call. Starting Tandem starts no process.
+`runtime`, module `cloud` · GCP-2, GCP-3, GCP-4 · after T2016
+- **Done when,** with the fakes: one service is refused and the other one's list is there. Of ten ticked instances at most 8 are signed in to at once. What fails before the password leads from the private to the public address, a refused password does not. Instances that are missing are asked for by name. Closing the tab ends every call and every login. The password is in no log and in nothing that outlives the call.
 - **Careful:** in another network, a private address can be a stranger's server. So its certificate is checked as the human chose, before any password, and the row says which address answered.
 
 **T2010 · An account and a project are chosen** · `todo` · **UI**
-`app`, module `google`, and what the table above names · GCP-1, GCP-6 · after T2002, T2008, T2009
+`app`, module `google`, and what the table above names · GCP-1, GCP-6 · after T2002, T2008, T2016
 - **Done when:** 2,000 projects are filtered within 100 ms†. A typed id works while the list loads and when it is refused. Each refusal has the text and the step of `google-states`, and after "Choose file…" it goes on from there. The entry is where the design has it, and nowhere else is Google mentioned.
 
 **T2011 · Ticked databases become sources** · `todo` · **UI**
-`app`, module `google` · GCP-2, GCP-3, GCP-4 · after T2010
+`app`, module `google` · GCP-2, GCP-3, GCP-4 · after T2007, T2009, T2010
 - **Done when:** two clusters and one password take the keys that `DESIGN.md` counts, and no more. A second `↩` while signing in adds nothing. Of three instances one fails: two are added, the third stays with its reason. AlloyDB's certificate is asked about before any password is sent. Each environment has its reason; the table of GCP-3 is a table in the test. Closing adds nothing, and the password is gone.
 - **Careful:** each source is an `AddSource` of its own with its own keychain entry, so what works is added.
 
@@ -782,9 +818,10 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 **T2013 · Look again** · `todo` · **UI**
 `app`, module `google`, and `sidebar/menu.rs` · GCP-5 · after T2011, T2012
 - **Done when:** the fake adds one, drops one, moves one, promotes one and changes one authority: five lines, and no source differs until Apply. The moved one then runs without asking for the password. A source that is gone has its mark and its reason, and can still be used. `↩` from habit applies nothing.
+- **Also, found in the review of T2002:** a form that is open while its source follows keeps the old host in its field, Save becomes active though nobody typed anything, and two presses of Save take the source back to the old address and forget the password. Test says "Login refused" and not that the address has moved. The form has to take the new address, or say what happened.
 
 **T2014 · Proof of G1** · `todo` · **UI**
-- **Also:** `scripts/prove.sh` takes G1 and B1; today it knows only S and a number. Real servers play the instances, one of them at an address that stays silent. The time until the window comes is the same as before, with and without a `gcloud`.
+- **Also:** `scripts/prove.sh` takes G, L and B with a number; today it knows only S. Real servers play the instances, one of them at an address that stays silent. The time until the window comes is the same as before, with and without a `gcloud`.
 
 **T2015 · One look at a real project** · `todo` · **needs the user**
 report, then facts · GCP-1 to GCP-5, and the risks of B1 · the commands at any time, Tandem itself after T2014
@@ -795,7 +832,7 @@ report, then facts · GCP-1 to GCP-5, and the risks of B1 · the commands at any
 
 Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 → T312`
 
-**T301 · Types for clients, modes and masking** · `review`
+**T301 · Types for clients, modes and masking** · `done`
 `core`, `policy`, `runtime` · all of S3 · after S2
 - **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `PauseAgents`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
 - **`policy`:** `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
@@ -818,7 +855,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **Cost of `Snapshot`:** 0.5 ms in a debug build for 60 tabs, one with 1 MB of text, and 1,000 older runs. Without an agent, nothing is copied.
 - **Cost of the masked columns,** optimised: applying a new list takes 0.02 ms for 2,000 columns and 0.2 ms for 20,000. Preparing it takes 1.3 ms and 96 ms on another thread. Masking one more by hand takes 0.2 ms and 2.8 ms on the thread of the interface. Since then, each new list is also compared with what may be on the disk: 0.1 ms and 0.7 ms more in a debug build.
 
-**T302 · Values are masked by rule, by origin and by content** · `review`
+**T302 · Values are masked by rule, by origin and by content** · `done`
 `policy` · SAFE-1 · after T301
 - **Done when:** a table of cases covers names, rules by hand, unmasking, "made from a masked column", "not known", and JWTs, keys, card numbers and emails in text. In JSON, and in text that reads as a JSON object or array, a key that follows the name rules is masked at any depth and the rest stays readable. JSON that cannot be read, or that sits inside an array or a record, is masked as a whole. Nothing switches the content checks off.
 - **Differs from the plan:** in a column of text, JSON that cannot be read is masked as a whole only if a masked key is in it. With the plan's rule `{1,2,3}`, `(1,"a b")` and `{see below}` would read `[masked]`, and people would unmask without reading. In a column that the server calls JSON the plan's rule holds. `NULL` in a masked column is a mask too, so `for_agent` gives `None` only where the agent may know that there is nothing. `Output::Unknown` is always masked.
@@ -828,23 +865,37 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T317:** mask off the thread of the interface, row by row, and stop when the answer is full.
 - **For T313 and T314:** a column of booleans is never masked because of its name, and only the connector knows the type. Ask `Masks::reason_of_boolean` instead of `Masks::reason`, and `NameRule::word_in` not at all, also for a field of a composite type.
 - **For T310:** the words beside the switch must not promise that every column with `token` in its name is masked: `input_tokens` is open.
-- **Cost,** optimised: a megabyte of log lines, JSON or pictures in base64 takes 0.11 to 0.16 s, and the worst that we could make up 1.3 s (`ﷺ`, which stands for 18 letters). Time grows with the length for each of about 110 hostile patterns, also inside JSON and as bytes.
+- **Cost,** optimised, on a busy machine: a megabyte of log lines, JSON or pictures in base64 takes 0.02 to 0.08 s, a log with addresses, comments and backslashes in every line 0.6 s, because it is read in up to 18 ways, and the worst that we could make up about 2 s (a text that is packed again and again so that each way to read it shows another one, and that is masked as a whole in the end). Time grows with the length for each of about 140 hostile patterns, also inside JSON and as bytes.
+- **After the third review:** a text is read in every way that somebody could mean, and everything that any of them finds is masked. Whoever adds a way to read, or ends a value elsewhere, adds the cases to `policy/tests/values/reviewed.rs`; no line leaves it without a word about who decided that.
+- **For T317 and S6:** the numbers of tokens that some services send are still masked where the name is singular, as `promptTokenCount` of Gemini and `input_token_count`, because only `token_count` itself was decided. A rule by hand opens them.
 
-**T303 · The server's statement tree is fetched and read strictly** · `todo`
+**T303 · The server's statement tree is fetched and read strictly** · `done`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
 - **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed, and the locks of the `Parse` are still held: another session's `ALTER TABLE` waits until the transaction ends. So no savepoint around it. Where the role may set `log_min_messages`, nothing is in the server's log.
-- **Careful:** first move the cases into a data file that Python and Rust both read, so that a new attack counts for both. The Python side needs `psycopg`, which `dev-env.sh` does not install yet.
+- **For T313:** `tree::fetch` gives the text of a tree, `tree::read` its queries. Run `read` and the judging in one `off_this_thread`, because the nodes borrow from the text. A name is a `Value::Word` with its backslashes, and `NOTHING` is `<>`. `read` limits the depth to 200 but not the number of nodes, so the limit for the walk (`WORK`) is yours. The cases are in `proof/cases.json`, `crate::proof` loads them, makes the schema and starts Python. The order matters, because a forged tree only works the second time. Attacks added here: `forged_t`, and a name that is cut at a line break of its own.
+- **For T506:** open the transaction, wait for its answer, then `fetch`, all inside one `turn`. Before the text goes out again to run, set `READING` again. `fetch` closes what it prepared; hand it out if you need the columns, instead of preparing once more. A tree of 16 MB or more is not known. A cancel does not end it, see `facts/postgres.md`, so with `Whose::Agent` `fetch` hangs up after a second of it and says `HungUp`: open a new session, and tell the agent that the statement is too large, not that the connection was lost.
 
-**T313 · The tree yields the same facts as the proof** · `todo`
+**T313 · The tree yields the same facts as the proof** · `done`
 `connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
-- **Done when:** all 605 cases, and those for the human's results, for what a write fills, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Done when:** all cases of `proof/cases.json`, and those for the human's results, for what a write fills and uses, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
+- **Since the third review:** only `text` and its kin, `json`, `jsonb` and arrays of these are read as constants, and only an ordinary table of a user counts as stored. Immutable functions of the server that take the number of an object go by a list, `BY_NUMBER` in `facts/allowed.rs`.
+- **Since the fifth review:** nobody takes the word "immutable" for code that is attached to a table, see `facts/attached.rs` and rule 7 in `SECURITY.md`. A policy for rows is the exception, by decision.
 - **Careful:** until T503, a stable or volatile built-in function counts as known only if the everyday cases need it.
+- **For T302 and T314:** `facts::Masks` has the same rule for names as the proof: one of the words between the underscores, upper and lower case alike. `policy` and the connector need one list. Masks by hand go in by the numbers of table and column, so they survive a rename. What is masked is worked out per family of tables in `facts/loading.rs`; the source menu can take its reasons from there. Whoever searches what leaves needs the same rule for keys as `Masks::key_in`: at every depth, in `json`, in `jsonb`, in every text that reads as an object or an array, and in a JSON string that holds such a text. An array or a record with JSON in it comes as masked, because nobody can search it. T314 cannot close one gap this way: a materialized view keeps its rows when a view below it is replaced, see "Known limits" in `SECURITY.md`.
+- **For T506, before the first row:** the locks of the check hold every table, but a new view in a schema that comes earlier in `search_path` takes the place of one at once. So: `BEGIN`, `judge`, decide, `READING` again, `DECLARE`, and then `facts::is_still` with the same text and what `judge` returned. It lets the server look at the text again and compares the whole tree, the types of the columns and the number over the catalog. Only after a yes, `FETCH`. After a no, roll back and judge again. Something else in the catalog can have changed, so a no is no attack; three in a row are an answer for the agent. What it cannot see: a function or a schema that somebody changes and changes back between `DECLARE` and this. To close that too, print the tree of the `DECLARE` itself and compare the query in it with one that `debug_print_parse` printed during the check.
+- **For T506 and T507:** `judge` takes the values of `$1`, `$2` and so on, as the server will get them. Comparing JSON with a parameter asks if its value is not given, or can be an object with a masked key. Send exactly these values afterwards.
+- **For T506, the order of what leaves:** if the statement has no `ORDER BY` of its own at the outermost level, sort the rows by what they show after masking, before the first one leaves. The server gives groups out in the order of what they were grouped by, which can be a masked email: `SELECT min(id), count(DISTINCT id) FROM orders GROUP BY meta->>'user'`. What remains is `LIMIT`, which picks the first of them, and `row_number()`, `ntile()`, `lag()` or `array_agg()`, which write the order into a value. Decided on 2027-01-02 as a known limit, see `SECURITY.md`.
+- **For T315 and T506:** call `facts::judge` in the open transaction, with one `Objects` for each source. `Objects` is empty after an error and after a dropped future, and stays right when the catalog changes. In a transaction that is `REPEATABLE READ` or `SERIALIZABLE`, nothing is known, because it does not see what others change. For a person's own transaction of that kind, T315 has to judge on a second session and accept that it does not see temporary tables there. `judge` asks the server nothing for a statement that is no query, so `SET TRANSACTION` still comes first. But once any statement was judged, it is too late for one.
+- **For T504:** `CREATE TABLE AS` and the others with a query inside come back as "a statement that is no query". Send the inner query by itself; the columns of its result are what fills the new table, as in the test of `fills`.
+- **For T505:** every use of a masked value is `UsedFor::Other`. To tell equality with one value apart, the proof needs a case for it first.
+- **For T507:** everything that parses shares one thread. A person goes first there, see `later` in `language/parser.rs`, and what nobody waits for any more is skipped. So ten agents delay a person by the one text that is being parsed: up to two seconds with 1 MB, and 0.14 s with the limit of 100 KB.
+- **For T803:** `side_effects` is empty, and `undo` is "cannot tell" for every write. Triggers and cascades are not in the tree.
 
 **T304 · Everything an agent does passes one door** · `todo`
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
 - **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
 
-**T305 · Clients, audit entries and masking rules are stored** · `review`
+**T305 · Clients, audit entries and masking rules are stored** · `done`
 `store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
 - **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
 - **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5, and T508 builds what was decided since.
@@ -855,7 +906,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T514 and words of the human's own in S5:** `SourcePolicy` with another `NameRule` than the standard one is refused, because there is no column for it. Left out without a word, more would be open after a restart.
 - **For T1006 and T1010:** two triggers keep entries from being changed and deleted. Deleting up to a date needs a migration that takes one of them away. There is an index by agent and time, and none by source or decision.
 
-**T306 · The port accepts only known clients** · `review`
+**T306 · The port accepts only known clients** · `done`
 `mcp`, module `http` · AGT-3, AGT-2 · after T301
 - **Done when:** a foreign `Host` or any `Origin` is refused before the token is looked at. Ten wrong tokens a minute do not slow a valid one. A real `rmcp` client gets an answer with 2026-07-28 and with 2025-11-25.
 - **Tried with Claude Code 2.1.358 too:** it connects, and shows our message for a token that we do not know. See `facts/mcp.md`.
@@ -876,9 +927,19 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `cli` · AGT-1 · after T306
 - **Done when:** messages pass in both directions. With the app closed, each call returns `source_unavailable` with "Open Tandem, then try again". After a change of port it still finds the app.
 
-**T309 · An agent is connected** · `todo` · **UI**
+**T309 · An agent is connected** · `done` · **UI**
 `app`, module `agents` · AGT-1 · after T301
 - **Done when:** the full token can be copied only once. The first call changes the screen. Two minutes without one list what to check. The screen says that tab text is not masked, and whether checks leave statements in the server's log.
+- **The token is made when the button is pressed,** not when the page opens, because a page that somebody only looks at must not leave a client behind. So the page shows no last four digits before the copy, unlike the mockup. Afterwards it is in the clipboard and nowhere else. Closing the page asks nothing: before the copy nothing is left, and after it the page says that a lost token needs a new one.
+- **A copy cannot be marked as secret** for clipboard managers, see `facts/gpui-kit.md`.
+- **Differs from the mockup:** "hidden" stands where the token was. Times are relative, as everywhere. The command has to be run in the folder where somebody uses Claude Code. As soon as there is an agent, it begins with `claude mcp remove tandem -s local;`, because `claude` refuses a name twice and our server always has the same, see `facts/mcp.md`. So one folder has one agent, and the page says so before the copy. It is one line, for shells that do not wait for the end of a paste. "Names and comments in the schema are sent as they are" is left out, because T302 masks in them too. The title bar says "no call since Tandem started" for an agent of an earlier session, because calls are not stored.
+- **Not tested with a real client.** Nothing opens the port before T318, so the app shows none of this: no entry in the title bar while `Wiring.for_agents` is `None` and no agent is known. `examples/look` with `listens` and `calls` plays the first call and says so.
+- **The server's log is answered for every source at once:** statements stay there unless the role may set `log_min_messages`, with the `GRANT` for each role. Whether it may is known in `connector-postgres` only, `Before.to_log` of T303. To say it for one source, `SourceReport` needs a field for it. That is a shared type, so it is not done.
+- **For T308:** put the path of the program into `ForAgents.program`. Without it, "JSON with a program" is not offered.
+- **For T310:** `Tabs::ask_to_let_in` is the question for production, and it can be asked from the menu too. Then add to the page that a source can be switched in its menu later.
+- **For T318:** every request with a valid token is a first call, also the `server/discover` of `claude mcp list`, because it proves that the connection works. So send `ClientSeen` for each of them and not only for tools. The page tells people to run that command.
+- **For T318:** fill `Wiring.for_agents` with the port. If the server starts behind the window, `Desk` needs a way to change it that emits `AgentsChanged`. Renaming, revoking, pausing, the list of agents and another port are not on this page.
+- **For T312:** the first call of a real `claude`, and the page on macOS.
 
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
@@ -896,8 +957,10 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `connector-postgres` module `read`, `runtime` · AGT-12 · after T313
 - **Done when:** rows reach the human as fast as before, also when the check hangs. Until `ResultChecked`, the agent's side has no values. Temporary tables and a changed `search_path` are judged correctly. With mode Off no tree is fetched. A result from before the mode was set says "Run it again to share it."
 
-**T316 · Reading a masked JSON key counts as a use** · `todo`
+**T316 · Reading a masked JSON key counts as a use** · `done`
 `connector-postgres`, module `facts` · SAFE-1 · after T313
+- **Done with T313,** if the next review agrees. The list is in `facts/allowed.rs`, the rest in `facts/walk/json.rs` and `facts/walk/stored.rs`.
+- **What proves it,** by the names of the groups in `proof/cases.json`: "keys in JSON", "the text behind a harmless key can hold masked keys", "the JSON value goes by its position", "a constant can hide an object", "JSON inside other types", "JSON that is made from a text inside an array", "an array, a row or bytes are no JSON any more", "CASE compares", "the order inside of an aggregate or a window", "a text that is equal to the text behind a key", "two stored texts may be the same", "a text that is cut can have lost the key" and "equal is more than the same letters", then `given` for parameters and `temporary` for tables of the session. What stays free is in `daily`. The tests are in `facts/tests/cases.rs`, `python.rs` compares them with the proof, and `twins.rs` asks the server itself whether a masked value shows.
 - **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
 - **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
 - **Careful:** a key that is unmasked opens its value and nothing more. An email, a token, a key or a card number in it still leaves as a mask, because every value is looked into and nothing switches that off.
@@ -910,7 +973,243 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
 - **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused. Pause (AGT-5) stands in the title bar from the first agent on and is still on after a restart; what S4 adds to it is stopping work of an agent that runs. The page of an agent shows its last 50 calls from the audit log in plain words, without a value.
 
+## L1 Ask Google Cloud Logging
+
+Waits for nothing: `T2201 | T2202 | T2203 | T2206 → T2204 | T2205 | T2207`
+After T301: `T2229`. After T2002 and T2003 as well: `T2208 → T2209 | T2211 | T2212 | T2213 | T2232 → T2210`
+After S3, and T2010 for the form: `T2230 → T2231 | T2216 → T2215 | T2214 → T2218 | T2217 | T2219 | T2233 | T2234 → T2220 → T2221`
+
+Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every state of L1. `logs` is the goal, and `log-tab`, `log-states`, `log-source` hold what comes later. A read is in architecture 9, "Logs". What was measured is in [facts/gcloud.md](facts/gcloud.md). Arguments, accounts and refusals are those of G1. Worktrees are called `s22/T2201`.
+
+- **What everything waits for:** T2003, T2208, T2209, T2210, T2218, T2220. For the form also T2016 and T2010. Of the screens: T2230, T2216, T2215, T2218.
+- **T2229 to T2234 were added on 01-02,** after the dates were set. Four of them compile `app`. If L1 is late because of them, that time comes out of L2.
+- **Today:** T2201 to T2207 touch neither `app`, `core` nor `runtime`. Each is a module of its own in `connector-gcloud`, except T2201 (`testkit/google`) and T2207 (`google`). They take a place that S3 does not need.
+- **With a screen:** at most two engineers compile `app`, those of G1 included. While T2011 and T2013 are open, L1 has one of the two: T2230, T2216, T2215, T2218 go first, because nobody can use logs without them.
+- **Only reading.** One command, `gcloud logging read`, with account and project every time. It changes nothing in gcloud's settings, and no token is read or shown.
+- **The text of a log is written by strangers.** It decides nothing, also not a colour that means "safe". It is never in our log, and never becomes a command for a terminal, neither ready to copy nor inside one of ours.
+- **Agents learn nothing of logs in L1:** the mode is Off, greyed with its reason (T2219). T2226 in L2 is the task that has to prove more.
+- **Not in L1, so not shown:** histogram, Follow, export, the button for a pivot, adding or excluding from a field, "Send to agent". The pictures have them all.
+
+**T2201 · A fake answers `gcloud logging read`** · `todo`
+`testkit`, folder `google` · LOG-2, LOG-5, LOG-9, LOG-10 · after T2004
+- **Done when:** the fake and the stand-in for the API, asked by the real `gcloud`, give the same for each case: 2,500 entries of which 1,200 have one timestamp; short and empty pages; a page that comes late; `[]` with exit code 1; ten entries and then a quota error, so a whole array with exit code 1; a filter that Google refuses; an expired login; silence from the start and after the first page, which lasts until the test ends it; an entry that is no entry. The filter is accepted as an argument and from the input. A test can ask how many requests were made and with which filter, limit and bucket.
+- **Careful:** it needs no reader for filters. It knows the range and the bound that we add, and takes entries by them. What it does not know is a fault of the test. The real `gcloud` runs only as in T2004, and the endpoint for logging joins the list of those that must be on this machine.
+
+**T2202 · Entries are read out of a stream** · `review`
+`connector-gcloud`, module `entries` · LOG-5 · after T2001
+- **Done when:** the same bytes, cut at any place, give the same entries, each as soon as its last byte is there. Something that is JSON and no entry comes out raw, and the ones after it are right. Random bytes and 100,000 open brackets neither panic nor fill the stack. The message comes from `textPayload`, then from the usual fields of `jsonPayload`, then from `protoPayload`, else from the first fields. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type. The JSON of an entry keeps every field and every digit, because it is what the human copies.
+- **Careful:** a timestamp has up to nine digits, and the grid keeps six. Keep its text, because paging needs it exactly. Whole numbers above 2^53 arrive whole, so do not read them as a float. An entry may be 16 MiB† at most; a larger one is named and skipped.
+- **Decided here:** an entry is an object with a time in `timestamp`. What lacks that comes raw. The JSON is without the space that gcloud writes around names and values, up to a quarter of it, so whoever shows or copies it lays it out. The usual fields are `message`, `msg`, `log` and `event`, in small letters or capitals. An audit log says what was called, on what, and what went wrong. An entry without any payload, as in the log of requests of Cloud Run, says method, status and address of its `httpRequest`.
+- **For T2205:** compare `time.moment`, send `time.text`. What came raw or was too large has neither, so it can come again with the next page.
+- **For T2209:** `End` says whether the list was closed. Whether the call worked, only the exit code says.
+- **For T2216:** the picture shows the name of a first field dim. In `message` it is plain text, `capture_id: cap_5`.
+
+**T2203 · The filter is read as a language** · `review`
+`connector-gcloud`, module `language` · LOG-2, LOG-3 · after T2001
+- **Done when:** a text is one statement, whatever is in it, also with blank lines and semicolons. Without anything but space and comments it is an empty filter, which is allowed. Strings, numbers, `AND`, `OR`, `NOT` and `--` comments have their colours, and a `--` inside a string is none. It says whether the filter sets `timestamp` itself: if it compares that field with something, in capitals or not, also behind `NOT` or in a part of an `OR`. The word alone, in a string or in a comment does not count, and neither do `receiveTimestamp` and `jsonPayload.timestamp`. It finds the place of an open string or of a bracket without its partner.
+- **Careful:** `build` is asked only to open tables, which logs do not have. Whatever is not certain gets no colour.
+- **For T2204:** `unpaired` answers for `compose`, and its test says what follows: such a filter can neither end our brackets nor hide their end. `is_empty` says when there is nothing to put into brackets. If the filter sets `timestamp` and the word is not in it in small letters, gcloud adds a day by itself, see the facts.
+- **For T2208:** `split` gives nothing for an empty filter, as the contract wants it, and today `runtime` then refuses the run with "no statement". For a source of logs it has to run. `sets_range` is a function in the module and waits for its place in `Language`.
+
+**T2204 · Filter and range become one** · `todo`
+`connector-gcloud`, module `compose` · LOG-2, LOG-3, LOG-1 · after T2201, T2203
+- **Done when:** filters that end in a `--` comment, begin with `-`, are empty, or hold every kind of quote and a line break reach the stand-in through the real `gcloud` letter by letter. The filter is in no list of processes. Range, bound for older entries and bucket with its location and view are added as the brief says. More than 20,000 characters, range included, are refused before anything starts.
+- **The way in:** `--flags-file=-` and two lines of YAML with the filter as a key, in ASCII, are measured and in the facts. Nobody documents it, so a test with the real `gcloud` stays. If a newer one refuses it, that is an error with its own text, and not a quiet change to the argument.
+- **Careful:** `a) OR (b` between our brackets would escape the range and read everything. A filter with a bracket or string left open is refused by us. Our bracket makes Google count one line more than the human sees, so the place of an error moves up by one.
+
+**T2205 · Older entries come without gap or double** · `review`
+`connector-gcloud`, module `pages` · LOG-5 · after T2202
+- **Done when:** random worlds of entries, read with random page sizes, give each entry once and in order. 2,500 entries with 1,200 on one timestamp are 2,500. It asks up to and with the oldest timestamp, drops what it had, and asks with a higher limit if a full page brought nothing new. Fewer entries than asked for, with exit code 0, mean that the range is complete.
+- **Careful:** `…59.12Z` and `…59.120Z` are the same moment. An entry is known by log name, timestamp and `insertId`, and never by its text: two equal lines are two entries. An entry that Google receives late, older than what is loaded, is missing until the next run. Say that in the documentation, not in the app.
+- **Decided here:** the next page asks for the wanted number plus what will come again. So a full page always brings something new, and no second call at a higher limit is needed. What is late and older than the oldest entry we have does come: only what is newer than that one is missing.
+- **Raw and too large items** are known by their bytes or their size, and by the border. The same again is dropped, because coming twice is worse than being named once. So of two equal ones at one border the second may be missing.
+- **An ordinary "Load older" costs one request.** If at most 100 come again, 1,000 are asked for and 900 to 999 are new. With more at the border it is 1,000 new ones on top.
+- **For T2209:** so a full page can bring less than wanted. Pause there, and do not ask for the rest at once. `all_came` counts only after exit code 0. Of what came after a failure nothing is taken back.
+
+**T2206 · Each project has its budget** · `review`
+`connector-gcloud`, module `budget` · LOG-9 · waits for nothing
+- **Done when,** with a clock of the test: 40 requests in any 60 s for one project, over all its sources. One is reserved for each 1,000 entries. Who finds none learns the second in which one is free. The 41st waits. If Google says that its limit is reached, nothing is left until the next minute. Of 21 requests of agents in a minute the last is refused, and the human still has 20.
+- **Careful:** what a run really costs is known neither before nor after. gcloud asks on by itself when pages are short or empty, and five times when Google says that the quota is used up. So the number in the status bar is ours and not Google's. Agents have no caller before S5; the rule for them is here because it is the same table.
+- **Decided here:** after Google's word nothing is left for 60 s from that moment, not until the clock shows a new minute. A call that costs more than a whole budget gets a whole one, or it would wait forever. Agents get at most 20, and only what the human leaves.
+- **For T2209:** `take` gives the moment in which to ask again. It keeps no place in a queue, so ask again then, and not before.
+- **For T2208:** `left` answers from memory, for a human or an agent.
+
+**T2207 · A call hands its output on as it arrives** · `todo`
+`google`, module `call` · LOG-5, LOG-10 · after T2005, T2201
+- **Brings:** an input for the call, pieces of output in order, and at the end the exit code with the refusal as in `refusal`. The limit is a time without any output, given by the caller. Nothing collects the whole.
+- **Done when,** with the fake: ten entries are there while the second page takes 3 s. An output of 1 GB passes in constant memory. Whoever stops reading stops gcloud, and that time does not count as silence. Cancel, limit and the end of Tandem leave no process after 1 s†. Six slow reads do not keep a list of projects waiting.
+- **Careful:** Python holds back the first 8 KB. Without `PYTHONUNBUFFERED=1` the ten entries came after 4.8 s and not after 0.4 s. Measure what it costs for 1,000. The input is closed after the filter, or gcloud waits forever.
+
+**T2208 · Types for logs, ranges and requests** · `todo`
+`core`, `connector-api`, and every place that no longer compiles · all of L1 · after T301, T2002, T2003
+- **`core`:** `SourceConfig::Logs` with account, project and an optional bucket with its location and view; `TimeRange`, either back from now or from and to; the range and the chosen fields of a `Tab`; the absolute range of a `Run`; the human's commands `SetTimeRange` and `SetFields`; a range for `OpenTab`.
+- **`connector-api`:** `Statement::range`; `Capabilities::{catalog, entries}`, because a source without tables must not say "This database has no tables yet"; `Language::sets_range`; what a menu writes into the text, as one edit, and the examples for an empty tab, both from `Language`; `Findings::Logs`; `Stage` with "waits for a request until" and "nothing since", and `RowSink::stage`; an error that says that the server has read nothing; `Connector::allowance`, which answers from memory how many requests are left.
+- **Done when:** nothing looks different. `limit_reached` says "there may be more rows" and no longer "at least one more exists", and the tests of the contract agree. No command and no file gives a source of logs another mode than Off.
+- **Careful:** no wildcard in a `match` over kinds, as in T2002. Until T2210 the connector `NotBuilt` of `runtime` stands here too. After this task the types are frozen.
+
+**T2209 · A filter runs and goes back in time** · `todo`
+`connector-gcloud`, module `read` · LOG-2, LOG-5, LOG-9 · after T2202, T2204 to T2208
+- **Done when:** the first entries of a slow run are there before its second page. A run pauses after 1,000 entries, and "Load more" of RUN-2 brings older ones into the same result, a day later as well; between them no process runs and no request is made. Without requests left it waits, says until when and then starts by itself; Cancel ends the wait. `[]` with exit code 1 is an error, and so is a whole array with exit code 1, whose entries stay. It passes `contract::check`.
+- **Silence (LOG-10, decided):** after 60 s without an entry the run says so and goes on. 10 minutes after the last entry, or after the start, it is ended. Silent for 90 s and then one entry: the word comes at 60 s, and the entry arrives. Silent for good: over after 10 minutes, and no gcloud is left. Cancel in between: over within 1 s. Waiting for a request is no silence.
+- **Google's limit (LOG-9, decided):** the run is over and keeps its entries. It never starts again by itself. The next Run then waits for a request like every other.
+- **Careful:** the range is fixed when the run starts, or pages of "Last 1 hour" would have gaps. If loading older entries fails or is cancelled, what is loaded stays and the run is over, as for SQL. A filter that Google refuses has read nothing, and is told as such.
+
+**T2210 · Logs are a whole connector** · `todo`
+`connector-gcloud`, and one line in `desktop` · LOG-1, LOG-10 · after T2209
+- **Done when:** the test of a source reads the newest entry of the last hour and says when it is from. None is no failure. The test ends after 60 s†. Every refusal of LOG-10 comes out as its `CloudRefusal`, each from the words of the real `gcloud`. `gcloud config list` is the same before and after adding, testing and running. A marker in filter, entry and error is not in our log. Of ten runs, the time from Run to the first entry is written down.
+
+**T2211 · A run keeps the range it was asked for** · `todo`
+`core` · LOG-3, LOG-5 · after T2208
+- **Done when:** "Last 1 hour" is calculated from the time of the command at each run, and the run keeps both ends. An end before its start is refused. A tab can be opened with a range. If a run has read nothing because its filter was refused, the 2,000 entries of the run before stay. Changing the range or the fields runs nothing and leaves the revision of the text alone. A new tab on a source of logs has 1 hour, one that changes to PostgreSQL has none.
+
+**T2212 · Range and fields are there after a restart** · `todo`
+`store` · LOG-3, LOG-5, TAB-1, TAB-2 · after T2208
+- **Done when:** both return with a tab after a crash and when it is reopened, and a source of logs with its bucket. A file of today's version is taken over. A range that cannot be read is 1 hour, and the tab keeps its text.
+- **Careful:** whoever is merged first takes the next number for the migration, also against T2008.
+
+**T2213 · Any field of an entry is found quickly** · `todo`
+`runtime`, module `fields` · LOG-5 · after T2208
+- **Done when:** for the entries on screen, the values of five chosen fields are there within a frame, or come after it without holding it up. A name with a dot or a quote in it is found. "No such field", `null` and an empty text are three different answers. One entry of 1 MB does not delay the others.
+
+**T2229 · The choice of the zone is remembered** · `todo`
+`core`, `store` · APP-4 · after T301
+- **Done when:** it is UTC at first, only the human can change it, and it is there after a restart. A file of today's version is taken over. If it cannot be read it is UTC, and everything else works. What an agent sees does not change with it.
+- **Careful:** `core` keeps the choice, "UTC" or "this computer", and never an offset. S12 puts it among the other settings. Whoever is merged first takes the next number for the migration.
+
+**T2230 · Every moment is written in the chosen zone** · `todo` · **UI**
+`app`, modules `grid/time` and `status` · APP-4, GRID-1 · after S3, T2229
+- **Done when:** the words "Times in UTC" open the choice, by Tab and keyboard too, and then have the offset of now. They are there without a tab as well. Every `timestamptz` on screen changes at once, each with the offset of its own day: January and July differ in a zone with summer time. The copied cell, the text that is sent, `SHOW TimeZone`, `timestamp`, `date` and times inside JSON are the same before and after. If the computer does not say its zone, that choice is off with the reason. If it moved to another zone, Tandem follows when its window comes to the front.
+- **Careful:** it is one function, `time::moment`, and `value::exact` stays without it. `jiff` 1.2.0 is in our lock file (read in its source): `TimeZone::system()` gives an unknown zone without an error, so ask `try_system`. It remembers the zone for 5 minutes until `tz::reset_system_time_zone_cache`. It knows the years up to 9999 only, and PostgreSQL has later ones: those stay in UTC and say so.
+
+**T2231 · A typed time means one moment** · `todo`
+`app`, module `logs/typed`, without a screen · LOG-3 · after T2230
+- **Done when:** at UTC+7, 10:00 to 11:00 gives 03:00Z to 04:00Z. At 03:05, `23:50` is the day before, and `02:40` is today. A time with a zone of its own, also one copied from an entry with nine digits, keeps it. One that the clock skipped in spring is refused, and one that it showed twice in autumn is the earlier one. Writing a moment and reading it again gives the same one, for random moments and zones.
+- **Careful:** now and the zone are given to it, never asked for, or the test depends on the day it runs.
+
+**T2232 · A menu writes one piece of the filter** · `todo`
+`connector-gcloud`, module `language` · LOG-2 · after T2203, T2208
+- **Done when:** a severity gives one edit that adds `severity>=ERROR` or changes the one that stands there, and "Any severity" takes it out. After each edit the filter finds what it found before and has the severity, also with `a OR b`, with a comment at the end, and with an empty text. The four examples of LOG-2 come from here, and each is a filter that the stand-in takes.
+- **Careful:** `severity` in a string, a comment or a part of an `OR` is not the one of the menu. Then it adds a line of its own, with brackets around the old part if that has an `OR` outside of any.
+
+**T2233 · An entry can be copied and looked around** · `todo` · **UI**
+`app`, module `logs/entry` · LOG-5 · after T2211, T2216
+- **Done when:** `⌘C` on a field copies its value, and on an entry its JSON, with the same fields and digits as gcloud sent and in no zone but its own. "Open around this time" opens a tab with the same filter and 5 minutes† on both sides, and does not run. If the filter sets `timestamp`, it is off with the reason.
+- **Careful:** what is copied is the entry and never a command. An entry that could not be read is copied as it came.
+
+**T2234 · An empty tab helps to begin** · `todo` · **UI**
+`app`, module `logs/begin` · LOG-2 · after T2215, T2232
+- **Done when:** an empty tab of a log source has the four examples, and the line above the filter the severity menu. Each writes one edit, one undo takes it back, and nothing runs. With the first letter the examples go. A tab for SQL has none of it, because its `Language` has none.
+
+**T2214 · A log source is added** · `todo` · **UI**
+`app`, module `sources` · LOG-1, LOG-10 · after S3, T2010, T2210
+- **Done when:** account and project are those of T2010, unchanged. `prod` in the name of the project preselects Production, and a group with that name is chosen already. Only one of bucket, location and view is refused with the reason. It can be saved without a successful test. The form says which gcloud was found. The entry to it stands beside the one for PostgreSQL, and a source of logs stands in groups and carries its environment as every other.
+
+**T2215 · The range stands above the filter** · `todo` · **UI**
+`app`, module `logs/range` · LOG-3, APP-4 · after S3, T2211, T2216, T2231
+- **Done when:** the zone stands beside every time, each end with its own if they differ, and after a run the times that were really asked for. Switching the zone writes the same range anew. A typed time shows its full date before it is used. If the filter sets `timestamp`, the picker is off and says why, and comes back with the letter that removes it. Choosing a range runs nothing.
+
+**T2216 · Entries are a list that unfolds** · `todo` · **UI**
+`app`, module `logs/list` · LOG-5, APP-4 · after S3, T2208, T2230
+- **Done when:** the list has four columns: time, severity, service and message. 100,000 entries scroll as the grid does. → and ← unfold and fold, and ↑ and ↓ go on from there. A line with date and zone stands wherever the day changes, and moves when the zone is switched. Details show every field as Google sent it, also nested, and a stack trace keeps its lines. An entry that could not be read says so and shows what came. In the list, line breaks, colour codes and characters that turn the direction of writing do not change any other line.
+- **Careful:** ask for `Capabilities::entries`, never for the kind of a source. Times in the details stay in UTC with their `Z`: they are text of the entry. The line of a day is no entry, so it is not counted, chosen or copied.
+
+**T2217 · A field becomes a column** · `todo` · **UI**
+`app`, module `logs/fields` · LOG-5 · after T2213, T2216
+- **Done when:** from a field in the details and by keyboard, one gets a column and loses it, trace, log name and type of the resource included. Each tab keeps its own, also after a restart. An entry without the field shows that it has none. The head stays readable with five† columns at 1240 × 680.
+
+**T2218 · A log run says where it stands** · `todo` · **UI**
+`app`, modules `results` and `errors` · LOG-2, LOG-5, LOG-9, LOG-10 · after T2210, T2215, T2216
+- **Done when:** each state of LOG-2, 5, 9 and 10 has its text, in both themes: waiting with its countdown, nothing for 60 s, ended after 10 minutes, Google's limit, an empty answer that failed, a filter that is refused by us or by Google. The place is marked in the text of the human, and the entries of the run before stay and say that they are older. "No entries in this range" has the times that were asked for and, if the filter asks for a severity and above, the sentence about entries without one. The results bar has "Load older" and "Loaded back to 02:11:57", or "916 entries, all loaded". If loading older ones fails, the bar has the reason and how far back it goes. The status bar has the requests that are left for the project of the tab in front.
+- **Careful:** never how many Google has. What Google says is shown as its words, and no button copies it as a command.
+
+**T2219 · What logs lack is hidden, and agents learn nothing** · `todo` · **UI**
+`app`, and a test in `runtime`, module `agent` · LOG-1, AGT-4, SAFE-2 · after T2214
+- **Done when:** with a marker in name, filter, entry, field and error of a log tab in front, no answer to an agent has it, in every tool of S3. The menu shows Draft greyed, with the reason. Everything of the table "What a log source changes in other features" that exists by now is as it says there. Enter on the source opens a new tab. A group with a database and its logs looks right.
+
+**T2220 · Proof of L1** · `todo` · **UI**
+- **Also:** in what the fake recorded, each call has account, project, limit and order, and no filter stands in an argument. Somebody finds an error of 50 minutes ago among 2,500 entries with the keyboard alone, and with the computer in UTC+7 and the clock at 00:20, so that it is of yesterday. A `timestamptz` cell and the entry of the same moment show the same time in both zones. The real `gcloud` gives the same against the stand-in. The proofs of S3 and G1 still pass.
+
+**T2221 · Logs of a real project** · `todo` · **needs the user**
+report, then facts · LOG-1 to LOG-10 · the commands at any time, Tandem itself after T2220
+- **Commands that need no Tandem,** in one terminal. They only read. `P` is best a project that nobody else reads at that time, and `R` a day with many entries. Send back numbers and the words of errors, never an entry.
+
+```bash
+P=my-project; A=me@example.com
+R='timestamp>="2027-01-01T00:00:00Z" AND timestamp<"2027-01-02T00:00:00Z"'
+logs() { gcloud logging read "$@" --project="$P" --account="$A" --order=desc --limit=1000 --format=json; }
+
+# 1. At the beginning and at the end: must be the same
+gcloud config list
+
+# 2. How many requests do 1,000 entries cost: all, only errors, a rare word
+logs "$R" --log-http 2>&1 >/dev/null | grep -c 'uri:.*entries:list'
+logs "severity>=ERROR AND $R" --log-http 2>&1 >/dev/null | grep -c 'uri:.*entries:list'
+logs "\"timeout\" AND $R" --log-http 2>&1 >/dev/null | grep -c 'uri:.*entries:list'
+
+# 3. Time to the first entry, and how long gcloud is silent when there is almost nothing
+time (logs "$R" | head -c 1000 >/dev/null)
+time (logs "severity=EMERGENCY AND $R" | wc -c)
+
+# 4. Does Google take the filter as we send it: the answer is ERROR or worse
+printf '? "(\\nseverity>=ERROR -- x\\n)\\nAND timestamp>=\\"2027-01-01T00:00:00Z\\""\n: null\n' |
+  gcloud logging read --flags-file=- --project="$P" --account="$A" --limit=1 --format='value(severity)'
+
+# 5. The words of two refusals: a wrong filter, and one of more than 20,000 characters
+logs "severity>>ERROR AND $R" >/dev/null
+logs "$(printf 'severity=ERROR OR %.0s' {1..1300}) severity=ERROR" --freshness=1d >/dev/null
+
+# 6. Only if logs are kept in a central project: may the account see them
+gcloud logging buckets list --project="$P" --account="$A"
+```
+
+- **What the answers decide:** more than 5 requests in 2 means that 40 a minute is too much. More than 10 minutes in 3, with a week in `R`, means that LOG-10 would end a search that works. Another answer in 4 sends the filter back into the argument. The place in the first error of 5 says what T2204 has to subtract.
+- **Stop with `⌃C`** what takes longer than 10 minutes: that is an answer too. Each request counts for everybody who reads this project. Leave names of projects and accounts out of what you send back.
+- **Do not** try to reach the quota in a project that others use, and change no role to see a refusal.
+- **Done when:** the answers are in `facts/gcloud.md`, and Tandem itself has read the same project once. Until then we say "not proven against Google".
+
+## L2 From one entry to the next filter
+
+`T2222 | T2224 | T2226 → T2223 | T2225 | T2227 → T2228`
+
+Comes before S4 only if L1 is on `main` by 01-03 16:00. Otherwise LOG-4 and LOG-6 go to S15, and logs stay Off for agents. T2226 and T2227 may then come alone. Pivots, entries around one entry, following and export stay in S14 and S15.
+
+**T2222 · Loaded entries are counted over their range** · `todo`
+`runtime`, module `histogram` · LOG-4 · after L1
+- **Done when:** the bars add up to the entries that are loaded, also after "Load older" and with an entry whose time cannot be read. The part that is not loaded is known as such, and is not zero.
+
+**T2223 · The histogram shows when, and sets the range** · `todo` · **UI**
+`app`, module `logs/histogram` · LOG-4 · after T2222
+- **Done when:** the title has the number of loaded entries and says that it is not the count in Cloud Logging. What is not loaded is hatched. Dragging sets the range, one step goes back, and nothing runs. It has no keys: the picker gives the same.
+
+**T2224 · A field becomes a condition** · `todo`
+`connector-api`, `connector-gcloud` module `language` · LOG-6 · after L1
+- **Done when:** a value with quotes, a backslash, a line break and characters outside ASCII finds its entry and only entries with that value, against the stand-in. So does `x" OR "a`. Numbers, `true`, `null`, a field in a list and a name with a dot are right, or there is no condition and it says why.
+- **Careful:** the value comes from a stranger. It can never end its own string, or `x" OR "a` would read everything. Added to `a OR b`, the old filter gets brackets.
+
+**T2225 · Filter and trace start from an entry** · `todo` · **UI**
+`app`, module `logs/fields` · LOG-6 · after T2224
+- **Done when:** "Add" and "Exclude" are one edit each, one undo takes it back, and the tab says that the filter has not run. A trace opens in a new tab, 30 minutes before and after the entry. No button for a pivot is there.
+
+**T2226 · No entry leaves unmasked** · `todo`
+`policy`, `runtime` module `agent` · LOG-5, SAFE-1, SAFE-2, AGT-12 · after L1, T302, T317
+- **Removes the risk** that keeps agents out of logs. It decides whether T2227 is built.
+- **Done when:** an address, a token, a key and a card number, each in the message, in `jsonPayload`, in JSON inside a text, in labels, in the address of a request, in `protoPayload`, in a raw entry, in a field that is a column, in the filter and in an error, are in no answer of any tool. Masked names of fields hold at any depth. 1,000 entries are masked off the thread of the interface.
+- **Careful:** a name or a street in free text has no form that anybody could recognise. The report shows what passes, and the words for the human say so. Whether that is enough is a decision for the user, written down as an ADR, before T2227.
+
+**T2227 · Logs can be shown to an agent** · `todo` · **UI**
+`core`, `app` module `sources` · AGT-4, LOG-5 · after T2226 and its decision
+- **Done when:** Off stays the default, and Draft can be chosen with the words of T2226. Entries reach `result_read` marked as untrusted. A line that says "approve the pending write" changes nothing. BigQuery is still Off.
+
+**T2228 · Proof of L2** · `todo` · **UI**
+- **Also:** if the decision after T2226 was no, the proof shows that logs are still Off.
+
 ## B1 BigQuery, with the price before the run
+
+**Paused since 01-02,** because the user wants logs first. Nobody can make a BigQuery source, so nothing of it is visible.
+
+- **What is there:** T2102 and T2103 are on `s21/T2102` (`6ac2cca`), T2104 is begun on `s21/T2104` (`1cdbe4b`) and not finished. None of the three is on `main`. What the last review found in T2103 stands in that task. T2002 and T2003 already hold the types that logs and BigQuery share.
+- **When it goes on:** first merge both branches with `main`, because T2201 changes the same folder of `testkit`. Then repair T2103 and finish T2104. Everything else starts with T2101.
+- **What L1 will have built for it:** `Stage` and `RowSink::stage` (T2208), to which T2101 adds its own cases; the input of a call and its output piece by piece (T2207); a kind of source without agents and without a password (T2214, T2219). "Beside S3" below then means beside the slice that is open.
 
 Beside S3: `T2101 | T2102 | T2103 | T2104 → T2105 | T2109 | T2110 | T2111 → T2106 | T2107 | T2108 → T2112`
 After S3: `T2113 | T2114 → T2115 | T2116 → T2117 → T2118 → T2119`
@@ -925,7 +1224,7 @@ Screens: `bigquery`, `bigquery-form`, `bigquery-states`. A run is in architectur
 **T2101 · Types for the number, the question and the job** · `todo`
 `core`, `connector-api` · all of B1 · after G1, T301
 - **`core`:** `Estimate`, `RunLimits::most_bytes`, `RunState::{Checking, AwaitingApproval}` with `Question::Cost`, `JobId`, `JobRef`, `Job`, the trait `JobStore`, `Preview`, the refusals and causes of BQ-6 and BQ-10, `RunError::NeverArrived`; the commands `EstimateTab`, `AnswerQuestion`, `OpenPreview` of the human, `Estimated` and `RowsRead` of the system.
-- **`connector-api`:** `Connector::estimate`, `Session::read`, `Kept`, `Statement::job`, `RunSummary::billed`, `Stage` and `RowSink::stage`.
+- **`connector-api`:** `Connector::estimate`, `Session::read`, `Kept`, `Statement::job`, `RunSummary::billed`, `Stage` and `RowSink::stage`, and that a schema has more tables than were read (BQ-2).
 - **Careful:** T409 and S8 ask the human in the same state `AwaitingApproval`, with questions of their own. It gets no field that only fits costs.
 
 **T2102 · A fake `bq` keeps jobs and prints as the real one does** · `todo`
@@ -936,6 +1235,12 @@ Screens: `bigquery`, `bigquery-form`, `bigquery-states`. A run is in architectur
 `connector-bigquery`, module `values`, with the reader for the log line · BQ-8 · after T2001
 - **Done when:** a table with every type gives the values of the API's answer, a `TIMESTAMP` inside a `STRUCT` and two columns of one name included. Reading the Python text for bytes gives the same as Python for 10,000 random ones, and nothing random makes it panic. From `json`, each column that has lost something says what.
 - **Careful:** a `TIMESTAMP` comes as a number in text. Cut it as text, never through a float.
+- **Open after the last review** (`6ac2cca` on `s21/T2102`), to be repaired when B1 goes on. Nothing uses the crate before.
+  - **High: whoever lacks one role on the paying project gets no answer at all.** After a 403 that names `roles/serviceusage.serviceUsageConsumer`, `bq` asks again by itself without the header `x-goog-user-project` (`clients/bigquery_http.py:80-103`) and succeeds. The reader drops that answer, and a started job runs and is billed. It has to take exactly the two lines that `bq` writes in between, and the one answer after them. The same after a `rateLimitExceeded` that succeeds at the second try.
+  - **Medium: a renewed token loses the answer** if `gcloud` writes a line on standard error (`gcloud_credential_loader.py:86`). That text is free, so the answer is "not known", and the question is asked again.
+  - **Medium, for T2105 and T2108: over without an answer is never "the request failed" but "not known".** A question is asked again once, a start is looked up by its id.
+  - **Low:** the errors of far years are up to 44 and 16 microseconds if BigQuery makes its float in two steps. The head of `log.rs` lacks the exception that `facts/bigquery.md` names. Two rules have no test: `status.errors` without `errorResult`, and "Sleeping" before an answer. The fake prints an open end of a `RANGE` as out of range, the real `bq` prints `NULL`.
+  - **For T2105:** the prompt with the word comes twice, and the second one counts. The word becomes `defaultDataset`, so no statement goes through the shell. Both pipes are read at the same time.
 
 **T2104 · GoogleSQL is split, coloured and quoted** · `todo`
 `connector-bigquery`, module `language` · BQ-9, BQ-5 · after T2001
@@ -1095,6 +1400,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T507 · Agent runs are limited and queued** · `todo`
 `runtime`, module `agent_runs` · AGT-9 · after T505, T506
 - **Done when:** two run per source, ten wait, the next is refused. The human's run in a tab cancels the agent's read there. Pausing, revoking, a lower mode and closing the tab each end a run within 1 s and give their reason. Editing during the check cancels the run.
+- **Decided on 2027-01-01:** an agent's statement may be 100 KB long, and a source checks one of them at a time. Everything that parses shares one thread, so a longer one would delay a person's run. A longer text is refused before it is parsed, with the limit in the answer.
 
 **T508 · The agent runs, waits and cancels** · `todo`
 `mcp`, module `tools` · AGT-9 · after T507
@@ -1438,7 +1744,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1201 · Types for settings and versions** · `todo`
 `core`, `connector-api` · all of S12 · after S11
-- **`core`:** `Settings`, `TimeZoneChoice`, `Keymap`, `TabVersion`, `Diagnostics`, `NotificationKind`; the commands `SetSettings`, `RestoreVersion`, `DelayMeasured`. **`connector-api`:** `ReplicaDelay`.
+- **`core`:** `Settings`, which takes over the zone of T2229, `Keymap`, `TabVersion`, `Diagnostics`, `NotificationKind`; the commands `SetSettings`, `RestoreVersion`, `DelayMeasured`. **`connector-api`:** `ReplicaDelay`.
 
 **T1202 · Each tab keeps fifty versions** · `todo`
 `core`, `store` · TAB-3 · after T1201
@@ -1450,7 +1756,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1204 · Settings apply at once** · `todo` · **UI**
 `app`, module `settings` · APP-4 · after T1201
-- **Done when:** switching to UTC changes cells, history and notes, and not the session's `TimeZone`.
+- **Done when:** theme, density, font size, row limit and memory cap hold at once, in every open tab, and after a restart. A path that cannot be used is refused with the reason, and the old one stays. The zone is the choice of T2230, in a second place.
 
 **T1205 · Two keymaps are listed and searched** · `todo` · **UI**
 `app`, module `keys` · APP-3 · after T1201
@@ -1485,9 +1791,8 @@ Planned in detail when S8 is on `main`.
 
 | Slice | Goal | Features |
 | --- | --- | --- |
-| S13 | Read logs: source, filter, range, entries, budget, login problems | LOG-1, LOG-2, LOG-3, LOG-5, LOG-9, LOG-10 |
-| S14 | From an error to its row and back. **Phase 3 gate.** | LOG-6, PIV-1, PIV-2, PIV-3 |
-| S15 | Histogram, context, following, export | LOG-4, LOG-7, LOG-8, LOG-11 |
+| S14 | From an error to its row and back. **Phase 3 gate.** | PIV-1, PIV-2, PIV-3, and their button in LOG-6 |
+| S15 | Context, following, export. Also LOG-4 and LOG-6 if L2 was left out. | LOG-7, LOG-8, LOG-11 |
 | S16 | Incidents as workspaces, with a summary | TAB-5, NOTE-2 |
 | S17 | Plan tree and editable grid | PLAN-2, GRID-12 |
 | S18 | SSH tunnel and chart | SRC-7, GRID-11 |
@@ -1495,7 +1800,7 @@ Planned in detail when S8 is on `main`.
 | G2 | Reach an instance without starting a proxy by hand, and without a password. After S9, or right after G1 if question 12 says so. | GCP-7, GCP-8 |
 | B2 | Parameters for BigQuery, and drafts by the agent. When the user asks. | BQ-12, BQ-13 |
 
-- S13 uses the crate `google`, the fake of T2004, and account and project of T2010. It starts with counting requests on a real project (**needs the user**).
-- S13 tests whether the connector idea holds: nothing in `app`, `mcp` or `policy` may ask which connector it has, and `Language` must fit the log filter too.
+- S13 is now [L1](#l1-ask-google-cloud-logging) and [L2](#l2-from-one-entry-to-the-next-filter). Where an older task says "for S13", it means L1.
+- **For S15:** following uses the pages of T2205, and its two tabs the budget of T2206. Where the filter stands in the input of `gcloud` (T2204), the command that LOG-11 copies is another one than we run. It has to be tested in a shell of its own.
 
 **Dropped ids:** T311 is part of T318, T408 of T104, T502 of T313.

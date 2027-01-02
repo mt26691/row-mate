@@ -152,6 +152,7 @@ fn config() -> PostgresConfig {
         schema: None,
         tls: TlsMode::VerifyFull,
         authority: Some(authority()),
+        instance: None,
     }
 }
 

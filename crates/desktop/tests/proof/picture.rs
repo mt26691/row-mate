@@ -60,6 +60,12 @@ impl Picture {
         format!("#{red:02X}{green:02X}{blue:02X}")
     }
 
+    /// Whether the title bar is, which nothing ever covers.
+    pub fn is_dark(&self) -> bool {
+        let start = (20 * self.width + self.width / 2) * 3;
+        self.pixels[start] < 128
+    }
+
     /// Whether the colour appears anywhere in this part. For text, whose edges are blended.
     pub fn has(&self, color: &str, bounds: &Value) -> bool {
         let part = |name: &str| bounds[name].as_f64().unwrap() as usize;

@@ -27,8 +27,12 @@ const BILLING: [&str; 12] = [
 /// - `no-tables`: there is only an empty `public`.
 /// - `no-billing`, `no-functions`: what could not be read.
 /// - `slow-schema`: no schema comes before half a minute.
+/// - `columns-later`: the schemas tell only the names of their tables, as BigQuery does.
 pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
     let of = |name: &str| CatalogScope::Schema(name.into());
+    if asked("columns-later") {
+        connector.tell_columns_later();
+    }
     if asked("no-tables") {
         let public = Schema::new("public");
         let list = schema_list(std::slice::from_ref(&public));
@@ -53,7 +57,7 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
     list.schemas.push(SchemaInfo {
         name: "pg_toast".into(),
         is_system: true,
-        tables: 38,
+        tables: Some(38),
         comment: None,
         no_access: None,
     });
@@ -61,7 +65,7 @@ pub fn give(connector: &FakeConnector, asked: &impl Fn(&str) -> bool) {
         list.schemas.push(SchemaInfo {
             name: name.into(),
             is_system: false,
-            tables: 7,
+            tables: Some(7),
             comment: None,
             no_access: Some(NoAccess {
                 role: "linh_ro".to_owned().into(),

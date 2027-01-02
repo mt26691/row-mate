@@ -23,14 +23,20 @@ fn new() -> PasswordChange {
     PasswordChange::New(Secret::new("new"))
 }
 
-fn to_host(host: &str, password: PasswordChange) -> Command {
-    let SourceConfig::Postgres(mut config) = config();
+fn at(host: &str) -> SourceConfig {
+    let SourceConfig::Postgres(mut config) = config() else {
+        unreachable!("the tests of runtime use PostgreSQL");
+    };
     config.host = host.into();
+    SourceConfig::Postgres(config)
+}
+
+fn to_host(host: &str, password: PasswordChange) -> Command {
     Command::ChangeSource {
         source: ID,
         name: "stored".into(),
         environment: Environment::Local,
-        config: SourceConfig::Postgres(config),
+        config: at(host),
         password,
     }
 }
@@ -311,8 +317,7 @@ async fn one_that_goes_in_before_the_order_to_forget_waits_too() {
     human.reached().await;
     store.set_disk(Mood::IsFull);
     let mut moved = Source::clone(app.workspace.source(ID).unwrap());
-    let SourceConfig::Postgres(config) = &mut moved.config;
-    config.host = "db.example.com".into();
+    moved.config = at("db.example.com");
     let runtime = app.runtime.as_mut().unwrap();
     runtime.carry_out(vec![Effect::SaveSource(Arc::new(moved))]);
     human.open();

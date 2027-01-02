@@ -95,8 +95,8 @@ impl Catalogs {
     ///
     /// Finds tables, views, functions and types whose names have every word of the text, in any order and without
     /// regard to capitals. `doi soat` finds `Đối soát`, and `đối` does not find `doi`. A table is also found by its
-    /// partitions. `sales.ord` finds `orders` in the schema `Sales`. Columns are not searched. A text without words
-    /// finds nothing.
+    /// partitions. `sales.ord` finds `orders` in the schema `Sales`. Columns are not searched, so it does not
+    /// matter whether they were read. A text without words finds nothing.
     ///
     /// Drop the last answer before you ask for another one.
     pub fn search(&self, sources: &[Arc<Source>], text: &str) -> Pending<Vec<Found>> {

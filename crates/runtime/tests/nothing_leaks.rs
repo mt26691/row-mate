@@ -65,6 +65,7 @@ fn source() -> Source {
             schema: Some(MARKER.into()),
             tls: TlsMode::VerifyFull,
             authority: Some(MARKER.into()),
+            instance: None,
         }),
         password: PasswordState::InKeychain,
         group: GroupName::new(MARKER).ok(),
@@ -231,7 +232,9 @@ async fn use_agents(app: &mut App, tab: TabId) {
 }
 
 fn change(host: &str, password: PasswordChange) -> Command {
-    let SourceConfig::Postgres(mut config) = source().config;
+    let SourceConfig::Postgres(mut config) = source().config else {
+        panic!("not PostgreSQL")
+    };
     config.host = host.into();
     Command::ChangeSource {
         source: source().id,
@@ -274,7 +277,9 @@ async fn use_passwords(keychain: Mood, broken: bool) {
         app.listen_for(Duration::from_secs(1)).await;
     }
     for host in [MARKER, "elsewhere"] {
-        let SourceConfig::Postgres(mut to) = source().config;
+        let SourceConfig::Postgres(mut to) = source().config else {
+            panic!("not PostgreSQL")
+        };
         to.host = host.into();
         let of = app.workspace.source(id).unwrap().clone();
         let tested = app.runtime().test_change(of, SourceConfig::Postgres(to));

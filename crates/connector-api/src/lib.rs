@@ -15,14 +15,16 @@ mod language;
 mod rows;
 
 pub use catalog::{
-    Cached, CatalogPart, CatalogScope, CatalogSink, CatalogView, Column, ColumnDefault, Function,
-    Index, Key, KeyKind, KeyPart, Known, Listed, NoAccess, Partition, Partitions, Reading,
-    Relation, RelationKind, Schema, SchemaInfo, SchemaList, TypeKind, UserType,
+    Cached, CatalogPart, CatalogScope, CatalogSink, CatalogView, Column, ColumnDefault, Day, Days,
+    Function, Index, Key, KeyKind, KeyPart, Known, Listed, NoAccess, Partition, PartitionColumn,
+    Partitions, Reading, Relation, RelationKind, Schema, SchemaInfo, SchemaList, TypeKind,
+    UserType,
 };
 pub use cloud::{Cloud, CloudAccount, CloudPlace, CloudProgram, CloudProject, ProgramFound};
 pub use connector::{
-    AddressError, Capabilities, Connector, FoundSource, FoundSources, IgnoredFile, IgnoredWhy,
-    RunSummary, Session, SourceDraft, SourceReport, Statement, TlsReport,
+    AddressError, BigQueryReport, Capabilities, Connector, DatabaseReport, Findings, FoundSource,
+    FoundSources, IgnoredFile, IgnoredWhy, RunSummary, Session, SourceDraft, SourceReport,
+    Statement, TlsReport,
 };
 pub use language::{
     Language, LineState, QuickLook, StatementSpan, StatementWish, Syntax, statement_at,

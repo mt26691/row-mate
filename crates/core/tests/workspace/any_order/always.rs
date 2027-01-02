@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tandem_core::*;
 
+use super::agents::is_from_google;
+
 pub struct Done<'a> {
     pub before: &'a Workspace,
     pub after: &'a Workspace,
@@ -252,6 +254,13 @@ impl Done<'_> {
         assert_eq!(self.applied.effects, work);
     }
 
+    /// What was typed for the one may be used for the other.
+    fn is_same_login(&self, then: &Source, now: &Source) -> bool {
+        let google_says_so = matches!(self.envelope.command, Command::FollowInstances(_))
+            && is_from_google(&then.config);
+        login(then) == login(now) || google_says_so
+    }
+
     /// A new order for the masked columns comes with the masks of now, and before the results are checked with them.
     fn search(&self) -> Option<Effect> {
         let id = match self.envelope.command {
@@ -265,13 +274,7 @@ impl Done<'_> {
             } => source,
             _ => return None,
         };
-        let is_search = |effect: &&Effect| matches!(effect, Effect::FindMasked { .. });
-        let sent = self.applied.effects.iter().find(is_search).cloned();
-        if let Some(Effect::FindMasked { source, order }) = &sent {
-            assert_eq!(Some(source), self.after.source(id));
-            assert_eq!(order.masks, self.after.policy(id).masks);
-            assert!(self.after.masked_columns(id).unwrap().is_being_read());
-        }
+        let sent = self.search_in(id);
         let was_on = |workspace: &Workspace| workspace.agent_mode(id) > AgentMode::Off;
         let other_masks = self.before.policy(id).masks != self.after.policy(id).masks;
         let is_due = match self.envelope.command {
@@ -282,6 +285,21 @@ impl Done<'_> {
             _ => !was_on(self.before) && was_on(self.after),
         };
         assert_eq!(sent.is_some(), is_due);
+        sent
+    }
+
+    fn search_in(&self, id: SourceId) -> Option<Effect> {
+        let mut searches = self.applied.effects.iter().filter(|effect| match effect {
+            Effect::FindMasked { source, .. } => source.id == id,
+            _ => false,
+        });
+        let sent = searches.next().cloned();
+        assert_eq!(searches.next(), None);
+        if let Some(Effect::FindMasked { source, order }) = &sent {
+            assert_eq!(Some(source), self.after.source(id));
+            assert_eq!(order.masks, self.after.policy(id).masks);
+            assert!(self.after.masked_columns(id).unwrap().is_being_read());
+        }
         sent
     }
 
@@ -303,16 +321,22 @@ impl Done<'_> {
             }
             work
         };
+        let forget = |old: &Source, when| {
+            let stored = [PasswordState::InKeychain, PasswordState::Saving];
+            Effect::ForgetPassword {
+                source: old.id,
+                may_be_stored: stored.contains(&old.password) || before.has_left_password(old.id),
+                when,
+            }
+        };
         let mut work = Vec::new();
         match &self.envelope.command {
             Command::AddSource { password, .. } => {
                 let id = SourceId::from(self.envelope.id);
                 work.push(save(id));
-                work.extend(
-                    password
-                        .iter()
-                        .flat_map(|password| keep(id, password, false)),
-                );
+                let password = password.iter();
+                let password = password.filter(|_| login(after.source(id).unwrap()).is_some());
+                work.extend(password.flat_map(|password| keep(id, password, false)));
             }
             Command::ChangeSource {
                 source, password, ..
@@ -322,22 +346,43 @@ impl Done<'_> {
                 work.extend(self.ended_question(*source));
                 let old = before.source(*source).unwrap();
                 let new = after.source(*source).unwrap();
-                let is_left = before.has_left_password(*source);
-                let forgets = *password == PasswordChange::Forget || login(old) != login(new);
+                let is_over = !self.is_same_login(old, new);
+                let forgets =
+                    login(old).is_some() && (*password == PasswordChange::Forget || is_over);
                 if forgets {
-                    let stored = [PasswordState::InKeychain, PasswordState::Saving];
-                    work.push(Effect::ForgetPassword {
-                        source: *source,
-                        may_be_stored: stored.contains(&old.password) || is_left,
-                        when: match password {
-                            PasswordChange::Forget => Forget::Now,
-                            _ => Forget::OnceSaved,
-                        },
-                    });
+                    let when = match password {
+                        PasswordChange::Forget => Forget::Now,
+                        PasswordChange::Keep | PasswordChange::New(_) => Forget::OnceSaved,
+                    };
+                    work.push(forget(old, when));
                 }
                 if let PasswordChange::New(password) = password {
-                    let is_there = is_left || old.password == PasswordState::InKeychain;
+                    let is_there = before.has_left_password(*source)
+                        || old.password == PasswordState::InKeychain;
                     work.extend(keep(*source, password, is_there && !forgets));
+                }
+            }
+            Command::FollowInstances(all) => {
+                let is_meant = |id| all.iter().any(|to| to.source == id);
+                let changed = after.sources().filter(|one| is_meant(one.id));
+                let changed = changed.filter(|one| differs(one.id) || !before.is_saved(one.id));
+                let changed: Vec<_> = changed.map(|one| Source::clone(one)).collect();
+                if !changed.is_empty() {
+                    work.push(Effect::SaveSources(changed.into()));
+                }
+                let mut told = BTreeSet::new();
+                let each = all.iter().filter(|to| told.insert(to.source));
+                for id in each.map(|to| to.source) {
+                    work.extend(self.ended_question(id));
+                    let old = before.source(id).unwrap();
+                    if !self.is_same_login(old, after.source(id).unwrap()) {
+                        work.push(forget(old, Forget::OnceSaved));
+                    }
+                    // Nobody has looked there.
+                    let was_on = |workspace: &Workspace| workspace.agent_mode(id) > AgentMode::Off;
+                    let search = self.search_in(id);
+                    assert_eq!(search.is_some(), was_on(after) && differs(id));
+                    work.extend(search);
                 }
             }
             Command::SetPassword { source, password } => {
@@ -458,9 +503,11 @@ impl Done<'_> {
             } if before.removal(source) != Some(Removal::UnderWay) => {
                 let on_it = before.tabs().iter().filter(|tab| tab.source == source);
                 let sessions = on_it.map(|tab| Effect::EndSession { tab: tab.id });
+                let it = before.source(source);
+                let has_login = it.is_none_or(|it| login(it).is_some());
                 let remove = Effect::RemoveSource {
                     source,
-                    leave_password,
+                    leave_password: leave_password || !has_login,
                 };
                 sessions.chain([remove]).collect()
             }
@@ -523,18 +570,24 @@ impl Done<'_> {
             if then.config != now.config {
                 assert_eq!(self.after.password_question(now.id), None);
             }
-            if login(then) != login(now) {
+            if !self.is_same_login(then, now) {
                 let typed = now.password == PasswordState::Saving;
                 assert!(typed || now.password == PasswordState::NotGiven);
             }
+            assert_eq!(
+                login(now).is_none(),
+                now.password == PasswordState::NotNeeded
+            );
         }
     }
 }
 
-/// What a password is for.
-pub fn login(source: &Source) -> (&str, u16, &str) {
-    let SourceConfig::Postgres(config) = &source.config;
-    (&config.host, config.port, &config.role)
+/// What a password is for. `None` if nobody has to log in.
+pub fn login(source: &Source) -> Option<(&str, u16, &str)> {
+    match &source.config {
+        SourceConfig::Postgres(config) => Some((&config.host, config.port, &config.role)),
+        SourceConfig::BigQuery(_) => None,
+    }
 }
 
 fn clients(workspace: &Workspace) -> Vec<Client> {

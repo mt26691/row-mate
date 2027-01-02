@@ -255,7 +255,9 @@ async fn a_connection_is_told_before_its_run_begins() {
 /// "2 tabs are still connected the old way." The next run is not, and the tab says so at every moment.
 #[tokio::test(start_paused = true)]
 async fn after_a_change_the_next_run_opens_another_connection() {
-    let SourceConfig::Postgres(mut database) = config();
+    let SourceConfig::Postgres(mut database) = config() else {
+        panic!("not PostgreSQL")
+    };
     database.database = "other".into();
     let new = PasswordChange::New(Secret::new("new"));
     for command in [
@@ -390,7 +392,9 @@ async fn what_a_tab_says_about_its_connection_is_true() {
                     app.press(Command::SetTabSource { tab, source });
                 }
                 9 => {
-                    let SourceConfig::Postgres(mut config) = config();
+                    let SourceConfig::Postgres(mut config) = config() else {
+                        panic!("not PostgreSQL")
+                    };
                     config.port = ports.next().unwrap();
                     let config = SourceConfig::Postgres(config);
                     app.press(change(config, PasswordChange::Keep));

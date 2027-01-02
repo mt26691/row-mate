@@ -68,7 +68,7 @@ pub(crate) fn cause(
     match *said.code() {
         // The limit of the server has the same code as a cancel. If it was neither, somebody else cancelled it, and
         // then the server's text says all there is.
-        SqlState::QUERY_CANCELED if was_cancelled => None,
+        SqlState::QUERY_CANCELED if was_cancelled => Some(DatabaseCause::Cancelled),
         SqlState::QUERY_CANCELED => {
             over.map(|limit| DatabaseCause::TimeLimit { after: Some(limit) })
         }
@@ -163,11 +163,14 @@ fn byte_of(text: &str, character: u32) -> Option<usize> {
 
 /// A cancel that came before the statement was sent, in the words of the server.
 pub(crate) fn cancelled_early() -> DatabaseError {
-    ours(
-        SqlState::QUERY_CANCELED,
-        "canceling statement due to user request",
-        None,
-    )
+    DatabaseError {
+        cause: Some(DatabaseCause::Cancelled),
+        ..ours(
+            SqlState::QUERY_CANCELED,
+            "canceling statement due to user request",
+            None,
+        )
+    }
 }
 
 /// The protocol ends a text at the first zero byte, so the server would see only a part of it. This is what it says
