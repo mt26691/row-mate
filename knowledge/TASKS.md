@@ -916,7 +916,7 @@ Waits for nothing: `T2201 | T2202 | T2203 | T2206 → T2204 | T2205 | T2207`
 After T301: `T2229`. After T2002 and T2003 as well: `T2208 → T2209 | T2211 | T2212 | T2213 | T2232 → T2210`
 After S3, and T2010 for the form: `T2230 → T2231 | T2216 → T2215 | T2214 → T2218 | T2217 | T2219 | T2233 | T2234 → T2220 → T2221`
 
-Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architecture 9, "Logs". What was measured is in [facts/gcloud.md](facts/gcloud.md). Arguments, accounts and refusals are those of G1. Worktrees are called `s22/T2201`.
+Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every state of L1. `logs` is the goal, and `log-tab`, `log-states`, `log-source` hold what comes later. A read is in architecture 9, "Logs". What was measured is in [facts/gcloud.md](facts/gcloud.md). Arguments, accounts and refusals are those of G1. Worktrees are called `s22/T2201`.
 
 - **What everything waits for:** T2003, T2208, T2209, T2210, T2218, T2220. For the form also T2016 and T2010. Of the screens: T2230, T2216, T2215, T2218.
 - **T2229 to T2234 were added on 01-02,** after the dates were set. Four of them compile `app`. If L1 is late because of them, that time comes out of L2.
@@ -1027,7 +1027,6 @@ Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architectur
 **T2214 · A log source is added** · `todo` · **UI**
 `app`, module `sources` · LOG-1, LOG-10 · after S3, T2010, T2210
 - **Done when:** account and project are those of T2010, unchanged. `prod` in the name of the project preselects Production, and a group with that name is chosen already. Only one of bucket, location and view is refused with the reason. It can be saved without a successful test. The form says which gcloud was found. The entry to it stands beside the one for PostgreSQL, and a source of logs stands in groups and carries its environment as every other.
-- **Careful:** the picture `log-source` shows modes to choose and a project to type. Take the mode from T2219 and the project from T2010.
 
 **T2215 · The range stands above the filter** · `todo` · **UI**
 `app`, module `logs/range` · LOG-3, APP-4 · after S3, T2211, T2216, T2231
