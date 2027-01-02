@@ -8,11 +8,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tandem_connector_api::{
     AddressError, Capabilities, CatalogPart, CatalogScope, CatalogSink, ColumnKind, ColumnMeta,
-    ConnectError, Connector, Extent, Flow, FoundSources, Function, Index, Key, KeyKind, KeyPart,
-    Language, LineState, NoAccess, Partition, Partitions, PostgresConfig, QuickLook, Relation,
-    RelationRef, RowBatch, RowSink, RunError, RunLimits, RunSummary, Schema, SchemaList, Secret,
-    Session, SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan, StatementWish,
-    Syntax, TextRange, TlsMode, TypeKind, UserType,
+    ConnectError, Connector, Day, Days, Extent, Flow, FoundSources, Function, Index, Key, KeyKind,
+    KeyPart, Language, LineState, NoAccess, Partition, PartitionColumn, Partitions, PostgresConfig,
+    QuickLook, Relation, RelationRef, RowBatch, RowSink, RunError, RunLimits, RunSummary, Schema,
+    SchemaList, Secret, Session, SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan,
+    StatementWish, Syntax, TextRange, TlsMode, TypeKind, UserType,
 };
 use tandem_testkit::contract::{self, Given, GivenCatalog};
 use tandem_testkit::{
@@ -151,11 +151,33 @@ fn given_catalog() -> GivenCatalog {
     }
 }
 
+/// Like [`catalog`], with what only BigQuery has: nothing of its columns is known before it is read alone.
+fn with_daily_tables() -> (SchemaList, Schema) {
+    let (mut list, mut public) = catalog();
+    let days = [(2027, 1, 2), (2027, 1, 1), (2026, 12, 30)];
+    let days = days.map(|(year, month, day)| Day::new(year, month, day).unwrap());
+    let daily = Relation {
+        days: Some(Days {
+            prefix: "events_".into(),
+            all: days.into(),
+        }),
+        clustering: vec!["who".into()],
+        partition_column: Some(PartitionColumn {
+            name: "_PARTITIONTIME".into(),
+            needs_filter: true,
+        }),
+        ..table("public", "events_*", &[("who", "text")])
+    };
+    public.relations.insert(2, daily.into());
+    list.schemas[1].tables = list.schemas[1].tables.map(|all| all + 1);
+    (list, public)
+}
+
 /// Also lets every table of it be read.
 fn contain(fake: &FakeConnector, list: SchemaList, contents: Vec<Schema>) {
     for one in contents.iter().flat_map(|schema| &schema.relations) {
         let text = FakeLanguage.build(&StatementWish::OpenTable(one.relation.clone()));
-        let columns = one.columns.iter();
+        let columns = one.known_columns().iter();
         let columns = columns.map(|one| column(&one.name, &one.type_name, ColumnKind::Integer));
         let rows = script().made(columns.collect(), 0, |_| unreachable!("there are no rows"));
         fake.on(text.trim_end_matches(';'), rows);
@@ -181,6 +203,15 @@ async fn the_fake_connector_keeps_the_contract_of_the_catalog() {
     assert_eq!(fake.open_sessions(), 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_contract_of_the_catalog_fits_a_server_that_tells_columns_later() {
+    let (fake, given) = fake_and_given();
+    let (list, public) = with_daily_tables();
+    contain(&fake, list, vec![public]);
+    fake.tell_columns_later();
+    contract::check_catalog(&fake, &given, &given_catalog()).await;
+}
+
 /// A connector that says something about the schemas that cannot be true.
 #[tokio::test(start_paused = true)]
 async fn a_catalog_that_contradicts_itself_is_found() {
@@ -188,7 +219,7 @@ async fn a_catalog_that_contradicts_itself_is_found() {
     fn relation(schema: &mut Schema, at: usize) -> &mut Relation {
         Arc::make_mut(&mut schema.relations[at])
     }
-    let cases: [(Break, &str); 13] = [
+    let cases: [(Break, &str); 17] = [
         (
             |list, _, _| list.schemas.reverse(),
             "the schemas come once, with those that are closed: schemas out of order",
@@ -209,7 +240,7 @@ async fn a_catalog_that_contradicts_itself_is_found() {
             "the schemas come once, with those that are closed: the closed schema has no remedy",
         ),
         (
-            |list, _, _| list.schemas[1].tables += 2,
+            |list, _, _| list.schemas[1].tables = Some(5),
             "a schema is complete and agrees with itself: assertion `left == right` failed: the number",
         ),
         (
@@ -238,7 +269,7 @@ async fn a_catalog_that_contradicts_itself_is_found() {
         ),
         (
             |list, public, _| {
-                list.schemas[1].tables += 1;
+                list.schemas[1].tables = Some(4);
                 let part = table("public", "payments_2026", &[("id", "int8")]);
                 public.relations.push(part.into());
             },
@@ -258,6 +289,29 @@ async fn a_catalog_that_contradicts_itself_is_found() {
         (
             |_, _, others| others.push(Schema::new("nowhere")),
             "a schema that does not exist is an error: expected an error of the server",
+        ),
+        (
+            |_, public, _| relation(public, 1).clustering = vec!["gone".into()],
+            "a schema is complete and agrees with itself: customers has no column gone",
+        ),
+        (
+            |list, public, _| {
+                (*list, *public) = with_daily_tables();
+                let days = relation(public, 2).days.as_mut();
+                days.unwrap().all.reverse();
+            },
+            "a schema is complete and agrees with itself: events_*: days out of order",
+        ),
+        (
+            |list, public, _| {
+                (*list, *public) = with_daily_tables();
+                relation(public, 2).relation.name = "events_".into();
+            },
+            "a schema is complete and agrees with itself: assertion `left == right` failed: the name of daily",
+        ),
+        (
+            |_, public, _| relation(public, 1).columns = None,
+            "a schema is complete and agrees with itself: customers alone has no columns either",
         ),
     ];
     for (break_it, rule) in cases {
@@ -320,6 +374,18 @@ async fn every_fault_in_reading_the_catalog_is_found_by_its_rule() {
             Fault::DeadAfterACancel,
             "a reading that was cancelled is never a whole one: assertion `left == right` failed: the next statement",
         ),
+        (
+            Fault::HidesTheCancel,
+            "a reading that was cancelled is never a whole one: expected what the server said",
+        ),
+        (
+            Fault::AlwaysTheSameTable,
+            "one relation is the same alone as in its schema: assertion `left == right` failed: another one came for customers",
+        ),
+        (
+            Fault::NoTableIsNothing,
+            "a relation that does not exist is an error: expected an error of the server",
+        ),
     ];
     for (fault, rule) in cases {
         let (fake, given) = fake_and_given();
@@ -354,6 +420,9 @@ enum Fault {
     OtherNamesOfTypes,
     ACancelledReadingLooksWhole,
     DeadAfterACancel,
+    HidesTheCancel,
+    AlwaysTheSameTable,
+    NoTableIsNothing,
 }
 
 #[tokio::test(start_paused = true)]
@@ -378,6 +447,10 @@ async fn every_fault_is_found_by_its_rule() {
         (
             Fault::DeafToCancel,
             "a cancel ends a statement that is at work: the run did not end",
+        ),
+        (
+            Fault::HidesTheCancel,
+            "a cancel ends a statement that is at work: assertion `left == right` failed: nobody can tell",
         ),
         (
             Fault::KeepsACancelForLater,
@@ -548,7 +621,7 @@ impl Session for FaultySession {
         if end.is_err() && self.fault == Fault::DeadAfterAnError {
             self.dead.store(true, Ordering::Relaxed);
         }
-        end
+        self.hidden(end)
     }
 
     async fn catalog(
@@ -558,6 +631,14 @@ impl Session for FaultySession {
     ) -> Result<(), RunError> {
         let fault = self.fault;
         let mut between = FaultyCatalog { found, fault };
+        let first = CatalogScope::Relation {
+            schema: "public".into(),
+            name: "Order Items".into(),
+        };
+        let scope = match scope {
+            CatalogScope::Relation { .. } if fault == Fault::AlwaysTheSameTable => &first,
+            scope => scope,
+        };
         let end = self.inner.catalog(scope, &mut between).await;
         let was_cancelled = matches!(&end, Err(RunError::Database(error)) if error.code == "57014");
         if end.is_err() && fault == Fault::DeadAfterAnError
@@ -574,7 +655,8 @@ impl Session for FaultySession {
             CatalogScope::Schema(name) if name == "audit" && fault == Fault::ClosedLooksEmpty => {
                 Ok(())
             }
-            _ => end,
+            CatalogScope::Relation { .. } if fault == Fault::NoTableIsNothing => Ok(()),
+            _ => self.hidden(end),
         }
     }
 
@@ -589,6 +671,18 @@ impl Session for FaultySession {
     }
 }
 
+impl FaultySession {
+    /// As if the code of PostgreSQL were enough.
+    fn hidden<T>(&self, mut end: Result<T, RunError>) -> Result<T, RunError> {
+        if let (Fault::HidesTheCancel, Err(RunError::Database(error))) = (self.fault, &mut end)
+            && error.code == "57014"
+        {
+            error.cause = None;
+        }
+        end
+    }
+}
+
 struct FaultyCatalog<'a> {
     found: &'a mut dyn CatalogSink,
     fault: Fault,
@@ -598,7 +692,7 @@ impl CatalogSink for FaultyCatalog<'_> {
     fn take(&mut self, mut part: CatalogPart) {
         match (self.fault, &mut part) {
             (Fault::OtherNamesOfTypes, CatalogPart::Relations(some)) => {
-                let columns = some.iter_mut().flat_map(|one| &mut one.columns);
+                let columns = some.iter_mut().flat_map(|one| &mut one.columns).flatten();
                 columns.for_each(|one| one.type_name += " (our name)");
             }
             (Fault::ForgetsTheFunctions, CatalogPart::Functions(_)) => return,

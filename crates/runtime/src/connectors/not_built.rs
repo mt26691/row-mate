@@ -25,11 +25,14 @@ impl Connector for NotBuilt {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             transactions: false,
-            cancel: false,
+            cancel: None,
             explain: false,
             time_range: false,
             follow: false,
             editable_rows: false,
+            password: false,
+            estimate: false,
+            rows_later: false,
         }
     }
 

@@ -77,8 +77,9 @@ impl Told {
 
     fn by_server(error: &DatabaseError, asked: Option<&PostgresConfig>) -> Self {
         let (plain, again) = match error.cause {
-            // The message of the server names it, and we know nothing more.
-            None | Some(DatabaseCause::DoesNotExist) => (None, false),
+            // The message of the server names it, and we know nothing more. A run that somebody cancelled is no failed
+            // one, so nobody gets here with that.
+            None | Some(DatabaseCause::DoesNotExist | DatabaseCause::Cancelled) => (None, false),
             Some(DatabaseCause::StoppedByReplica) => (Some(text::stopped_by_replica()), true),
             Some(DatabaseCause::TimeLimit { after }) => (Some(text::time_limit(after)), true),
             Some(DatabaseCause::NoFreeConnection) => (Some(text::no_free_connection()), true),

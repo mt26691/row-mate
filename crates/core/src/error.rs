@@ -81,6 +81,8 @@ impl fmt::Debug for DatabaseError {
 /// The common causes for which the app has a plain sentence of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabaseCause {
+    /// We asked for it. What somebody else has ended has another cause or none, whatever code the server gives it.
+    Cancelled,
     /// A replica had to apply a change from its primary.
     StoppedByReplica,
     /// The server's own time limit, and how long that is if we know.

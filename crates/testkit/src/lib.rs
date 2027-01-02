@@ -33,7 +33,7 @@ mod watch;
 pub use collector::{AtLimit, Collector};
 pub use database::{Database, on_each_version, versions};
 pub use difficult_server::{DifficultServer, NoFreeSlot};
-pub use fake_catalog::{schema_list, table};
+pub use fake_catalog::{listed, schema_list, table};
 pub use fake_cloud::{CloudCall, CloudQuestion, FakeCloud, alloy_db, cloud_sql, found, project};
 pub use fake_connector::FakeConnector;
 pub use fake_language::FakeLanguage;

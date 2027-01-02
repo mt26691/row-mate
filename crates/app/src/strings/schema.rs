@@ -124,6 +124,7 @@ pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 
 pub const NO_TABLES: &str = "No tables in this schema.";
+pub const COLUMNS_NOT_READ: &str = "The columns are not read yet.";
 
 pub fn empty() -> Words {
     words(

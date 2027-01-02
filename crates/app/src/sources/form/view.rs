@@ -29,8 +29,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative,
 };
+use std::time::Duration;
 use tandem_core::{Environment, PasswordState, TlsMode};
-use tandem_runtime::SourceReport;
+use tandem_runtime::DatabaseReport;
 use tokens::{Color, Palette};
 
 /// As wide as the column is in the design's window of 1440 px.
@@ -46,8 +47,8 @@ impl SourceForm {
         };
         let news = match (&self.test, &self.address) {
             (Test::Running { .. }, _) => text::testing(0),
-            (Test::Passed(report), _) => {
-                let (connected, rights) = passed(report);
+            (Test::Passed(took, found), _) => {
+                let (connected, rights) = passed(*took, found);
                 format!("{connected} {}", rights.concat())
             }
             (Test::Failed(_, problem), _) => of(problem),
@@ -525,7 +526,7 @@ impl SourceForm {
         let test = match &self.test {
             Test::Running { .. } => text::STOP_TEST,
             Test::Failed(..) => text::TEST_AGAIN,
-            Test::None | Test::Passed(_) => text::TEST,
+            Test::None | Test::Passed(..) => text::TEST,
         };
         let close = match self.is_changed(cx) {
             true => text::DISCARD,
@@ -576,8 +577,8 @@ impl SourceForm {
             Test::Running { seconds, .. } => {
                 list.child(quiet("form-testing", text::testing(*seconds), palette))
             }
-            Test::Passed(report) => {
-                let (connected, rights) = passed(report);
+            Test::Passed(took, found) => {
+                let (connected, rights) = passed(*took, found);
                 let role = rights[0].len()..rights[0].len() + rights[1].len();
                 let mono = cx.theme().mono_font_family.clone();
                 let rights = rights.concat();
@@ -729,11 +730,11 @@ fn tls_choice(mode: TlsMode, palette: &Palette) -> Div {
 }
 
 /// That it works, and what the role may do, cut where the font changes.
-fn passed(report: &SourceReport) -> (String, [String; 3]) {
-    let tls = report.tls.as_ref();
+fn passed(took: Duration, found: &DatabaseReport) -> (String, [String; 3]) {
+    let tls = found.tls.as_ref();
     let tls = tls.map(|tls| (tls.version.as_str(), tls.verified));
     (
-        text::connected(report.took, &report.server, tls),
-        text::rights(&report.role, report.readable_tables, report.writable_tables),
+        text::connected(took, &found.server, tls),
+        text::rights(&found.role, found.readable_tables, found.writable_tables),
     )
 }

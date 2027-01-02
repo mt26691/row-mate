@@ -49,7 +49,7 @@ pub enum Way {
     SendsTooFewColumns,
     SendsAnUnknownType,
     SaysThatItIsBroken,
-    /// The list of schemas instead of a schema, and the other way round.
+    /// The list of schemas instead of a schema, and the other way round. Instead of any table, `customers`.
     SendsTheWrongCatalog,
     SendsTheCatalogTwice,
     /// Says that this was all, and there was nothing.
@@ -246,6 +246,10 @@ impl Session for OddSession {
                 let other = match scope {
                     CatalogScope::Schemas => CatalogScope::Schema("public".into()),
                     CatalogScope::Schema(_) => CatalogScope::Schemas,
+                    CatalogScope::Relation { schema, .. } => CatalogScope::Relation {
+                        schema: schema.clone(),
+                        name: "customers".into(),
+                    },
                 };
                 self.inner.catalog(&other, found).await
             }

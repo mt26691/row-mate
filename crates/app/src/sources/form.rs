@@ -25,10 +25,12 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    Command, ConnectError, Environment, Event, GroupName, PasswordChange, PasswordState,
-    PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
+    Command, ConnectCause, ConnectError, Environment, Event, GroupName, PasswordChange,
+    PasswordState, PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
 };
-use tandem_runtime::{AddressError, FoundSource, SourceDraft, SourceReport};
+use tandem_runtime::{
+    AddressError, DatabaseReport, Findings, FoundSource, SourceDraft, SourceReport,
+};
 
 /// How long a test may take before it counts as failed. A connector gives up earlier by itself. This is for one that
 /// does not, and for a worker that broke, which never answers.
@@ -122,7 +124,8 @@ enum Test {
         seconds: u64,
         _tasks: [Task<()>; 2],
     },
-    Passed(SourceReport),
+    /// After this time.
+    Passed(Duration, DatabaseReport),
     /// No field, if it could be anything.
     Failed(Option<Field>, Problem),
 }
@@ -845,8 +848,17 @@ impl SourceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let answer = answer.and_then(|report| match report.found {
+            Findings::Database(found) => Ok((report.took, found)),
+            // What BigQuery answers belongs into a form of its own (T2113). This one asks for a PostgreSQL server.
+            Findings::BigQuery(_) => Err(ConnectError {
+                cause: ConnectCause::Other,
+                code: None,
+                message: text::ANOTHER_KIND.into(),
+            }),
+        });
         self.test = match answer {
-            Ok(report) => Test::Passed(report),
+            Ok((took, found)) => Test::Passed(took, found),
             Err(error) => {
                 let (field, problem) = blame(&error, &asked.config, &asked.tried);
                 // Who has gone somewhere else in the meantime would write into the wrong field.

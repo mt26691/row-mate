@@ -61,7 +61,11 @@ fn index(one: &Index) -> String {
 impl Whole {
     #[track_caller]
     fn columns(&self, name: &str) -> Vec<String> {
-        self.relation(name).columns.iter().map(column).collect()
+        self.relation(name)
+            .known_columns()
+            .iter()
+            .map(column)
+            .collect()
     }
 
     #[track_caller]
@@ -119,7 +123,7 @@ async fn every_kind_of_relation() {
                 ("đơn_hàng", Table),
             ]
         );
-        assert_eq!(whole.relation("B").columns, []);
+        assert_eq!(whole.relation("B").columns, Some(vec![]));
         assert_eq!(whole.columns("đơn_hàng"), ["b integer", "c integer"]);
         assert_eq!(whole.columns("a.b \"c\" "), ["x y integer", "q\"q integer"]);
         assert_eq!(whole.columns("f"), ["a integer ! = 1"]);
@@ -129,7 +133,7 @@ async fn every_kind_of_relation() {
         assert_eq!(whole.columns("child"), ["a integer !", "b integer"]);
         assert_eq!(whole.keys("child"), [""; 0]);
         assert_eq!(whole.relation("parent").partitions, None);
-        let numbers: Vec<_> = whole.relation("đơn_hàng").columns.iter().map(|one| one.number).collect();
+        let numbers: Vec<_> = whole.relation("đơn_hàng").known_columns().iter().map(|one| one.number).collect();
         assert_eq!(numbers, [Some(2), Some(3)]);
     })
     .await;
@@ -477,8 +481,8 @@ async fn an_extension_is_known_by_its_things() {
         .await;
         let session = session(&db.login()).await;
         let list = schemas(&session).await;
-        assert_eq!(info(&list, "public").unwrap().tables, 2, "{}", db.version());
-        assert_eq!(info(&list, "other").unwrap().tables, 0);
+        assert_eq!(info(&list, "public").unwrap().tables, Some(2), "{}", db.version());
+        assert_eq!(info(&list, "other").unwrap().tables, Some(0));
         let whole = read(&session, "public").await;
         let of = |name: &str| whole.relation(name).extension.as_deref();
         assert_eq!((of("t"), of("ours")), (Some("lo"), None));
@@ -518,7 +522,7 @@ async fn comments_come_with_what_they_are_about() {
         assert_eq!(comment("t").as_deref(), Some("Bảng"));
         assert_eq!(comment("v").as_deref(), Some("A view"));
         let of_columns = |name: &str| -> Vec<Option<String>> {
-            let columns = whole.relation(name).columns.iter();
+            let columns = whole.relation(name).known_columns().iter();
             columns.map(|one| one.comment.as_ref().map(|one| (**one).clone())).collect()
         };
         assert_eq!(of_columns("t"), [None, Some("two\nlines".into())]);

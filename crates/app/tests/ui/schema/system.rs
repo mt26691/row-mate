@@ -70,7 +70,7 @@ fn with_closed(own: Vec<Schema>, closed: &str) -> Given {
         list.schemas.push(SchemaInfo {
             name: name.into(),
             is_system: true,
-            tables,
+            tables: Some(tables),
             comment: None,
             no_access: no_access.clone().filter(|_| name == closed),
         });

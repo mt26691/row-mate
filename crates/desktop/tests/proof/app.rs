@@ -35,6 +35,8 @@ pub struct App {
     /// Different for each app, because several can have one home, one after the other or at once.
     number: usize,
     connection: Option<BufReader<UnixStream>>,
+    /// Which theme the driver has asked for last. Nobody else does, and without a desktop it is light at first.
+    is_dark: bool,
 }
 
 impl App {
@@ -128,6 +130,7 @@ impl App {
             home: home.to_owned(),
             number,
             connection: None,
+            is_dark: false,
         }
     }
 
@@ -187,9 +190,12 @@ impl App {
     /// Through the clipboard of the display, because the driver types one line at most, and the editor closes quotes and
     /// indents what is typed.
     pub fn paste(&mut self, text: &str) {
-        // It stays until somebody has read the text once. With its output in our hands we would wait for that here.
-        let mut clipboard = Command::new("xclip")
-            .args(["-selection", "clipboard", "-loops", "1"])
+        // It stays until somebody has read the text twice. With its output in our hands we would wait for that here. At
+        // the lowest priority, so that whoever takes away the wait below notices that in every proof, and not once in a
+        // hundred.
+        let mut clipboard = Command::new("nice")
+            .args(["-n", "19", "xclip", "-selection", "clipboard"])
+            .args(["-loops", "2"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -199,6 +205,15 @@ impl App {
         input.write_all(text.as_bytes()).unwrap();
         drop(input);
         assert!(clipboard.wait().unwrap().success());
+        // What has ended was only its parent, and nobody knows when the child takes the clipboard. An app that is asked
+        // to paste before that pastes nothing, and the old text stays. So the first who reads it is this.
+        self.wait("the text in the clipboard", || {
+            let found = Command::new("timeout")
+                .args(["5", "xclip", "-selection", "clipboard", "-o"])
+                .output()
+                .unwrap();
+            (found.stdout == text.as_bytes()).then_some(())
+        });
         self.drive("key secondary-v");
     }
 
@@ -262,9 +277,16 @@ impl App {
         let connection = self.connection.as_mut().expect("this app has no driver");
         writeln!(connection.get_mut(), "{line}").unwrap();
         let mut answer = String::new();
-        connection.read_line(&mut answer).unwrap();
+        if connection.read_line(&mut answer).unwrap() == 0 {
+            let status = self.end();
+            let (stderr, log) = (self.stderr(), self.log());
+            panic!("the app ended with {status} instead of answering {line:?}: {stderr}\n{log}");
+        }
         let answer: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(answer["ok"], true, "{line}: {answer}");
+        if let Some(theme) = line.strip_prefix("appearance ") {
+            self.is_dark = theme == "dark";
+        }
         answer
     }
 
@@ -275,8 +297,34 @@ impl App {
         found["elements"][0].clone()
     }
 
-    /// The window as the display shows it, once it has stopped changing.
+    /// Waits until the display shows all that the driver could find before this.
+    ///
+    /// The app cannot tell. It hands over what it has drawn, and on a busy machine the driver finds things in there long
+    /// before the display has them. So the app draws one picture more in the other theme and one in its own. The display
+    /// shows them in this order, and nobody takes them for an old one.
+    fn until_shown(&mut self) {
+        let window = self.window();
+        let its_own = self.is_dark;
+        self.until_theme(&window, its_own);
+        for is_dark in [!its_own, its_own] {
+            let theme = if is_dark { "dark" } else { "light" };
+            self.drive(&format!("appearance {theme}"));
+            self.until_theme(&window, is_dark);
+        }
+    }
+
+    fn until_theme(&mut self, window: &str, is_dark: bool) {
+        self.wait("the theme on the display", || {
+            (Picture::of_window(window).is_dark() == is_dark).then_some(())
+        });
+    }
+
+    /// The window as the display shows it, once it has stopped changing. With a driver, everything that it could find
+    /// before this is in the picture.
     pub fn look(&mut self) -> Picture {
+        if self.connection.is_some() {
+            self.until_shown();
+        }
         let window = self.window();
         let mut before = Picture::of_window(&window);
         self.wait("a picture that stays the same", || {
@@ -298,8 +346,7 @@ impl App {
     /// The same while a statement works. Its time changes ten times a second, and on a busy machine two pictures take
     /// longer than that, so none would be like the one before.
     pub fn photograph_at_work(&mut self, name: &str) {
-        // What the driver has found is on the display one frame later.
-        thread::sleep(Duration::from_millis(100));
+        self.until_shown();
         let picture = Picture::of_window(&self.window());
         picture.save(&from_script("TANDEM_PROOF_PICTURES").join(format!("{name}.png")));
     }

@@ -55,7 +55,7 @@ async fn run_2_a_cancel_ends_the_statement_on_the_server_within_a_second() {
             let error = database_error(end);
             assert_eq!(
                 (error.code.as_str(), error.cause, error.ran),
-                ("57014", None, true)
+                ("57014", Some(DatabaseCause::Cancelled), true)
             );
             still_works(&session, text).await;
         }
@@ -80,7 +80,8 @@ async fn a_cancel_at_any_time_hits_only_what_runs() {
             assert_eq!(rows.rows(), 1);
         } else {
             let error = database_error(end);
-            assert_eq!((error.code.as_str(), error.cause), ("57014", None));
+            let cancelled = ("57014", Some(DatabaseCause::Cancelled));
+            assert_eq!((error.code.as_str(), error.cause), cancelled);
         }
         still_works(&session, "a cancel").await;
     }
@@ -107,7 +108,7 @@ async fn a_cancel_before_the_statement_was_sent_keeps_it_from_running() {
     let error = database_error(end);
     assert_eq!(
         (error.code.as_str(), error.cause, error.ran),
-        ("57014", None, false)
+        ("57014", Some(DatabaseCause::Cancelled), false)
     );
     assert_eq!(rows.columns(), None);
     still_works(&session, "a cancel").await;
