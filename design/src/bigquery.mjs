@@ -77,7 +77,7 @@ const limits = ({ ask: a = f2('20', 'GiB', 'Ask above') } = {}) => `<ul class="d
   ${limit('Check what a statement reads', '1 s after your last key. This sends unfinished text to Google, and costs nothing.', seg('While I write', 'While I write', 'When I press Run'))}</ul>`;
 const okRows = [['ok', '<b>14 datasets</b> can be listed in shop-events-prod.'], ['ok', '<b>linh@example.com may run queries</b>, paid by shop-events-prod. Checked with SELECT 1, free.']];
 const checks = rows => `<ul class="checks">${rows.map(([i, t]) => `<li><span class="${i === 'bad' ? 'bad' : i === 'warn' ? 'warn' : ''}">${ic(i)}</span><span>${t}</span></li>`).join('')}</ul>`;
-const form = `<div class="form"><section><div class="r"><h2 class="grow">New source</h2>${seg('BigQuery', 'PostgreSQL', 'BigQuery')}${btn('From Google Cloud…')}</div>
+const form = `<div class="form"><section><h2>New source</h2><div class="rowf"><span>Kind</span><span>${seg('BigQuery', 'PostgreSQL', 'BigQuery', 'Google Cloud logs')}</span></div>
   <div class="rowf"><span>Account</span><span class="r"><button class="btn">linh@example.com ${ic('down')}</button><span class="dim cut">the active one in gcloud</span></span></div>
   <div class="rowf"><span>Project</span><span class="r"><button class="btn"><b>shop-events-prod</b> ${ic('down')}</button><span class="dim cut">pays for every query</span></span></div>
   ${field('Label', 'shop-events', 'bq-l', '')}
