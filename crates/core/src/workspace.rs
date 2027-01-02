@@ -388,11 +388,11 @@ impl Workspace {
 /// A tab from an earlier session. It names itself again, because another version may have read its text in another way.
 fn restored(tab: &mut Arc<Tab>) {
     let from_text = named_by(&tab.text);
-    if tab.run.is_some() || tab.from_text != from_text {
+    let no_run = tab.no_run_after(NoRun::Restarted);
+    if tab.run.is_some() || tab.no_run != no_run || tab.from_text != from_text {
         let tab = Arc::make_mut(tab);
-        if tab.run.take().is_some() {
-            tab.no_run = NoRun::Restarted;
-        }
+        tab.run = None;
+        tab.no_run = no_run;
         tab.from_text = from_text;
     }
 }

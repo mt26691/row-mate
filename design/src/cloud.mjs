@@ -26,7 +26,11 @@ const says = (mark, title, text, b = '') => sub(`${mark}<div class="gc-says"><p>
 const unseen = (v = '', c = '') => `<span class="gc-or">or add it without looking</span><span class="dim">Database</span>${inp('Database', v, { w: 130, c, hint: 'its name' })}`;
 const kind = (name, n, right = '') => `<li class="gc-kind"><b>${name}</b><span class="dim">${n}</span><span class="grow"></span>${right}</li>`;
 const list = rows => `<ul class="gc-list" role="tree" aria-label="Databases in shop-prod">${rows.join('')}</ul>`;
-const cannot = `<li class="gc-row gc-fold">${ic('right')}<span class="mid">3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server</span></li>`;
+const closedKinds = `<li class="gc-row gc-fold">${ic('right')}<span class="mid">3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server</span></li>`;
+// gcloud drops Google's warning about a region of Cloud SQL, so this stands below every list of it and goes only with the list.
+const quietRegion = 'Cloud SQL does not say when a region is silent. If an instance is missing here, read again.';
+const unsaid = `<li class="gc-row gc-note gc-fold"><span style="width:14px;flex:none"></span><span class="dim">${quietRegion}</span></li>`;
+const cannot = closedKinds + unsaid;
 
 const top = ({ project = 'shop-prod', read = 'Read 20 s ago', again = 'Read again' } = {}) => `<div class="tools gc-top"><span class="dim">Account</span><button class="btn">linh@example.com ${ic('down')}</button><span class="dim">Project</span><button class="btn"><b>${project}</b> ${ic('down')}</button><span class="grow"></span><span class="dim">${read}</span>${again ? btn(again, { c: 'bare' }) : ''}</div>`;
 // The bottom stays where it is while the list grows. There is one blue button, and Enter in a field presses it.
@@ -71,7 +75,7 @@ const changes = [kind('Changed in your sources', '4'),
   ch(0, 'New address', 'checkout / orders and 1 more', 'production', move('127.0.0.1:5433', '10.20.0.16'), 'You typed the old address yourself, so this is not ticked.'),
   ch(1, 'Gone', 'loyalty-old / points', 'production', 'No longer in Google’s list', 'It stays in your list with a mark until you remove it.'),
   kind('New in the project', '1 cluster'), cluster('warehouse', 'AlloyDB 17, asia-southeast1', 0), R({ c: 'gc-in', name: 'warehouse-main', kind: 'Primary', t: 0, via: at('10.20.0.31'), e: env('production', 'prod') }),
-  `<li class="gc-row gc-fold gc-rest">${ic('right')}<span class="mid">1 of your sources is unchanged</span></li>`, `<li class="gc-row gc-fold">${ic('right')}<span class="mid">3 instances were there before and are not in your sources</span></li>`, cannot];
+  `<li class="gc-row gc-fold gc-rest">${ic('right')}<span class="mid">1 of your sources is unchanged</span></li>`, `<li class="gc-row gc-fold">${ic('right')}<span class="mid">3 instances were there before and are not in your sources</span></li>`, closedKinds];
 const applyFoot = (text, main, no) => `<div class="gc-foot"><div class="r"><p class="grow">${text}</p>${(no ? off : String)(btn(main, { c: 'main big' }))}</div></div>`;
 
 const inGroup = (...s) => [['', 'right', 'db', 'prod-replica', 1], ['', 'right', 'db', 'prod-primary', 1], ['', 'right', 'db', 'staging-primary', 0], ['', 'right', 'db', 'checkout_dev', 0], grp('shop-prod', s.length, { open: 1 }), ...s];
@@ -125,11 +129,11 @@ const states = sheet('google-states', 'Google Cloud, one by one', 'Google Cloud,
     T('GCP-1', 'No project in the list', `<div class="l-in">${field('', 'Id of the project')}<div class="note g-quiet"><span><b class="gc-plain">No project for linh@example.com.</b> gcloud shows only projects where this account has a role. Type the id, or choose another account.</span></div></div>`),
     T('GCP-1', 'Another account', `<div class="l-in d-rel" style="flex:1"><button class="btn focus l-self" aria-expanded="true">linh@example.com ${ic('down')}</button>${pop([[`${ic('ok')}linh@example.com`, 'active in gcloud', 'on'], ['<span style="width:14px;flex:none;margin-right:-4px"></span>linh.work@example.net', '']], 'left:12px;top:42px;width:330px', { foot: 'Chosen only for Tandem. gcloud keeps its own active account.' })}</div>`),
     T('GCP-1', 'Nothing matches', `<div class="l-in">${field('shpo')}${plist([`<li class="gc-load">${ic('search')}<span class="mid">None of 412 projects has “shpo” in its name or id.</span></li>`], -1)}<p class="dim">A whole id of 6 letters or more can be used as it is, also if it is not in the list.</p></div>`)),
-  group('What the project has', 246,
+  group('What the project has', 276,
     wide('GCP-2, GCP-6', 'One kind refused, the other works', [kind('AlloyDB', 'not read'), `<li class="gc-row gc-note">${says(bad, 'linh@example.com may not see AlloyDB in shop-prod.', `Ask for the role ${mono('roles/alloydb.viewer')} in this project.`, btn('Copy role name') + btn('Try again'))}</li>`, sql, billing(), reports, loyalty, cannot]),
-    T('GCP-2', 'Both are being read', box([kind('AlloyDB', 'asking all regions', ring), kind('Cloud SQL', '3 with PostgreSQL'), R({ name: 'billing-db', more: 'PostgreSQL 16', t: 0 }), R({ name: 'reports-copy', more: 'PostgreSQL 15', t: 0 }), R({ c: 'gc-off', name: 'loyalty-old', more: 'stopped' })]), 'gc-slim'),
-    wide('GCP-2', 'A region without an answer', [kind('AlloyDB', '1 cluster, 2 instances'), `<li class="gc-row gc-note">${says(warn, 'asia-southeast2 did not answer.', 'There may be more clusters than these.', btn('Read again'))}</li>`, ckHead(0), read(), main(), kind('Cloud SQL', 'none')]),
-    T('GCP-2', 'Nothing found', mid('No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod', '3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server.', btn('Another project', { c: 'main' }) + btn('Read again'))),
+    T('GCP-2', 'Both are being read', box([kind('AlloyDB', 'asking all regions', ring), kind('Cloud SQL', '3 with PostgreSQL'), R({ name: 'billing-db', more: 'PostgreSQL 16', t: 0 }), R({ name: 'reports-copy', more: 'PostgreSQL 15', t: 0 }), R({ c: 'gc-off', name: 'loyalty-old', more: 'stopped' }), unsaid]), 'gc-slim'),
+    wide('GCP-2', 'A region without an answer', [kind('AlloyDB', '1 cluster, 2 instances'), `<li class="gc-row gc-note">${says(warn, 'asia-southeast2 did not answer.', 'There may be more clusters than these.', btn('Read again'))}</li>`, ckHead(0), read(), main(), kind('Cloud SQL', 'none'), unsaid]),
+    T('GCP-2', 'Nothing found', mid('No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod', `3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server.<br><br><span class="dim">${quietRegion.replace(' here', '')}</span>`, btn('Another project', { c: 'main' }) + btn('Read again'))),
     wide('GCP-6', 'AlloyDB is switched off', [kind('AlloyDB', 'switched off in shop-prod'), `<li class="gc-row gc-note">${sub('<span class="mid">So there is probably no cluster. Tandem does not switch it on.</span>')}</li>`, sql, billing(), reports, loyalty, cannot]),
     T('GCP-3', 'Already one of your sources', box([sql, R({ name: 'billing-db', more: 'PostgreSQL 16', t: 0, sub: sub('<span class="dim">In your sources as</span><span>billing-db / billing</span>') }), R({ name: 'reports-copy', more: 'PostgreSQL 15', t: 0 })]), 'gc-slim')),
   group('Reaching and signing in', 206,

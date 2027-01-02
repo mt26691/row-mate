@@ -24,7 +24,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
 | SRC-1 Add and test a PostgreSQL source | 1 | `source-form` Tested · Found on this Mac · Test failed · Just added · Keychain refused<br>`first-use` No source<br>`source-states` Unknown host · Closed port · Untrusted certificate · Unknown database · No free slot · Saved with fields missing · URL pasted with a password |
-| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · The keychain cannot be looked into · The disk is full · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Its password while it is changed: `source-form` Changing a source · Changed to another host; `source-states` Nothing is changed · Held only until you quit · Forget the password, pressed · Another host or port · Another role · Tested without typing one · Saved without typing one · Saved, but not on the disk · Saved, its old password stayed<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
+| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · The keychain cannot be looked into · The disk is full · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Left without saving: `source-form` Closing, not saved · Quitting, not saved; `source-states` Closing, changes to a source · Quitting, changes to a source · Quitting, several forms<br>Its password while it is changed: `source-form` Changing a source · Changed to another host; `source-states` Nothing is changed · Held only until you quit · Forget the password, pressed · Another host or port · Another role · Tested without typing one · Saved without typing one · Saved, but not on the disk · Saved, its old password stayed<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
 | SRC-3 Keep sessions usable | 1 | `source-form` Tested<br>`source-states` New session, settings lost · Lost during a transaction · Session limit reached |
 | SRC-4 Mark environments | 1 | `source-form` Tested<br>`source-states` Write refused by “Read-only for me” · Label chosen from the name |
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
@@ -41,7 +41,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | EDIT-5 Errors where they happened | 1 | `run-all` One failed<br>`own-transaction` Aborted after an error<br>`states` Error<br>`editor-states` Stopped by the replica · Missing privilege · Time limit of the server |
 | EDIT-6 Vietnamese everywhere | 1 | `foundations`<br>`history` Search |
 | TAB-1 Manage tabs | 1 | `tabs` What other tabs are doing · Twelve tabs · Sixty tabs, one wanted · No tab is open<br>`tab-states` all<br>`own-transaction` Quitting<br>`activity-notes` Its tab is closed<br>Words, keys: [Tabs](#tabs) |
-| TAB-2 Never lose typed text | 1 | `tabs` After a restart<br>`tab-states` After a restart · Reopened · After a restart, and nothing had run<br>`solo` After a crash · Not being saved · Damaged file |
+| TAB-2 Never lose typed text | 1 | `tabs` After a restart<br>`tab-states` After a restart · Reopened · After a restart, and nothing had run · Several, and saving was tried again · The disk takes its time<br>`solo` After a crash · Not being saved · Quitting, text not on the disk · Damaged file |
 | TAB-3 Earlier versions of a tab | 2 | `versions` Comparison · Restored<br>`working-together` Undo refused |
 | TAB-4 Keep agent tabs manageable | 2 | `working-together` Close finished agent tabs · Refused, seen in Activity |
 | TAB-5 One workspace per incident | 3 | `incident` Workspace menu · Question when switching<br>`pivot-states` New workspace · Delete a workspace · The agent asks for a closed workspace |
@@ -130,7 +130,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | APP-2 Palette and search | 1 | `solo` Search<br>`workspace` Command palette |
 | APP-3 Shortcuts and keymaps | 1 | `settings` Shortcuts |
 | APP-4 Settings, appearance, time zone | 1 | `settings` General · Results and files<br>`foundations` |
-| APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Damaged file<br>`split` Not being saved · Not being saved, 1240 wide |
+| APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Quitting, text not on the disk · Damaged file<br>`split` Not being saved · Not being saved, 1240 wide |
 | APP-6 Diagnostics | 1 | `settings` Diagnostics |
 | APP-7 Accessibility | 1 | `foundations`<br>Also [Accessibility](#accessibility) |
 | APP-8 Notifications | 2 | `activity-notes` Notifications, only while Tandem is in the background · Which ones, and the Dock icon |
@@ -295,6 +295,11 @@ The results panel is drawn on `states`. The other panels use these words.
 | TLS, always below its button | Verify certificate and host: Nobody can read along, and no other server can pose as this one. · Verify certificate: Nobody can read along. Another server with a certificate of the same authority could pose as this one. · Encrypt only: Nobody can just read along, but another server could pose as this one. · Off: Not encrypted. Everyone on the way can read along. Fine on one computer. | |
 | A source was added | **billing-replica is in the sidebar.** Nothing connects until you use it. | Open a tab / Close |
 | Leaving the form | | Close without saving, if something would be lost. Otherwise Close |
+| `⌘W` on a form with something typed, new or a copy | **Close “New source”?** This source is not saved. What you typed is lost, and ⌘⇧T does not bring it back. | Close without saving / Keep editing |
+| The same, a source that exists | **Close “billing-replica”?** Your changes are not saved and are lost. The source stays as it was. | Close without saving / Keep editing |
+| Quitting, new or a copy | **“New source” is not saved** If you quit now, what you typed there is lost. | Quit without saving / Keep editing |
+| Quitting, a source that exists | **Your changes to “billing-replica” are not saved** If you quit now, they are lost. The source stays as it was. | Quit without saving / Keep editing |
+| Quitting, several forms | **2 forms are not saved** If you quit now, what you typed in “New source” and “billing-replica” is lost. | Quit without saving / Keep editing |
 | Wrong password | PostgreSQL refused this password for linh_ro. | Test again, in the question Open the source settings |
 | Keychain refused | **macOS did not let Tandem use the keychain.** The source is saved without its password. Tandem keeps it until you quit. After that it asks when you use the source. | Store in the keychain again / Forget the password |
 | Password missing | **Password for prod-primary** PostgreSQL asks for the password of linh_rw. Tandem has none. | Connect and run · Connect and read the schema / Do not connect |
@@ -327,6 +332,9 @@ The results panel is drawn on `states`. The other panels use these words.
 | Schema not read | The schema could not be read · billing could not be read · The functions could not be read, then the server’s text | Try again |
 | Row of an extension | From postgis, at the right 782, or 5 found while filtering. Tooltip: Extension postgis: 1 table, 2 views, 770 functions, 9 types | |
 | Filter finds nothing | **Nothing is called “paymet”** Tandem looked at the tables, views, functions and types of public, read 2 h ago. billing is not read yet. | Clear the filter / Read billing too |
+| Filter finds nothing, and the system schemas are not read | **Nothing is called “pg_stat_act”** Tandem looked at the tables, views, functions and types of public and billing, read 2 h ago. The system schemas are not read yet. | Clear the filter / Read them too |
+| Filter begins with pg_ and finds something of yours | The system schemas are not read yet, so nothing of them is here. | Read them too |
+| Tooltip of System schemas | Belongs to PostgreSQL itself: information_schema, pg_catalog | |
 | Group | No group · New group “kho hàng” · A group only sorts the list. The environment decides what Tandem asks before it runs. | |
 | A name that no group can have | This name is too long. It can have 40 characters. · This name has a character that nobody sees. Type it instead of pasting it. | |
 | A source moved | **refund-rehearsal is in prod now** · **refund-rehearsal has no group now** | Undo |
@@ -355,7 +363,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | One kind refused | **linh@example.com may not see AlloyDB in shop-prod.** Ask for the role roles/alloydb.viewer in this project. | Copy role name / Try again |
 | API off | Beside AlloyDB: switched off in shop-prod, below it: So there is probably no cluster. Tandem does not switch it on. | none |
 | A region is silent | **asia-southeast2 did not answer.** There may be more clusters than these. | Read again |
-| Nothing there | **No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod** 3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server. | Another project / Read again |
+| Below every list of Cloud SQL | Cloud SQL does not say when a region is silent. If an instance is missing here, read again. | none, Read again stands at the top |
+| Nothing there | **No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod** 3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server. Cloud SQL does not say when a region is silent. If an instance is missing, read again. | Another project / Read again |
 | Ticked | Tandem signs in to the 3 ticked instances to list their databases. No other instance is contacted. | Sign in to 3 instances |
 | Trying | Signing in to 10.20.0.6 as linh_ro · 10.30.0.3 gave no answer in 3 s. Trying 203.0.113.20, its public address | |
 | Signed in | 3 sources: **checkout / orders**, **checkout / payments**, **billing-db / billing**. catalog-main stays here until it answers. | Add 3 sources |
@@ -473,6 +482,9 @@ The results panel is drawn on `states`. The other panels use these words.
 | Row conflict | **Nothing was written** Order 8841 was changed by someone else after you loaded it. | Drop my change to 8841 / Replace “refunded” with “paid” |
 | Not editable | These rows come from 3 tables | Open order 8841 in orders |
 | Storage full | Tabs and history are not being saved. The disk is full. · Tandem may not write to its folder. | Try saving again / Save “orders by status” as a file |
+| Quitting, text not on the disk | **“orders by status” is not saved** The disk is full. If you quit now, what you typed there last is lost. As soon as everything is saved, Tandem quits by itself. | Try saving again / Quit without saving / Stay in Tandem |
+| The same, its other titles | “orders by status” and 2 more are not saved · “orders by status” is still not saved · “orders by status”, which you closed, is not saved | |
+| The same, the disk is slow | **Saving “orders by status”…** The disk takes its time. If you quit now, what you typed there last is lost. As soon as everything is saved, Tandem quits by itself. | Trying… / Quit without saving / Stay in Tandem |
 | Storage damaged | Your sources, tabs and history could not be read | Show the file in Finder / Copy its path |
 | Updates | Tandem 1.4.1 is ready · Tandem 1.4.1 waits for your transaction · Tandem 1.4.1 was not installed · Tandem 1.4.1 could not start | Quit and install · Go to the tab · Download again · Try again when I quit |
 
@@ -590,7 +602,7 @@ Screens `tabs` and `tab-states`.
 **Widths.** A name takes at most 220 px. If not all tabs fit:
 
 1. The words "running", "done" and so on go. The marks stay.
-2. All tabs narrow together, down to 120 px, or 200 px for a name with its source. The tab on top never narrows.
+2. All tabs narrow together, down to 120 px, or 200 px for a name with its source. The tab on top never narrows. The number of “payments 2” is never cut: “billing-p… 2”.
 3. Then the row scrolls. The tab on top is always in view, and a cut end fades. `+` and the list button stay at the right.
 
 The list button shows the number of tabs, and the strongest mark among those out of sight. It exists only while not all tabs fit at their full width.
@@ -602,6 +614,10 @@ The list button shows the number of tabs, and the strongest mark among those out
 **Renaming.** Double click, `⇧F6` or the menu. The field stands in the tab with the whole name selected. Enter or leaving the field keeps the name, Esc the old one. An empty field gives the tab its own name back, which follows the text. Enter during a Telex or VNI composition only ends the composition.
 
 **Closing.** The × lies over the end of a tab while the mouse is on it or it has the focus, so that nothing moves. A middle click closes too. Then the right neighbour comes up, else the left one. Reopened, a tab stands where it stood. With no tab open, `⌘W` does nothing.
+
+**Quitting.** Tandem saves first and asks only if that fails or takes longer than 0.3 s. The question covers the whole window, also the line about the disk, because it has the same button. “Try saving again” is blue, because nothing is lost by it. “Stay in Tandem” has the focus. After another try that failed the focus stays on “Try saving again” and the title says “still”. A name of a tab stands in quotes, everywhere outside the tab bar. Signing out of the computer asks nobody.
+
+If more than one thing is open, the questions come one after the other: first the forms of sources, then the text that is not on the disk, then an open transaction. Nothing is thrown away or rolled back before the last one is answered, and “Stay in Tandem” or “Keep editing” ends all of them.
 
 **Changing the source.** The result goes and a running read is cancelled. An open transaction asks first, as when closing.
 
@@ -646,10 +662,11 @@ Screen `split`, each window at its real size.
 
 Screen `schema-states`, at the real width of the sidebar.
 
-- **Order.** Schemas of the search path stand first, in its order, then the others by name, and those you may not open last. Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. Last comes one folded row for each extension. The number beside a schema counts its tables, without those of an extension.
+- **Order.** Schemas of the search path stand first, in its order, then the others by name, those you may not open behind them, and the row System schemas last. Tables stand right under their schema, by name. Behind them one folded row each for Views, Functions and Types, only if there are any. Materialized views are among the views and say so, foreign tables are among the tables. Last comes one folded row for each extension. The number beside a schema counts its tables, without those of an extension.
 - **Numbers.** Rows are the server's estimate. A table it never counted shows none, not 0. Partitions are one row with their number.
 - **Partitions** start under the word Partitions, so nobody takes them for tables of the schema. One that has partitions itself has an arrow in the free place before its name, and they start one step further in. Deeper than that nothing moves in any further.
 - **Extensions.** What an extension put into a schema stands in one row at its end, "From postgis", with the number of all it holds. Several stand there by name. One that put something into two schemas has a row in both. Inside are tables, views, functions and types, in this order and without folders of their own: the icon says what each is. They open, copy and say the same as anywhere else. If Tandem cannot tell which tables and views belong to an extension, they stand among the others and the number is smaller.
+- **System schemas.** `information_schema` and `pg_catalog` stand in one row at the end of each source, in `text-2` and folded. It opens like a folder, connects to nothing new and reads a schema when you open that one. It has no number, because it would be 2 in every database; the tooltip names both. Inside everything is as in any other schema, one step further in. From the columns of a view on nothing moves any further. `pg_toast` and the temporary schemas of other sessions are nowhere, since an ordinary role may not look into them. Your own temporary tables are among the other schemas. Most screens of the mockups leave the row out.
 - **Functions** have the types they take at the right, because several can have one name.
 - **When there is little room,** numbers stay whole. First the type of a column and the types a function takes are cut at their end, down to 40 px. Then the name loses its middle (`text_ellipsis_middle`): "paym…2019" and "paym…2020" stay apart. A partition loses its front (`text_ellipsis_start`), because its table stands above it: "…026_02". Below 240 px the words "function", "type" and "materialized" and the types a function takes go altogether. The tooltip always has the whole name and what was cut. Our own words, such as Keys and indexes, are cut at their end.
 - **Icons,** by their names in Lucide: `database`, `folder`, `table-2`, `panel-top` for views, `braces` for types, `hash` for keys and indexes, `package` for an extension. `key` means only that Tandem waits for a password.
@@ -659,6 +676,7 @@ Screen `schema-states`, at the real width of the sidebar.
 - **Age.** Only in the menu of the source, its tooltip, and the foot while you filter or the connection is gone. A lost connection also puts the red `!` in the place of the source's icon. The right end of a source row stays free for the agent mode of Phase 2.
 - **After "does not exist".** The schema is read again by itself. PostgreSQL names the missing thing in no field of its own, so Tandem takes the word at the error's position in the statement, with its schema if one is written. It names the schemas it looked in, or the one that has it. Without a position it names nothing and offers no "Go to the error". It never takes the name out of the server's message and never changes your text.
 - **Filter.** Start typing in the tree, or use the magnifier. It looks at the names of tables, views, functions and types that were read, and the foot says which schemas were not. The folders vanish, and a function or type says what it is at the right. The row of an extension stays, behind everything else of its schema, with "5 found". It is open. Only if it has more than 10 hits, and something outside an extension was found too, it stays folded, so that 300 functions of PostGIS do not hide the next schema. The number beside the schema counts every hit. The filter reads nothing by itself.
+- **Filter and system schemas.** It looks into them in three cases: their row is open, nothing else matches, or the text begins with `pg_` or `information_`. So `status` finds `payment_status` and not what PostgreSQL has of that name. What it finds there stands last, and the row says “4 found”. If they were not read yet, the foot or the message says so and has “Read them too”, but only in the last two cases, otherwise it would stand below every filter. For “nothing else matches” your own schemas have to be read first, so their button comes first. The search in `⌘K` and `⌘P` follows the same three cases.
 - **5,000 tables.** The rows of the source and the schema stay at the top while you scroll. So does the table while its columns and partitions pass, and the row of an extension while its contents do.
 - **After a restart** every source is folded, because nothing connects by itself.
 
@@ -675,7 +693,7 @@ Screen `schema-states`, at the real width of the sidebar.
 
 Enter on a table whose unchanged tab is open brings that tab forward. If the tab lost its result in a restart, it runs again. Enter on a function or type does nothing until SCH-2.
 
-**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row. Names are always said in full. "From the extension postgis, 782 objects, folded, level 3". Inside: "box, function, takes geometry, level 4, 6 of 782". A partition: "orders_2026_02, partition of orders, about 351 thousand rows, level 5, 2 of 24". Polite while filtering: "29 found, 27 of them from extensions".
+**Screen reader.** A tree with levels: "orders, table, about 8.4 million rows, level 3, 12 of 41". Polite: "Reading public", "public, 41 tables", "4 found". At once: "billing could not be read". "No access" is part of the row. Names are always said in full. "System schemas, folded, level 2". "From the extension postgis, 782 objects, folded, level 3". Inside: "box, function, takes geometry, level 4, 6 of 782". A partition: "orders_2026_02, partition of orders, about 351 thousand rows, level 5, 2 of 24". Polite while filtering: "29 found, 27 of them from extensions".
 
 ## Sources in groups
 
@@ -735,6 +753,8 @@ Screen `source-states`, and `solo` Password needed.
 - **If the keychain does not let go of the old password,** the source is saved all the same. That is safe: Tandem asks the keychain only if the source says that its password is there, and the new host and "no password" are written in one step. What stays is an unused entry, and the line says where to delete it. It takes the place of "Tandem has no password for billing-replica now". It also comes after "Forget the password", where the host stays. It goes when you hide it, or when a password that you give later is stored, because that replaces the old one.
 - **A copy** of a source has no password, also before anything in it is changed, because it is a source of its own. The original keeps its password.
 - **Just added.** The form stays, so that the outcome of a test does not go, and nothing connects. Its next step is "Open a tab". It is not blue, because nobody has to take it.
+- **Leaving a form that is not saved.** `⌘W`, the × and a middle click ask, but only if something in the form is not as it was when it opened. An untouched form closes at once. What a pasted URL or “Found on this Mac” filled in counts, and so do a typed password and “Forget the password”. The form’s own button “Close without saving” says it already and asks nothing. The question covers the tab, and has no word about the environment, since no database is touched. Neither button is blue.
+- **Quitting with such a form** brings it to the front and asks there, over the whole window, because the window is what goes. Several forms are one question that names them. “Keep editing” shows the form, the first one of several, and the focus goes back to the field that had it. It is a question of its own and no line in the one about tabs: nothing saves a form by itself, so waiting does not help.
 - **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
 - **Removing** takes the password out of the keychain first, then the source. Meanwhile its row says "removing", and nothing covers the window, because the keychain has its own question. If the keychain refuses, nothing is removed. The question then says what would stay behind and where to delete it. "Remove all but the password" appears only after such a refusal. If Tandem knows of no password there, the button says "Remove the source", and no account is named. If the disk refuses, the same question says so, with Try again and Keep it alone. By then the password may be deleted already, and the question says that too.
 - The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
@@ -768,6 +788,7 @@ Screens `google-cloud`, `google-again` and `google-states`, features GCP-1 to GC
 
 - **Project.** The field filters name and id at each letter, and sorts those you used last first. An id that is long enough and not in the list appears as the last line, “Use the id …”; while the list loads or is refused it is the first. Another project or account empties the list, the ticks and the password.
 - **The list.** AlloyDB and Cloud SQL each have a heading with their own state, so a refusal stands below its own heading. What can only be read stands above its primary. A stopped instance has no tick.
+- **A silent region of Cloud SQL.** gcloud leaves it out without a word, so Tandem never knows that something is missing. One line in `text-3` says so, without an icon, because nothing is known to be wrong. It is the last line of Cloud SQL, below the folded one, and directly below the heading if there is no instance. It comes with the list and goes only with it: while Cloud SQL is read again, and when it refuses or is switched off, since those have their own text. Ticking, signing in and adding do not take it away. “Nothing found” has it too, because there the doubt matters most. Look again has not, because there each of your instances is asked for by its name. AlloyDB does not need it: it names its silent regions.
 - **Role and password** at the bottom hold for all ticked rows. “Other role…” gives one row its own two fields, and after signing in the row says “as linh_ro”. If the password is refused everywhere, the field at the bottom is red and the rows are quiet. If it is refused in one place, the fields appear there.
 - **Databases.** A single one besides `postgres` is ticked already, with several none is. One that is a source already has no tick and says which. The line at the bottom names what will be added; more than three names become two “and 5 more”.
 - **Names** are “checkout / orders”. In Cloud SQL the instance takes the place of the cluster. If the name exists, it gets a 2.
@@ -784,7 +805,7 @@ Screens `google-cloud`, `google-again` and `google-states`, features GCP-1 to GC
 - The focus starts on the first line, not on the button, so an Enter from habit applies nothing. Ticking something new brings back role, password and group, and the button says both: “Apply 3 changes, add 1 source”.
 - **Gone** needs a complete answer. Applied, the source has an amber triangle in the place of its icon, and selecting it says why in the foot of the sidebar. It works as before until you remove it.
 
-**Screen reader.** The list is a tree with levels and ticks: “checkout-read, read pool, 2 nodes, in AlloyDB checkout, Production because of prod in shop-prod, ticked, level 2, 1 of 2”. A cluster with one of two ticked is “partly ticked”. Polite: “AlloyDB, 2 clusters”, “billing-db, 2 databases, 1 ticked”. At once: “catalog-main, no answer”. The blue button is read anew when its text changes, at most once in 2 seconds. In Look again: “New address, billing-db / billing, from 203.0.113.20 to 203.0.113.41, ticked”.
+**Screen reader.** The list is a tree with levels and ticks: “checkout-read, read pool, 2 nodes, in AlloyDB checkout, Production because of prod in shop-prod, ticked, level 2, 1 of 2”. A cluster with one of two ticked is “partly ticked”. The heading of Cloud SQL is read with the line below its list, and the arrows pass that line. Polite: “AlloyDB, 2 clusters”, “billing-db, 2 databases, 1 ticked”. At once: “catalog-main, no answer”. The blue button is read anew when its text changes, at most once in 2 seconds. In Look again: “New address, billing-db / billing, from 203.0.113.20 to 203.0.113.41, ticked”.
 
 ## BigQuery
 
@@ -955,6 +976,9 @@ What the user still has to decide is in `knowledge/README.md`, "Waiting for the 
 | Confirmation of "Delete all history…" | The pattern of `activity-notes` Delete old audit entries |
 | Renaming a saved query in place | As renaming a tab, in `tab-states` |
 | Export of a write's result | As `export` Choose, with All rows off, because it would run the write again |
+| Raw for logs, and Raw and History for BigQuery | The parts of `grid-tools` Raw and of `history` |
+| Column summary of a log field | As that of a column, in `working-together` |
+| GCP-7, GCP-8, BQ-12, BQ-13 | Nothing yet. They belong to the steps G2 and B2 |
 | Several carets in the editor | As the editor of GPUI Kit draws them |
 | History and Saved in the sidebar, when the tree is longer than the window, as always at 680 px | The tree scrolls by itself. Both headings stay at the bottom, folded |
 | Where a trusted SSH host key is forgotten | A line in the source form, beside the SSH settings |

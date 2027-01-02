@@ -482,7 +482,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Built:** one read-only transaction per reading, which sees one moment. Tables come in pieces of 100, 200, 400 and then 500, functions and types at the end. What vanishes or is damaged while we read costs at most the expressions of its own table. A table that somebody has to himself is not waited for. Measured in `facts/postgres.md`: the first tables after 40 to 90 ms, 5,000 after 0.6 to 1.0 s.
 - **Changed on the way:** `quote_name` in `language/name.rs` quotes only where it is needed, and `build` uses it. `run` says `DoesNotExist` too. `check_catalog` has two new rules: a column has the type name that a result has, and a reading that was cancelled never ends as a whole one.
 - **For T205:** `DoesNotExist` comes only if the missing name stands in the statement. It does not come for a name that is missing inside a function, a setting, or an operator without a fitting type, so none of these reads a schema again. The catalog has a session of its own, so the temporary tables of a tab are never in it. `/* could not be read */` in place of a default, condition or bound means that somebody had the table to himself or that it is damaged, and no field says so. A later reading has it. A table that gets an earlier name while we read again is missing until the next reading. In a `SQL_ASCII` database, one name that is not UTF-8 makes its schema fail with the text of the server.
-- **For T207:** `⌘C` on a name has the rule of `build`, which `app` reaches only through `Language`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Sequences are left out.
+- **For T207:** `⌘C` on a name has the rule of `build`, which is `Language::name`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Sequences are left out.
 - **For SCH-2 (S11) and whoever shows a definition:** a default with `CASE` has several lines. An expression in an index stands in parentheses, one in a partition key does not. An exclusion constraint is only among the indexes. An identity column is `Counter`, a `serial` is an expression with `nextval`.
 
 **T205 · The catalog is cached and searched** · `done`
@@ -528,7 +528,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T213:** a group is a row above `List::source` in `rows::all` and `rows::found`, with a `Key` and a `What` of its own. Then the sources are on level 2, and `level` counts from `Below`, while `step` stays as it is because a group does not push its sources in. `place` of a source counts within its group. `place.rs` keeps every parent at the top while you scroll, so leave the group out there. `Turned` is forgotten at the end, and the fold of a group is part of the layout. In a filter, `found` has no groups yet, and `DESIGN.md` wants those with a match, open and without a number. `rebuild` keeps the row under the hand where it was, whatever you add. The menu of a source is `sidebar/menu.rs`, and the foot has room for Undo in `schema/foot.rs`, above all else there.
 - **For T209:** the entries Edit, Duplicate and Remove go into `sidebar/menu.rs`, which is an `impl Tree` with `desk` and `tabs` at hand. A source that is being removed has a ring in its row and no menu.
 - **For T211:** `proof/s2.rs` finds a table by typing and opens it on 15 to 19, with the names that are hard, and types one with Unikey. Sources are `role:treeitem` now. A key that answers to something the one before has changed by an event goes into a line of its own, `key escape secondary-1` too.
-- **For SCH-2:** Enter on a function or type does nothing yet. `schema::says::written` takes the quoted name out of `Language::build`, because `app` has no other way to one. It stops working when `build` adds more than a semicolon. A method of `Language` for a name would be better.
+- **For SCH-2:** Enter on a function or type does nothing yet. `Language::name` writes a name with its schema and quotes.
 
 **T208 · Panels, split and window return as they were** · `done` · **UI**
 `app`, modules `shell` and `tabs`, and the start in `desktop` · APP-1, APP-5 · after T203, T206
@@ -601,7 +601,21 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Not in here:** "Save as a file…" in the question (LIB-4). On a Mac, Quit in the menu of the Dock and logging out end the app without a question, see `facts/gpui-kit.md`.
 - **For T301:** what else would be lost goes into `Leaving`. Its `of` decides whether there is anything to ask, and `next` whether the app may go by itself.
 
-**T211 · Proof of S2** · `todo` · **UI**
+**T211 · Proof of S2** · `done` · **UI**
+`desktop`, and what the walk found in `app`, `core` and `connector-api` · all of S2 · after every other task of S2
+- **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
+- **Where:** `proof/s2.rs` has one test or more per check, and the table at its top names the ordinary tests that prove what a display shows no better. New here: a monitor that is gone (APP-1, on a display of its own without a window manager), 5,000 tables with 400 partitions on 15 to 19 (SCH-1, SCH-3), and the colours of SQL as pixels in both themes.
+- **Repaired:** a tooltip lay over the menu of a tab. Two cut tabs of one name lost the number that tells them apart. The tab on top slid out of view when its name grew. A tab without any text said "Run again" after a restart. `Language::name` writes the name of a table with its quotes, so nobody cuts it out of a statement any more.
+- **Measured:** on Linux, 4 cores that were busy with other builds (load 16 to 20). The release is 90 MB, 66 MB without its symbols and 25 MB packed. In 11 starts with priority its window was there after 191 to 275 ms and its first picture after 580 to 656 ms, as in S1. Without priority it took 2.2 to 3.9 s on the same busy machine. The proof of S2 takes 11 minutes there, without the builds.
+- **For the design:** the smallest window is 1240 × 680, so 1024 px cannot be reached. The number of a tab can go to another tab when one to its left takes the name. After "Read public too" the first table that was found is not chosen, as it is after typing. `+` does not suggest the group that is selected.
+- **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
+- **Left for EDIT-3 and EDIT-6:** with Unikey a closing quote or bracket stands there twice, see `facts/gpui-kit.md`.
+- **Left for S7:** after a crash a tab does not say whether its statement was still running. For a statement that reads this is harmless.
+- **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
+
+**T217 · The system schemas can be opened** · `todo` · **UI**
+`app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
+- **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
 
 ## G1 The databases of a Google Cloud project
 

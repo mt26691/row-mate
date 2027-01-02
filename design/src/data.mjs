@@ -48,7 +48,7 @@ const every = () => `<aside class="side">${head('Sources', add)}<ul class="tree"
   ['d4', '', '', 'orders_2026_01', 0, '388k'], ['d4', '', '', 'orders_2026_02', 0, '351k'], ['d4', '', '', 'orders_2026_03', 0, '402k'], ['d3', 'right', 'hash', 'Keys and indexes', 0, '5'],
   ['d2', 'right', 'table', 'payment_audit_2019', 0, '33M'], ['d2', 'right', 'table', 'payment_audit_2020', 0, '38M'], ['d2', 'right', 'view', 'Views', 0, '3'], ['d2', 'right', 'fn', 'Functions', 0, '12'], ['d2', 'right', 'type', 'Types', 0, '4'],
   ['d2', 'right', 'box', 'From pg_trgm', 0, '31'], ['d2', 'right', 'box', 'From postgis', 0, '782'], ['d1', 'right', 'schema', 'billing', 0, '12'],
-  ['', 'right', 'key', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)].map(r => typeof r === 'string' ? r : li(r, 'orders_2026_02')).join('')}</ul></aside>`;
+  ['d1', 'right', 'schema', '<span class="mid">System schemas</span>', 0, ''], ['', 'right', 'key', 'prod-primary', 1], ['', 'right', 'db', 'billing-replica', 1], grp('test', 2)].map(r => typeof r === 'string' ? r : li(r, 'orders_2026_02')).join('')}</ul></aside>`;
 const small = (w, h, title, o) => `<div class="t-stage"><p class="mid">${title}</p><div class="t-win" style="width:${w}px;height:${h}px">${win(o)}</div></div>`;
 const win = ({ side: s = side(), over = '', ...o }) => shell({ solo: 1, side: s, cover: over, ...o });
 const resBar = (on, right, n = '') => rtabs(on, right, ['Results', 'Plan', `Raw${n}`]);
@@ -107,6 +107,11 @@ const startPane = `<section class="pane">${strip(t1('Start', { on: 1, icon: '' }
     ${facts([['Kept at', '<span class="mono">~/Library/Application Support/Tandem/damaged-2027-01-01-1053.db</span>'], ['Last written', '10:44 today'], ['To go on', 'Add your sources again below, with their passwords']])}</div><footer>${btn('Show the file in Finder', { c: 'big' })}${btn('Copy its path', { c: 'big' })}</footer></div>
     ${startBody()}</div></section>`;
 
+// Quitting while the disk does not have all of the text. "Try saving again" is blue because it is the one that loses nothing.
+const notOnDisk = (title, why, { tried, button = 'Try saving again' } = {}) => ask(title, '', `<p>${why} If you quit now, what you typed there last is lost.</p><p class="mid">As soon as everything is saved, Tandem quits by itself.</p>`,
+  btn(button, { c: `main big ${tried ? 'focus' : ''}` }) + btn('Quit without saving', { c: 'big' }) + (tried ? btn('Stay in Tandem', { c: 'big', k: 'Esc' }) : safe('Stay in Tandem')));
+// Closing or quitting while the form of a source is not saved. Not blue, because it throws away what was typed.
+const notSaved = (title, text, act = 'Close') => ask(title, '', `<p>${text}</p>`, btn(`${act} without saving`, { c: 'big' }) + safe('Keep editing'));
 const unsaved = (name = 'orders by status') => bar('<b>Tabs and history are not being saved.</b><span>The disk is full. You can go on working. What you type now is lost when Tandem closes.</span>', btn('Try saving again') + btn(`Save “${name}” as a file`), 'w');
 const solo = { id: 'solo', name: 'Phase 1 window', states: {
   'Ready': win({ main: readyPane(), status: ready() }),
@@ -124,6 +129,7 @@ const solo = { id: 'solo', name: 'Phase 1 window', states: {
   'Every kind of row, 200 px': small(1240, 680, 'The same with the sidebar at 200 px, as narrow as it gets.', { side: every().replace('class="side"', 'class="side" style="width:200px"'), main: readyPane(), status: ready() }),
   'Password needed': win({ side: side('prod-primary', treeOn('')), main: pane(strip(t1('orders by status'), t1('check order 8841', { on: 1 }), t1('attempts for 8841')), `${tools({ name: 'prod-primary' })}${ed([['-- Đơn 8841 trên máy chính, không phải bản sao', {}], 'SELECT id, status, total_vnd, updated_at', 'FROM orders', 'WHERE id = 8841;‸'])}<div class="res">${prog}</div>`, { over: veil(askPw()) }), status: st('Not connected', 'Waiting for the password') }),
   'Not being saved': win({ top: unsaved(),  main: readyPane(), status: ready() }),
+  'Quitting, text not on the disk': win({ top: unsaved(), main: readyPane(), status: ready(), over: veil(notOnDisk('“orders by status” is not saved', 'The disk is full.'), 'win') }),
   'Damaged file': win({ side: emptySide, main: startPane, status: st('No source connected') }),
 } };
 
@@ -150,7 +156,7 @@ const WAS = 'linh_ro on <span class="nowrap">replica-2.db.example.com:5432</span
 const notHere = (why = 'Tandem does not send it to another server.') => `<span class="d-msg q" role="status"><b>The stored password was for ${WAS}.</b> ${why} Saving forgets it.</span>`;
 const inSidebar = name => `<p class="d-msg q" role="status" style="margin:0"><b>${name} is in the sidebar.</b> Nothing connects until you use it.</p>`;
 const tlsMeans = 'Nobody can read along, and no other server can pose as this one.';
-const form = ({ added, name = 'New source', hostName = 'replica-2.db.example.com', pwRow = '', same, pw = '', tests, save = 'Save source', test = 'Test connection', pwNote = 'Goes to the keychain', wrong, pick = '', agents, bar: row = strip(t1('orders by status'), t1(name, { on: 1, icon: 'db' })) }) => pane(row, `<div class="form"><section>${agents ? `<div class="r"><h2 class="grow">PostgreSQL connection</h2>${seg('PostgreSQL', 'PostgreSQL', 'Google Cloud logs')}</div>` : '<h2>PostgreSQL connection</h2>'}
+const form = ({ added, name = 'New source', hostName = 'replica-2.db.example.com', pwRow = '', same, pw = '', tests, save = 'Save source', test = 'Test connection', pwNote = 'Goes to the keychain', wrong, over, pick = '', agents, bar: row = strip(t1('orders by status'), t1(name, { on: 1, icon: 'db' })) }) => pane(row, `<div class="form"><section>${agents ? `<div class="r"><h2 class="grow">PostgreSQL connection</h2>${seg('PostgreSQL', 'PostgreSQL', 'Google Cloud logs')}</div>` : '<h2>PostgreSQL connection</h2>'}
   <div class="rowf"><label for="d-url">Paste a URL</label><span class="r d-rel"><input id="d-url" class="field mono" placeholder="postgres://user@host:5432/database"><button class="btn" aria-expanded="${!!pick}">Found on this Mac ${ic('down')}</button>${pick}</span></div>${field('Label', 'billing-replica', 'd-l', '')}
   <div class="rowf"><label for="d-grp">Group</label><span class="d-combo"><input id="d-grp" class="field" role="combobox" aria-expanded="false" placeholder="None">${ic('down')}</span></div>
   <div class="rowf"><span>Environment</span><span>${seg('Production', 'Local', 'Development', 'Staging', 'Production')}</span></div>
@@ -159,7 +165,7 @@ const form = ({ added, name = 'New source', hostName = 'replica-2.db.example.com
   ${pwRow || `<div class="rowf ${pw ? 'd-top' : ''}"><span>Password</span><span><span class="r"><input aria-label="Password" type="password" class="field ${wrong ? 'd-wrong focus' : ''}" ${wrong ? 'aria-invalid="true"' : ''} value="xxxxxxxxxxxx"><span class="dim nowrap" style="flex:none">${pwNote}</span></span>${pw}</span></div>`}
   <div class="rowf d-top"><span>TLS</span><span><button class="btn">Verify certificate and host ${ic('down')}</button><span class="d-msg">${tlsMeans}</span></span></div>
   <div class="r" style="margin-top:4px;flex-wrap:wrap">${(same || added ? off : String)(btn(save, { c: 'main big' }))}${btn(test, { c: 'big' })}${added ? btn('Open a tab', { c: 'big' }) : ''}${btn(same || added ? 'Close' : 'Close without saving', { c: 'big' })}</div>
-  ${same ? '<p class="mid">Nothing is changed yet.</p>' : tests?.length === 0 ? '' : tests ? `<ul class="checks">${tests.map(([i, t]) => `<li><span class="${i === 'x' ? 'bad' : i === 'warn' ? 'warn' : ''}">${ic(i)}</span><span>${t}</span></li>`).join('')}</ul>` : '<p class="mid">You can save without testing. Nothing connects until you use the source.</p>'}${added ? inSidebar(name) : ''}</section>${yours}${agents ? theirs : ''}</section></div>`);
+  ${same ? '<p class="mid">Nothing is changed yet.</p>' : tests?.length === 0 ? '' : tests ? `<ul class="checks">${tests.map(([i, t]) => `<li><span class="${i === 'x' ? 'bad' : i === 'warn' ? 'warn' : ''}">${ic(i)}</span><span>${t}</span></li>`).join('')}</ul>` : '<p class="mid">You can save without testing. Nothing connects until you use the source.</p>'}${added ? inSidebar(name) : ''}</section>${yours}${agents ? theirs : ''}</section></div>`, { over });
 const passed = [['ok', 'Connected in 42 ms. PostgreSQL 16.4, TLS 1.3, certificate verified.'], ['ok', 'This is a replica, 1 s behind its primary.'], ['ok', 'Your role <span class="mono">linh_ro</span> can read 18 tables and write to none.']];
 const withBilling = side('billing-replica', [...tree, ['', 'right', 'db', 'billing-replica', 1]]);
 const sourceForm = { id: 'source-form', name: 'Source form', states: {
@@ -170,6 +176,8 @@ const sourceForm = { id: 'source-form', name: 'Source form', states: {
   'Keychain refused': win({ side: withBilling, status: st('Saved'), main: form({ added: 1, name: 'billing-replica', save: 'Save changes', tests: [], pwRow: pwField({ ...HELD, msg: `<span class="d-msg w" role="alert"><b>macOS did not let Tandem use the keychain.</b>The source is saved without its password. Tandem keeps it until you quit. After that it asks when you use the source.</span><span class="r" style="margin-top:8px">${btn('Store in the keychain again')}</span>` }) }) }),
   'Changing a source': win({ side: withBilling, status: st('Nothing is changed yet'), main: form({ name: 'billing-replica', save: 'Save changes', same: 1, pwRow: pwField(STORED) }) }),
   'Changed to another host': win({ side: withBilling, status: st('Not saved yet'), main: form({ name: 'billing-replica', save: 'Save changes', hostName: 'replica-3.db.example.com', pwRow: pwField({ msg: notHere() }) }) }),
+  'Closing, not saved': win({ side: side(''), status: st('Not saved yet'), main: form({ tests: passed, over: veil(notSaved('Close “New source”?', 'This source is not saved. What you typed is lost, and ⌘⇧T does not bring it back.')) }) }),
+  'Quitting, not saved': win({ side: side(''), status: st('Not saved yet'), main: form({ tests: passed }), over: veil(notSaved('“New source” is not saved', 'If you quit now, what you typed there is lost.', 'Quit'), 'win') }),
   'With agents and logs': shell({ follow: false, side: sidebar(''), status: stat('Not saved yet') + budget, main: form({ agents: 1, tests: passed, bar: tabs(tab('h', 'orders by status'), tab('h', 'New source', { on: 1, icon: 'db' })) }) }),
 } };
 
@@ -397,6 +405,10 @@ const srcSheet = sheet('source-states', 'Sources', 'Sources', 'Each tile is the 
       ['Saved, its old password stayed', { h: 'replica-3.db.example.com', top: bar('<b>Saved.</b><span>The old password is still in the keychain. Tandem does not use it. Delete it in Keychain Access: entry “Tandem”, account <span class="mono nowrap">3f…c9/source_6</span>.</span>', btn('Copy the account') + close('Hide this message')) }, pwField()],
     ].map(([name, { h = 'replica-2.db.example.com', role = 'linh_ro', top = '' }, pw, test, foot = '']) => T('SRC-2', name, top + fm(plainRow('Host and port', host(h, '5432')) + plainRow('Your role', inp(role, 'Your role')) + pw
       + `<div class="r">${(foot.includes('Nothing') || top ? off : String)(btn('Save changes', { c: 'main big' }))}${btn(test || 'Test connection', { c: 'big' })}</div>${foot}`)))),
+  group('Closing or quitting while a form is not saved', 168,
+    T('SRC-2', 'Closing, changes to a source', notSaved('Close “billing-replica”?', 'Your changes are not saved and are lost. The source stays as it was.')),
+    T('SRC-2', 'Quitting, changes to a source', notSaved('Your changes to “billing-replica” are not saved', 'If you quit now, they are lost. The source stays as it was.', 'Quit')),
+    T('SRC-2', 'Quitting, several forms', notSaved('2 forms are not saved', 'If you quit now, what you typed in “New source” and “billing-replica” is lost.', 'Quit'))),
   group('Sources in groups with names you choose', 350,
     T('SRC-8', 'Choosing a group in the form', fm(plainRow('Label', inp('refund-rehearsal', 'Label')) + `<div class="rowf"><span>Group</span><span class="d-rel">${combo('', 1)}${groupList('', 2, 'left:0;right:0;top:30px')}</span></div>`)),
     T('SRC-8', 'Typing a new name', fm(plainRow('Label', inp('refund-rehearsal', 'Label')) + `<div class="rowf"><span>Group</span><span class="d-rel">${combo('kho hàng', 1)}${groupList('kho hàng', 0, 'left:0;right:0;top:30px')}</span></div>`) + '<div style="flex:1"></div><div class="d-foot2">The group is made when you save the source.</div>'),
@@ -569,5 +581,5 @@ Planning Time: 0.91 ms
 Execution Time: 181.20 ms`)}</div>`, 'w2')));
 
 // Used by tabs.mjs.
-export { small, grp, groupList, askPw, unsaved, ed, t1, strip, low, prog, caret, menu, k, seg, ask, st, fail, tree, li, side, treeOn, head, win, resBar, param, pane, human, oSql, attSql, four, T, group, sheet, acts, err, withPop, filterBox, plainRow };
+export { small, grp, groupList, askPw, unsaved, notOnDisk, ed, t1, strip, low, prog, caret, menu, k, seg, ask, st, fail, tree, li, side, treeOn, head, win, resBar, param, pane, human, oSql, attSql, four, T, group, sheet, acts, err, withPop, filterBox, plainRow };
 export const screens = [solo, sourceForm, objectDetails, ownTx, runAll, exportView, history, settings, srcSheet, edSheet, runSheet, gridSheet];

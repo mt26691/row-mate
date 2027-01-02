@@ -10,9 +10,9 @@ use tandem_connector_api::{
     AddressError, Capabilities, CatalogPart, CatalogScope, CatalogSink, ColumnKind, ColumnMeta,
     ConnectError, Connector, Extent, Flow, FoundSources, Function, Index, Key, KeyKind, KeyPart,
     Language, LineState, NoAccess, Partition, Partitions, PostgresConfig, QuickLook, Relation,
-    RowBatch, RowSink, RunError, RunLimits, RunSummary, Schema, SchemaList, Secret, Session,
-    SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan, StatementWish, Syntax,
-    TextRange, TlsMode, TypeKind, UserType,
+    RelationRef, RowBatch, RowSink, RunError, RunLimits, RunSummary, Schema, SchemaList, Secret,
+    Session, SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan, StatementWish,
+    Syntax, TextRange, TlsMode, TypeKind, UserType,
 };
 use tandem_testkit::contract::{self, Given, GivenCatalog};
 use tandem_testkit::{
@@ -486,6 +486,10 @@ impl Language for Unquoted {
 
     fn build(&self, wish: &StatementWish) -> String {
         FakeLanguage.build(wish).replace('"', "")
+    }
+
+    fn name(&self, name: &RelationRef) -> String {
+        FakeLanguage.name(name).replace('"', "")
     }
 
     fn color(
