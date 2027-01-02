@@ -53,8 +53,9 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Starts with what was stored. A password that was held for a session ended with that. One whose saving was cut off
-    /// by the end of the app can be there, so it is looked for when it is needed.
+    /// Starts with what was stored. A password that was held for a session ended with that. So did one that was still on
+    /// its way to the keychain: what is there can be the one before it, for another server or role. So it is not read, and
+    /// the human is asked once more.
     ///
     /// Nothing that a damaged file can say is refused: a layout that does not fit the tabs is made to fit.
     pub fn new(stored: impl Into<Stored>) -> Self {
@@ -76,8 +77,9 @@ impl Workspace {
         } = sources;
         let sources = readable.into_iter().map(|mut source| {
             source.password = match source.password {
-                PasswordState::InKeychain | PasswordState::Saving => PasswordState::InKeychain,
+                PasswordState::InKeychain => PasswordState::InKeychain,
                 PasswordState::NotGiven
+                | PasswordState::Saving
                 | PasswordState::OnlyThisSession
                 | PasswordState::OnlyThisSessionByChoice => PasswordState::NotGiven,
             };

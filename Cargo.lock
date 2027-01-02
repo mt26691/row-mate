@@ -7992,6 +7992,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "async-trait",
+ "proptest",
  "tandem-connector-api",
  "tandem-core",
  "tandem-policy",

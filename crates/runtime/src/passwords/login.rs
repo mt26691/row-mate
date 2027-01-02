@@ -416,8 +416,7 @@ impl State {
     // ------------------------------------------------------------ the keychain
 
     pub fn is_in_keychain(&self, source: &Source) -> bool {
-        let stored = [PasswordState::InKeychain, PasswordState::Saving];
-        stored.contains(&source.password) && !self.keychain_is_out
+        source.password == PasswordState::InKeychain && !self.keychain_is_out
     }
 
     /// Somebody removed it there, and whoever looks at the source should know.

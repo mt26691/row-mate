@@ -100,13 +100,13 @@ fn a_source_that_the_disk_refused_says_so_until_it_is_saved() {
 }
 
 #[test]
-fn a_password_that_the_keychain_refused_ends_with_the_session() {
+fn only_a_password_that_the_keychain_has_taken_is_there_after_the_start() {
     let stored = [
         (PasswordState::NotGiven, PasswordState::NotGiven),
         (PasswordState::InKeychain, PasswordState::InKeychain),
         (PasswordState::OnlyThisSession, PasswordState::NotGiven),
-        // The app ended while the keychain was asked, so it can be there.
-        (PasswordState::Saving, PasswordState::InKeychain),
+        // The app ended while the keychain was asked. What is there can be the one before, for another server.
+        (PasswordState::Saving, PasswordState::NotGiven),
     ];
     for (password, after_start) in stored {
         let stored = Source {

@@ -372,7 +372,7 @@ impl Done<'_> {
 }
 
 /// What a password is for.
-fn login(source: &Source) -> (&str, u16, &str) {
+pub fn login(source: &Source) -> (&str, u16, &str) {
     let SourceConfig::Postgres(config) = &source.config;
     (&config.host, config.port, &config.role)
 }

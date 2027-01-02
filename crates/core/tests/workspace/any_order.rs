@@ -2,6 +2,7 @@
 //! everything that must always hold is checked.
 
 mod always;
+mod keychain;
 mod steps;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,7 @@ use proptest::test_runner::TestRunner;
 use tandem_core::*;
 
 use self::always::{Done, groups, is_over, stage};
+use self::keychain::{Keychain, login_of};
 use self::steps::{Pick, Step, What, steps};
 use crate::desk::{FIRST_ID, add_source, config, edit, edit_tab, run_tab, source, tally};
 use crate::senders::{self, Who, sender};
@@ -101,6 +103,8 @@ impl Disk {
 struct World {
     workspace: Workspace,
     disk: Disk,
+    /// Of every source that there ever was.
+    keychain: BTreeMap<SourceId, Keychain>,
     now: i64,
     next: u64,
     /// Ids that created something which is still there.
@@ -130,9 +134,14 @@ impl World {
             group: GroupName::new("prod").ok(),
             why: Unreadable::Config,
         };
+        let first = Source {
+            password: PasswordState::InKeychain,
+            ..source(1)
+        };
+        let keychain = [(first.id, Keychain::holding(&first))].into();
         let stored = Stored {
             sources: StoredSources {
-                readable: vec![source(1)],
+                readable: vec![first],
                 unreadable: vec![unreadable],
             },
             ..Stored::default()
@@ -140,6 +149,7 @@ impl World {
         Self {
             workspace: Workspace::new(stored.clone()),
             disk: Disk::new(stored),
+            keychain,
             now: 0,
             next: FIRST_ID,
             used: [1, 2].into(),
@@ -158,6 +168,15 @@ impl World {
     fn source(&self, pick: &Pick) -> SourceId {
         let known: Vec<_> = groups(&self.workspace).into_keys().collect();
         one_of(pick, &known, &known).unwrap_or(SourceId::new(9_999))
+    }
+
+    /// One of those with something to do or to say, if there are any.
+    fn busy(&self, pick: &Pick, is_busy: impl Fn(&Keychain) -> bool) -> SourceId {
+        let known: Vec<_> = groups(&self.workspace).into_keys().collect();
+        let busy = known.iter().copied();
+        let busy = busy.filter(|source| self.keychain.get(source).is_some_and(&is_busy));
+        let busy: Vec<_> = busy.collect();
+        one_of(pick, &busy, &known).unwrap_or(SourceId::new(9_999))
     }
 
     fn tab(&self, pick: &Pick) -> TabId {
@@ -185,7 +204,7 @@ impl World {
         Revision::new(if old { now - 1 } else { now })
     }
 
-    /// `None` for a new start.
+    /// `None` if it is nothing that the workspace is told.
     fn command(&self, what: &What) -> Option<Command> {
         let change = |source: &Pick, change| Command::SourceChanged {
             source: self.source(source),
@@ -193,7 +212,7 @@ impl World {
         };
         let title = |title: &Option<&str>| title.map(|title| title.to_owned().into());
         Some(match what {
-            What::Restart => return None,
+            What::Restart | What::Keychain { .. } => return None,
             What::AddSource { password, group } => {
                 let mut command = add_source(password.then_some("pass"));
                 if let Command::AddSource { group: into, .. } = &mut command {
@@ -237,7 +256,15 @@ impl World {
                 answer: answer.clone(),
             },
             What::PasswordIs { source, now } => change(source, SourceChange::Password(*now)),
-            What::HasForgotten { source } => change(source, SourceChange::Forgotten),
+            What::Hear { source } => {
+                let source = self.busy(source, |one| one.next_news().is_some());
+                let news = self.keychain.get(&source).and_then(Keychain::next_news);
+                Command::SourceChanged {
+                    source,
+                    // If there is none, one that says nothing new.
+                    change: news.cloned().unwrap_or(SourceChange::Forgotten),
+                }
+            }
             What::LeftPassword { source } => change(source, SourceChange::PasswordLeftBehind),
             What::IsSaved { source, saved } => change(source, SourceChange::Saved(*saved)),
             What::SetGroup { sources, group } => Command::SetGroup {
@@ -255,7 +282,6 @@ impl World {
                 source: self.source(source),
                 leave_password: *leave_password,
             },
-            What::Removed { source, result } => change(source, SourceChange::Removed(*result)),
             What::CatalogChanged { source } => Command::CatalogChanged {
                 source: self.source(source),
             },
@@ -340,7 +366,7 @@ impl World {
 
     fn play(&mut self, step: &Step) {
         let Some(command) = self.command(&step.what) else {
-            return self.restart();
+            return self.without_a_command(&step.what);
         };
         self.now += step.wait;
         self.next += 1;
@@ -362,6 +388,13 @@ impl World {
         let before = self.workspace.clone();
         let result = self.workspace.apply(envelope.clone());
         assert_eq!(may, result != Err(Rejection::NotAllowed));
+        if let (What::Hear { .. }, Command::SourceChanged { source, .. }) =
+            (&step.what, &envelope.command)
+            && may
+            && let Some(keychain) = self.keychain.get_mut(source)
+        {
+            keychain.told();
+        }
         match &result {
             Ok(applied) => {
                 self.seen.insert(format!("{called} works"));
@@ -376,6 +409,7 @@ impl World {
                 }
                 .check();
                 self.disk.take(&envelope, applied);
+                self.passwords_go_on(&envelope.command, applied);
             }
             Err(rejection) => {
                 let reason = first_word(rejection);
@@ -385,7 +419,58 @@ impl World {
         }
         self.check_state();
         self.check_disk();
+        self.check_passwords();
         self.note_transitions(&before);
+    }
+
+    fn without_a_command(&mut self, what: &What) {
+        if let What::Keychain {
+            source,
+            agrees,
+            disk_works,
+        } = what
+        {
+            let source = self.busy(source, Keychain::has_work);
+            if let Some(keychain) = self.keychain.get_mut(&source) {
+                keychain.work(*agrees, *disk_works);
+            }
+            self.check_passwords();
+        } else {
+            self.restart();
+        }
+    }
+
+    /// The runtime carries out what it was told, and has said before what it has said.
+    fn passwords_go_on(&mut self, command: &Command, applied: &Applied) {
+        for effect in &applied.effects {
+            let source = match effect {
+                Effect::SaveSource(source) => source.id,
+                Effect::SavePassword { source, .. }
+                | Effect::StorePassword { source }
+                | Effect::ForgetPassword { source, .. }
+                | Effect::RemoveSource { source, .. } => *source,
+                _ => continue,
+            };
+            let keychain = self.keychain.entry(source).or_default();
+            keychain.take(effect);
+            if let Effect::SavePassword { .. } | Effect::StorePassword { .. } = effect {
+                keychain.save(login_of(self.workspace.source(source).unwrap()));
+            }
+        }
+        let Command::SourceChanged { source, change } = command else {
+            return;
+        };
+        let keychain = self.keychain.entry(*source).or_default();
+        match change {
+            // The server has taken what was typed.
+            SourceChange::Password(PasswordState::Saving) => {
+                keychain.save(login_of(self.workspace.source(*source).unwrap()));
+            }
+            SourceChange::Password(PasswordState::OnlyThisSessionByChoice) => keychain.take_out(),
+            // Nobody works for it any more. An entry that was left stays.
+            SourceChange::Removed(Ok(())) => keychain.restart(),
+            _ => {}
+        }
     }
 
     fn remember(&mut self, envelope: &Envelope, applied: &Applied) {
@@ -558,7 +643,8 @@ impl World {
             let password = match source.password {
                 // Nobody saves that any more, or the keychain has not answered yet.
                 _ if gone || state == Some(PasswordState::Saving) => PasswordState::NotGiven,
-                PasswordState::Saving | PasswordState::InKeychain => PasswordState::InKeychain,
+                PasswordState::InKeychain => PasswordState::InKeychain,
+                // Also one that was on its way there. What the keychain has can be for another server.
                 _ => PasswordState::NotGiven,
             };
             Source {
@@ -585,9 +671,23 @@ impl World {
         assert_eq!(now.id(), loaded.id());
     }
 
+    /// A password goes only where it was given for: now, and if the app ended in this moment.
+    fn check_passwords(&self) {
+        let after_a_start = Workspace::new(self.disk.stored());
+        for source in self.workspace.sources().chain(after_a_start.sources()) {
+            let keychain = self.keychain.get(&source.id);
+            let entry = keychain.and_then(|keychain| keychain.entry.as_ref());
+            if let (PasswordState::InKeychain, Some(given_for)) = (source.password, entry) {
+                let (id, to) = (source.id, login_of(source));
+                assert_eq!(*given_for, to, "{id} would send it to somebody else");
+            }
+        }
+    }
+
     fn restart(&mut self) {
         self.seen.insert("Restart".into());
         self.disk.going.clear();
+        self.keychain.values_mut().for_each(Keychain::restart);
         self.workspace = Workspace::new(self.disk.stored());
         for run in std::mem::take(&mut self.runs) {
             self.used.remove(&run.number());

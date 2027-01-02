@@ -63,11 +63,11 @@ impl Passwords {
         }
     }
 
-    /// Before anything else is ordered for a source that has changed.
+    /// Before anything else is ordered for a source that has changed. Also if nobody has used it yet: a password that
+    /// comes now has to know for which place it is.
     pub fn source_is(&mut self, source: &Source) {
-        if let Some((login, _)) = self.logins.get(&source.id) {
-            login.change(|login| login.source_is(&source.config));
-        }
+        let (login, _) = self.of(source.id);
+        login.change(|login| login.source_is(&source.config));
     }
 
     /// Works at once, whatever the keychain says about it and however long that takes.

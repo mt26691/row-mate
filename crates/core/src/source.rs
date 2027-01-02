@@ -99,8 +99,10 @@ impl TlsMode {
 pub enum PasswordState {
     /// We hold none. The connector may still find one, such as in `.pgpass`.
     NotGiven,
-    /// On its way to the keychain. Not stored yet, and the interface does not claim so.
+    /// On its way to the keychain. Not stored yet, and the interface does not claim so. Whatever the keychain has now can
+    /// be for another server, so a start does not look there.
     Saving,
+    /// The keychain has confirmed it, for the host, port and role of this record.
     InKeychain,
     /// The keychain refused it. It works until the app ends, and is asked for again after that.
     OnlyThisSession,

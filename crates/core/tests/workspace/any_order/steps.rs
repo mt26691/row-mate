@@ -54,8 +54,15 @@ pub enum What {
         source: Pick,
         now: PasswordState,
     },
-    HasForgotten {
+    /// The next news of the runtime about a password.
+    Hear {
         source: Pick,
+    },
+    /// It begins with the next thing it was asked for, or ends it.
+    Keychain {
+        source: Pick,
+        agrees: bool,
+        disk_works: bool,
     },
     LeftPassword {
         source: Pick,
@@ -75,10 +82,6 @@ pub enum What {
     Remove {
         source: Pick,
         leave_password: bool,
-    },
-    Removed {
-        source: Pick,
-        result: Result<(), StoreError>,
     },
     CatalogChanged {
         source: Pick,
@@ -247,10 +250,10 @@ fn answer() -> impl Strategy<Value = PasswordAnswer> {
 }
 
 fn about_a_source() -> impl Strategy<Value = What> {
+    // That it is in the keychain is for the keychain to say.
     let now = one_of(&[
         PasswordState::NotGiven,
         PasswordState::Saving,
-        PasswordState::InKeychain,
         PasswordState::OnlyThisSession,
         PasswordState::OnlyThisSessionByChoice,
     ]);
@@ -260,11 +263,11 @@ fn about_a_source() -> impl Strategy<Value = What> {
         PasswordChange::Forget,
         PasswordChange::New(Secret::new("pass")),
     ]);
-    let result = one_of(&[Ok(()), Err(StoreError::KeychainRefused)]);
+    let agrees = || prop::bool::weighted(0.7);
     prop_oneof![
         2 => (any::<bool>(), prop::option::of(group()))
             .prop_map(|(password, group)| What::AddSource { password, group }),
-        3 => (pick(), one_of(&["localhost", "db.example.com"]), password)
+        4 => (pick(), one_of(&["localhost", "db.example.com", "other.example.com"]), password)
             .prop_map(|(source, host, password)| What::ChangeSource { source, host, password }),
         2 => pick().prop_map(|source| What::SetPassword { source }),
         2 => pick().prop_map(|source| What::StorePassword { source }),
@@ -272,7 +275,10 @@ fn about_a_source() -> impl Strategy<Value = What> {
         1 => pick().prop_map(|source| What::NobodyAsks { source }),
         3 => (pick(), answer()).prop_map(|(source, answer)| What::Answer { source, answer }),
         2 => (pick(), now).prop_map(|(source, now)| What::PasswordIs { source, now }),
-        3 => pick().prop_map(|source| What::HasForgotten { source }),
+        8 => pick().prop_map(|source| What::Hear { source }),
+        8 => (pick(), agrees(), agrees()).prop_map(|(source, agrees, disk_works)| {
+            What::Keychain { source, agrees, disk_works }
+        }),
         1 => pick().prop_map(|source| What::LeftPassword { source }),
         2 => (pick(), any::<bool>()).prop_map(|(source, saved)| What::IsSaved { source, saved }),
         3 => (prop::collection::vec(pick(), 0..3), prop::option::of(group()))
@@ -280,7 +286,6 @@ fn about_a_source() -> impl Strategy<Value = What> {
         2 => (group(), group()).prop_map(|(from, to)| What::RenameGroup { from, to }),
         1 => (pick(), any::<bool>())
             .prop_map(|(source, leave_password)| What::Remove { source, leave_password }),
-        2 => (pick(), result).prop_map(|(source, result)| What::Removed { source, result }),
         1 => pick().prop_map(|source| What::CatalogChanged { source }),
     ]
 }
@@ -326,7 +331,7 @@ fn step() -> impl Strategy<Value = Step> {
         StorageState::NotSaved(StoreError::DiskFull),
     ]);
     let what = prop_oneof![
-        25 => about_a_source(),
+        35 => about_a_source(),
         30 => about_a_tab(),
         40 => about_a_run(),
         1 => storage.prop_map(What::Storage),

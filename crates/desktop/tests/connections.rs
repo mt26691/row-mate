@@ -21,6 +21,7 @@ use tandem_testkit::core::{
 };
 use tandem_testkit::{Database, DifficultServer, Login, on_each_version};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
 const ALL: RunEnd = RunEnd::Succeeded(Extent::All);
@@ -29,7 +30,8 @@ const SECOND: Duration = Duration::from_secs(1);
 /// The real file, and a keychain that is not the one of this machine.
 struct Kept {
     store: Store,
-    keychain: Mutex<BTreeMap<SourceId, Secret>>,
+    /// It tells whoever listens what it holds.
+    keychain: watch::Sender<BTreeMap<SourceId, Secret>>,
 }
 
 impl SourceStore for Kept {
@@ -46,17 +48,20 @@ impl SourceStore for Kept {
     }
 
     fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
-        let mut keychain = self.keychain.lock().unwrap();
-        keychain.insert(source, password.clone());
+        self.keychain.send_modify(|all| {
+            all.insert(source, password.clone());
+        });
         Ok(())
     }
 
     fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
-        Ok(self.keychain.lock().unwrap().get(&source).cloned())
+        Ok(self.keychain.borrow().get(&source).cloned())
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
-        self.keychain.lock().unwrap().remove(&source);
+        self.keychain.send_modify(|all| {
+            all.remove(&source);
+        });
         Ok(())
     }
 
@@ -107,7 +112,7 @@ impl App {
         let folder = env::temp_dir().join(name);
         let kept = Arc::new(Kept {
             store: Store::open(&folder).unwrap(),
-            keychain: Mutex::default(),
+            keychain: watch::Sender::default(),
         });
         let ids = Ids::open(&folder, &kept.store.stored().unwrap()).unwrap();
         let parts = Parts {
@@ -247,6 +252,14 @@ impl App {
 
     fn in_keychain(&self, source: SourceId) -> Option<Secret> {
         self.kept.password(source).unwrap()
+    }
+
+    /// Nobody waits for the keychain: it can ask the human before it lets go of a password.
+    async fn until_out_of_the_keychain(&self, source: SourceId) {
+        let mut keychain = self.kept.keychain.subscribe();
+        let gone = keychain.wait_for(|all| !all.contains_key(&source));
+        let gone = timeout(30 * SECOND, gone).await;
+        drop(gone.expect("it stays for half a minute").unwrap());
     }
 
     /// The only cell of a run that is over.
@@ -635,7 +648,7 @@ async fn a_server_that_wants_a_password_gets_what_was_typed_for_it_and_nothing_e
         matches!(question.why, PasswordNeed::Missing(_)),
         "it would have been taken, and nobody gave it for this host: {question:?}"
     );
-    assert_eq!(app.in_keychain(source), None);
+    app.until_out_of_the_keychain(source).await;
     app.press(Command::AnswerPassword {
         source,
         answer: PasswordAnswer::DoNotConnect,

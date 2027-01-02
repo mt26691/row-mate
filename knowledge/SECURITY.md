@@ -173,6 +173,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 ## Secrets and logs
 
 - Passwords and tokens live in the OS keychain. Types that hold them print as `[secret]`.
+- **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and the record of the source says whether it may be read: only after the keychain has confirmed that very password, and never again once the source leads elsewhere. So an app that ends halfway asks for the password once more. Tests with random orders and ends of the app look for a server that got one of another.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
 - gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
 

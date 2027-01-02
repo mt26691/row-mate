@@ -8,7 +8,7 @@ use tandem_core::{
     SourceConfig, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, TabId,
     TextRange, TlsMode, Workspace, WorkspaceId, WorkspaceStore,
 };
-use tandem_runtime::{Answers, Ids, Parts, Runtime};
+use tandem_runtime::{Answers, DataStore, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
 use tandem_testkit::connector_api::Connector;
 use tokio::runtime::Handle;
@@ -67,6 +67,11 @@ impl App {
     }
 
     pub fn on(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<FakeStore>) -> Self {
+        Self::over(handle, connector, store)
+    }
+
+    /// With a store that is more than the fake.
+    pub fn over(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<dyn DataStore>) -> Self {
         let mut sources = store.sources().unwrap().readable;
         if sources.is_empty() {
             sources.push(stored(1, PasswordState::NotGiven));
