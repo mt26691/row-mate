@@ -669,11 +669,11 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 
 **T2012 · Two looks are compared** · `todo`
 `core` · GCP-5 · after T2008
-- **Done when:** a table has each kind of change in the order of the design, and these: missing and not asked for is "could not be checked"; the same name with another id is gone and new, never a new address; an address typed by hand is not ticked. After applying everything, the same comparison finds nothing.
+- **Done when:** a table has each kind of change in the order of the design, and these: missing and not asked for is "could not be checked"; the same name with another id is gone and new, never a new address; an address typed by hand is not ticked; a new certificate authority at the same address is a change of its own. After applying everything, the same comparison finds nothing.
 
 **T2013 · Look again** · `todo` · **UI**
 `app`, module `google`, and `sidebar/menu.rs` · GCP-5 · after T2011, T2012
-- **Done when:** the fake adds one, drops one, moves one and promotes one: four lines, and no source differs until Apply. The moved one then runs without asking for the password. A source that is gone has its mark and its reason, and can still be used. `↩` from habit applies nothing.
+- **Done when:** the fake adds one, drops one, moves one, promotes one and changes one authority: five lines, and no source differs until Apply. The moved one then runs without asking for the password. A source that is gone has its mark and its reason, and can still be used. `↩` from habit applies nothing.
 
 **T2014 · Proof of G1** · `todo` · **UI**
 - **Also:** `scripts/prove.sh` takes G1 and B1; today it knows only S and a number. Real servers play the instances, one of them at an address that stays silent. The time until the window comes is the same as before, with and without a `gcloud`.
