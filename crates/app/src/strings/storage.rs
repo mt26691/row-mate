@@ -39,6 +39,9 @@ pub fn why_only(error: StoreError) -> &'static str {
     }
 }
 
+/// Of a source. The disk has said more only to the log.
+pub const SOURCE_REFUSED: &str = "The disk did not take it.";
+
 // The questions before quitting.
 
 /// What of the form of one source is lost: title and text.

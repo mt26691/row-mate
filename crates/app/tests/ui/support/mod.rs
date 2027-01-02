@@ -345,6 +345,16 @@ impl Opened {
         result
     }
 
+    /// So many steps of the runtime and no more, and the interface hears nothing of it yet. This is how something comes
+    /// between the beginning of a save and its end.
+    pub fn begin(&self, steps: usize) {
+        self.tokio.block_on(async {
+            for _ in 0..steps {
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+
     /// As if the human had pulled at the edge of the window.
     pub fn resize(&self, cx: &mut TestAppContext, width: f32, height: f32) {
         let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height));

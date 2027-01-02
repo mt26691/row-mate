@@ -594,9 +594,10 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
-**T215 · Quitting loses no text, and S2 looks as it was designed** · `review` · **UI**
+**T215 · Quitting loses no text, and S2 looks as it was designed** · `done` · **UI**
 `app`, modules `shell`, `sources`, `status`, `parts`, `theme`, and one method of `runtime` · TAB-2, APP-5, SRC-1, SRC-2 · after T213
-- **Quitting:** `shell/leaving.rs` has the questions, `shell/storage.rs` what the disk says, `shell/mod.rs` every way there, and `Desk::unsaved_tabs` says which texts and names the disk does not have. It compares with `Runtime::saved_tabs`, the last state that the disk took. A caret, a place in the bar or an emptied text asks nobody. A closed tab counts, because it can be opened again.
+- **Quitting:** `shell/leaving.rs` has the questions, `shell/storage.rs` what the disk says, `shell/mod.rs` every way there, and `Desk::unsaved_tabs` says which texts and names the disk does not have. It compares with `Runtime::saved_tabs`, the last state that the disk took. A caret, a place in the bar or an emptied text asks nobody. A closed tab counts, because it can be opened again. `Desk::unsaved_sources` does the same for sources and compares with what the disk took of them (`desk/on_disk.rs`). `Workspace::is_saved` is not enough for that: it says "saved" until the disk has answered, and "not saved" also if only our note about the password was refused.
+- **The window goes only if the disk has everything at that moment.** An answer of the disk can be older than the last letter, so after it `Leaving::next` looks again and saves once more. `tests/ui/leaving/newest.rs` plays random orders with a disk that works once and fails again; `FROM` and `SEEDS` play others.
 - **Decided on the way:** quitting tries to save first, also if nobody knows of any trouble yet: a disk can have become full with the last letter. The human is asked when that fails or takes longer than 0.3 s. A form of a source with something typed asks first, when quitting and with `⌘W` (`sources/leave.rs`, `tabs/forms.rs`).
 - **Production:** a copy or a change whose label or host newly reads as production preselects it (SRC-4), see `sources/form/existing.rs`.
 - **Not in here:** "Save as a file…" in the question (LIB-4). On a Mac, Quit in the menu of the Dock and logging out end the app without a question, see `facts/gpui-kit.md`.
@@ -612,7 +613,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
 - **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
 
-**T216 · What the walk through S2 found is repaired** · `review` · **UI**
+**T216 · What the walk through S2 found is repaired** · `done` · **UI**
 `core`, `runtime`, and in `app` the modules `grid`, `editor`, `schema` and `errors` · RUN-1, GRID-1, EDIT-3, SCH-1, SCH-3, SRC-8 · after T211
 - **Done when:** each point has a test that failed before. A run without an answer from the server leaves the rows that were there. `'Hằng'` is right with Unikey. What is found after "Read public too" is chosen. `+` begins in the group of the selected row. A second click opens only what the first one chose. A hint below an error names a table only where the error is about a table.
 - **How:** `Workspace::rows_before` is the run whose rows stay, see architecture 10. `Catalogs::missing` takes `Sought`, which says what the server looked for. A type is also looked for among the tables, because each one is a type.
@@ -645,6 +646,19 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For a fake keychain in a test:** keep the login beside the password and ask `is_same_login`. Otherwise the test shows something that the real one does not do.
 - **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
 - **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
+
+**T219 · A promise about time measures our time** · `todo`
+tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
+- **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
+
+**T220 · What the last review of S2 found** · `todo` · **UI**
+`app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
+- **Done when:**
+  - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
+  - A password that was entered for a source that the disk refused is stored together with the source when there is room again.
+  - Two rules are held by a test that fails without them: `has.group == source.group` in `desk/on_disk.rs`, and the clock of 300 ms in `shell/leaving.rs` that tells the window.
+  - `in_any_order_nothing_goes_that_nobody_gave_up` passes with `FROM=5000 SEEDS=80`: its player looks whether the window is still open after each step.
+  - Saving a source that hangs does not say "Trying…" for longer than a text does.
 
 ## G1 The databases of a Google Cloud project
 
