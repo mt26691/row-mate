@@ -16,7 +16,7 @@ A slice is finished and on `main` before the next one starts. Only what a slice 
 | [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 23:00 | `todo` |
 | | **Half of the time is gone at 01-03 02:15. See [if time runs out](#if-time-runs-out).** | | | |
 | [G1](#g1-the-databases-of-a-google-cloud-project) | Pick a Google Cloud project, tick its AlloyDB and Cloud SQL databases, have them as sources | GCP-1 to GCP-6 | 01-03 08:00 | `todo` |
-| [L1](#l1-ask-google-cloud-logging) | Write a filter, choose a range, read the entries and go back in time | LOG-1, LOG-2, LOG-3, LOG-5, LOG-9, LOG-10 | 01-03 16:00 | `todo` |
+| [L1](#l1-ask-google-cloud-logging) | Write a filter, choose a range, read the entries and go back in time | LOG-1, LOG-2, LOG-3, LOG-5, LOG-9, LOG-10, the zone of APP-4 | 01-03 16:00 | `todo` |
 | [L2](#l2-from-one-entry-to-the-next-filter) | See when it happened, filter from a field, follow a trace, show entries to the agent. **Can be left out whole.** | LOG-4, LOG-6 without pivots, LOG-5 for agents | 01-03 20:00 | `todo` |
 | [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-04 02:00 | `todo` |
 | [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-04 07:30 | `todo` |
@@ -27,7 +27,7 @@ A slice is finished and on `main` before the next one starts. Only what a slice 
 | [S9](#s9-find-keep-take-away) | Keep queries and results, export, explain. **Phase 1 gate.** | GRID-3, GRID-7, GRID-8, LIB-2, PLAN-1, APP-2 | later | `todo` |
 | [S10](#s10-talk-about-results) | Hand things to the agent, take notes, review its day | AGT-10, AGT-11, GRID-10, NOTE-1, SAFE-3 | later | `todo` |
 | [S11](#s11-know-the-database) | Look up definitions, follow keys, run scripts | SCH-2, GRID-6, GRID-9, EDIT-1, RUN-3, LIB-3, LIB-4 | later | `todo` |
-| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4, APP-6, APP-7, APP-8, SRC-5, TAB-3 | later | `todo` |
+| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4 without the zone, APP-6, APP-7, APP-8, SRC-5, TAB-3 | later | `todo` |
 | [B1](#b1-bigquery-with-the-price-before-the-run) | Ask BigQuery, know the price before, never pay more than agreed | BQ-1 to BQ-11 | when the user asks for it again | `paused` |
 | [S14 to S19](#phases-3-and-4-in-outline) | Pivots, more of logs, then the finish | Phases 3 and 4 | later | outline |
 | [G2, B2](#phases-3-and-4-in-outline) | Google's proxy without a terminal; parameters and drafts for BigQuery | GCP-7, GCP-8, BQ-12, BQ-13 | later | outline |
@@ -99,9 +99,9 @@ Some checks need something that a later slice builds. They are due there.
 | --- | --- | --- |
 | Table "What a BigQuery source changes" | Each slice that builds a feature of it does what stands there | S4 to S12 |
 | LOG-5 | `result_read`, masked by field and by value | L2 |
-| LOG-2, LOG-9, LOG-10 | An agent runs a filter: its 20 requests, `rate_limited`, `source_unavailable` with the reason | S5 |
+| LOG-2, LOG-9, LOG-10 | An agent runs a filter, if the user allows it after L2: its 20 requests, `rate_limited`, `source_unavailable` with the reason | S5 |
 | LOG-2 | Names of fields from loaded entries while typing | S6, with EDIT-2 |
-| LOG-3 | The picker in the zone of the settings. Until then it is UTC, like everything else. | S12 |
+| Table "What a log source changes in other features" | Each slice that builds a feature of it does what stands there | S4 to S12 |
 | LOG-6 | The button for a pivot | S14 |
 | AGT-2, AGT-5 | Revoke and pause during a query | S5 |
 | AGT-4 | Mode Read, and Read as default on production | S5 |
@@ -123,8 +123,9 @@ Some checks need something that a later slice builds. They are due there.
 | BQ-7, GRID-8 | "All rows" reads the finished job and runs nothing again | S9 |
 | TAB-1, AGT-12 | Notes return with a reopened tab, and reach the agent | S10 |
 | AGT-8 | A refused undo offers earlier versions | S12 |
-| GRID-1, BQ-8 | Switching the time zone | S12 |
-| APP-4, GRID-9 | The parts about logs | Phase 3 |
+| APP-4 | The history, and then the notes, follow the zone | S6, S10 |
+| BQ-8 | Switching the time zone | B1 |
+| GRID-9 | The parts about logs | S11 |
 
 While B1 is paused, a row that names BQ is due in B1 itself if its slice is on `main` before.
 
@@ -912,32 +913,33 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 ## L1 Ask Google Cloud Logging
 
 Waits for nothing: `T2201 | T2202 | T2203 | T2206 → T2204 | T2205 | T2207`
-After T2002, T2003 and T301: `T2208 → T2209 | T2211 | T2212 | T2213 → T2210`
-After S3, and T2010 for the form: `T2214 | T2216 → T2215 | T2217 → T2218 | T2219 → T2220 → T2221`
+After T301: `T2229`. After T2002 and T2003 as well: `T2208 → T2209 | T2211 | T2212 | T2213 | T2232 → T2210`
+After S3, and T2010 for the form: `T2230 → T2231 | T2216 → T2215 | T2214 → T2218 | T2217 | T2219 | T2233 | T2234 → T2220 → T2221`
 
 Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architecture 9, "Logs". What was measured is in [facts/gcloud.md](facts/gcloud.md). Arguments, accounts and refusals are those of G1. Worktrees are called `s22/T2201`.
 
-- **What everything waits for:** T2003, T2208, T2209, T2210, T2218, T2220. For the form also T2016 and T2010.
+- **What everything waits for:** T2003, T2208, T2209, T2210, T2218, T2220. For the form also T2016 and T2010. Of the screens: T2230, T2216, T2215, T2218.
+- **T2229 to T2234 were added on 01-02,** after the dates were set. Four of them compile `app`. If L1 is late because of them, that time comes out of L2.
 - **Today:** T2201 to T2207 touch neither `app`, `core` nor `runtime`. Each is a module of its own in `connector-gcloud`, except T2201 (`testkit/google`) and T2207 (`google`). They take a place that S3 does not need.
-- **With a screen:** at most two engineers compile `app`, those of G1 included. While T2011 and T2013 are open, L1 has one of the two: T2216, T2215, T2218 go first, because nobody can use logs without them.
+- **With a screen:** at most two engineers compile `app`, those of G1 included. While T2011 and T2013 are open, L1 has one of the two: T2230, T2216, T2215, T2218 go first, because nobody can use logs without them.
 - **Only reading.** One command, `gcloud logging read`, with account and project every time. It changes nothing in gcloud's settings, and no token is read or shown.
 - **The text of a log is written by strangers.** It decides nothing, also not a colour that means "safe". It is never in our log, and never becomes a command for a terminal, neither ready to copy nor inside one of ours.
 - **Agents learn nothing of logs in L1:** the mode is Off, greyed with its reason (T2219). T2226 in L2 is the task that has to prove more.
-- **Not in L1, so not shown:** histogram, Follow, Copy or export, the button for a pivot, adding or excluding from a field, "Send to agent". The pictures have them all.
+- **Not in L1, so not shown:** histogram, Follow, export, the button for a pivot, adding or excluding from a field, "Send to agent". The pictures have them all.
 
 **T2201 · A fake answers `gcloud logging read`** · `todo`
 `testkit`, folder `google` · LOG-2, LOG-5, LOG-9, LOG-10 · after T2004
-- **Done when:** the fake and the stand-in for the API, asked by the real `gcloud`, give the same for each case: 2,500 entries of which 1,200 have one timestamp; short and empty pages; a page that comes late; `[]` with exit code 1; ten entries and then a quota error, so a whole array with exit code 1; a filter that Google refuses; an expired login; silence after the first page; an entry that is no entry. The filter is accepted as an argument and from the input. A test can ask how many requests were made and with which filter, limit and bucket.
+- **Done when:** the fake and the stand-in for the API, asked by the real `gcloud`, give the same for each case: 2,500 entries of which 1,200 have one timestamp; short and empty pages; a page that comes late; `[]` with exit code 1; ten entries and then a quota error, so a whole array with exit code 1; a filter that Google refuses; an expired login; silence from the start and after the first page, which lasts until the test ends it; an entry that is no entry. The filter is accepted as an argument and from the input. A test can ask how many requests were made and with which filter, limit and bucket.
 - **Careful:** it needs no reader for filters. It knows the range and the bound that we add, and takes entries by them. What it does not know is a fault of the test. The real `gcloud` runs only as in T2004, and the endpoint for logging joins the list of those that must be on this machine.
 
 **T2202 · Entries are read out of a stream** · `todo`
 `connector-gcloud`, module `entries` · LOG-5 · after T2001
-- **Done when:** the same bytes, cut at any place, give the same entries, each as soon as its last byte is there. Something that is JSON and no entry comes out raw, and the ones after it are right. Random bytes and 100,000 open brackets neither panic nor fill the stack. The message comes from `textPayload`, then from the usual fields of `jsonPayload`, then from `protoPayload`, else from the first fields.
+- **Done when:** the same bytes, cut at any place, give the same entries, each as soon as its last byte is there. Something that is JSON and no entry comes out raw, and the ones after it are right. Random bytes and 100,000 open brackets neither panic nor fill the stack. The message comes from `textPayload`, then from the usual fields of `jsonPayload`, then from `protoPayload`, else from the first fields. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type. The JSON of an entry keeps every field and every digit, because it is what the human copies.
 - **Careful:** a timestamp has up to nine digits, and the grid keeps six. Keep its text, because paging needs it exactly. Whole numbers above 2^53 arrive whole, so do not read them as a float. An entry may be 16 MiB† at most; a larger one is named and skipped.
 
 **T2203 · The filter is read as a language** · `todo`
 `connector-gcloud`, module `language` · LOG-2, LOG-3 · after T2001
-- **Done when:** a text is one statement, whatever is in it, also with blank lines and semicolons. Without anything but space and comments it is an empty filter, which is allowed. Strings, numbers, `AND`, `OR`, `NOT` and `--` comments have their colours, and a `--` inside a string is none. It says whether the filter sets `timestamp` itself: as a field, not in a string or comment, and not `receiveTimestamp` or `jsonPayload.timestamp`. It finds the place of an open string or of a bracket without its partner.
+- **Done when:** a text is one statement, whatever is in it, also with blank lines and semicolons. Without anything but space and comments it is an empty filter, which is allowed. Strings, numbers, `AND`, `OR`, `NOT` and `--` comments have their colours, and a `--` inside a string is none. It says whether the filter sets `timestamp` itself: if it compares that field with something, in capitals or not, also behind `NOT` or in a part of an `OR`. The word alone, in a string or in a comment does not count, and neither do `receiveTimestamp` and `jsonPayload.timestamp`. It finds the place of an open string or of a bracket without its partner.
 - **Careful:** `build` is asked only to open tables, which logs do not have. Whatever is not certain gets no colour.
 
 **T2204 · Filter and range become one** · `todo`
@@ -953,7 +955,7 @@ Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architectur
 
 **T2206 · Each project has its budget** · `todo`
 `connector-gcloud`, module `budget` · LOG-9 · waits for nothing
-- **Done when,** with a clock of the test: 40 requests in any 60 s for one project, over all its sources. One is reserved for each 1,000 entries. Who finds none learns the second in which one is free. A quota error takes all until the next minute. Of 21 requests of agents in a minute the last is refused, and the human still has 20.
+- **Done when,** with a clock of the test: 40 requests in any 60 s for one project, over all its sources. One is reserved for each 1,000 entries. Who finds none learns the second in which one is free. The 41st waits. If Google says that its limit is reached, nothing is left until the next minute. Of 21 requests of agents in a minute the last is refused, and the human still has 20.
 - **Careful:** what a run really costs is known neither before nor after. gcloud asks on by itself when pages are short or empty, and five times when Google says that the quota is used up. So the number in the status bar is ours and not Google's. Agents have no caller before S5; the rule for them is here because it is the same table.
 
 **T2207 · A call hands its output on as it arrives** · `todo`
@@ -964,24 +966,25 @@ Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architectur
 
 **T2208 · Types for logs, ranges and requests** · `todo`
 `core`, `connector-api`, and every place that no longer compiles · all of L1 · after T301, T2002, T2003
-- **`core`:** `SourceConfig::Logs` with account, project and an optional bucket with its location and view; `TimeRange`, either back from now or from and to; the range and the chosen fields of a `Tab`; the absolute range of a `Run`; the human's commands `SetTimeRange` and `SetFields`.
-- **`connector-api`:** `Statement::range`; `Capabilities::{catalog, entries}`, because a source without tables must not say "This database has no tables yet"; `Language::sets_range`; `Findings::Logs`; `Stage` with "waits for a request until", and `RowSink::stage`; `Connector::allowance`, which answers from memory how many requests are left.
+- **`core`:** `SourceConfig::Logs` with account, project and an optional bucket with its location and view; `TimeRange`, either back from now or from and to; the range and the chosen fields of a `Tab`; the absolute range of a `Run`; the human's commands `SetTimeRange` and `SetFields`; a range for `OpenTab`.
+- **`connector-api`:** `Statement::range`; `Capabilities::{catalog, entries}`, because a source without tables must not say "This database has no tables yet"; `Language::sets_range`; what a menu writes into the text, as one edit, and the examples for an empty tab, both from `Language`; `Findings::Logs`; `Stage` with "waits for a request until" and "nothing since", and `RowSink::stage`; an error that says that the server has read nothing; `Connector::allowance`, which answers from memory how many requests are left.
 - **Done when:** nothing looks different. `limit_reached` says "there may be more rows" and no longer "at least one more exists", and the tests of the contract agree. No command and no file gives a source of logs another mode than Off.
 - **Careful:** no wildcard in a `match` over kinds, as in T2002. Until T2210 the connector `NotBuilt` of `runtime` stands here too. After this task the types are frozen.
 
 **T2209 · A filter runs and goes back in time** · `todo`
 `connector-gcloud`, module `read` · LOG-2, LOG-5, LOG-9 · after T2202, T2204 to T2208
 - **Done when:** the first entries of a slow run are there before its second page. A run pauses after 1,000 entries, and "Load more" of RUN-2 brings older ones into the same result, a day later as well; between them no process runs and no request is made. Without requests left it waits, says until when and then starts by itself; Cancel ends the wait. `[]` with exit code 1 is an error, and so is a whole array with exit code 1, whose entries stay. It passes `contract::check`.
-- **Careful:** the range is fixed when the run starts, or pages of "Last 1 hour" would have gaps. If loading older entries fails, what is loaded stays and the run is over, as for SQL.
-- **Open, for the product manager:** LOG-10 ends gcloud after 60 s of silence. But while Google searches and finds nothing yet, gcloud is silent too (measured). `severity>=ERROR` over 7 days could then never finish. Proposal: after 60 s the run says so and goes on, and it ends after 10 minutes†. Until that is decided, the number stands in one place.
+- **Silence (LOG-10, decided):** after 60 s without an entry the run says so and goes on. 10 minutes after the last entry, or after the start, it is ended. Silent for 90 s and then one entry: the word comes at 60 s, and the entry arrives. Silent for good: over after 10 minutes, and no gcloud is left. Cancel in between: over within 1 s. Waiting for a request is no silence.
+- **Google's limit (LOG-9, decided):** the run is over and keeps its entries. It never starts again by itself. The next Run then waits for a request like every other.
+- **Careful:** the range is fixed when the run starts, or pages of "Last 1 hour" would have gaps. If loading older entries fails or is cancelled, what is loaded stays and the run is over, as for SQL. A filter that Google refuses has read nothing, and is told as such.
 
 **T2210 · Logs are a whole connector** · `todo`
 `connector-gcloud`, and one line in `desktop` · LOG-1, LOG-10 · after T2209
-- **Done when:** the test of a source reads one entry, and says so if there is none in the last hour. That is no failure. Every refusal of LOG-10 comes out as its `CloudRefusal`, each from the words of the real `gcloud`. `gcloud config list` is the same before and after adding, testing and running. A marker in filter, entry and error is not in our log. Of ten runs, the time from Run to the first entry is written down.
+- **Done when:** the test of a source reads the newest entry of the last hour and says when it is from. None is no failure. The test ends after 60 s†. Every refusal of LOG-10 comes out as its `CloudRefusal`, each from the words of the real `gcloud`. `gcloud config list` is the same before and after adding, testing and running. A marker in filter, entry and error is not in our log. Of ten runs, the time from Run to the first entry is written down.
 
 **T2211 · A run keeps the range it was asked for** · `todo`
 `core` · LOG-3, LOG-5 · after T2208
-- **Done when:** "Last 1 hour" is calculated from the time of the command at each run, and the run keeps both ends. At UTC+7, 10:00 to 11:00 becomes 03:00Z to 04:00Z. An end before its start is refused. Changing the range or the fields runs nothing and leaves the revision of the text alone. A new tab on a source of logs has 1 hour, one that changes to PostgreSQL has none.
+- **Done when:** "Last 1 hour" is calculated from the time of the command at each run, and the run keeps both ends. An end before its start is refused. A tab can be opened with a range. If a run has read nothing because its filter was refused, the 2,000 entries of the run before stay. Changing the range or the fields runs nothing and leaves the revision of the text alone. A new tab on a source of logs has 1 hour, one that changes to PostgreSQL has none.
 
 **T2212 · Range and fields are there after a restart** · `todo`
 `store` · LOG-3, LOG-5, TAB-1, TAB-2 · after T2208
@@ -992,36 +995,64 @@ Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architectur
 `runtime`, module `fields` · LOG-5 · after T2208
 - **Done when:** for the entries on screen, the values of five chosen fields are there within a frame, or come after it without holding it up. A name with a dot or a quote in it is found. "No such field", `null` and an empty text are three different answers. One entry of 1 MB does not delay the others.
 
+**T2229 · The choice of the zone is remembered** · `todo`
+`core`, `store` · APP-4 · after T301
+- **Done when:** it is UTC at first, only the human can change it, and it is there after a restart. A file of today's version is taken over. If it cannot be read it is UTC, and everything else works. What an agent sees does not change with it.
+- **Careful:** `core` keeps the choice, "UTC" or "this computer", and never an offset. S12 puts it among the other settings. Whoever is merged first takes the next number for the migration.
+
+**T2230 · Every moment is written in the chosen zone** · `todo` · **UI**
+`app`, modules `grid/time` and `status` · APP-4, GRID-1 · after S3, T2229
+- **Done when:** the words "Times in UTC" open the choice, by Tab and keyboard too, and then have the offset of now. They are there without a tab as well. Every `timestamptz` on screen changes at once, each with the offset of its own day: January and July differ in a zone with summer time. The copied cell, the text that is sent, `SHOW TimeZone`, `timestamp`, `date` and times inside JSON are the same before and after. If the computer does not say its zone, that choice is off with the reason. If it moved to another zone, Tandem follows when its window comes to the front.
+- **Careful:** it is one function, `time::moment`, and `value::exact` stays without it. `jiff` 1.2.0 is in our lock file (read in its source): `TimeZone::system()` gives an unknown zone without an error, so ask `try_system`. It remembers the zone for 5 minutes until `tz::reset_system_time_zone_cache`. It knows the years up to 9999 only, and PostgreSQL has later ones: those stay in UTC and say so.
+
+**T2231 · A typed time means one moment** · `todo`
+`app`, module `logs/typed`, without a screen · LOG-3 · after T2230
+- **Done when:** at UTC+7, 10:00 to 11:00 gives 03:00Z to 04:00Z. At 03:05, `23:50` is the day before, and `02:40` is today. A time with a zone of its own, also one copied from an entry with nine digits, keeps it. One that the clock skipped in spring is refused, and one that it showed twice in autumn is the earlier one. Writing a moment and reading it again gives the same one, for random moments and zones.
+- **Careful:** now and the zone are given to it, never asked for, or the test depends on the day it runs.
+
+**T2232 · A menu writes one piece of the filter** · `todo`
+`connector-gcloud`, module `language` · LOG-2 · after T2203, T2208
+- **Done when:** a severity gives one edit that adds `severity>=ERROR` or changes the one that stands there, and "Any severity" takes it out. After each edit the filter finds what it found before and has the severity, also with `a OR b`, with a comment at the end, and with an empty text. The four examples of LOG-2 come from here, and each is a filter that the stand-in takes.
+- **Careful:** `severity` in a string, a comment or a part of an `OR` is not the one of the menu. Then it adds a line of its own, with brackets around the old part if that has an `OR` outside of any.
+
+**T2233 · An entry can be copied and looked around** · `todo` · **UI**
+`app`, module `logs/entry` · LOG-5 · after T2211, T2216
+- **Done when:** `⌘C` on a field copies its value, and on an entry its JSON, with the same fields and digits as gcloud sent and in no zone but its own. "Open around this time" opens a tab with the same filter and 5 minutes† on both sides, and does not run. If the filter sets `timestamp`, it is off with the reason.
+- **Careful:** what is copied is the entry and never a command. An entry that could not be read is copied as it came.
+
+**T2234 · An empty tab helps to begin** · `todo` · **UI**
+`app`, module `logs/begin` · LOG-2 · after T2215, T2232
+- **Done when:** an empty tab of a log source has the four examples, and the line above the filter the severity menu. Each writes one edit, one undo takes it back, and nothing runs. With the first letter the examples go. A tab for SQL has none of it, because its `Language` has none.
+
 **T2214 · A log source is added** · `todo` · **UI**
 `app`, module `sources` · LOG-1, LOG-10 · after S3, T2010, T2210
-- **Done when:** account and project are those of T2010, unchanged. Only one of bucket, location and view is refused with the reason. The form says which gcloud was found. The entry to it stands beside the one for PostgreSQL, and a source of logs stands in groups and carries its environment as every other.
+- **Done when:** account and project are those of T2010, unchanged. `prod` in the name of the project preselects Production, and a group with that name is chosen already. Only one of bucket, location and view is refused with the reason. It can be saved without a successful test. The form says which gcloud was found. The entry to it stands beside the one for PostgreSQL, and a source of logs stands in groups and carries its environment as every other.
 - **Careful:** the picture `log-source` shows modes to choose and a project to type. Take the mode from T2219 and the project from T2010.
 
-**T2215 · Range and severity stand above the filter** · `todo` · **UI**
-`app`, module `logs/range` · LOG-2, LOG-3 · after S3, T2211, T2216
-- **Done when:** the zone stands beside every time, and after a run the times that were really asked for. If the filter sets `timestamp`, the picker is off and says why, and comes back with the letter that removes it. The severity menu writes one edit into the text, changes a severity that stands there, and one undo takes it back. It runs nothing.
-- **Careful:** the menu may not change `severity` inside a string, a comment or an `OR`. Then it adds a line of its own.
+**T2215 · The range stands above the filter** · `todo` · **UI**
+`app`, module `logs/range` · LOG-3, APP-4 · after S3, T2211, T2216, T2231
+- **Done when:** the zone stands beside every time, each end with its own if they differ, and after a run the times that were really asked for. Switching the zone writes the same range anew. A typed time shows its full date before it is used. If the filter sets `timestamp`, the picker is off and says why, and comes back with the letter that removes it. Choosing a range runs nothing.
 
 **T2216 · Entries are a list that unfolds** · `todo` · **UI**
-`app`, module `logs/list` · LOG-5 · after S3, T2208
-- **Done when:** 100,000 entries scroll as the grid does. → and ← unfold and fold, and ↑ and ↓ go on from there. Details show every field, also nested. An entry that could not be read says so and shows what came. Line breaks, colour codes and characters that turn the direction of writing do not change any other line.
-- **Careful:** ask for `Capabilities::entries`, never for the kind of a source. What the human copies is the value and nothing we made of it.
+`app`, module `logs/list` · LOG-5, APP-4 · after S3, T2208, T2230
+- **Done when:** the list has four columns: time, severity, service and message. 100,000 entries scroll as the grid does. → and ← unfold and fold, and ↑ and ↓ go on from there. A line with date and zone stands wherever the day changes, and moves when the zone is switched. Details show every field as Google sent it, also nested, and a stack trace keeps its lines. An entry that could not be read says so and shows what came. In the list, line breaks, colour codes and characters that turn the direction of writing do not change any other line.
+- **Careful:** ask for `Capabilities::entries`, never for the kind of a source. Times in the details stay in UTC with their `Z`: they are text of the entry. The line of a day is no entry, so it is not counted, chosen or copied.
 
 **T2217 · A field becomes a column** · `todo` · **UI**
 `app`, module `logs/fields` · LOG-5 · after T2213, T2216
-- **Done when:** from a field in the details and by keyboard, one gets a column and loses it. Each tab keeps its own, also after a restart. An entry without the field shows that it has none. The head stays readable with five† columns at 1240 × 680.
+- **Done when:** from a field in the details and by keyboard, one gets a column and loses it, trace, log name and type of the resource included. Each tab keeps its own, also after a restart. An entry without the field shows that it has none. The head stays readable with five† columns at 1240 × 680.
 
 **T2218 · A log run says where it stands** · `todo` · **UI**
 `app`, modules `results` and `errors` · LOG-2, LOG-5, LOG-9, LOG-10 · after T2210, T2215, T2216
-- **Done when:** each state of `log-states` that belongs to L1 has its text, in both themes: waiting with its countdown, Google's limit, gcloud silent, an empty answer that failed, a filter that Google refuses with the place marked in the text of the human. An empty answer that worked says "No entries" with the range. "Load older" stands in the results bar and says how far back the entries go; when the range is complete, it says that instead. The status bar has the requests that are left.
-- **Careful:** never a total. "1,000 entries" are those that are loaded. What Google says is shown as its words, and no button copies it as a command.
+- **Done when:** each state of LOG-2, 5, 9 and 10 has its text, in both themes: waiting with its countdown, nothing for 60 s, ended after 10 minutes, Google's limit, an empty answer that failed, a filter that is refused by us or by Google. The place is marked in the text of the human, and the entries of the run before stay and say that they are older. "No entries in this range" has the times that were asked for and, if the filter asks for a severity and above, the sentence about entries without one. The results bar has "Load older" and "Loaded back to 02:11:57", or "916 entries, all loaded". If loading older ones fails, the bar has the reason and how far back it goes. The status bar has the requests that are left for the project of the tab in front.
+- **Careful:** never how many Google has. What Google says is shown as its words, and no button copies it as a command.
 
 **T2219 · What logs lack is hidden, and agents learn nothing** · `todo` · **UI**
 `app`, and a test in `runtime`, module `agent` · LOG-1, AGT-4, SAFE-2 · after T2214
-- **Done when:** with a marker in name, filter, entry, field and error of a log tab in front, no answer to an agent has it, in every tool of S3. The menu shows Draft greyed, with the reason. Hidden are the tree and its "no tables", search for tables, password, role, TLS, "Open a table", and everything about transactions. A group with a database and its logs looks right.
+- **Done when:** with a marker in name, filter, entry, field and error of a log tab in front, no answer to an agent has it, in every tool of S3. The menu shows Draft greyed, with the reason. Everything of the table "What a log source changes in other features" that exists by now is as it says there. Enter on the source opens a new tab. A group with a database and its logs looks right.
 
 **T2220 · Proof of L1** · `todo` · **UI**
-- **Also:** in what the fake recorded, each call has account, project, limit and order, and no filter stands in an argument. Somebody finds an error of 50 minutes ago among 2,500 entries with the keyboard alone. The real `gcloud` gives the same against the stand-in. The proofs of S3 and G1 still pass.
+- **Also:** in what the fake recorded, each call has account, project, limit and order, and no filter stands in an argument. Somebody finds an error of 50 minutes ago among 2,500 entries with the keyboard alone, and with the computer in UTC+7 and the clock at 00:20, so that it is of yesterday. A `timestamptz` cell and the entry of the same moment show the same time in both zones. The real `gcloud` gives the same against the stand-in. The proofs of S3 and G1 still pass.
 
 **T2221 · Logs of a real project** · `todo` · **needs the user**
 report, then facts · LOG-1 to LOG-10 · the commands at any time, Tandem itself after T2220
@@ -1056,8 +1087,8 @@ logs "$(printf 'severity=ERROR OR %.0s' {1..1300}) severity=ERROR" --freshness=1
 gcloud logging buckets list --project="$P" --account="$A"
 ```
 
-- **What the answers decide:** more than 5 requests in 2 means that 40 a minute is too much. More than 60 s in 3, also with a week in `R`, means that LOG-10 would end a search that works. Another answer in 4 sends the filter back into the argument. The place in the first error of 5 says what T2204 has to subtract.
-- **Stop with `⌃C`** what takes longer than 5 minutes: that is an answer too. Each request counts for everybody who reads this project. Leave names of projects and accounts out of what you send back.
+- **What the answers decide:** more than 5 requests in 2 means that 40 a minute is too much. More than 10 minutes in 3, with a week in `R`, means that LOG-10 would end a search that works. Another answer in 4 sends the filter back into the argument. The place in the first error of 5 says what T2204 has to subtract.
+- **Stop with `⌃C`** what takes longer than 10 minutes: that is an answer too. Each request counts for everybody who reads this project. Leave names of projects and accounts out of what you send back.
 - **Do not** try to reach the quota in a project that others use, and change no role to see a refusal.
 - **Done when:** the answers are in `facts/gcloud.md`, and Tandem itself has read the same project once. Until then we say "not proven against Google".
 
@@ -1073,16 +1104,16 @@ Comes before S4 only if L1 is on `main` by 01-03 16:00. Otherwise LOG-4 and LOG-
 
 **T2223 · The histogram shows when, and sets the range** · `todo` · **UI**
 `app`, module `logs/histogram` · LOG-4 · after T2222
-- **Done when:** the title has the number of loaded entries and says that it is not the count in Cloud Logging. What is not loaded is hatched. Dragging, or the keyboard, sets the range, one step goes back, and nothing runs.
+- **Done when:** the title has the number of loaded entries and says that it is not the count in Cloud Logging. What is not loaded is hatched. Dragging sets the range, one step goes back, and nothing runs. It has no keys: the picker gives the same.
 
 **T2224 · A field becomes a condition** · `todo`
 `connector-api`, `connector-gcloud` module `language` · LOG-6 · after L1
-- **Done when:** a value with quotes, a backslash, a line break and characters outside ASCII finds its entry and only entries with that value, against the stand-in. Numbers, `true`, `null`, a field in a list and a name with a dot are right, or there is no condition and it says why.
+- **Done when:** a value with quotes, a backslash, a line break and characters outside ASCII finds its entry and only entries with that value, against the stand-in. So does `x" OR "a`. Numbers, `true`, `null`, a field in a list and a name with a dot are right, or there is no condition and it says why.
 - **Careful:** the value comes from a stranger. It can never end its own string, or `x" OR "a` would read everything. Added to `a OR b`, the old filter gets brackets.
 
 **T2225 · Filter and trace start from an entry** · `todo` · **UI**
 `app`, module `logs/fields` · LOG-6 · after T2224
-- **Done when:** "Add" and "Exclude" are one edit each, one undo takes it back, and the tab says that the filter has not run. A trace opens in a new tab over the hour around it. No button for a pivot is there.
+- **Done when:** "Add" and "Exclude" are one edit each, one undo takes it back, and the tab says that the filter has not run. A trace opens in a new tab, 30 minutes before and after the entry. No button for a pivot is there.
 
 **T2226 · No entry leaves unmasked** · `todo`
 `policy`, `runtime` module `agent` · LOG-5, SAFE-1, SAFE-2, AGT-12 · after L1, T302, T317
@@ -1637,7 +1668,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1201 · Types for settings and versions** · `todo`
 `core`, `connector-api` · all of S12 · after S11
-- **`core`:** `Settings`, `TimeZoneChoice`, `Keymap`, `TabVersion`, `Diagnostics`, `NotificationKind`; the commands `SetSettings`, `RestoreVersion`, `DelayMeasured`. **`connector-api`:** `ReplicaDelay`.
+- **`core`:** `Settings`, which takes over the zone of T2229, `Keymap`, `TabVersion`, `Diagnostics`, `NotificationKind`; the commands `SetSettings`, `RestoreVersion`, `DelayMeasured`. **`connector-api`:** `ReplicaDelay`.
 
 **T1202 · Each tab keeps fifty versions** · `todo`
 `core`, `store` · TAB-3 · after T1201
@@ -1649,7 +1680,7 @@ Mode "Write, ask" and masked reads are added. `T801 → T802 | T803 | T806 | T81
 
 **T1204 · Settings apply at once** · `todo` · **UI**
 `app`, module `settings` · APP-4 · after T1201
-- **Done when:** switching to UTC changes cells, history and notes, and not the session's `TimeZone`.
+- **Done when:** theme, density, font size, row limit and memory cap hold at once, in every open tab, and after a restart. A path that cannot be used is refused with the reason, and the old one stays. The zone is the choice of T2230, in a second place.
 
 **T1205 · Two keymaps are listed and searched** · `todo` · **UI**
 `app`, module `keys` · APP-3 · after T1201
