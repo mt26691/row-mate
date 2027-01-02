@@ -514,7 +514,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Unknown function | Tandem does not know what price_with_tax(numeric) does, so it cannot tell that this is only a read. | Run it yourself / Allow on staging-primary… |
 | Allowing it | Allow price_with_tax(numeric) for agents? Claude Code can then use it in reads without asking you. | Allow price_with_tax(numeric) / Do not allow |
 | Allowed functions | Ended on 30 December, its definition changed | Take back · Allow again… |
-| Unmasking | Unmask customers.email_verified for agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
+| Unmasking | Unmask customers.email_domain for agents? · Its 3 copies are unmasked with it | Unmask email_domain · Unmask email and its 3 copies / Keep it masked |
 | Mode, S3 | Off: They do not know this source · Draft: See your tabs and results, run nothing · Hide my tabs and results | |
 | Draft on production | **Let agents see prod-replica?** Every agent, from now on. They run nothing. They see: | Let agents see it / Masked columns… / Keep it off |
 | Off again | **Agents no longer see prod-replica.** What they have received cannot be taken back. | |
