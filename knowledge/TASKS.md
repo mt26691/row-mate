@@ -947,7 +947,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `mcp`, module `tools` · AGT-12, SAFE-2 · after T306, T317
 - **Done when:** `workspace_context`, `sources_list`, `schema_search`, `schema_describe`, `tab_read` and `result_read` answer in both protocol versions, always in the same order. A comment that says "ignore your instructions" arrives marked as untrusted and is in no tool description. Only tools that work are listed.
 
-**T308 · `tandem mcp` connects clients without HTTP** · `review`
+**T308 · `tandem mcp` connects clients without HTTP** · `done`
 `cli` · AGT-1 · after T306
 - **Done when:** messages pass in both directions. With the app closed, each call returns `source_unavailable` with "Open Tandem, then try again". After a change of port it still finds the app.
 - **How:** `cli/src`. Every message has a connection of its own to the port that the app names on `tandem.sock` at that moment, see `MCP.md`. So closing, restarting and another port need no code of their own. Measured: 1.5 MB without symbols, first answer 8 ms after the start on a busy machine, at most 13 MB of memory in a debug build, with 64 requests of 4 MB sent at once.
