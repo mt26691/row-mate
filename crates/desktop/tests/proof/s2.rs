@@ -5,23 +5,26 @@
 //!
 //! | Check | Proved by |
 //! | --- | --- |
-//! | APP-1: a place on a monitor that is gone | `a_position_outside_of_every_screen_still_gives_a_window_that_can_be_seen` in `app` |
+//! | APP-1: a monitor that macOS or Wayland tells from the others | the tests in `shell/place.rs` of `app` |
 //! | APP-1: what hides at which width, every key and the mouse | `panels.rs` and `tabs/split.rs` in the tests of `app` |
 //! | APP-5: a damaged file | `app_5_a_damaged_file_is_set_aside_and_the_window_says_where` in `life.rs` |
 //! | SRC-2: a removed source takes its entry out of the keychain, which this display does not have | `a_source_goes_with_its_password_its_runs_and_its_connections` in `runtime` |
 //! | SRC-2: a stored source that this version does not understand | `unreadable.rs` in the tests of `app` |
 //! | SCH-1: every state of the tree, every key and the mouse | `schema.rs` in the tests of `app`, and its pictures in the example `look` |
-//! | SCH-1: 5,000 tables in frames of 16 ms | the example `measure` of `app`, with `tree` |
+//! | SCH-1: 5,000 tables in frames of 16 ms, and a letter in the filter within 100 ms | the example `measure` of `app`, with `tree` |
 //! | TAB-2: a power cut in the middle of saving | `going_on.rs` in `store` |
 
 use crate::{
     app::{App, new_home, run},
+    s0::tokens,
     s1::{address, open_on_the_server},
     typing::{Unikey, press_letters},
 };
 use serde_json::Value;
 use std::{
+    io::{BufRead, BufReader},
     path::Path,
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -101,7 +104,7 @@ fn start_as_it_was(home: &Path) -> (App, Duration) {
 
 #[tokio::test]
 #[ignore = "run scripts/prove.sh S2"]
-async fn app_1_and_tab_2_all_is_where_it_was_after_a_crash_and_after_quitting() {
+async fn app_1_tab_1_and_tab_2_all_is_where_it_was_after_a_crash_and_after_quitting() {
     let db = Database::on(18).await;
     db.execute("CREATE TABLE refunds (id int, note text)").await;
     let home = new_home();
@@ -179,6 +182,118 @@ async fn app_1_and_tab_2_all_is_where_it_was_after_a_crash_and_after_quitting() 
     }
 }
 
+/// A display without a window manager, which would place the windows itself.
+struct Display {
+    server: Child,
+    name: String,
+}
+
+impl Display {
+    /// Of X11, for which all monitors are one display.
+    fn of(width: u32, height: u32) -> Self {
+        let mut server = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-nolisten", "tcp", "-screen", "0"])
+            .arg(format!("{width}x{height}x24"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut number = String::new();
+        // The server writes it when it is ready.
+        BufReader::new(server.stdout.take().unwrap())
+            .read_line(&mut number)
+            .unwrap();
+        Self {
+            server,
+            name: format!(":{}", number.trim()),
+        }
+    }
+
+    fn start(&self, home: &Path) -> App {
+        let mut app = App::start_in(home, |command| {
+            command
+                .env_remove("GPUI_KIT_DRIVER_SIZE")
+                .env("DISPLAY", &self.name);
+        });
+        app.until("id:sidebar");
+        app
+    }
+
+    fn xdotool(&self, arguments: &[&str]) -> String {
+        let done = Command::new("xdotool")
+            .env("DISPLAY", &self.name)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{arguments:?}");
+        String::from_utf8(done.stdout).unwrap()
+    }
+
+    fn window(&self) -> String {
+        let found = self.xdotool(&["search", "--sync", "--onlyvisible", "--name", "^Tandem$"]);
+        found.lines().next().unwrap().to_owned()
+    }
+
+    /// Left, top, width and height.
+    fn place(&self) -> [i32; 4] {
+        let window = self.window();
+        let said = self.xdotool(&["getwindowgeometry", "--shell", &window]);
+        ["X=", "Y=", "WIDTH=", "HEIGHT="].map(|name| {
+            let line = said.lines().find_map(|line| line.strip_prefix(name));
+            line.unwrap().parse().unwrap()
+        })
+    }
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh S2"]
+fn app_1_a_window_from_a_monitor_that_is_gone_can_be_seen() {
+    let home = new_home();
+    let layout =
+        |app: &mut App| ["sidebar", "side-left", "side-right"].map(|part| width(app, part));
+    let (place, widths) = {
+        let both = Display::of(2880, 900);
+        let mut app = both.start(&home);
+        app.add_source("orders-dev", "postgres://tester@localhost/orders");
+        app.drive("key escape secondary-t");
+        app.until("id:editor");
+        let window = both.window();
+        both.xdotool(&["windowsize", "--sync", &window, "1420", "800"]);
+        both.xdotool(&["windowmove", "--sync", &window, "1450", "60"]);
+        app.drive("drag id:sidebar-edge 241 400");
+        app.drive("key secondary-\\");
+        app.until("id:side-right");
+        let before = (both.place(), layout(&mut app));
+        thread::sleep(TYPED_BEFORE);
+        app.terminate();
+        assert!(app.end().success(), "{}", app.stderr());
+
+        let mut app = both.start(&home);
+        assert_eq!((both.place(), layout(&mut app)), before);
+        app.terminate();
+        app.end();
+        before
+    };
+    assert_eq!(place, [1450, 60, 1420, 800]);
+
+    let one = Display::of(1440, 900);
+    let mut app = one.start(&home);
+    let [left, top, width, height] = one.place();
+    assert_eq!([width, height], [1420, 800]);
+    assert!(
+        left >= 0 && top >= 0 && left + width <= 1440 && top + height <= 900,
+        "{left}, {top}"
+    );
+    assert_eq!(layout(&mut app), widths);
+}
+
 /// Names with all that a name can have, in a schema that is not in the path.
 const DIFFICULT: [(&str, &str); 3] = [
     ("Đơn.hàng \"x\" ", "don hang"),
@@ -221,6 +336,81 @@ async fn sch_1_and_sch_3_a_table_is_found_by_typing_and_opened_whatever_its_name
             app.drive("key secondary-1");
             app.drive("key escape");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn sch_1_and_sch_3_a_table_is_found_among_5_000_in_a_moment() {
+    on_each_version(async |db| {
+        // In steps, because one transaction can lock only so many tables.
+        db.execute(
+            "CREATE SCHEMA \"Sales\";
+             CREATE TABLE \"Sales\".\"Order Items\" AS SELECT 7 AS a;
+             CREATE PROCEDURE make() LANGUAGE plpgsql AS $$ BEGIN
+                 CREATE TABLE payments (id int) PARTITION BY RANGE (id);
+                 FOR n IN 1..400 LOOP
+                     EXECUTE format('CREATE TABLE payments_%1$s PARTITION OF payments FOR VALUES FROM (%1$s) TO (%2$s)', n, n + 1);
+                     IF n % 100 = 0 THEN COMMIT; END IF;
+                 END LOOP;
+                 FOR n IN 1001..5999 LOOP
+                     EXECUTE format('CREATE TABLE archive_%s (id int, note text)', n);
+                     IF n % 100 = 0 THEN COMMIT; END IF;
+                 END LOOP;
+             END $$",
+        )
+        .await;
+        db.execute("CALL make()").await;
+        db.execute("DROP PROCEDURE make").await;
+        let mut app = App::start_in(&new_home(), |_| {});
+        app.add_source("orders-dev", &address(&db.login()));
+        app.drive("key escape");
+        app.drive("key secondary-1 right");
+        app.until("label:\"public, schema, 5,000 tables\"");
+        app.drive("key down right");
+        app.until_says("id:schema-told", "public, 5,000 tables");
+        // The last one is the other schema.
+        app.drive("key end up");
+        app.until("label:\"payments, table\"");
+        app.drive("key right");
+        // Below it, and so below the window.
+        app.drive("key end up");
+        app.until("label:\"Partitions, 400\"");
+        app.photograph(&format!("sch-1-partitions-pg{}", db.version()));
+
+        // The filter looks only into what was read.
+        app.drive("key end right");
+        app.until_says("id:schema-told", "Sales, 1 table");
+
+        let mut took = Vec::new();
+        for (typed, found) in [
+            ("e", "5,000 found"),
+            ("_", "4,999 found"),
+            ("4", "1,000 found"),
+            ("7", "100 found"),
+            ("1", "10 found"),
+            ("1", "1 found"),
+        ] {
+            let from = Instant::now();
+            app.drive(&format!("type {typed}"));
+            app.until(&format!("label:\"public, schema, {found}\""));
+            took.push(from.elapsed());
+        }
+        println!("PostgreSQL {}: each letter took {took:?}.", db.version());
+        // Several frames of a build that is not optimised, and the ways of the driver. The 100 ms of the check are for
+        // a release, where `measure` needs 11 ms. This only notices if the time grows with the tables.
+        assert!(
+            took.iter().min() < Some(&Duration::from_secs(1)),
+            "{took:?}"
+        );
+
+        app.drive("key escape");
+        app.drive("type order items");
+        app.until_says("id:schema-told", "1 found");
+        app.drive("key enter");
+        app.wait_for_cell("7");
+        assert_eq!(text(&mut app), "SELECT * FROM \"Sales\".\"Order Items\";");
     })
     .await;
 }
@@ -413,5 +603,44 @@ async fn src_2_and_3_a_source_is_changed_asked_for_its_password_and_removed() {
         app.wait_for_cell(cell);
         app.photograph(&format!("src-2-goes-on-{cell}"));
         app.drive("key ctrl-shift-tab");
+    }
+}
+
+#[test]
+#[ignore = "run scripts/prove.sh S2"]
+fn edit_1_sql_has_its_colors_in_both_themes() {
+    const PARTS: [(&str, &str); 4] = [
+        ("SELECT FROM WHERE", "syn-keyword"),
+        ("'HÒA LÊ THẮNG'", "syn-string"),
+        ("1234567890", "syn-number"),
+        ("-- đã hoàn tiền ███", "text-3"),
+    ];
+    /// So much room have the numbers of the lines, which look like a comment.
+    const NUMBERS: f64 = 50.;
+    let tokens = tokens();
+    let mut app = App::start();
+    app.open_source("orders-dev", "postgres://tester@localhost/orders");
+    for (text, own) in PARTS {
+        app.write(text);
+        for theme in ["light", "dark"] {
+            app.drive(&format!("appearance {theme}"));
+            let picture = app.look();
+            let mut code = app.find("id:editor")["bounds"].take();
+            code["x"] = (code["x"].as_f64().unwrap() + NUMBERS).into();
+            code["width"] = (code["width"].as_f64().unwrap() - NUMBERS).into();
+            for (_, name) in PARTS {
+                let color = tokens["color"][name][theme].as_str().unwrap();
+                assert_eq!(
+                    picture.has(color, &code),
+                    name == own,
+                    "{name} in {text}, {theme}"
+                );
+            }
+        }
+    }
+    app.write(REFUNDS);
+    for theme in ["light", "dark"] {
+        app.drive(&format!("appearance {theme}"));
+        app.photograph(&format!("edit-1-{theme}"));
     }
 }

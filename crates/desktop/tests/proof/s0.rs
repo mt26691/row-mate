@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{fs, path::Path};
 
 /// Read now and not when the app was built, so a token that does not reach the screen is noticed.
-fn tokens() -> Value {
+pub fn tokens() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/tokens.json");
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
