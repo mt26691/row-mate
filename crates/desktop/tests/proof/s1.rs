@@ -213,8 +213,8 @@ async fn src_1_the_password_works_and_is_in_no_file() {
     app.add_source("orders", &address(&login));
     // Nobody has a keychain on this display.
     app.until_says(
-        "id:form-keychain",
-        "This one works until you quit. After that, psql’s ~/.pgpass can hold it",
+        "id:form-password-fate",
+        "Tandem keeps it until you quit. After that it asks when you use the source.",
     );
     app.photograph("src-1-no-keychain");
     app.drive("click id:form-open");

@@ -1,7 +1,10 @@
 //! What is said about the source and its password once it was added.
 
-use super::{fill, filled, says, sources};
-use crate::support::{Given, Opened, has_focus};
+use super::{fill, filled, says, sources, value};
+use crate::{
+    support::{Given, Opened, has_focus},
+    tabs::{choose, there},
+};
 use gpui_kit::{TestAppContext, test::TestWindowExt};
 use tandem_core::{Command, SourceConfig, SourceStore};
 
@@ -49,6 +52,31 @@ fn the_form_says_what_became_of_it_and_is_the_form_of_that_source_now(cx: &mut T
         assert!(window.try_find("form").is_none());
         assert!(window.try_find(row).is_some());
     });
+}
+
+/// Who adds five sources would have five forms to close.
+#[gpui_kit::test]
+fn the_form_of_an_added_source_makes_room_for_the_next_one(cx: &mut TestAppContext) {
+    let opened = filled(Given::new(), cx);
+    save(&opened, cx);
+    opened.click("sidebar-add", cx);
+    assert_eq!(value(&opened, cx, "form-label"), "");
+    assert!(!there(&opened, ("tab-form", 1_u64), cx));
+    assert!(there(&opened, ("tab-form", 2_u64), cx));
+
+    // One that somebody has changed meanwhile, or opened on purpose, stays.
+    let opened = filled(Given::new(), cx);
+    save(&opened, cx);
+    fill(&opened, cx, "form-schema", "billing");
+    opened.click("sidebar-add", cx);
+    assert!(there(&opened, ("tab-form", 1_u64), cx));
+    let opened = Given::new().source("orders-dev").open(cx);
+    opened.click(("source", 1_u64), cx);
+    opened.press("secondary-1 shift-f10", cx);
+    choose(&opened, "Edit…", cx);
+    opened.click("sidebar-add", cx);
+    assert!(there(&opened, ("tab-form", 1_u64), cx));
+    assert!(there(&opened, ("tab-form", 2_u64), cx));
 }
 
 /// Who changes something and then opens a tab would lose it otherwise.

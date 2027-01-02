@@ -1,6 +1,7 @@
 //! The forms for sources. Each is a tab that stands behind those of the workspace, and is gone after a restart.
 //!
-//! There is one for each source that is changed, one for a new source, and one for each copy.
+//! There is one for each source that is changed, one for a new source, and one for each copy. What was added and not
+//! touched since makes room for the next new one.
 
 use super::{Place, Tabs};
 use crate::sources::{FormEvent, Found, SourceForm};
@@ -17,8 +18,15 @@ pub(super) struct OpenForm {
     pub form: Entity<SourceForm>,
     pub side: Side,
     pub on_top: bool,
-    is_copy: bool,
+    opened_for: OpenedFor,
     _events: Subscription,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenedFor {
+    New,
+    Copy,
+    Change,
 }
 
 impl OpenForm {
@@ -72,15 +80,33 @@ impl Tabs {
         cx: &mut Context<Self>,
     ) {
         let mut forms = self.forms.iter();
-        let is_new = |open: &&OpenForm| !open.is_copy && open.form.read(cx).source().is_none();
-        let id = match forms.find(is_new).map(|open| open.id) {
+        let is_empty = |open: &&OpenForm| {
+            open.opened_for == OpenedFor::New && open.form.read(cx).source().is_none()
+        };
+        let id = match forms.find(is_empty).map(|open| open.id) {
             Some(id) => id,
-            None => self.open_form(false, window, cx),
+            None => {
+                self.drop_what_was_added(cx);
+                self.open_form(OpenedFor::New, window, cx)
+            }
         };
         self.turn_to(Place::Form(id), window, cx);
         if let (Some(found), Some(form)) = (found, self.form(id).cloned()) {
             form.update(cx, |form, cx| form.take(found, window, cx));
         }
+    }
+
+    /// Otherwise who adds five sources has five forms to close. On the other side one may be all that there is.
+    fn drop_what_was_added(&mut self, cx: &App) {
+        let side = self.side(cx);
+        let forms = self.forms_on(side, cx);
+        let done: Vec<_> = forms
+            .filter(|open| open.opened_for != OpenedFor::Change)
+            .filter(|open| open.form.read(cx).source().is_some())
+            .filter(|open| !open.form.read(cx).is_changed(cx))
+            .map(|open| open.id)
+            .collect();
+        self.forms.retain(|open| !done.contains(&open.id));
     }
 
     /// Goes to the form that changes this source.
@@ -90,19 +116,19 @@ impl Tabs {
         if let Some(id) = same.map(|open| open.id) {
             self.turn_to(Place::Form(id), window, cx);
         } else {
-            self.fill_form(source, false, SourceForm::edit, window, cx);
+            self.fill_form(source, OpenedFor::Change, SourceForm::edit, window, cx);
         }
     }
 
     /// Goes to a form for a new source that is like this one.
     pub fn copy(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
-        self.fill_form(source, true, SourceForm::copy, window, cx);
+        self.fill_form(source, OpenedFor::Copy, SourceForm::copy, window, cx);
     }
 
     fn fill_form(
         &mut self,
         source: SourceId,
-        is_copy: bool,
+        opened_for: OpenedFor,
         fill: fn(&mut SourceForm, &Source, &mut Window, &mut Context<SourceForm>),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -110,14 +136,19 @@ impl Tabs {
         let Some(source) = self.desk.read(cx).workspace().source(source).cloned() else {
             return;
         };
-        let id = self.open_form(is_copy, window, cx);
+        let id = self.open_form(opened_for, window, cx);
         if let Some(form) = self.form(id).cloned() {
             form.update(cx, |form, cx| fill(form, &source, window, cx));
         }
         self.turn_to(Place::Form(id), window, cx);
     }
 
-    fn open_form(&mut self, is_copy: bool, window: &mut Window, cx: &mut Context<Self>) -> FormId {
+    fn open_form(
+        &mut self,
+        opened_for: OpenedFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormId {
         self.last_form = FormId(self.last_form.0 + 1);
         let id = self.last_form;
         let form = cx.new(|cx| SourceForm::new(self.desk.clone(), self.found.clone(), window, cx));
@@ -140,7 +171,7 @@ impl Tabs {
             form,
             side: self.side(cx),
             on_top: false,
-            is_copy,
+            opened_for,
             _events: events,
         });
         // Somebody may have edited the files since the last look.
