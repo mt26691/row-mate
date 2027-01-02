@@ -227,7 +227,7 @@ fn large(connector: &FakeConnector) {
 }
 
 async fn tree(hand: &mut Hand) -> Outcome<()> {
-    println!("\na tree with 5,000 tables of 20 columns");
+    println!("\na tree with 5,000 tables of 20 columns, without the wait for a core");
     hand.key(SIDEBAR)?;
     hand.draw()?;
     // The source, and then its first schema.
@@ -247,7 +247,7 @@ async fn tree(hand: &mut Hand) -> Outcome<()> {
     let mut frames = Vec::new();
     for at in 0..360_u32 {
         let by = if at / 60 % 2 == 0 { -900. } else { 900. };
-        let begun = Instant::now();
+        let begun = Watch::start();
         hand.scroll_at(100., 400., by)?;
         hand.draw()?;
         frames.push(begun.elapsed());
@@ -261,7 +261,7 @@ async fn tree(hand: &mut Hand) -> Outcome<()> {
     ] {
         let mut times = Vec::new();
         for key in keys.into_iter().cycle().take(200) {
-            let begun = Instant::now();
+            let begun = Watch::start();
             hand.key(key)?;
             hand.draw()?;
             times.push(begun.elapsed());
@@ -275,7 +275,7 @@ async fn tree(hand: &mut Hand) -> Outcome<()> {
     }
     let mut times = Vec::new();
     for key in ["left", "right"].into_iter().cycle().take(200) {
-        let begun = Instant::now();
+        let begun = Watch::start();
         hand.key(key)?;
         hand.draw()?;
         times.push(begun.elapsed());
@@ -289,36 +289,37 @@ async fn tree(hand: &mut Hand) -> Outcome<()> {
         source.map(|source| (desk.runtime().catalogs().clone(), source))
     });
     let (catalogs, source) = catalogs.ok_or("there is no source")?;
-    let (mut waits, mut frames) = (Vec::new(), Vec::new());
+    let (mut work, mut frames) = (Vec::new(), Vec::new());
     let mut due = Instant::now();
     for at in 0..300_u32 {
         if at % 30 == 0 {
             catalogs.read_all_again(&source);
         }
         due += Duration::from_millis(16);
+        let pause = Watch::start();
         hand.pause(due.saturating_duration_since(Instant::now()))
             .await;
-        let begun = Instant::now();
-        waits.push(begun.saturating_duration_since(due));
+        work.push(pause.worked());
+        let begun = Watch::start();
         hand.scroll_at(100., 400., if at / 60 % 2 == 0 { -90. } else { 90. })?;
         hand.draw()?;
         frames.push(begun.elapsed());
         due = due.max(Instant::now());
     }
-    say("the wheel waits for its turn while it is read again", waits);
-    say("the wheel and the frame with it", frames);
+    say("the wheel while it is read again, and the frame", frames);
+    say("what the thread does between two of these", work);
 
-    let (mut keys, mut waits, mut frames) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keys, mut work, mut frames) = (Vec::new(), Vec::new(), Vec::new());
     for letter in "orders 12".split_inclusive(|_| true).cycle().take(90) {
-        let begun = Instant::now();
+        let begun = Watch::start();
         hand.key(if letter == " " { "space" } else { letter })?;
         hand.draw()?;
         keys.push(begun.elapsed());
         for _ in 0..6 {
-            let due = Instant::now() + Duration::from_millis(10);
+            let pause = Watch::start();
             hand.pause(Duration::from_millis(10)).await;
-            let begun = Instant::now();
-            waits.push(begun.saturating_duration_since(due));
+            work.push(pause.worked());
+            let begun = Watch::start();
             hand.draw()?;
             frames.push(begun.elapsed());
         }
@@ -328,8 +329,8 @@ async fn tree(hand: &mut Hand) -> Outcome<()> {
         }
     }
     say("a letter in the filter, and the frame", keys);
-    say("the next key waits while it searches", waits);
     say("a frame while it searches and finds", frames);
+    say("what the thread does between two of these", work);
     Ok(())
 }
 
@@ -555,7 +556,7 @@ impl Hand {
 
     /// As after a change of the size, when nothing of the last frame can be used.
     fn whole_frame(&mut self) -> Outcome<Duration> {
-        let begun = Instant::now();
+        let begun = Watch::start();
         self.with(|window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -702,6 +703,50 @@ impl Hand {
     /// Lets the app work in the meantime, so never zero.
     async fn pause(&self, time: Duration) {
         self.cx.background_executor().timer(time).await;
+    }
+}
+
+/// The time of this thread. What it waits for a core that others have is left out, or a busy machine would be measured
+/// and not Tandem. Only Linux counts that.
+struct Watch {
+    begun: Instant,
+    worked: Duration,
+    waited: Duration,
+}
+
+impl Watch {
+    fn start() -> Self {
+        // The system brings the first number up to date when a thread gives its core away.
+        std::thread::yield_now();
+        let begun = Instant::now();
+        // After the clock here and before it in `elapsed`, so that no wait is left out that was not in the time.
+        let (worked, waited) = Self::counted();
+        Self {
+            begun,
+            worked,
+            waited,
+        }
+    }
+
+    /// How long this thread has had a core and how long it has waited for one.
+    fn counted() -> (Duration, Duration) {
+        let counted = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+        let mut numbers = counted.split(' ').map(|number| {
+            let number = number.parse().unwrap_or_default();
+            Duration::from_nanos(number)
+        });
+        let mut next = || numbers.next().unwrap_or_default();
+        (next(), next())
+    }
+
+    fn elapsed(&self) -> Duration {
+        let waited = Self::counted().1.saturating_sub(self.waited);
+        self.begun.elapsed().saturating_sub(waited)
+    }
+
+    fn worked(&self) -> Duration {
+        std::thread::yield_now();
+        Self::counted().0.saturating_sub(self.worked)
     }
 }
 
