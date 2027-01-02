@@ -32,11 +32,13 @@ pub struct Keychain {
     news: VecDeque<SourceChange>,
     /// Counts what makes an older order to save worthless.
     saves: u64,
+    /// The entry is for another login than the source has now, and goes when the disk has the source like this.
+    waits_for_the_disk: bool,
 }
 
 enum Errand {
     Save(u64, Login),
-    Forget,
+    Forget(Forget),
     Remove { leave_password: bool },
 }
 
@@ -74,7 +76,7 @@ impl Keychain {
     }
 
     pub fn has_work(&self) -> bool {
-        self.asks.is_some() || !self.errands.is_empty()
+        self.asks.is_some() || !self.errands.is_empty() || self.waits_for_the_disk
     }
 
     pub fn next_news(&self) -> Option<&SourceChange> {
@@ -90,10 +92,11 @@ impl Keychain {
     pub fn take(&mut self, effect: &Effect) {
         match effect {
             Effect::SaveSource(source) => self.source_is(source),
-            Effect::ForgetPassword { .. } => {
+            Effect::ForgetPassword { when, .. } => {
                 self.saves += 1;
+                self.waits_for_the_disk = false;
                 self.news.push_back(SourceChange::Forgotten);
-                self.errands.push_back(Errand::Forget);
+                self.errands.push_back(Errand::Forget(*when));
             }
             Effect::RemoveSource { leave_password, .. } => {
                 let leave_password = *leave_password;
@@ -121,32 +124,52 @@ impl Keychain {
     /// The human wants it for this session only.
     pub fn take_out(&mut self) {
         self.saves += 1;
-        self.errands.push_back(Errand::Forget);
+        let when = match self.waits_for_the_disk {
+            true => Forget::OnceSaved,
+            false => Forget::Now,
+        };
+        self.errands.push_back(Errand::Forget(when));
     }
 
-    /// Begins with the next thing, or ends the one that it has begun.
-    pub fn work(&mut self, agrees: bool, disk_works: bool) {
+    /// Begins with the next thing, or ends the one that it has begun. `is_saved` if the disk has the source as it is now.
+    pub fn work(&mut self, agrees: bool, disk_works: bool, is_saved: bool) {
         let Some(errand) = self.asks.take() else {
-            self.asks = self.errands.pop_front().filter(|errand| match errand {
+            let waits = self.waits_for_the_disk && is_saved;
+            let waits = waits.then_some(Errand::Forget(Forget::Now));
+            let next = self.errands.pop_front().or(waits);
+            self.asks = next.filter(|errand| match errand {
                 Errand::Save(save, _) => *save == self.saves,
-                Errand::Forget | Errand::Remove { .. } => true,
+                Errand::Forget(Forget::OnceSaved) if !is_saved => {
+                    self.waits_for_the_disk = true;
+                    false
+                }
+                Errand::Forget(_) | Errand::Remove { .. } => true,
             });
             return;
         };
         match errand {
             Errand::Save(save, given_for) => {
+                let is_there = self.entry.is_some();
                 if agrees {
                     self.entry = Some(given_for);
+                    self.waits_for_the_disk = false;
                 }
                 if save == self.saves {
                     self.news.push_back(SourceChange::Password(match agrees {
                         true => PasswordState::InKeychain,
                         false => PasswordState::OnlyThisSession,
                     }));
+                    let left = is_there && !agrees && !self.waits_for_the_disk;
+                    let left = left.then_some(SourceChange::PasswordLeftBehind);
+                    self.news.extend(left);
                 }
             }
-            Errand::Forget if agrees => self.entry = None,
-            Errand::Forget => {
+            Errand::Forget(_) if agrees => {
+                self.entry = None;
+                self.waits_for_the_disk = false;
+            }
+            Errand::Forget(_) => {
+                self.waits_for_the_disk = false;
                 let left = self.entry.is_some();
                 let left = left.then_some(SourceChange::PasswordLeftBehind);
                 self.news.extend(left);
@@ -159,6 +182,7 @@ impl Keychain {
                 };
                 if agrees && !leave_password {
                     self.entry = None;
+                    self.waits_for_the_disk = false;
                     if removed.is_err() {
                         let gone = SourceChange::Password(PasswordState::NotGiven);
                         self.news.push_back(gone);

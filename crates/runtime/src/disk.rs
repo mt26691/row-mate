@@ -1,7 +1,7 @@
 //! Writes the sources, one after the other: the last state of a source has to win, and one that was removed must not
 //! come back with a save that waited.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use tandem_core::{
@@ -22,6 +22,7 @@ enum Ask {
     /// All or none of them.
     SaveAll(StoredSources),
     IsAsSaved(SourceId, oneshot::Sender<bool>),
+    UntilSaved(SourceId, oneshot::Sender<()>),
     LeadsTo(SourceId, oneshot::Sender<Option<SourceConfig>>),
     Remove(SourceId, oneshot::Sender<Result<(), StoreError>>),
 }
@@ -50,6 +51,16 @@ impl Disk {
         answered.await.unwrap_or(false)
     }
 
+    /// Returns as soon as the disk has the source as it was wanted last. Of those who wait for the same source, only the
+    /// newest one hears it.
+    pub async fn until_saved(&self, source: SourceId) {
+        let (answer, answered) = oneshot::channel();
+        self.ask(Ask::UntilSaved(source, answer));
+        if answered.await.is_err() {
+            std::future::pending().await
+        }
+    }
+
     /// Where the stored source leads after everything that was asked for before, and not after what comes later. `None`
     /// if it cannot be read.
     pub fn leads_to(&self, source: SourceId) -> oneshot::Receiver<Option<SourceConfig>> {
@@ -73,6 +84,7 @@ impl Disk {
 
 async fn work(store: Arc<dyn SourceStore>, mut asked: UnboundedReceiver<Ask>, reply: Reply) {
     let mut refused = BTreeSet::new();
+    let mut waiting = BTreeMap::new();
     while let Some(ask) = asked.recv().await {
         let store = store.clone();
         let (ids, saved) = match ask {
@@ -86,6 +98,14 @@ async fn work(store: Arc<dyn SourceStore>, mut asked: UnboundedReceiver<Ask>, re
             }
             Ask::IsAsSaved(source, answer) => {
                 let _ = answer.send(!refused.contains(&source));
+                continue;
+            }
+            Ask::UntilSaved(source, answer) => {
+                if refused.contains(&source) {
+                    waiting.insert(source, answer);
+                } else {
+                    let _ = answer.send(());
+                }
                 continue;
             }
             Ask::LeadsTo(source, answer) => {
@@ -114,6 +134,9 @@ async fn work(store: Arc<dyn SourceStore>, mut asked: UnboundedReceiver<Ask>, re
             }
             let change = SourceChange::Saved(saved);
             reply.send(Command::SourceChanged { source, change }).await;
+            if saved && let Some(answer) = waiting.remove(&source) {
+                let _ = answer.send(());
+            }
         }
     }
 }

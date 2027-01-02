@@ -29,6 +29,7 @@ fn a_source_is_there_at_once_and_its_password_is_on_the_way() {
             Effect::SavePassword {
                 source: id,
                 password: Secret::new("pass"),
+                may_be_stored: false,
             },
         ]
     );
@@ -61,6 +62,7 @@ fn what_the_keychain_said_is_shown_and_stored() {
         [Effect::SavePassword {
             source: id,
             password: Secret::new("pass"),
+            may_be_stored: false,
         }]
     );
 

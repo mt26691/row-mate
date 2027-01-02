@@ -113,7 +113,7 @@ impl Ticket {
                     given_for: GivenFor::Known(self.source.config.clone()),
                     password,
                 },
-                Some(AfterTyping::Forget) => Errand::Forget,
+                Some(AfterTyping::Forget(when)) => Errand::Forget(when),
                 None => return,
             };
             // Before anybody else can order something newer. The keychain works for as long as this exists.

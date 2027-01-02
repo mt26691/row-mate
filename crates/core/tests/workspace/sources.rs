@@ -35,10 +35,11 @@ fn change_where(edit: impl Fn(&mut PostgresConfig), password: PasswordChange) ->
     }
 }
 
-fn forget(may_be_stored: bool) -> Effect {
+fn forget(may_be_stored: bool, when: Forget) -> Effect {
     Effect::ForgetPassword {
         source: ID,
         may_be_stored,
+        when,
     }
 }
 
@@ -151,13 +152,52 @@ fn the_password_of_a_changed_source_stays_goes_or_is_a_new_one() {
     let kept = Effect::SavePassword {
         source: ID,
         password: secret,
+        may_be_stored: true,
     };
     assert_eq!(applied.effects, [saved, kept]);
 
     let applied = desk.human(change(PasswordChange::Forget)).unwrap();
     assert_eq!(desk.now().password, PasswordState::NotGiven);
     let saved = Effect::SaveSource(desk.now().into());
-    assert_eq!(applied.effects, [saved, forget(true)]);
+    assert_eq!(applied.effects, [saved, forget(true, Forget::Now)]);
+
+    // Also together with another host: then they want it gone, and not only the host changed.
+    let applied = desk.human(elsewhere(PasswordChange::Forget)).unwrap();
+    assert!(applied.effects.contains(&forget(false, Forget::Now)));
+}
+
+/// Only the runtime knows whether one is there that is still on its way.
+#[test]
+fn with_a_new_password_it_says_whether_the_keychain_has_an_older_one() {
+    let all = [
+        (PasswordState::InKeychain, true),
+        (PasswordState::Saving, false),
+        (PasswordState::OnlyThisSession, false),
+        (PasswordState::NotGiven, false),
+    ];
+    for is_left in [false, true] {
+        for (state, is_there) in all {
+            let secret = Secret::new("new");
+            let set = Command::SetPassword {
+                source: ID,
+                password: secret.clone(),
+            };
+            for command in [set, change(PasswordChange::New(secret.clone()))] {
+                let mut desk = Desk::new();
+                desk.learns(SourceChange::Password(state)).unwrap();
+                if is_left {
+                    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+                }
+                let save = Effect::SavePassword {
+                    source: ID,
+                    password: secret.clone(),
+                    may_be_stored: is_there || is_left,
+                };
+                let applied = desk.human(command).unwrap();
+                assert!(applied.effects.contains(&save), "{state:?} {is_left}");
+            }
+        }
+    }
 }
 
 /// Otherwise the next run sends it to whoever answers there.
@@ -182,7 +222,8 @@ fn another_host_port_or_role_forgets_the_password() {
             // In one step with the new host. In two, the app could end in between.
             let now = desk.now();
             assert_eq!(now.password, PasswordState::NotGiven);
-            let expected = [Effect::SaveSource(now.into()), forget(may_be_stored)];
+            let forget = forget(may_be_stored, Forget::OnceSaved);
+            let expected = [Effect::SaveSource(now.into()), forget];
             assert_eq!(applied.unwrap().effects, expected, "{state:?}");
             desk.learns(SourceChange::Forgotten).unwrap();
             desk.human(change(PasswordChange::Keep)).unwrap();
@@ -201,8 +242,10 @@ fn a_new_password_for_another_host_comes_behind_the_end_of_the_old_one() {
     let kept = Effect::SavePassword {
         source: ID,
         password,
+        may_be_stored: false,
     };
-    assert_eq!(applied.unwrap().effects, [saved, forget(false), kept]);
+    let forget = forget(false, Forget::OnceSaved);
+    assert_eq!(applied.unwrap().effects, [saved, forget, kept]);
 }
 
 /// "It is in the keychain" was said about the password for the old host. Stored with the new one, the next start would
@@ -266,12 +309,20 @@ fn a_password_that_the_keychain_did_not_let_go_of_is_named_until_it_is_replaced(
     // With the next change it is tried again, and nobody has to remember that it may be there.
     let applied = desk.human(change(PasswordChange::Keep)).unwrap();
     assert!(!desk.has_left_password(ID));
-    assert!(applied.effects.contains(&forget(true)));
+    assert!(applied.effects.contains(&forget(true, Forget::OnceSaved)));
     desk.learns(SourceChange::Forgotten).unwrap();
     desk.learns(SourceChange::PasswordLeftBehind).unwrap();
 
     desk.learns(in_keychain()).unwrap();
     assert!(!desk.has_left_password(ID), "there is one entry");
+
+    // Whoever wants the next one only now wants none in the keychain, so the runtime tries it again there too.
+    let only_now = || SourceChange::Password(PasswordState::OnlyThisSessionByChoice);
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    desk.learns(only_now()).unwrap();
+    assert!(!desk.has_left_password(ID));
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    assert!(desk.has_left_password(ID), "it says so if it stays");
 }
 
 /// Afterwards nobody but the interface can say where it is.
@@ -462,7 +513,7 @@ fn another_host_ends_the_question_for_the_old_one() {
         [
             saved,
             asks_runtime(PasswordAnswer::DoNotConnect),
-            forget(false)
+            forget(false, Forget::OnceSaved)
         ]
     );
 }
@@ -485,6 +536,7 @@ fn a_password_that_comes_another_way_answers_the_question() {
         let save = Effect::SavePassword {
             source: ID,
             password,
+            may_be_stored: false,
         };
         assert!(
             applied

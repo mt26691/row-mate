@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tandem_core::{
-    PasswordAnswer, RunId, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError,
+    Forget, PasswordAnswer, RunId, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError,
 };
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::oneshot;
@@ -71,9 +71,9 @@ impl Passwords {
     }
 
     /// Works at once, whatever the keychain says about it and however long that takes.
-    pub fn save(&mut self, source: SourceId, password: Secret) {
+    pub fn save(&mut self, source: SourceId, password: Secret, may_be_stored: bool) {
         let (login, errands) = self.of(source);
-        let save = login.change(|login| login.given(password.clone()));
+        let save = login.change(|login| login.given(password.clone(), may_be_stored));
         let _ = errands.send(self.order(&login, save, password));
     }
 
@@ -108,10 +108,10 @@ impl Passwords {
         login.change(|login| login.answer(answer));
     }
 
-    pub fn forget(&mut self, source: SourceId, may_be_stored: bool) {
+    pub fn forget(&mut self, source: SourceId, may_be_stored: bool, when: Forget) {
         let (login, errands) = self.of(source);
-        login.change(|login| login.forget(may_be_stored));
-        let _ = errands.send(Errand::Forget);
+        login.change(|login| login.forget(may_be_stored, when));
+        let _ = errands.send(Errand::Forget(when));
     }
 
     /// Takes the source off the disk too.

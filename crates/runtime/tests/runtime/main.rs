@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 mod agents;
+mod another_host;
 mod cancelling;
 mod catalog;
 mod closing;

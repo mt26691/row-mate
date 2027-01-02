@@ -46,7 +46,8 @@ pub use cloud::{
     NotPostgres, Presence, Searched, SilentRegions, Way, WhyProxy,
 };
 pub use command::{
-    Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,
+    Actor, Applied, Command, Effect, Envelope, Event, Forget, Progress, Rejection, Reply,
+    SourceChange,
 };
 pub use error::{ConnectCause, ConnectError, DatabaseCause, DatabaseError, Refusal, RunError};
 pub use facts::{

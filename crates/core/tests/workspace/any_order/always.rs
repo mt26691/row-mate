@@ -308,20 +308,25 @@ impl Done<'_> {
         let save = |id| Effect::SaveSource(after.source(id).unwrap().clone());
         let differs = |id| before.source(id) != after.source(id);
         let asked = |id| before.password_question(id).is_some();
-        let keep = |source, password: &Secret| {
+        let keep = |source, password: &Secret, may_be_stored| {
             let password = password.clone();
-            let mut work = vec![Effect::SavePassword { source, password }];
+            let mut work = vec![Effect::SavePassword {
+                source,
+                password,
+                may_be_stored,
+            }];
             if after.password_question(source).is_some() {
                 let answer = PasswordAnswer::AskKeychainAgain;
                 work.push(Effect::AnswerPassword { source, answer });
             }
             work
         };
-        let forget = |old: &Source| {
+        let forget = |old: &Source, when| {
             let stored = [PasswordState::InKeychain, PasswordState::Saving];
             Effect::ForgetPassword {
                 source: old.id,
                 may_be_stored: stored.contains(&old.password) || before.has_left_password(old.id),
+                when,
             }
         };
         let mut work = Vec::new();
@@ -331,7 +336,7 @@ impl Done<'_> {
                 work.push(save(id));
                 let password = password.iter();
                 let password = password.filter(|_| login(after.source(id).unwrap()).is_some());
-                work.extend(password.flat_map(|password| keep(id, password)));
+                work.extend(password.flat_map(|password| keep(id, password, false)));
             }
             Command::ChangeSource {
                 source, password, ..
@@ -342,11 +347,19 @@ impl Done<'_> {
                 let old = before.source(*source).unwrap();
                 let new = after.source(*source).unwrap();
                 let is_over = !self.is_same_login(old, new);
-                if login(old).is_some() && (*password == PasswordChange::Forget || is_over) {
-                    work.push(forget(old));
+                let forgets =
+                    login(old).is_some() && (*password == PasswordChange::Forget || is_over);
+                if forgets {
+                    let when = match password {
+                        PasswordChange::Forget => Forget::Now,
+                        PasswordChange::Keep | PasswordChange::New(_) => Forget::OnceSaved,
+                    };
+                    work.push(forget(old, when));
                 }
                 if let PasswordChange::New(password) = password {
-                    work.extend(keep(*source, password));
+                    let is_there = before.has_left_password(*source)
+                        || old.password == PasswordState::InKeychain;
+                    work.extend(keep(*source, password, is_there && !forgets));
                 }
             }
             Command::FollowInstances(all) => {
@@ -363,7 +376,7 @@ impl Done<'_> {
                     work.extend(self.ended_question(id));
                     let old = before.source(id).unwrap();
                     if !self.is_same_login(old, after.source(id).unwrap()) {
-                        work.push(forget(old));
+                        work.push(forget(old, Forget::OnceSaved));
                     }
                     // Nobody has looked there.
                     let was_on = |workspace: &Workspace| workspace.agent_mode(id) > AgentMode::Off;
@@ -372,7 +385,12 @@ impl Done<'_> {
                     work.extend(search);
                 }
             }
-            Command::SetPassword { source, password } => work.extend(keep(*source, password)),
+            Command::SetPassword { source, password } => {
+                let old = before.source(*source).unwrap();
+                let is_there =
+                    before.has_left_password(*source) || old.password == PasswordState::InKeychain;
+                work.extend(keep(*source, password, is_there));
+            }
             Command::StorePassword { source } if differs(*source) => {
                 work.push(Effect::StorePassword { source: *source });
             }
