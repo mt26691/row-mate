@@ -49,6 +49,8 @@ pub(crate) struct Progress {
     /// Of the one that leads to the question for a password.
     password: FocusHandle,
     failure: Entity<Failure>,
+    /// Below this stand the rows of the run before, so it takes no more room than it needs.
+    above_rows: bool,
     _events: [Subscription; 2],
 }
 
@@ -101,10 +103,18 @@ impl Progress {
             cancel: cx.focus_handle(),
             run: cx.focus_handle(),
             password: cx.focus_handle(),
+            above_rows: false,
             _events: events,
         };
         progress.follow(window, cx);
         progress
+    }
+
+    pub fn stand_above_rows(&mut self, above: bool, cx: &mut Context<Self>) {
+        if above != self.above_rows {
+            self.above_rows = above;
+            cx.notify();
+        }
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,7 +315,7 @@ impl Render for Progress {
             // Below rows it is only as high as it has to be.
             return region
                 .when(
-                    !run.is_some_and(|run| errors::has_rows_above(run)),
+                    !self.above_rows && !run.is_some_and(|run| errors::has_rows_above(run)),
                     |region| region.h_full(),
                 )
                 .child(self.failure.clone())
@@ -355,21 +365,26 @@ impl Render for Progress {
         let to_password = self.to_password(cx);
         let offers = run.is_some_and(|run| offers_cancel(workspace, run));
         let runs = self.offers_run(cx);
+        let words = match self.above_rows {
+            // As an error stands there.
+            true => v_flex().items_start().px(px(12.)).pt(px(10.)).pb(px(12.)),
+            false => v_flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .p(px(16.))
+                .text_center(),
+        };
         region
-            .h_full()
+            .when(!self.above_rows, |region| region.h_full())
             .child(match works {
                 true => parts::running_line(palette),
                 false => div().flex_none().h(px(2.)),
             })
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .justify_center()
+                words
                     .gap(px(10.))
-                    .p(px(16.))
-                    .text_center()
                     .text_size(tokens::size::BODY)
                     .child(
                         div()

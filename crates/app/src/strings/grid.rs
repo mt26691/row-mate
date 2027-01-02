@@ -110,6 +110,16 @@ pub fn bar(
     said
 }
 
+/// For rows that stand below the words of a newer run, which has none. `ago` is when theirs ended.
+pub fn from_before(run: &Run, ago: &str) -> String {
+    let (these, are) = match run.tally.rows {
+        1 => ("This", "is"),
+        _ => ("These", "are"),
+    };
+    let rows = numbers::rows(run.tally.rows);
+    format!("{these} {rows} {are} from the run before, {ago}.")
+}
+
 pub fn failed_after(rows: u64) -> String {
     format!("Failed after {}", numbers::rows(rows))
 }

@@ -368,13 +368,7 @@ fn a_run_lets_go_of_an_outdated_connection_first() {
         .unwrap();
     assert_eq!(desk.session(tab), Some(SessionState::Outdated));
     let applied = desk.run_all(tab).unwrap();
-    let [
-        Effect::DropResult { .. },
-        first,
-        Effect::StartRun { .. },
-        ..,
-    ] = &applied.effects[..]
-    else {
+    let [first, Effect::StartRun { .. }, ..] = &applied.effects[..] else {
         panic!("{:?}", applied.effects)
     };
     assert_eq!(*first, end);

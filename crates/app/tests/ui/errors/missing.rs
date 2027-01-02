@@ -98,6 +98,31 @@ fn a_table_of_another_schema_is_named_as_it_has_to_be_written(cx: &mut TestAppCo
     }
 }
 
+/// Written like that, it would be the next error.
+#[gpui_kit::test]
+fn only_what_the_error_is_about_is_offered(cx: &mut TestAppContext) {
+    for (text, at, code, says) in [
+        (
+            "SELECT * FROM billing.refund",
+            "billing",
+            "42P01",
+            "billing does not have a refund now.",
+        ),
+        (
+            "SELECT billing.orders(1)",
+            "billing",
+            "42883",
+            "billing does not have an orders now.",
+        ),
+    ] {
+        let opened = fails(text, Some(at), code, cx);
+        let says = format!(
+            "Tandem has read the schema again. {says} The name may belong to another schema or source."
+        );
+        assert_eq!(found(&opened, cx), Some(says));
+    }
+}
+
 #[gpui_kit::test]
 fn a_schema_that_does_not_exist_is_named(cx: &mut TestAppContext) {
     let opened = fails("SELECT * FROM biling.x", Some("biling"), "42P01", cx);

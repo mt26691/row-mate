@@ -46,8 +46,11 @@ pub struct Workspace {
     as_stored: BTreeSet<TabId>,
     storage: StorageState,
     set_aside: Option<SetAside>,
-    /// All of this session. One that its tab no longer names is over or about to be, and then its rows are gone.
+    /// All of this session. One that its tab no longer names is over or about to be, and then its rows are gone, unless
+    /// they are in `before`.
     runs: BTreeMap<RunId, Arc<Run>>,
+    /// The run whose rows a tab still shows, because its newest one has brought nothing that could take their place.
+    before: BTreeMap<TabId, RunId>,
     /// What the runtime was told to save last, or what it has read.
     saved: Arc<StoredWorkspace>,
 }
@@ -107,6 +110,7 @@ impl Workspace {
             storage: StorageState::default(),
             set_aside,
             runs: BTreeMap::new(),
+            before: BTreeMap::new(),
             saved: Arc::default(),
         };
         let layout = workspace.layout.clone();
@@ -349,6 +353,12 @@ impl Workspace {
 
     pub fn run(&self, id: RunId) -> Option<&Arc<Run>> {
         self.runs.get(&id)
+    }
+
+    /// An earlier run of this tab whose rows are still there to be seen, because the newest one has had no answer from
+    /// the server: it waits for it, could not connect, or was not sent. Nobody loses rows to a run that brings none.
+    pub fn rows_before(&self, tab: TabId) -> Option<&Arc<Run>> {
+        self.run(*self.before.get(&tab)?)
     }
 
     fn to_save(&self) -> StoredWorkspace {

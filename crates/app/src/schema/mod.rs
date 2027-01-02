@@ -545,26 +545,33 @@ impl Tree {
 
     // ------------------------------------------------------------ the mouse
 
-    fn pressed(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Chooses the row that the person saw there, and says where it is by now. `None` if it has gone since.
+    fn pressed(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
         self.by_key = false;
         self.focus.focus(window, cx);
+        let at = self.at(key)?;
         self.go(at, cx);
+        Some(at)
     }
 
     fn clicked(
         &mut self,
-        at: usize,
+        key: &Key,
         event: &ClickEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pressed(at, window, cx);
+        // Between two clicks another row can come to where the mouse is.
+        let again = event.click_count() == 2 && self.selected_key().as_ref() == Some(key);
+        let Some(at) = self.pressed(key, window, cx) else {
+            return;
+        };
         let what = self.rows.get(at).map(|row| &row.what);
         let at_once = matches!(
             what,
             Some(What::Group(_) | What::Source(..) | What::Unusable(..))
         );
-        if at_once || event.click_count() == 2 {
+        if at_once || again {
             self.open(at, window, cx);
         }
     }

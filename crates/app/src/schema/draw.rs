@@ -69,7 +69,7 @@ impl Tree {
             return div().into_any_element();
         };
         let element = match (&row.what, &self.rename) {
-            (What::Message(_, message), _) => self.draw_message(at, row, message, look, cx),
+            (What::Message(_, message), _) => self.draw_message(row, message, look, cx),
             (What::Group(group), Some(rename)) if group.name.is_same(&rename.group) => {
                 self.draw_rename(row, rename, look, cx)
             }
@@ -77,21 +77,14 @@ impl Tree {
                 .w_full()
                 .border_t_1()
                 .border_color(theme::palette(cx).line)
-                .child(self.draw_line(at, row, HEADING - px(1.), look, cx))
+                .child(self.draw_line(row, HEADING - px(1.), look, cx))
                 .into_any_element(),
-            _ => self.draw_line(at, row, ROW, look, cx),
+            _ => self.draw_line(row, ROW, look, cx),
         };
         self.with_target(at, element, cx)
     }
 
-    fn draw_line(
-        &self,
-        at: usize,
-        row: &Row,
-        height: Pixels,
-        look: Look,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn draw_line(&self, row: &Row, height: Pixels, look: Look, cx: &Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let key = row.key();
         let id = match look.stuck {
@@ -127,7 +120,7 @@ impl Tree {
         let line = match quiet {
             true => line.child(div().min_w_0().truncate().child(row.name())),
             false => line
-                .children(self.arrow(at, row, cx))
+                .children(self.arrow(row, cx))
                 .children(icon(row, palette))
                 .child(name(row, cx))
                 .children(production(row, palette))
@@ -140,14 +133,19 @@ impl Tree {
         self.with_drag(line, row, cx)
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |tree, event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    tree.pressed(at, window, cx);
-                    tree.open_menu(at, event.position, window, cx);
+                cx.listener({
+                    let key = key.clone();
+                    move |tree, event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        if let Some(at) = tree.pressed(&key, window, cx) {
+                            tree.open_menu(at, event.position, window, cx);
+                        }
+                    }
                 }),
             )
-            .on_click(cx.listener(move |tree, event: &ClickEvent, window, cx| {
-                tree.clicked(at, event, window, cx);
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |tree, event: &ClickEvent, window, cx| tree.clicked(&key, event, window, cx)
             }))
             // It would lie over the menu, which opens where the mouse is.
             .when(self.menu.is_none(), |line| {
@@ -178,7 +176,7 @@ impl Tree {
     }
 
     /// The place before the name. Free if there is nothing to unfold, and not there for a column.
-    fn arrow(&self, at: usize, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
+    fn arrow(&self, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
         if matches!(row.what, What::Column(..)) {
             return None;
         }
@@ -190,20 +188,22 @@ impl Tree {
             true => IconName::ChevronDown,
             false => IconName::ChevronRight,
         };
+        let key = row.key();
         let arrow = place
             .id("arrow")
             // Easier to hit than what is seen.
             .child(
                 div()
-                    .id(SharedString::from(format!("arrow/{}", row.key().path())))
+                    .id(SharedString::from(format!("arrow/{}", key.path())))
                     .test_support()
                     .m(px(-5.))
                     .p(px(5.))
                     .child(parts::small(icon).text_color(theme::palette(cx).text_3))
                     .on_click(cx.listener(move |tree, _, window, cx| {
                         cx.stop_propagation();
-                        tree.pressed(at, window, cx);
-                        tree.fold(at, cx);
+                        if let Some(at) = tree.pressed(&key, window, cx) {
+                            tree.fold(at, cx);
+                        }
                     })),
             );
         Some(arrow.into_any_element())
@@ -211,7 +211,6 @@ impl Tree {
 
     fn draw_message(
         &self,
-        at: usize,
         row: &Row,
         message: &Message,
         look: Look,
@@ -269,7 +268,9 @@ impl Tree {
                     .mt(px(4.))
                     .children(self.draw_buttons(&key.path(), &message.buttons, cx)),
             )
-            .on_click(cx.listener(move |tree, _, window, cx| tree.pressed(at, window, cx)));
+            .on_click(cx.listener(move |tree, _, window, cx| {
+                tree.pressed(&key, window, cx);
+            }));
         element.into_any_element()
     }
 }

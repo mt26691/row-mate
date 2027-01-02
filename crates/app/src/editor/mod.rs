@@ -21,6 +21,7 @@ mod statements;
 #[cfg(test)]
 mod tests;
 mod text;
+mod typing;
 
 pub(crate) use place::Place;
 pub(crate) use progress::{Asked, Progress};
@@ -687,6 +688,7 @@ impl Render for Editor {
                         .line_height(relative(tokens::line::EDITOR))
                         .font_features(plain()),
                 )
+                .child(typing::typing(self.state.clone()))
                 .children(self.bracket(cx))
                 .children(self.mark(cx)),
         )

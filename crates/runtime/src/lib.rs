@@ -49,7 +49,7 @@ mod statement;
 mod workers;
 
 pub use answers::Answers;
-pub use catalog::{Catalogs, Found, FoundIn, Hit, Missing, Thing, Unread, WhyNot};
+pub use catalog::{Catalogs, Found, FoundIn, Hit, Missing, Sought, Thing, Unread, WhyNot};
 pub use ids::Ids;
 pub use pending::Pending;
 pub use results::{Cell, HumanResults, MEMORY_CAP, ResultRows};

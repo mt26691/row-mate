@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::tabs::text_of;
-use gpui_kit::{ClipboardItem, MouseButton, test::ClickOptions};
+use gpui_kit::{
+    ClipboardItem, Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    test::ClickOptions,
+};
 use tandem_core::RunTarget;
 
 fn texts(opened: &Opened, cx: &mut TestAppContext) -> Vec<String> {
@@ -67,6 +70,96 @@ fn a_double_click_opens_a_view_and_a_partition(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(opened.connector.statements().len(), 2);
+}
+
+/// A table that somebody makes moves all below it, and the mouse stays where it is.
+#[gpui_kit::test]
+fn a_double_click_opens_only_what_its_first_click_chose(cx: &mut TestAppContext) {
+    const TABLES: [&str; 2] = ["order_notes", "payments"];
+    let with = |names: &[&str]| {
+        let tables = names.iter().map(|name| table("public", name, &[]));
+        Schema {
+            relations: relations(tables),
+            ..Schema::new("public")
+        }
+    };
+    let given = Given::new().source("orders-dev");
+    let is = |schema: Schema| {
+        let list = schema_list(std::slice::from_ref(&schema));
+        given.connector.set_catalog(list, vec![schema]);
+    };
+    is(with(&TABLES));
+    let connector = given.connector.clone();
+    let opened = given.open(cx);
+    unfold_public(&opened, cx);
+    let row = |name: &str| ElementId::Name(format!("1/public/table/{name}").into());
+    let on_payments = opened.look(cx, |window, _| {
+        window.find(row("payments")).bounds().center()
+    });
+    let click = |count: usize, cx: &mut TestAppContext| {
+        opened.look(cx, |window, cx| {
+            let down = MouseDownEvent {
+                position: on_payments,
+                click_count: count,
+                ..MouseDownEvent::default()
+            };
+            let up = MouseUpEvent {
+                position: on_payments,
+                click_count: count,
+                ..MouseUpEvent::default()
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+    };
+    click(1, cx);
+    assert_on(&opened, "1/public/table/payments", cx);
+    let more = with(&["a_new_one", TABLES[0], TABLES[1]]);
+    connector.set_catalog(schema_list(std::slice::from_ref(&more)), vec![more]);
+    opened.look(cx, |_, cx| {
+        let desk = opened.desk.read(cx);
+        let source = desk.workspace().sources().next().unwrap().clone();
+        desk.runtime().catalogs().read_all_again(&source);
+    });
+    opened.pass(cx, TOLD);
+    assert_on(&opened, "1/public/table/payments", cx);
+
+    click(2, cx);
+    assert_eq!(texts(&opened, cx), [""; 0], "nobody has chosen that one");
+    assert_on(&opened, "1/public/table/order_notes", cx);
+    click(1, cx);
+    click(2, cx);
+    assert_eq!(texts(&opened, cx), ["SELECT * FROM public.order_notes;"]);
+}
+
+/// The person saw `orders` there, and it has gone before the next picture.
+#[gpui_kit::test]
+fn a_click_means_the_row_that_was_seen(cx: &mut TestAppContext) {
+    let opened = shop().source("billing-dev").open(cx);
+    unfold_public(&opened, cx);
+    opened.look(cx, |window, cx| {
+        let position = window.find(ORDERS).bounds().center();
+        let fold = Keystroke::parse("left").unwrap();
+        window.dispatch_keystroke(fold, cx);
+        let (down, up) = (MouseDownEvent::default(), MouseUpEvent::default());
+        let (down, up) = (
+            MouseDownEvent {
+                position,
+                click_count: 1,
+                ..down
+            },
+            MouseUpEvent {
+                position,
+                click_count: 1,
+                ..up
+            },
+        );
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+    assert!(!there(&opened, ORDERS, cx));
+    assert_on(&opened, PUBLIC, cx);
+    assert_eq!(texts(&opened, cx), [""; 0]);
 }
 
 /// What the person has written there is not taken away, and nothing is written over it.
