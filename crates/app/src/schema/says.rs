@@ -60,6 +60,10 @@ pub(super) fn at_end(row: &Row, filtering: bool) -> AtEnd {
             AtEnd::Nothing
         }
         What::Schema(schema) => schema_end(schema.end).map_or(AtEnd::Nothing, AtEnd::whole),
+        What::System(system) => {
+            let found = system.found.map(text::found);
+            found.map_or(AtEnd::Nothing, AtEnd::whole)
+        }
         What::Folder(_, _, Count::Of(all)) => AtEnd::whole(count(*all as u64)),
         What::Folder(_, _, Count::NotRead) => AtEnd::whole(text::NOT_READ),
         What::Extension(_, extension) => AtEnd::whole(match extension.found {
@@ -181,6 +185,10 @@ pub(super) fn read_out(row: &Row, is_lost: bool, filtering: bool) -> String {
             };
             says::schema(&name, end.as_deref())
         }
+        What::System(system) => match system.found {
+            Some(hits) => says::folder(&name, &text::found(hits)),
+            None => name.to_string(),
+        },
         What::Folder(_, _, Count::Of(all)) => says::folder(&name, &count(*all as u64)),
         What::Folder(_, _, Count::NotRead) => says::folder(&name, text::NOT_READ),
         What::Extension(_, extension) => says::extension(
@@ -290,11 +298,12 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>, seen: &Seen, filtering: bo
             cut_name.into_iter().chain(age).collect()
         }
         What::Schema(schema) => {
-            let mut all = branch.into_iter().flat_map(Branch::schemas);
+            let mut all = branch.into_iter().flat_map(Branch::listed);
             let info = all.find(|one| one.name == schema.name);
             comment = info.and_then(|info| info.comment.as_ref());
             all_if(matches!(schema.end, End::Tables(_)))
         }
+        What::System(system) => vec![text::system(&system.schemas)],
         What::Extension(schema, extension) => {
             let holds = match extension.found {
                 Some(_) => holds(schema, &extension.name),
@@ -392,6 +401,7 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
         What::Function(schema, at) => of(Some(&schema.name), &function(schema, *at).name),
         What::Type(schema, at) => of(Some(&schema.name), &user_type(schema, *at).name),
         What::Group(_)
+        | What::System(_)
         | What::Folder(..)
         | What::Part(..)
         | What::Quiet(..)
