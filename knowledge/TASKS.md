@@ -2,30 +2,33 @@
 
 The plan from which Tandem is built. The technical lead owns this file, the main session updates the statuses. Ids never change, also when a task moves to another slice.
 
-**Find your task:** T1xx is in slice S1, T2xx in S2, and so on. Read [what holds for every task](#what-holds-for-every-task) once, then only your task, its feature in `FEATURES.md` and what `CRATES.md` lists for your crate.
+**Find your task:** T1xx is in slice S1, T2xx in S2, and so on. T20xx is in G1 and T21xx in B1. Read [what holds for every task](#what-holds-for-every-task) once, then only your task, its feature in `FEATURES.md` and what `CRATES.md` lists for your crate.
 
 ## Slices
 
-A slice is finished and on `main` before the next one starts. The dates only divide the time that is left. They are checkpoints, not estimates; correct them after S1, when the real pace is known.
+A slice is finished and on `main` before the next one starts. Only what a slice names as built beside another one may start earlier. The dates only divide the time that is left. They are checkpoints, not estimates. G1 and B1 came in on 01-02, so all later ones moved, and S11 and S12 lost theirs.
 
 | Slice | What a person can do afterwards | Features | On `main` by (UTC) | Status |
 | --- | --- | --- | --- | --- |
 | [S0](#s0-the-workshop) | Nothing yet. Engineers can build, check and photograph. | none, removes risks | 01-01 15:00 | `done` |
 | [S1](#s1-ask-a-database-a-question) | Connect, run a statement, scroll the rows, cancel | SRC-1, EDIT-3, EDIT-5, RUN-1, RUN-2, GRID-1 | 01-01 22:00 | `done` |
 | [S2](#s2-tabs-that-survive-and-a-schema-to-browse) | Work in many tabs that survive a crash, browse tables, group sources | TAB-1, TAB-2, SCH-1, SCH-3, SRC-2, SRC-8, APP-1, APP-5, the colours of EDIT-1 | 01-02 02:30 | `doing` |
-| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 10:00 | `todo` |
-| [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-02 15:30 | `todo` |
-| [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-02 20:30 | `todo` |
-| [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-03 02:00 | `todo` |
+| [G1](#g1-the-databases-of-a-google-cloud-project) | Pick a Google Cloud project, tick its AlloyDB and Cloud SQL databases, have them as sources | GCP-1 to GCP-6 | 01-02 08:00 | `todo` |
+| [S3](#s3-claude-code-sees-what-i-see) | Connect Claude Code and ask it about what is on screen | AGT-1, AGT-2, AGT-3, AGT-4, AGT-5, AGT-12, SAFE-1, SAFE-2 | 01-02 13:30 | `todo` |
+| [B1](#b1-bigquery-with-the-price-before-the-run) | Ask BigQuery, know the price before, never pay more than agreed | BQ-1 to BQ-11 | 01-02 19:30 | `todo` |
+| [S4](#s4-the-agent-works-in-my-tabs) | Let the agent open and edit tabs beside them | AGT-5, AGT-6, AGT-7, AGT-8, AGT-13, TAB-4, EDIT-6 | 01-03 01:00 | `todo` |
 | | **Half of the time is gone at 01-03 02:15. See [if time runs out](#if-time-runs-out).** | | | |
-| [S7](#s7-write-without-fear) | Change data, with a transaction they control | SRC-3, RUN-4, RUN-5, RUN-6, RUN-7 | 01-03 08:00 | `todo` |
-| [S8](#s8-the-agent-asks-i-decide) | Approve, commit or refuse what the agent wants to write. **Phase 2 gate.** | APR-1 to APR-6 | 01-03 16:30 | `todo` |
-| [S9](#s9-find-keep-take-away) | Keep queries and results, export, explain. **Phase 1 gate.** | GRID-3, GRID-7, GRID-8, LIB-2, PLAN-1, APP-2 | 01-03 22:30 | `todo` |
-| [S10](#s10-talk-about-results) | Hand things to the agent, take notes, review its day | AGT-10, AGT-11, GRID-10, NOTE-1, SAFE-3 | 01-04 04:00 | `todo` |
-| [S11](#s11-know-the-database) | Look up definitions, follow keys, run scripts | SCH-2, GRID-6, GRID-9, EDIT-1, RUN-3, LIB-3, LIB-4 | 01-04 09:00 | `todo` |
-| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4, APP-6, APP-7, APP-8, SRC-5, TAB-3 | 01-04 13:00 | `todo` |
+| [S5](#s5-the-agent-reads-on-its-own) | Let the agent run its own reads, also on production | AGT-9, SRC-4, SRC-6, SAFE-4 | 01-03 06:00 | `todo` |
+| [S6](#s6-a-morning-of-reading) | Work for a morning without missing DataGrip at every step | EDIT-2, EDIT-4, GRID-2, GRID-4, GRID-5, LIB-1 | 01-03 11:30 | `todo` |
+| [S7](#s7-write-without-fear) | Change data, with a transaction they control | SRC-3, RUN-4, RUN-5, RUN-6, RUN-7 | 01-03 17:30 | `todo` |
+| [S8](#s8-the-agent-asks-i-decide) | Approve, commit or refuse what the agent wants to write. **Phase 2 gate.** | APR-1 to APR-6 | 01-04 02:00 | `todo` |
+| [S9](#s9-find-keep-take-away) | Keep queries and results, export, explain. **Phase 1 gate.** | GRID-3, GRID-7, GRID-8, LIB-2, PLAN-1, APP-2 | 01-04 08:00 | `todo` |
+| [S10](#s10-talk-about-results) | Hand things to the agent, take notes, review its day | AGT-10, AGT-11, GRID-10, NOTE-1, SAFE-3 | 01-04 13:00 | `todo` |
+| [S11](#s11-know-the-database) | Look up definitions, follow keys, run scripts | SCH-2, GRID-6, GRID-9, EDIT-1, RUN-3, LIB-3, LIB-4 | only if an earlier one saves time | `todo` |
+| [S12](#s12-make-it-yours) | Set it up their way | APP-3, APP-4, APP-6, APP-7, APP-8, SRC-5, TAB-3 | the same | `todo` |
 | | The last four hours: all proofs, a release build, the pull request. No new slice starts after 01-04 09:00. | | 01-04 17:00 | |
 | [S13 to S19](#phases-3-and-4-in-outline) | Logs, pivots, then the finish | Phases 3 and 4 | later | outline |
+| [G2, B2](#phases-3-and-4-in-outline) | Google's proxy without a terminal; parameters and drafts for BigQuery | GCP-7, GCP-8, BQ-12, BQ-13 | later | outline |
 
 **Gates.** The user said on 2027-01-01 to open pull requests and merge without waiting. At the gates after S8 and S9 the main session shows the result and continues.
 
@@ -33,14 +36,15 @@ A slice is finished and on `main` before the next one starts. The dates only div
 
 - **S1 and S2 come first** because the agent needs a workspace: tabs, a catalog and results.
 - **The agent comes third, in steps of growing risk:** it sees, it edits, it reads, it asks to write. Each step is useful alone and proves the protection the next one needs. Masking is tried first on results the human loaded, where an error hides too much instead of running something.
+- **G1 and B1 were asked for by the user on 01-01.** G1 comes right after S2, while the form and the groups are fresh, and builds what B1 needs as well. B1 comes after S3, which is the heart of the product. What of B1 has no screen is built beside S3.
 - **No writing before S7, for the human either.** Until then every session starts read-only, and the status bar says "This version only reads". This is a default, not a sandbox. Phase 1 asks for a day of read-only work, and one write path then serves both of you.
 - **Moved behind the first agent features:** writing (RUN-3 to RUN-7, SRC-3), saved queries, export, plans, palette, object details, following keys, settings. All are Phase 1.
 
 ### If time runs out
 
-- **With half the time, stop after S6.** `main` is then a read-only client that a person and an agent share, with masking and audit. No write path of ours exists, so none is half built. S7 and S8 are the next best pair, but S7 alone is fine too.
-- Cut from the back: S12 first, then S11. Expect S12 not to be reached.
-- A late slice may drop one feature whole, never half: GRID-5 in S6, APR-5 in S8, GRID-7 in S9, AGT-10 in S10. The feature moves to the next slice and its entry points stay hidden.
+- **The first good place to stop is after S6.** It was due at half time. With G1 and B1 before it that is 01-03 11:30, and at half time `main` has S4. After S6, `main` is a read-only client that a person and an agent share, with masking and audit. No write path of ours exists, so none is half built. S7 and S8 are the next best pair, but S7 alone is fine too.
+- Cut from the back. S11 and S12 have no date any more: that is what G1 and B1 cost. With them go settings, keymaps, scripts, object details and following keys.
+- A late slice may drop one feature whole, never half: GCP-5 in G1, BQ-3 in B1, GRID-5 in S6, APR-5 in S8, GRID-7 in S9, AGT-10 in S10. The feature moves to the next slice and its entry points stay hidden.
 - Never cut: a proof, the review, or a check about writes, masking or typed text.
 
 ## What holds for every task
@@ -88,6 +92,7 @@ Some checks need something that a later slice builds. They are due there.
 
 | Feature | What is still open | Due in |
 | --- | --- | --- |
+| Table "What a BigQuery source changes" | Each slice that builds a feature of it does what stands there | S4 to S12 |
 | AGT-2, AGT-5 | Revoke and pause during a query | S5 |
 | AGT-4 | Mode Read, and Read as default on production | S5 |
 | AGT-13 | Twenty `query_status` calls add one line | S5 |
@@ -95,18 +100,20 @@ Some checks need something that a later slice builds. They are due there.
 | GRID-1 | Copying a selection equals `psql` | S6 |
 | AGT-12, AGT-8 | Parameter values are masked, and a value the human is typing is not replaced | S6 |
 | TAB-1, TAB-2 | Parameter values return with a tab | S6 |
+| BQ-5, BQ-8 | The history has the bytes that were billed. `STRUCT` and `ARRAY` open in the viewer. | S6 |
 | EDIT-6 | Parameters and filters, then search, then notes | S6, S9, S10 |
 | RUN-2 | A read that times out in an open transaction keeps the 37 changed rows | S7 |
 | SRC-4 | Manual commit on production; "Read-only for me" refuses a write | S7 |
 | RUN-1, TAB-1, SRC-2 | Cancelling, closing and removing ask about an open transaction | S7 |
-| SCH-1 | The schema is read again after DDL | S7 |
 | AGT-4, AGT-9, SRC-6 | Mode "Write, ask"; hostile cases in it; write grants in the role script | S8 |
 | SRC-4, AGT-5 | A waiting write is stopped by relabelling and by a pause | S8 |
 | SAFE-1 | Columns filled by an approved write are masked | S8 |
 | RUN-6, RUN-7 | What the agent is told | S8 |
+| GCP-1, GCP-5 | The two entries in the palette | S9 |
+| BQ-7, GRID-8 | "All rows" reads the finished job and runs nothing again | S9 |
 | TAB-1, AGT-12 | Notes return with a reopened tab, and reach the agent | S10 |
 | AGT-8 | A refused undo offers earlier versions | S12 |
-| GRID-1 | Switching the time zone | S12 |
+| GRID-1, BQ-8 | Switching the time zone | S12 |
 | APP-4, GRID-9 | The parts about logs | Phase 3 |
 
 RUN-5 works the other way round: its rule about text the agent changed is already built in S4, because the danger starts there.
@@ -120,6 +127,8 @@ None of these blocks a slice. Until they are done, the app is **not proven on a 
 | T007 | Run one script on the Mac: frame times of the grid, Vietnamese typing while an agent edits | ADR 1: own grid, or Tauri. Only `app` would be rewritten. |
 | T1210 | Mac: VoiceOver, macOS Keychain, cold start, key press to paint, a second monitor, SF fonts | Becomes tasks |
 | T113, T312 | One real source and the user's own Claude Code | Becomes tasks |
+| T2015 | A project with AlloyDB over the user's usual network, and the free commands of `facts/bigquery.md`. The commands need no Tandem and can run today. | Without a way to the address: G2 moves forward. If the log of `bq` looks different: ADR 8, its fallback, before B1 is built. |
+| T2119 | A BigQuery dataset of a few MiB, for less than one cent | Becomes tasks. Until then "not proven against Google". |
 | S13 | A Google Cloud project, to count requests with `--log-http` | Lower the budget |
 | S19 | Apple signing certificate | No signed installer |
 
@@ -276,7 +285,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **For T112:** open the store before `Ids::open`, because the store holds the lock of the folder. Set a panic hook before `Runtime::start`: ours calls the one it finds, except for panics that it stopped, whose text it never prints. A panic in a task that a connector started by itself does reach the usual hook, with its text. At the end call `Workers::finish`, which blocks for 2 s at most.
 - **For T115:** the store takes Boolean, Int8 to Int64, UInt8 to UInt32, Date32, Timestamp in microseconds, and the three text types of Arrow. Another type ends the run as `Broken`.
 - **For T116:** rows live in `Effects::results`, and nothing limits them yet: a run of 1,000,000 wide rows can fill the memory.
-- **For S2 (T201, T202):** no effect tells the runtime that a tab was closed or a source removed, so their sessions stay open until the app ends. The same goes for the 10 idle minutes of ADR 6.
+- **For S2 (T201, T202):** done with T214, except the 10 idle minutes of ADR 6.
 - **For T703 and T707:** if a connection died while its tab was idle, the next run ends as `ConnectionLost` and the one after it connects again. Nothing is ever sent twice. SRC-3 in S7 wants better for reads.
 - **Not limited:** connecting has no time limit here, only the human's cancel. A connector that blocks its thread takes one of 2 to 4 workers until it returns.
 - **Measured:** `cargo test --release -p tandem-runtime --test runtime speed -- --ignored --nocapture`.
@@ -328,7 +337,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Done when:** NULL, empty text, spaces and the word NULL look different. The bar says "500 rows, more available", then "all loaded". After 60 s it offers "Rerun to load more". 1,000,000 rows scroll to the end.
 - **How it works** is in the header of `grid/mod.rs`. How a value looks is in `grid/value.rs` and, for the person, in `DESIGN.md`.
 - **For S6, copying:** take the text from `value::exact`, never from what is shown. It is what `psql` prints, also where the cell shows `true` for `t` or UTC for another offset. It is tested against the table in `connector-postgres/src/read/values.rs`.
-- **For S6, the rest:** one active cell is all there is. Right click and Shift+F10 do nothing on purpose. Until the value viewer exists, a long value is read by widening its column, up to 2,000 px, or with `substr()`. Sorting needs the numbers of rows between the kit's row and ours in `Rows::look`.
+- **For S6, the rest:** one active cell is all there is. A right click does nothing on purpose, and Shift+F10 opens the menu of the tab until the grid handles `ShowContextMenu` itself. Until the value viewer exists, a long value is read by widening its column, up to 2,000 px, or with `substr()`. Sorting needs the numbers of rows between the kit's row and ours in `Rows::look`.
 - **For APP-4:** the time zone is one function, `time::moment`, and the words "Times in UTC" in the status bar. The server's own text in another `DateStyle` is shown as it came, with its own offset or none, so a session should ask for ISO.
 - **For `core` and the connectors:** a statement without a result is named by its first word, "SET is done". The command tag of the server would be better and does not get here. Nor does the memory cap, so the bar says "The memory for results is full" and not "512 MB".
 - **For T113:** ids are `results-bar`, `run-state`, `run-more`, `run-older`, `load-more`, `rerun`, `run-again`, `rows-refused`, `rows-announced`, `rows`, `table`, `rows-empty`, `rows-empty-more`; a cell is `table-cell` with the row times 2³² plus the column, and column 0 has the row numbers. F6 goes between text and rows. What a statement does in the fake connector is in the header of `examples/look.rs`.
@@ -345,7 +354,7 @@ thrown away · removes a risk of AGT-8 · before T401
 - **Order and ends** are in `ARCHITECTURE.md`, section 4. Measured in a release on Xvfb, 15 starts each: first picture after 177 ms, and 175 ms before this task.
 - **For T113:** `App::start_in(&home, …)` starts with a home of its own, and a second call with the same home finds what the first left. `add_source(name, address)` adds one through the form, which is the known source: nothing of ours writes into the database past the store. `life.rs` runs with every slice and covers starting, ends, refusals and the log. It takes about 25 s.
 - **For T210:** the second copy says "Tandem is already open" in a window of its own and ends with 1 when it is closed.
-- **For T203 and T208:** a folder that cannot be written or a damaged file ends the start with a sentence, see `app/src/strings/trouble.rs`. The design wants to go on working in both cases.
+- **What ends the start with a sentence** is in `app/src/strings/trouble.rs`. Since T208 a damaged file and a folder that can only be read do not.
 - **To look at on a Mac:** ⌘Q and the red button while a run is open, `tandem.log` ends with `end took=…`; quitting from the Dock and logging out; the dialog of the keychain for a build without a signature; starting a second copy with `open -n`; that a panic leaves its place in the log, since there it may not unwind through the system's code.
 
 **T113 · Proof of S1** · `done` · **UI** · **part needs the user**
@@ -402,7 +411,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211`
+`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211 → T216`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
@@ -411,7 +420,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **`core`:** `WorkspaceId` (C7 in `FEATURES.md`), `Stored` with `StoredSources` and `StoredWorkspace`, `ClosedTab`, `NoRun`, `Layout`, `StorageState`, `SetAside`, `GroupName`, `PasswordQuestion`, `SessionState`, `Removal`; the trait `WorkspaceStore`; the commands `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `SetTabSource`, `EndSession`, `SetLayout`, `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `StorePassword`, `AnswerPassword`, `SessionChanged`, `CatalogChanged`, `StorageChanged`.
 - **`connector-api`:** `Session::catalog` with `CatalogScope`, `CatalogPart` and `CatalogSink`; `CatalogView`, `Relation`, `Column`, `Key`, `Index`, `Partitions`; `Language::build` with `StatementWish`.
 - **Changed on the way:** there is no `CopySource`, because a copy is `AddSource` without the password. `EndSession`, `SessionChanged`, `StorePassword` and `AnswerPassword` are new, because the design needs them.
-- **Nobody has this yet,** all of it in `runtime`: saving after 500 ms with `StorageChanged` and "Try saving again" (best with T203); the password question, removing, forgetting, `SessionChanged`, `EndSession`, `SaveSources` and testing a changed source with the password it has (T214). Until then `effects.rs` logs an error, and the workspace refuses what leads there.
+- **Left to `runtime`,** and built since in T203 and T214: saving after 500 ms with `StorageChanged` and "Try saving again" (best with T203); the password question, removing, forgetting, `SessionChanged`, `EndSession`, `SaveSources` and testing a changed source with the password it has (T214).
 - **For T202:** `apply` answers `NotBuilt`; remove the variant with the last command. `Workspace::new` has to turn the run that a stored tab names into `NoRun::Restarted`, and every change of tabs or layout ends with one `SaveWorkspace`. `Tab::from_text` may look only at the beginning of the text, or a key takes longer than 1 ms. Let the revision of a restored tab jump ahead: up to 500 ms of typing can be lost, and an agent could hold the same number for another text. `SetGroup` and `RenameGroup` change unreadable sources too. Renaming a group also renames it in `Layout::folded`, but joining two or emptying one leaves the old name there, so that Undo brings the group back folded as it was.
 - **For T203:** `Store::stored` is what the app starts with, and `set_aside` belongs there. `group` needs a column. What stands there and cannot be a `GroupName` is no group, and never a reason to lose the source. `save_sources` is one transaction, and writes only the group of a source that it cannot read. A full disk is `StoreError::DiskFull`, which nothing reports yet. In `save_workspace`, compare tabs with `Arc::ptr_eq` first.
 - **For T204:** `contract::check_catalog` is the definition of done, on 15 to 19. Report `DatabaseCause::DoesNotExist` for what a statement or a schema names and nobody finds. `PostgresLanguage::build` quotes every name; it should quote only where that is needed.
@@ -425,46 +434,142 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Measured:** looking at all names of 5,000 tables with 20 columns each, lower case and all, takes a debug build less than 50 ms; the test stops there.
 - **Not in here:** checks, triggers and sizes of tables (S3, S11), and the height of the editor in a tab, which no document asks to keep.
 
-**T202 · Tabs open, move, close and come back** · `todo`
+**T202 · Tabs open, move, close and come back** · `done`
 `core` · TAB-1, SRC-2 · after T201
 - **Done when:** naming follows TAB-1. The 101st closed tab drops the oldest. Changing the source runs nothing. Removing a source leaves its tabs with their text. An agent cannot close or rename.
+- **Decided on the way:** a tab that an agent opens does not come to the top. Reopening a tab of the right side splits the window again. A refused removal leaves the runs cancelled and the connections closed, but the rows stay. A new host ends the open question for a password, so that its answer does not go to the old one.
+- **For T214, the rest in `runtime`** (the list is under T201): work in the order of the effects. Wait for the saves that are under way, then remove a source; afterwards nothing may save it, and after a refusal the workspace saves it again. `AnswerPassword` with `AskKeychainAgain` also comes behind `SavePassword`, when a new password is typed elsewhere while a question is open. Report `SessionChanged` with `true` before the run goes on, and with `false` when that connection is gone, also if the next one follows at once: the workspace calls a connection outdated by comparing it with the newest run. `UnknownTab` as the answer means that the tab is closed. `DropResult` can also come as the answer to `RunFinished`. Until this is built, a closed tab keeps its connection until the app ends, and no tab is saved.
+- **For T203:** the workspace repairs what does not fit, such as a layout that names a tab which is gone, more than 100 closed tabs, or two spellings of a group. So hand over what is there and refuse nothing.
+- **For T206 and T208:** to bring a tab to the top, send the layout. It is refused with `UnknownTab` if it names a tab that is not on that side, so take `Workspace::layout` in the same moment. `LayoutChanged` also comes with opening, closing and moving.
+- **For T209 and T213:** nearly every command about a source that is being removed answers `TooLate`. `tests/workspace/groups.rs` shows the commands for Undo.
+- **For S5:** `SetTabSource` does not change the revision. An agent that wants to run what it saw has to name the source too, or the same text could meet another server.
 
-**T203 · Typed text is on disk after half a second** · `todo`
-`store` · TAB-2, APP-5 · after T201
+**T203 · Typed text is on disk after half a second** · `done`
+`store`, and `SaveWorkspace` and `SaveSources` in `runtime` · TAB-2, APP-5 · after T201
 - **Done when:** killing the process one second after a change loses nothing. A damaged file is set aside and kept. A read-only folder is reported, and reported again when it works. A change of format keeps a copy.
+- **For T202:** send one `SaveWorkspace` after every change, also after each key, and keep the `Arc` of every tab that did not change. `store` has a place for groups now, so `AddSource` need not refuse them any more. Accept `StorageChanged` at any moment: the first one can come before the first key.
+- **For T214:** `save_sources`, `remove_password` and `remove_source` work in `store`, and the runtime answers `SaveSources`. Remove the keychain entry first and the source afterwards, or a crash leaves a password that nobody knows of. Send the removal through the queue `Sources` in `effects.rs`, or a save that is still waiting brings the source back. A source that the disk refused is not tried again when the disk works again; only tabs are.
+- **For T206:** the same `SaveWorkspace` carries the closed tabs. As long as the disk works, a crash loses up to 500 ms of typing, and closing the app loses nothing.
+- **What `Store::open_leniently` still refuses:** `InUse`, `Newer`, `NotUpgraded`, and a first start in a folder that cannot be written. Also an update that finds the disk full, because it cannot keep the copy. `Stored::set_aside` comes at every start until something new is stored.
+- **For whoever changes the format:** add a migration and read the top of `migrations.rs`. The copy is made by itself, and `killed_at_any_moment_a_change_of_the_format_has_happened_or_it_has_not` shows that it is whole.
+- **Not limited:** a tab of 5 MB is written as a whole after each pause in typing, twice, because SQLite first writes its journal. Set-aside files and copies are never deleted.
+- **Measured:** one key with 200 tabs takes 0.2 to 0.4 ms and writes 8 KB; in a tab of 5 MB 25 ms and 10 MB. The interface thread spends about 0.1 ms on handing over a state while 5 MB are being saved (debug build). The numbers and what they are worth are in `facts/store.md`. In 200 kills no key was lost that was older than 0.51 s.
+- **Not tested:** a power cut, a Mac, and a network disk.
 
-**T214 · The runtime asks for passwords, removes sources and lets sessions go** · `todo`
+**T214 · The runtime asks for passwords, removes sources and lets sessions go** · `done`
 `runtime` · SRC-2, SRC-3 · after T202, T203
 - **Done when:** ten runs that need one password ask once, and one answer lets all of them go on or ends them. A wrong password asks again and says why. What was typed goes to the keychain only after the server has taken it. Removing takes the password out of the keychain first, and if that fails the source stays. Closing a tab, giving it another source and `EndSession` leave no connection on the server. `SessionChanged` is true in both directions. A changed source is tested with the password it has.
+- **Another host, port or role forgets the password** (SRC-2, decided on 2027-01-01). `core` does it: with `PasswordChange::Keep` the new record says `NotGiven`, written in one step with the new host, and the old password is taken out of the keychain afterwards. If the keychain refuses, the state stays `NotGiven`, so nobody reads the old one again, and the interface learns that it was left behind. Never answer with `InKeychain` there: the old password would go to the new host. The same holds for "Forget the password". A password typed later replaces the entry.
+- **How:** an interface task only sends commands and draws what the `Workspace` says. Each source has one `Login` (`runtime/src/passwords/login.rs`). Until the server has let somebody in with the newest password only one run tries, the others wait: ten runs with a wrong password are one wrong login, or the server locks the role. After that all go side by side.
+- **Changed in `core`:** `SourceConfig::is_same_login`, `Workspace::has_left_password`, `SourceChange::Forgotten` and `PasswordLeftBehind`, and `may_be_stored` in `Effect::ForgetPassword`. What the runtime said about a password before it heard that this one is forgotten is refused with `TooLate`. A run on an outdated connection ends that one first: if only the password is new, the runtime cannot see it by itself. New in `runtime`: `Runtime::test_change`.
+- **For T205:** the tree waits for the same password as the runs. Take `Passwords::ticket(source, None)` when the effect arrives, and call `Ticket::connect`. `NotConnected::Ended` means that nothing was sent: after `NoPassword` the reading is `Idle`, after `SourceChanged` the source leads somewhere else now. The question then has `run: None`. T205 closes the connection of the catalog itself.
+- **For T206:** `CloseTab`, `SetTabSource` and `EndSession` are all that it takes, and the connection is gone also if the tab was connecting, paused or running. `EndSession` cancels nothing and lets a run end first. `Workspace::session` is `None`, `Current` or `Outdated`, and true again as soon as `TabChanged` arrives. A connection that the server ended while its tab was idle still counts as open until the next run.
+- **For T206 and T209, the question:** a run that needs a password stays `Queued`, for as long as nobody answers. Until the question is drawn, the only way out is Cancel. Meanwhile the app says "is opening a session for this tab" (`strings/progress.rs`), which is not true then, so change that first. `Workspace::password_question(source)` says why, in which run the question stands, and whether it was `answered` and is being tried. Every other waiting tab shows "Waiting for the password"; "Go to the question" leads to the tab of that run. The run can change when the one that it stood at is cancelled, and `run: None` is the tree. Send `AnswerPassword`; after a refusal the same question comes again with `Refused`, so keep the field and select it. An answer that no server has seen, because it could not be reached, is tried by the next run without asking.
+- **For T207:** a click on a table of a source without a password opens the same question, so nothing of its own is needed. `Idle` after a question means "not connected", and offers to ask again.
+- **For T208:** nothing waits longer at the end: `Closer::close` lets go of everybody who waits for a password. But it waits for the keychain while that asks the human, so keep the 2 s of `Workers::finish`.
+- **For T209, the form:** ask `is_same_login(old, new)` while the human types. If not, the field is empty and says so, and `Keep` and `Forget` then do the same. "Test" is `Runtime::test_change(source, config)` as long as nobody has typed a password, and `test_source` with what was typed otherwise. The first uses the stored password only for the same login, and can take a minute longer, because the keychain may ask.
+- **For T209, the keychain:** `Saving` becomes `InKeychain`, or `OnlyThisSession` if the keychain refused or the source itself could not be saved; `StorePassword` tries again. If `has_left_password`, the keychain kept a password that nobody reads any more: say so, with the entry to delete. It ends when another one is stored or the source is removed.
+- **For T209, removing:** send `RemoveSource` with `leave_password: false`. While `removal` is `UnderWay` every command about the source is `TooLate`. `Failed(KeychainRefused)` means that nothing has changed, and only then offer `leave_password: true`. After `Failed` with an error of the disk the password is already gone from the keychain, and the state of the source says so. On a Linux without a keychain every removal is refused first, also of a source that never had a password there; say then that nothing can be left behind, if its state is `NotGiven` and `has_left_password` is false.
+- **A crash** between the keychain and the disk leaves a source without its password, never the other way round; it then asks. Two entries can stay that nobody reads: one of the old host, if the crash comes before the keychain has let go of it, and a typed one that was stored a moment before its source said so. Both go with the next password that is stored, or with the source.
+- **Repaired in T215:** this was not true for a password on its way. `Saving` on the disk counted as `InKeychain` at the next start, so an end while the keychain asked sent the password of the old host to the new one. Now only `InKeychain` does, which the keychain has confirmed for the login in that record. Whoever ends the app in those seconds types the password once more. `core` (`any_order`) and `runtime` (`restarts.rs`, with the real runtime) end the app at any step of random orders and look who got what. Since T218 the entry itself says for which login it is, so an older record cannot be wrong about it either.
+- **Nobody waits for the keychain to let go of an old password,** because it can ask the human first. The question for the new one comes before that, and until then nothing reads the entry. A test that looks into the keychain waits until the keychain itself says so.
+- **Shown against the real servers** in `desktop/tests/connections.rs`, because `runtime` may not know the connector: 15 to 19 count their connections in `pg_stat_activity` and say which role came, and the difficult server says which password was taken.
+- **Not in here:** the 10 idle minutes of ADR 6, and a check before use whether an idle connection still lives (SRC-3, S7).
 
-**T204 · The catalog is read by schema** · `todo`
+**T204 · The catalog is read by schema** · `done`
 `connector-postgres`, module `catalog` · SCH-1 · after T201
 - **Done when:** 5,000 tables, one with 400 partitions, arrive with the partitions under their parent. A schema without privileges gives its reason. Names such as `Order Items` are quoted correctly. All on 15 to 19.
+- **Built:** one read-only transaction per reading, which sees one moment. Tables come in pieces of 100, 200, 400 and then 500, functions and types at the end. What vanishes or is damaged while we read costs at most the expressions of its own table. A table that somebody has to himself is not waited for. Measured in `facts/postgres.md`: the first tables after 40 to 90 ms, 5,000 after 0.6 to 1.0 s.
+- **Changed on the way:** `quote_name` in `language/name.rs` quotes only where it is needed, and `build` uses it. `run` says `DoesNotExist` too. `check_catalog` has two new rules: a column has the type name that a result has, and a reading that was cancelled never ends as a whole one.
+- **For T205:** `DoesNotExist` comes only if the missing name stands in the statement. It does not come for a name that is missing inside a function, a setting, or an operator without a fitting type, so none of these reads a schema again. The catalog has a session of its own, so the temporary tables of a tab are never in it. `/* could not be read */` in place of a default, condition or bound means that somebody had the table to himself or that it is damaged, and no field says so. A later reading has it. A table that gets an earlier name while we read again is missing until the next reading. In a `SQL_ASCII` database, one name that is not UTF-8 makes its schema fail with the text of the server.
+- **For T207:** `⌘C` on a name has the rule of `build`, which is `Language::name`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Sequences are left out.
+- **For SCH-2 (S11) and whoever shows a definition:** a default with `CASE` has several lines. An expression in an index stands in parentheses, one in a partition key does not. An exclusion constraint is only among the indexes. An identity column is `Counter`, a `serial` is an expression with `nextval`.
 
-**T205 · The catalog is cached and searched** · `todo`
+**T205 · The catalog is cached and searched** · `done`
 `runtime`, module `catalog` · SCH-1, SCH-3 · after T204
 - **Done when:** filtering 5,000 tables takes under 100 ms. An error "does not exist" reads the schema again, once. With the catalog session cut, the cache still answers with its age.
+- **First, in `connector-api`, `connector-postgres` and `testkit`:** `extension` in `Relation`, `Function` and `UserType` is the name of the extension that brought it. `TypeKind` has `Base` and `Multirange`. `SchemaInfo::tables` leaves out the tables of extensions. If the role may not read `pg_extension`, nothing belongs to one and the number counts all tables.
+- **Nothing is read by itself.** Somebody has to call `open`. A run alone reads nothing, because that would cost a second connection for somebody who never looks at the tree. So completion (S11) has to call `open` for the list and the schemas of its path.
+- **What reads again,** which was planned for S7: a statement of class `Ddl` in a tab reads the list and every schema that was read before; inside a transaction only its `COMMIT` does. `DoesNotExist` reads the list, and then the schema that is written at the error, or else every schema that the statement writes before a dot and those of the path. This also reads one that nobody had opened, but never connects a source that nobody opened. A change while something is being read leads to one more reading after it, however many they were.
+- **Not noticed:** what others change, and what a function or `DO` changes. After `COMMIT AND CHAIN` it takes until the next `COMMIT`. That is what the age and "Read again" are for.
+- **The session** closes after 10 minutes without a question (ADR 6; the tabs get that with SRC-3). One that has died is noticed by the next question, which connects again once. No answer for a minute is an error, and the session goes.
+- **For T207, all from `Runtime::catalogs()`,** a `Catalogs` that can be cloned. No call waits:
+  - `view(&source)` is an `Arc<CatalogView>` to draw from. Take it again at every `Event::CatalogChanged`, which comes at most 30 times a second, and let the old one go at once: it is freed on another thread if nobody holds it longer than a second. A `Relation` that stayed the same is the same `Arc`.
+  - `open(&source, CatalogScope::Schemas)` when a source unfolds, and `open(&source, CatalogScope::Schema(name))` when a schema does. Call it at the click and not while drawing: after "Do not connect" it would ask again at once. It reads only what was never read, and never after an error. "Try again", "Read again" and "Read billing too" are `read_again`, Refresh of a source is `read_all_again`.
+  - The view says `UnderWay` from the moment of the call, so the ring needs no state of its own. `so_far` has the tables that have arrived, as long as nothing is known. While something is read again, and after an error, `known` still has the old content and its age.
+  - **The password:** if the source needs one, the same question comes as for a run, with `run: None`, and the view says `UnderWay` for as long as nobody answers. `password_question(source)` tells it apart from a slow server. After "Do not connect" the reading is `Idle`, what was known stays, and the next `open` of something unknown asks again.
+  - `search(&sources, text)` is a `Pending<Vec<Found>>`, one `Found` for each source. Drop the last one before the next key. Each `FoundIn` is a schema that was looked into, also without a hit, with its age, its `own` hits in the order of the tree, and those of each extension. `Hit::marks` are the bold letters, and `Hit::partitions` counts the partitions that match, also when the name of the table does not. `not_read` and `not_listed` are for the foot, each with its reason; leave out those with `is_system` while the tree hides them.
+  - `missing(&source, statement, place)` has the words for the sentence below "does not exist": the name, the schemas where the server looked, and the others that have it. Ask when nothing in the view is `UnderWay` any more. Without a place from the server there is nothing to ask. Only for a table, function or type (`42P01`, `42883`, `42704`), not for a column. **Nobody builds that sentence yet;** its words are in `schema-states`, Read again after an error.
+  - `Runtime::language(..).build(..)` makes the statement that Enter runs. It takes a moment only.
+- **Columns are not searched,** as `DESIGN.md` has it. The words of the text may stand in any order, and capitals do not matter. Vietnamese is found without its marks, as EDIT-6 wants it: `doi soat` finds `Đối soát`. A mark that was typed is meant, so `đối` does not find `doi`, and a name is found at every moment while Telex puts it together. `sales.ord` finds `orders` in the schema `Sales`.
+- **When the connection of the catalog goes:** with another host, role or database, together with everything that was read. With another password, or a forgotten one, what is being read is read to its end and everything known stays. While a source is being removed too, and only when it is really gone its catalog goes. Counted in `pg_stat_activity` on 15 to 19, `desktop/tests/connections.rs`.
+- **Whoever holds an older `Source`** cannot bring back its server: after a change or a removal, `open`, `read_again` and `view` with the old one read nothing and show nothing. An agent can be such a one.
+- **For S3:** an agent gets the same `Catalogs`, and nothing in it needs `app`. Names and comments come from the database, so they are not trusted. A search over columns would be new.
+- **Measured** in a debug build, 5,000 tables with 20 columns each: a search takes 2 to 16 ms, `view` 2 µs, `open` 40 µs. Freeing such a catalog takes 9 to 16 ms, which is why the interface never does it.
 
-**T206 · The tab bar shows every tab and restores them** · `todo` · **UI**
+**T206 · The tab bar shows every tab and restores them** · `done` · **UI**
 `app`, module `tabs` · TAB-1, TAB-2 · after T202
 - **Done when:** rename, move, duplicate, close, reopen and change of source work by key and mouse. After a restart, tabs say that results are not kept, and the server saw no statement.
+- **Decided on the way:** `⇧F10` in the text opens the menu of the tab and not the one of the text field, because Duplicate and Change source have no key of their own. Commands mean the tab that has the focus in the bar, else the one on top, and whoever closes tabs in the bar stays there. The list button keeps the room for a mark, so that nothing moves when one comes. A tab that was closed before a restart says "after a restart" when it is opened again. Until T207 the screen without a tab says "Choose a source in the sidebar".
+- **Not in here:** Save as .sql (LIB-4), the question about an open transaction. Who composes with Unikey on X11 gives a name with one Enter and not with two, because IBus sends the word and the key together.
+- **After T214:** "Nothing has connected yet" and "Not connected" go by `Workspace::session`, and until T214 reports it only a run counts as connected.
+- **For T207:** `Tabs::open` takes only a source. Send `OpenTab` with title and text through `Tabs::open_with`, which also goes there. `Tabs::turn_to` brings an unchanged tab forward with the focus. Then the words `HOW_TO_OPEN` in `strings/tabs.rs` can speak of a table. `tabs::find` finds without accents, and `Findable` says where, for the tree too. The menu of a row is `parts::menu::OpenMenu`, and its key the kit's `ShowContextMenu`.
+- **For T213:** `Editor::choose_source` lists all sources in the order of `Workspace::sources`, without groups. A source that is removed leaves its tabs with the button "Choose a source", and `T209` can rely on that. `⌘G` is free, and a field that gives a name in its place is `tabs::rename`.
 
-**T207 · The schema tree opens a table** · `todo` · **UI**
+**T207 · The schema tree opens a table** · `done` · **UI**
 `app`, module `schema` · SCH-1, SCH-3 · after T205
 - **Done when:** typing filters, and Enter opens and runs the table. An unchanged tab comes forward instead of a second one. Loading, empty, partial and failed schemas look different.
+- **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
+- **Also here:** the sentence "Tandem has read the schema again" under an error for a name that does not exist. `Catalogs::missing` has its words (T205).
+- **Where it is:** `schema/` is the whole sidebar below its heading. `rows.rs` makes the rows out of what is known, `place.rs` knows where they are, `draw.rs` draws one, `says.rs` has its words for a screen reader, the tooltip and `⌘C`. `errors/missing.rs` is the sentence under an error. The example `look` of `app` shows every state without a server; its arguments say which.
+- **Decided on the way:** the schemas of the search path stand first and those without access last, as in every mockup; `DESIGN.md` is silent about it. System schemas are not shown, and no schema is unfolded by itself. If the schema written before a name is gone, the sentence is "There is no schema biling now.", which is not in the design. Enter and the arrows that come before the filter has answered wait for what it finds (`Early` in `filter.rs`), or a fast typist runs the table that was selected before. Nothing is said about a function that exists and takes other types, nor about one without a schema that is nowhere, because the server's own functions are not read and could be meant.
+- **Measured** with 5,000 tables of 20 columns, example `measure` of `app` with `tree`, without the graphics card and without what the thread waited for a core. Release, the worst of three runs, median and longest: the wheel by 37 rows 4.1 and 12.8 ms, folding 3.6 and 6.4 ms, the wheel while everything is read again 3.6 and 6.3 ms, a letter in the filter 4.6 and 11.4 ms. A debug build takes 47 and 122 ms for the wheel, 47 and 76 ms for folding, 37 and 72 ms for a letter.
+- **Not in here, and not shown either:** "Search every source" below a missing name, and Details and Definition in the menu of a table (SCH-2).
+- **For T213:** a group is a row above `List::source` in `rows::all` and `rows::found`, with a `Key` and a `What` of its own. Then the sources are on level 2, and `level` counts from `Below`, while `step` stays as it is because a group does not push its sources in. `place` of a source counts within its group. `place.rs` keeps every parent at the top while you scroll, so leave the group out there. `Turned` is forgotten at the end, and the fold of a group is part of the layout. In a filter, `found` has no groups yet, and `DESIGN.md` wants those with a match, open and without a number. `rebuild` keeps the row under the hand where it was, whatever you add. The menu of a source is `sidebar/menu.rs`, and the foot has room for Undo in `schema/foot.rs`, above all else there.
+- **For T209:** the entries Edit, Duplicate and Remove go into `sidebar/menu.rs`, which is an `impl Tree` with `desk` and `tabs` at hand. A source that is being removed has a ring in its row and no menu.
+- **For T211:** `proof/s2.rs` finds a table by typing and opens it on 15 to 19, with the names that are hard, and types one with Unikey. Sources are `role:treeitem` now. A key that answers to something the one before has changed by an event goes into a line of its own, `key escape secondary-1` too.
+- **For SCH-2:** Enter on a function or type does nothing yet. `Language::name` writes a name with its schema and quotes.
 
-**T208 · Panels, split and window return as they were** · `todo` · **UI**
-`app`, module `shell` · APP-1, APP-5 · after T203, T206
+**T208 · Panels, split and window return as they were** · `done` · **UI**
+`app`, modules `shell` and `tabs`, and the start in `desktop` · APP-1, APP-5 · after T203, T206
 - **Done when:** a stored position outside every screen still gives a visible window. Below 1400 px a split hides panels in the order of `DESIGN.md`. The storage banner appears and goes.
+- **For T207:** `Sidebar` fills the width that `shell` gives it, which is 200 to 400 px and changes while you look at it, so cut by the width that is there. The parts of the two sides have the same ids, so a test says `window.within("side-left")` and the driver `within=side-left`. It has no line at its right end: `shell` draws the edge. Keep `take_focus` and `has_focus`, because `⌘1` and a window that gets too narrow use them, and keep everything that can have the focus inside of `around`. In a narrow window with a split the sidebar lies over the left side and goes as soon as the focus is in a tab. So opening something has to move the focus there, and a menu of the sidebar has to give it back to the sidebar. `Esc` that the tree uses for itself needs `stop_propagation`, or the sidebar goes.
+- **Where it is:** `shell/fit.rs` alone decides what has room at which width, `shell/place.rs` where the window opens, `shell/storage.rs` is the line about saving, `tabs/split.rs` the two sides and their divider, `parts/edge.rs` a line that mouse and keys move, `sources/set_aside.rs` the card about a damaged file. `Desk::change_layout` changes the layout in place and sends it only if something is different.
+- **Decided on the way:** a sidebar that somebody made wide goes earlier than at 1400 px, as soon as a side would get less than 570 px. Pulled below 100 px it goes, and the left edge of the window pulls it out again; the design draws neither. In a split the only tab stays and an empty one on its source opens beside it, because a side without a tab is no side. A tab can be dropped only on a bar. Panes up to 760 px wide have the keys of Run in its tooltip. "Last written" is "9 min ago" and no clock time, until Tandem knows the zone of the person.
+- **The window on X11:** size, maximised and full screen come back. The position does only if the window manager leaves it to the app, see `facts/gpui-kit.md`. The line between text and rows is not part of the layout and starts at its place again.
+- **Not in here, because it comes later:** the search box (APP-2), History and Saved in the sidebar, Explain, the commit mode, the agent panel, and "Save … as a file" in the line about saving (LIB-4). That line says "Your tabs" until there is a history.
+- **Measured** in a debug build, drawing without a GPU, 60 tabs, two sides with 10,000 rows of 50 columns each: a move of the divider or of the sidebar takes 2 ms, and with its frame 85 to 92 ms, which is a whole frame (85 ms, and 62 ms with one side). So resizing costs a frame and nothing on top. A release has to show that this is under 16 ms: `cargo run --release -p tandem-app --example measure -- resizing`. The app with its tabs is there 0.5 s after a start in a debug build.
+- **For T209:** a form and a tab open on the side with the focus. A source that is removed while it has tabs on both sides leaves the split as it is. A called sidebar stays while the focus is in a question over the window, and goes when it is in a tab.
+- **For T213:** fold and unfold with `Desk::change_layout`. `Ctrl+\` and `Ctrl+Alt+\` are taken.
+- **For T211:** `proof/s2.rs` compares what a person sees before a kill, after it and after quitting: add to `Seen` what the other tasks bring, such as groups. `App::start_on_a_weak_disk` and `break_disk` make a disk that fails. Without `GPUI_KIT_DRIVER_SIZE` the window has its own size. Several keys in one line of the driver are one moment: a key that needs what the one before has changed by an event goes into the next line.
+- **To look at on a Mac:** the position, also on a second display that is gone; full screen, and quitting from there; "Show the file in Finder"; `⌘\` on keyboards that have no such key.
 
-**T209 · A source is changed, copied or removed** · `todo` · **UI**
+**T209 · A source is changed, copied or removed** · `done` · **UI**
 `app`, module `sources` · SRC-2 · after T206
 - **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 - **The password of a changed source:** another host, port or role means that the stored one is forgotten (SRC-2). `core` decides that, and the form says it before Save: the field is empty and asks for the password of the new place. `PasswordChange::Keep` holds for every other change.
+- **Where it is:** `tabs/cover.rs` puts a question over the tab it belongs to, on each side its own, and keeps the focus in it; `sources/ask.rs`, `remove.rs` and `unreadable.rs` are the three questions; `tabs/removing.rs` follows a removal from the question to the line about a password that stayed; `sources/form/existing.rs` is what a form knows of a stored source. `sidebar/menu.rs` only says which entries there are.
+- **Changed outside `app`:** `ChangeSource` saves again what the disk refused, also if nothing differs. The runtime says `PasswordLeftBehind` right before `Removed` if the source went without its password, and `Workspace::has_left_password` stays true for it. `Store::account` names the entry in the keychain, and `Wiring::account` takes it to the interface; it belongs on the screen and not in a log.
+- **Decided on the way, not in the mockups:** "Forget the password" stands beside the field. The words for a Linux without a keychain, for a disk that refuses a removal, and for a password of which nobody knows whether it is stored are in `strings/removing.rs`. A source that could not be removed because there is no keychain offers "Remove the source" a second time, and no line claims that a password stayed.
+- **Repaired in T213:** after "Remove all but the password" the keychain is not asked once more, and the password stays as the person has chosen.
+- **Shown against real servers and a real keychain:** `proof/s2.rs` on the difficult server; by hand with gnome-keyring 46.1: the entry is there after Save and gone after the removal, also that of a source this version does not understand, and closing its dialog gives the refusal.
+- **Not in here:** saved queries and open transactions in the question before removing, because there are none yet (LIB, S7). Paused runs are not counted as running. A connection that the server ended while its tab was idle still counts.
+- **Forms are tabs:** one for each source that is changed, one for a new source, one for each copy. What was added and not touched since goes as soon as the next new one is opened, or five sources leave five forms.
+- **For T207:** the delete key, `⇧F10` and `⌘T` act only if the row of the source itself has the focus: `Sidebar::focused` looks at the handles in `Sidebar::rows`. Rows of the tree belong elsewhere, and then Delete on a table asks nothing.
+- **For T213:** a copy keeps the group of its source; the form has no field for it yet, and its rows are in `sources/form/view.rs`. Entries such as "New group" go into `open_menu` of `sidebar/menu.rs`. `Delete`, `⇧F10` and the arrow keys look for the row that has the focus in `Sidebar::rows`, which holds only sources and is sorted by their id: a row that is no source must not be in there, as the last one of `sidebar/unusable.rs` shows, and the arrow keys need the order on the screen as soon as there are groups. A folded group can ask `sidebar/mark.rs` what each of its sources needs. While a source is removed its row stays, and `SetGroup` with it answers `TooLate`.
+- **For T211:** the test of `proof/s2.rs` covers the form, the question, a removal and a restart. There is no keychain on that display, so every removal is refused first. To try a real one see `facts/store.md`.
+- **To look at on a Mac:** the dialogs of the keychain at the first use, at a change and at a removal; the name of the app for passwords in the line about an entry that stayed; `⌫` on a row.
 
-**T213 · Sources stand in groups** · `todo` · **UI**
-`app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
+**T213 · Sources stand in groups** · `done` · **UI**
+`app`, modules `groups`, `schema` and `sources` · SRC-8 · after T207, T209
 - **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
+- **Where it is:** `groups/` has the order for every list of sources and the field that chooses a group, in the form and over the tree. `schema/group.rs` is the row of a group, its name, its menu and Undo, `schema/drag.rs` moves a source with the mouse, `sources/form/group.rs` is the field of the form. A new list of sources takes `groups::in_order`.
+- **Decided on the way, not in the mockups:** Undo is also offered after a plain new name and after one source was moved, and the foot says what happened. Something that a folded group says and the design does not have is "removing". A group cannot be changed while one of its sources is being removed, and the foot says so. Leaving the field of a name with the mouse keeps a new name, but puts nothing together: that needs Enter. Undo after a move folds the group again that had unfolded for it.
+- **The keys:** `⇧F6` stays the command of a tab, and the tree answers it only on the row of a group. `⌘G` and `⌘Z` of the tree are free while somebody types, so the editor can still have `⌘G` for "find next".
+- **Without groups nothing differs:** ten pictures of the tree, its filter and its faults in both themes are the same as before, pixel for pixel. The form has one field more, and the menu of a source one entry, as the design wants.
+- **For T211:** the test of `proof/s2.rs` covers the form, `⌘G`, dragging, a restart, putting two groups together and Undo. `tree` there says what a person sees of the groups.
+- **For T2013:** the mark "1 gone" of a folded group is not there, because nothing in `core` says so yet. It is one more `Need` in `schema/rows.rs`.
+- **To look at on a Mac:** `⌘G` and `⌘Z` in the tree, and what hangs at the mouse while a source is dragged.
 
 **T210 · A second start brings the first window forward** · `done`
 `desktop`, `run_with` in `app` · APP-1 · after T201
@@ -489,7 +594,156 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
-**T211 · Proof of S2** · `todo` · **UI**
+**T215 · Quitting loses no text, and S2 looks as it was designed** · `done` · **UI**
+`app`, modules `shell`, `sources`, `status`, `parts`, `theme`, and one method of `runtime` · TAB-2, APP-5, SRC-1, SRC-2 · after T213
+- **Quitting:** `shell/leaving.rs` has the questions, `shell/storage.rs` what the disk says, `shell/mod.rs` every way there, and `Desk::unsaved_tabs` says which texts and names the disk does not have. It compares with `Runtime::saved_tabs`, the last state that the disk took. A caret, a place in the bar or an emptied text asks nobody. A closed tab counts, because it can be opened again. `Desk::unsaved_sources` does the same for sources and compares with what the disk took of them (`desk/on_disk.rs`). `Workspace::is_saved` is not enough for that: it says "saved" until the disk has answered, and "not saved" also if only our note about the password was refused.
+- **The window goes only if the disk has everything at that moment.** An answer of the disk can be older than the last letter, so after it `Leaving::next` looks again and saves once more. `tests/ui/leaving/newest.rs` plays random orders with a disk that works once and fails again; `FROM` and `SEEDS` play others.
+- **Decided on the way:** quitting tries to save first, also if nobody knows of any trouble yet: a disk can have become full with the last letter. The human is asked when that fails or takes longer than 0.3 s. A form of a source with something typed asks first, when quitting and with `⌘W` (`sources/leave.rs`, `tabs/forms.rs`).
+- **Production:** a copy or a change whose label or host newly reads as production preselects it (SRC-4), see `sources/form/existing.rs`.
+- **Not in here:** "Save as a file…" in the question (LIB-4). On a Mac, Quit in the menu of the Dock and logging out end the app without a question, see `facts/gpui-kit.md`.
+- **For T301:** what else would be lost goes into `Leaving`. Its `of` decides whether there is anything to ask, and `next` whether the app may go by itself.
+
+**T211 · Proof of S2** · `done` · **UI**
+`desktop`, and what the walk found in `app`, `core` and `connector-api` · all of S2 · after every other task of S2
+- **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
+- **Where:** `proof/s2.rs` has one test or more per check, and the table at its top names the ordinary tests that prove what a display shows no better. New here: a monitor that is gone (APP-1, on a display of its own without a window manager), 5,000 tables with 400 partitions on 15 to 19 (SCH-1, SCH-3), and the colours of SQL as pixels in both themes.
+- **Repaired:** a tooltip lay over the menu of a tab. Two cut tabs of one name lost the number that tells them apart. The tab on top slid out of view when its name grew. A tab without any text said "Run again" after a restart. `Language::name` writes the name of a table with its quotes, so nobody cuts it out of a statement any more.
+- **Measured:** on Linux, 4 cores that were busy with other builds (load 16 to 20). The release is 90 MB, 66 MB without its symbols and 25 MB packed. In 11 starts with priority its window was there after 191 to 275 ms and its first picture after 580 to 656 ms, as in S1. Without priority it took 2.2 to 3.9 s on the same busy machine. The proof of S2 takes 11 minutes there, without the builds.
+- **For the design:** the smallest window is 1240 × 680, so 1024 px cannot be reached. The number of a tab can go to another tab when one to its left takes the name.
+- **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
+- **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
+
+**T216 · What the walk through S2 found is repaired** · `done` · **UI**
+`core`, `runtime`, and in `app` the modules `grid`, `editor`, `schema` and `errors` · RUN-1, GRID-1, EDIT-3, SCH-1, SCH-3, SRC-8 · after T211
+- **Done when:** each point has a test that failed before. A run without an answer from the server leaves the rows that were there. `'Hằng'` is right with Unikey. What is found after "Read public too" is chosen. `+` begins in the group of the selected row. A second click opens only what the first one chose. A hint below an error names a table only where the error is about a table.
+- **How:** `Workspace::rows_before` is the run whose rows stay, see architecture 10. `Catalogs::missing` takes `Sought`, which says what the server looked for. A type is also looked for among the tables, because each one is a type.
+- **Changed for brackets too:** who types `(` behind a composed word gets `)`, as without an input method.
+- **Also in here, a part of T215:** a tooltip in the tree says only what its row does not, and never lies over a message. Ligatures are off in the tree, in its foot, in tooltips and in errors. Nothing stands behind the question for a password. Menus have the edge `line-strong`, blue buttons are bold, and what stands in an empty field is `text-3`.
+- **For every field:** `parts::field` and not the kit's `Input::new`, which in dark mixes a ground of its own and takes none from a theme. The fields in `sources`, `tabs` and `groups` do not use it yet.
+- **For T209:** the keychain is still chosen in the question for a password after it has refused.
+- **Left for S7, with RUN-6:** after a crash a tab does not say that its statement was still running. For a statement that reads this is harmless.
+- **Left for S7, with SRC-3:** "Close 1 idle session" counts a connection that the server has ended while its tab was idle. Nobody hears of that before the next run. `Session` in `connector-api` needs a method that waits for the end, as `closed` in `connector-postgres/src/connect/way.rs` does for a helper program, and `Seat` in `runtime` has to wait for it between two runs and tell `SessionChanged`.
+- **Not tested:** the quotes on a Mac.
+
+**T217 · The system schemas can be opened** · `todo` · **UI**
+`app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
+- **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
+
+**T218 · The keychain says for whom a password is** · `done`
+`store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.
+- **Done when:** a password is handed out for the host, port and role that it was given for and for no other, whatever our own file says. An older copy of the file, and the one from before an update, lead to one question. The random orders in `restarts.rs` bring back any file that there ever was.
+- **How:** an entry is one line, `{"host":"db.example.com","port":5432,"role":"reader","password":"…"}`. `store/src/entry.rs` writes it and is the only place that decides whether it fits. `password` and `save_password` take the login, so nobody can forget to name one.
+- **An entry without a login,** as Tandem wrote it until now, belongs to nobody. Whoever tried a version before this one types each password once more.
+- **Two copies of one data folder** share their entries. If they lead to different hosts, each asks again after the other one has stored its password.
+- **For T2012 and T2013:** an instance that got another address keeps its password only if somebody takes it along. How is in [ADR 9](adr/0009-instance-by-name.md). It is work in `runtime/src/passwords/`, which neither of the two names yet.
+- **For a fake keychain in a test:** keep the login beside the password and ask `is_same_login`. Otherwise the test shows something that the real one does not do.
+- **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
+- **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
+
+## G1 The databases of a Google Cloud project
+
+`T2001 | T2004 → T2002 | T2003 | T2005 → T2006 | T2007 | T2008 | T2009 → T2010 | T2012 → T2011 → T2013 → T2014 → T2015`
+
+Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives and who starts a process is in architecture 9, the new types in architecture 7, the password in [ADR 9](adr/0009-instance-by-name.md). `scripts/worktree.sh T2001` works as always and calls the branch `s20/T2001`.
+
+**What everything waits for:** T301, T2003, T2009, T2010, T2011, T2014. T2001 and T2004 can start beside S2.
+
+**Before everything else: T2001, T2002, T2003.** They change what existing code builds and takes apart, for B1 as well, so nobody meets it twice. T2001 only adds files and waits for nothing. T2002 and T2003 wait for T301, because all three change `core` and the headless `Workspace`, and for the last task of S2 that changes `app`. Three tasks of S3 read columns or `SourceConfig` and start after them: T304, T310, T314. T302, T305, T306 and T308 need not wait. What B1 adds comes in T2101: new variants and methods, for which a few places in `app` and `runtime` get a line.
+
+**Beside S3, without slowing it.** Until G1 is on `main` it has two of the four places, and one of the two that compile `app`. The other ones belong to S3.
+
+| Both change | G1 | S3 | Kept apart by |
+| --- | --- | --- | --- |
+| `core`: sources, commands, `Stored` | T2002, T2008, T2012 | T301 | T301 is merged first. After it, no task of S3 names `core`. |
+| `connector-api`, `catalog.rs` | T2003 | T304, T314 | T2003 is merged before they start |
+| `store`, migrations | T2008 | T305 | Whoever is merged first takes the next number, the other one renumbers |
+| `runtime`: `Parts`, `effects.rs` | T2008, T2009 | T304, T315, T317 | Modules `cloud` and `agent`. In the shared files each adds lines. |
+| `connector-postgres` | T2007, module `connect` | T314 to T316, modules `catalog`, `read`, `facts` | Modules |
+| `app`, `sidebar/menu.rs` | T2013 | T310 | One after the other, T310 first if both are ready |
+
+**What the screens share.** T2010 takes these out of the form for PostgreSQL before it builds anything new, and the tests of that form stay as they are.
+
+| Part of `app` | What becomes of it |
+| --- | --- |
+| `parts/*`, `tabs/find.rs`, `sources/rows.rs`, `sources/field.rs` | Used as they are by all three screens |
+| Proposing an environment with its reason, and a name that is free; the password field; the group field of T213 | Leave `form.rs` for files of their own in `sources/` |
+| `tabs/forms.rs`, which holds a `SourceForm` | Holds one of several pages. Closing, order and focus stay there. |
+| Account and project (`google/pick.rs`), texts for refusals (`google/refused.rs`) | New here. The form for BigQuery uses both unchanged. |
+| The forms themselves | Not shared. BigQuery gets a form beside `SourceForm`, and no branches inside it. |
+
+**The smallest G1 that helps somebody** is GCP-1, 2, 3, 4 and 6: everything but T2012 and T2013. A person then picks a project, ticks databases, types one password and has its sources in a group. Each source knows its instance from the first day, and the look is stored, so "Look again" can follow in any later slice and finds them. Its entries stay hidden until then. Nothing smaller is useful: a list that makes no sources is a screen to copy addresses from.
+
+**T2001 · Types for Google's programs and what they find** · `todo`
+`core` and `connector-api`, a new file `cloud.rs` in each; `FakeCloud` in `testkit`; the empty crates `google` and `connector-bigquery` · all of G1 · waits for nothing
+- **`core`:** `InstanceName`, `InstanceLink`, `Way`, `GoogleCertificate`, `CloudRefusal`. **`connector-api`:** `Cloud` and what it returns: besides addresses, kind and state also labels, which regions were silent or that this cannot be known, how many instances Tandem cannot open, and why one needs a proxy.
+- **Careful:** nothing that exists changes here. `Debug` leaves out every name, address and account.
+
+**T2002 · A source is not always an address of PostgreSQL** · `todo`
+`core`, and every place that no longer compiles · GCP-3, GCP-5, BQ-1, BQ-11 · after T2001, T301, T213
+- **Brings:** `PostgresConfig::instance`, `SourceConfig::BigQuery`, `PasswordState::NotNeeded`, `ConnectCause::{Cloud, NoAnswer}`, the command `FollowInstances`, and the questions same login, same database, same place.
+- **Done when:** a table in the test has every pair of ADR 9: a new address from Google keeps password, mode and masks; one typed by hand, another role, the same name with another id and a missing id do not. A `ChangeSource` that claims Google's word for another host is stored as typed by hand. `FollowInstances` changes all its sources or none. Sources stored by today's version read as before. No command and no file gives a BigQuery source another mode than Off, and a tab that changes to one is not in the next `Snapshot`.
+- **Careful:** decide each place with a `match` that names both kinds, never with `_`, so that the next kind is an error again. Nobody can make a BigQuery source before B1. One that a newer version stored says "This version cannot open it".
+
+**T2003 · The contract fits a server without sessions** · `todo`
+`connector-api`, and every place that no longer compiles · GCP-3, BQ-2, BQ-6 · after T2001, T301, T213, beside T2002
+- **Brings:** `Connector::databases`, the three new `Capabilities`, `cancel` as a time that `runtime` then waits, `DatabaseCause::Cancelled`, `SourceReport` for both kinds, `CatalogScope::Relation`, columns and numbers of tables that are not known yet, nested fields, size, partition column, clustering and `days`.
+- **Done when:** nothing looks different: the pictures of S2 are the same, and a cancel on 15 to 19 ends as `Cancelled` while an administrator's `57014` does not. In the fake catalog a table with unread columns is found by its name, and nothing says that it has none.
+
+**T2004 · A fake `gcloud` records what it receives** · `todo`
+`testkit`, folder `google` · GCP-1 to GCP-6 · waits for nothing
+- **Done when:** one script in Python, without outside modules, plays each case of `facts/gcp-databases.md` section 2 letter by letter, and also: 2,000 projects, a silent region, broken JSON with exit code 0, never answering, and a child that goes on when only its parent is ended. It asks whether it should switch an API on, and does so if a call lets it. Arguments, environment, input, start and end of each process are on record. Two tests at once do not see each other.
+- **Also:** the stand-in for Google's API that the facts were measured with comes into the repository. With it the real `gcloud` of this machine answers the same calls, in a test that is marked ignored. That is the only proof that Google's program takes our arguments.
+- **Careful:** the real one runs with an empty configuration folder of its own, and the test refuses to start if one endpoint does not point to this machine. All names are invented.
+
+**T2005 · Google's programs are found, called and ended** · `todo`
+`google`, modules `find` and `call` · GCP-1, GCP-6 · after T2001, T2004
+- **Done when:** a login shell that hangs costs 3 s and not more. A chosen file that does not work is named, and no other program is taken. At the time limit, when the answer is dropped and when the runtime ends, no process of the group is left after 1 s†, the child of the fake included. A token in our environment does not reach the child. A marker in arguments, output and errors is not in the log.
+- **Careful:** the child gets our environment without what the facts remove. `CLOUDSDK_CONFIG`, `CLOUDSDK_PYTHON` and the settings of a proxy must pass. Like the token, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` win over the account that we name (source, `core/credentials/store.py`, not in the facts yet), so they go too.
+
+**T2006 · Accounts, projects and instances are listed, and a refusal is told apart** · `todo`
+`google`, module `lists` · GCP-1, GCP-2, GCP-6 · after T2005
+- **Done when:** each line of the table in the facts becomes its own `CloudRefusal`, and Cloud SQL's "does not have permission" becomes "API is off" if that is the reason. Only "not found" says that an instance is gone. On record are only the calls listed in the facts, each with account, project and all three locks. The real `gcloud` gives the same against the stand-in for the API.
+- **Careful:** in Cloud SQL `PRIMARY` is the public address, and `OUTGOING` is none. An authority of unknown kind counts as shared. Shared without a DNS name cannot be checked, and the row says so.
+
+**T2007 · PostgreSQL is reached as Google names it** · `todo`
+`connector-postgres`, module `connect` · GCP-3, GCP-4 · after T2002, T2003
+- **Done when,** on 15 to 19: `databases` has those that the role may open, without templates and Google's own. An address that stays silent ends as `NoAnswer` after 3 s, while a server that answers slowly has the usual 15 s. With an authority of its own an instance passes at any address. With a shared one and another DNS name it is refused, and the server's log shows no login. A wrong password is one failed login.
+- **Careful:** `Tls::proves_the_server` takes an authority of the source for one that belongs to this server alone. For a shared one only the name proves it. A file that the human chose wins over Google's.
+
+**T2008 · A look at a project is remembered** · `todo`
+`core`, `store` · GCP-1, GCP-5 · after T2002
+- **Done when:** the chosen program, the last five projects and the look of each project are there after a restart. An answer with a silent region, or from one service only, takes nothing out of a look. If the table cannot be read, looks are empty and every source works. A file of today's version is taken over.
+
+**T2009 · The runtime looks and signs in** · `todo`
+`runtime`, module `cloud`; `Parts` and its one line in `desktop` · GCP-2, GCP-3, GCP-4 · after T2003
+- **Done when,** with the fakes: one service is refused and the other one's list is there. Of ten ticked instances at most 8 are signed in to at once. What fails before the password leads from the private to the public address, a refused password does not. Instances that are missing are asked for by name. Closing the tab ends every call and every login. The password is in no log and in nothing that outlives the call. Starting Tandem starts no process.
+- **Careful:** in another network, a private address can be a stranger's server. So its certificate is checked as the human chose, before any password, and the row says which address answered.
+
+**T2010 · An account and a project are chosen** · `todo` · **UI**
+`app`, module `google`, and what the table above names · GCP-1, GCP-6 · after T2002, T2008, T2009
+- **Done when:** 2,000 projects are filtered within 100 ms†. A typed id works while the list loads and when it is refused. Each refusal has the text and the step of `google-states`, and after "Choose file…" it goes on from there. The entry is where the design has it, and nowhere else is Google mentioned.
+
+**T2011 · Ticked databases become sources** · `todo` · **UI**
+`app`, module `google` · GCP-2, GCP-3, GCP-4 · after T2010
+- **Done when:** two clusters and one password take the keys that `DESIGN.md` counts, and no more. A second `↩` while signing in adds nothing. Of three instances one fails: two are added, the third stays with its reason. AlloyDB's certificate is asked about before any password is sent. Each environment has its reason; the table of GCP-3 is a table in the test. Closing adds nothing, and the password is gone.
+- **Careful:** each source is an `AddSource` of its own with its own keychain entry, so what works is added.
+
+**T2012 · Two looks are compared** · `todo`
+`core` · GCP-5 · after T2008
+- **The password does not follow by itself:** since T218 its entry names the old address. ADR 9 says how `runtime` takes it along.
+- **Done when:** a table has each kind of change in the order of the design, and these: missing and not asked for is "could not be checked"; the same name with another id is gone and new, never a new address; an address typed by hand is not ticked; a new certificate authority at the same address is a change of its own. After applying everything, the same comparison finds nothing.
+
+**T2013 · Look again** · `todo` · **UI**
+`app`, module `google`, and `sidebar/menu.rs` · GCP-5 · after T2011, T2012
+- **Done when:** the fake adds one, drops one, moves one, promotes one and changes one authority: five lines, and no source differs until Apply. The moved one then runs without asking for the password. A source that is gone has its mark and its reason, and can still be used. `↩` from habit applies nothing.
+
+**T2014 · Proof of G1** · `todo` · **UI**
+- **Also:** `scripts/prove.sh` takes G1 and B1; today it knows only S and a number. Real servers play the instances, one of them at an address that stays silent. The time until the window comes is the same as before, with and without a `gcloud`.
+
+**T2015 · One look at a real project** · `todo` · **needs the user**
+report, then facts · GCP-1 to GCP-5, and the risks of B1 · the commands at any time, Tandem itself after T2014
+- **Done when:** the questions at the end of `facts/gcp-databases.md` have answers: above all whether the private address is reached and which certificate AlloyDB shows. Then one look with Tandem itself, over the usual network.
+- **Best before T2105:** the free commands at the end of `facts/bigquery.md`. They need no Tandem, and whether the log of a real answer looks as described decides about ADR 8.
 
 ## S3 Claude Code sees what I see
 
@@ -566,6 +820,103 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 **T318 · Agents are listed and revoked, and the server shows its state** · `todo` · **UI**
 `app` module `agents`, `desktop` · AGT-2, AGT-3 · after T306, T309
 - **Done when:** the server starts after the window. A taken port shows the banner with Change port, and the new port works without a restart. Rename, new token and revoke work, and a revoked agent's next call is refused. Pause (AGT-5) stands in the title bar from the first agent on and is still on after a restart; what S4 adds to it is stopping work of an agent that runs. The page of an agent shows its last 50 calls from the audit log in plain words, without a value.
+
+## B1 BigQuery, with the price before the run
+
+Beside S3: `T2101 | T2102 | T2103 | T2104 → T2105 | T2109 | T2110 | T2111 → T2106 | T2107 | T2108 → T2112`
+After S3: `T2113 | T2114 → T2115 | T2116 → T2117 → T2118 → T2119`
+
+Screens: `bigquery`, `bigquery-form`, `bigquery-states`. A run is in architecture 6, the contract in 7, the connector in 9, and why it is `bq` in [ADR 8](adr/0008-bigquery-through-bq.md).
+
+- **What everything waits for:** T2103, T2105, T2108, T2112, T2113, T2116, T2118. The greatest risk, the log of `bq`, is in the first two.
+- **Beside S3 means:** T2101 to T2112, when G1 is on `main`, with at most two engineers. None of them compiles `app` except for the few lines of T2101, and none changes what S3 changes: `connector-bigquery` is a crate of its own, and in `core`, `store` and `runtime` they add modules. T2102 to T2104 wait for nothing of G1 but T2001 and T2004, so they fill a place that is free earlier.
+- **If S3 needs a place, it gets it.** What is ready of B1 then is merged, because nobody can make a BigQuery source before T2113.
+- **One feature can go whole if B1 is late:** BQ-3, the free preview. Enter on a table then opens its tab with the number, and runs nothing.
+
+**T2101 · Types for the number, the question and the job** · `todo`
+`core`, `connector-api` · all of B1 · after G1, T301
+- **`core`:** `Estimate`, `RunLimits::most_bytes`, `RunState::{Checking, AwaitingApproval}` with `Question::Cost`, `JobId`, `JobRef`, `Job`, the trait `JobStore`, `Preview`, the refusals and causes of BQ-6 and BQ-10, `RunError::NeverArrived`; the commands `EstimateTab`, `AnswerQuestion`, `OpenPreview` of the human, `Estimated` and `RowsRead` of the system.
+- **`connector-api`:** `Connector::estimate`, `Session::read`, `Kept`, `Statement::job`, `RunSummary::billed`, `Stage` and `RowSink::stage`.
+- **Careful:** T409 and S8 ask the human in the same state `AwaitingApproval`, with questions of their own. It gets no field that only fits costs.
+
+**T2102 · A fake `bq` keeps jobs and prints as the real one does** · `todo`
+`testkit`, folder `google` · BQ-1 to BQ-10 · after T2004
+- **Done when:** it plays `facts/bigquery.md`: the commands, the shell with its prompt, the log line as Python writes bytes, `json` with whole seconds, 50 entries if nobody asks for more, and each error on the side where the real one has it. Jobs are in a file, so they outlive a killed process. The same id twice, a limit that is exceeded, a limit of 0 that is dropped, an answer that is lost after the job was taken, a log that looks different, and `~/.bigqueryrc` are there too. A test can ask how many query jobs exist. The stand-in for the API answers the real `bq` in the same way.
+
+**T2103 · Each value is the one that BigQuery sent** · `todo`
+`connector-bigquery`, module `values`, with the reader for the log line · BQ-8 · after T2001
+- **Done when:** a table with every type gives the values of the API's answer, a `TIMESTAMP` inside a `STRUCT` and two columns of one name included. Reading the Python text for bytes gives the same as Python for 10,000 random ones, and nothing random makes it panic. From `json`, each column that has lost something says what.
+- **Careful:** a `TIMESTAMP` comes as a number in text. Cut it as text, never through a float.
+
+**T2104 · GoogleSQL is split, coloured and quoted** · `todo`
+`connector-bigquery`, module `language` · BQ-9, BQ-5 · after T2001
+- **Done when:** both statements of the check are one statement each, and semicolons in every kind of string, comment and name do not split. `CREATE TEMP FUNCTION` right above a query is one statement with it. A name in backticks with a backslash or a backtick inside comes out of `build` as one name. It finds `@name`, `LIMIT`, and functions of `AI.` and `ML.`, and none of them inside a string or comment. 50,000 lines are as fast as in EDIT-1.
+- **Careful:** whatever is not certain is not a read, and a function that could be one of `AI.` or `ML.` asks.
+
+**T2105 · One warm `bq` answers many requests** · `todo`
+`connector-bigquery`, modules `shell` and `raw` · ADR 8 · after T2005, T2102, T2103
+- **Done when:** 20 requests of five tabs go to one process. If it dies in the middle of an answer, the request is asked again once and succeeds. An expired login is a refusal, and the next request works after the login. Nothing is left after 10 idle minutes, after the end of Tandem and after `kill -9` of it. A log that looks different leads to `json`, and is reported. One line of 13 MB is read. Nothing out of the pipe is in our log.
+- **Careful:** a command is one line. The name of a dataset with a quote, a space or a line break must not become a second command or another argument.
+
+**T2106 · Datasets and tables are read step by step** · `todo`
+`connector-bigquery`, module `catalog` · BQ-2, BQ-3 · after T2101, T2105
+- **Done when:** the check of BQ-2 holds, with 51 tables and with 3,000 daily ones. One dataset without permission has its reason and the others work. Columns with nested fields, size, partition and clustering come when one table is asked for. Its stored rows come in pages of 500, and a view says that it has none. No job exists afterwards.
+
+**T2107 · A statement is checked for free, and each refusal is told apart** · `todo`
+`connector-bigquery`, module `check` · BQ-4, BQ-10 · after T2101, T2102, T2104
+- **Done when:** each kind of certainty, the cache, and each refusal of BQ-10 come out as facts, and so does the place of an error. An error with exit code 0 and one without JSON are errors. Dropping the answer ends the process. The statement is in no list of processes.
+- **Careful:** an unknown word for the kind is not a `SELECT`. Missing bytes are "cannot say" and not 0. Whether BigQuery counts letters, UTF-16 or bytes up to an error is open until T2015, so that stands in one place.
+
+**T2108 · A job runs once, whatever happens to us** · `todo`
+`connector-bigquery`, module `jobs` · BQ-5, BQ-6, BQ-7 · after T2101, T2103, T2105
+- **Done when:** `bq` is killed after BigQuery took the job, while waiting and while reading: the rows come, and there is one job. Killed before that, it is `NeverArrived`, and nothing is sent again. Without an id or a limit nothing starts. A lost network is `OutOfReach` and ends by itself. 1,250 rows come in three steps, and from a job of an earlier start. Cancel goes out while the shell is busy, and is asked about until the job is over. Dropping a run sends no cancel.
+
+**T2109 · The price decides before anything runs** · `todo`
+`core` · BQ-4, BQ-5, BQ-6 · after T2101
+- **Done when:** the table of BQ-5 is a table in the test, with the limit that goes to BigQuery, and `AI.` and `ML.` in it. Random mixes of typing, estimates and Run never start a run with the number of another text. An answer to a question about an older text is refused. Anything but a `SELECT` is refused by its name, and so are several statements and one with `@name`. What was billed today counts only this source and this day.
+- **Careful:** an estimate can arrive after the next key, and twice.
+
+**T2110 · A job is on the disk before BigQuery has it** · `todo`
+`store`, `runtime` · BQ-6, BQ-7 · after T2101
+- **Done when:** the fake connector sees no job whose id is not stored. If the disk refuses, nothing is sent. After a crash the tab offers the rows of its job, and after an edit it says that they are of the text before. Closing the tab cancels, quitting does not and takes no longer than before. A result that left the memory comes back from the job. The table has no statement and no value.
+- **Careful:** a job whose tab is closed still has to be asked to stop, when no session belongs to it any more.
+
+**T2111 · Only the newest text is checked** · `todo`
+`runtime`, module `estimates` · BQ-4, BQ-5 · after T2101
+- **Done when:** of ten texts that come while a check runs, only the last one is checked after it. A Run that waits for its number is checked before anything else. Closing the tab or changing its source ends the check. An error of the login is told once, and then nobody asks again until the human does something.
+
+**T2112 · BigQuery is a whole connector** · `todo`
+`connector-bigquery`, and one line in `desktop` · BQ-1 · after T2106, T2107, T2108, T2110, T2111
+- **Done when:** it passes `contract::check` and `contract::check_catalog`, as PostgreSQL does. An account that may query and not list can be tested, saved and used, and the other way round. Two sources with one account and project share a shell. Of ten runs, the time from Run to the first row with the real `bq` against the stand-in is written down.
+
+**T2113 · A BigQuery source is added** · `todo` · **UI**
+`app`, module `sources` · BQ-1, GCP-2 · after S3, T2010, T2112
+- **Done when:** the form uses the account and project of T2010. Limits of 0 and "refuse" below "ask" are refused. Without a price no money is shown anywhere. A new limit or price drops no session and no catalog. "From Google Cloud" has one line for BigQuery with the number of datasets.
+
+**T2114 · The number stands beside Run, and a big one asks** · `todo` · **UI**
+`app`, module `cost` · BQ-4, BQ-5, EDIT-5 · after S3, T2109
+- **Done when:** typing for 10 s without a pause sends no check, and neither does an open composition. One letter takes the number away in the same frame. `↩` on the question sends nothing. An error of the check is marked as after a run. Run and Cancel stay where they are, whatever the number says, also in a narrow pane.
+- **Careful:** show it for `Capabilities::estimate`, never for the kind of a source.
+
+**T2115 · A run says where its job is and what it cost** · `todo` · **UI**
+`app`, modules `results` and `errors` · BQ-6, BQ-7, BQ-8, BQ-10 · after T2110, T2114
+- **Done when:** each state and each refusal of `bigquery-states` has its text, in both themes. "Billed" is the last thing to leave a narrow bar. "Load more" works an hour later. "Load rows, free" stands after a restart and after an eviction. A column that lost its fractions says so in its head. Quitting while a query runs says once that it goes on.
+
+**T2116 · Datasets unfold, and a table shows its stored rows** · `todo` · **UI**
+`app`, modules `schema` and `results` · BQ-2, BQ-3 · after T2113
+- **Done when:** the dataset of BQ-2 has seven rows. Enter opens a tab whose statement did not run, with the preview in its frame and its title. After a run the preview stands behind the result. `⌘C` gives the name with `*`.
+- **Careful:** the preview and the result never share a place in the store, or "Load more" of one shows the rows of the other.
+
+**T2117 · What BigQuery lacks is hidden, and agents learn nothing** · `todo` · **UI**
+`app`, and a test in `runtime`, module `agent` · BQ-11 · after T2113
+- **Done when:** with a marker in name, text, table, value and error of a BigQuery tab in front, no answer to an agent has it, in every tool of S3. The menu shows Draft greyed, with the reason. Everything of the table "What a BigQuery source changes" that exists by now is as it says there.
+
+**T2118 · Proof of B1** · `todo` · **UI**
+- **Also:** in what the fake recorded, each run has a limit and an id, and no statement is in an argument. One whole day of work, 50 small queries, meets no question. The real `bq` answers the same against the stand-in for the API.
+
+**T2119 · BigQuery with a real project** · `todo` · **needs the user**
+report, then facts · BQ-1 to BQ-10 · after T2118
+- **Done when:** the list for B1 under "Needs the user's own project" in `FEATURES.md` was gone through, for less than one cent. Until then we say "not proven against Google".
 
 ## S4 The agent works in my tabs
 
@@ -777,10 +1128,12 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 `runtime`, module `sessions` · SRC-3 · after T702
 - **Done when:** after its backend was ended, Run works at the first press. In an open transaction nothing runs and the tab says what was lost. Lost `SET` values and temporary tables are named. Nothing that may have arrived is sent twice. At the session limit it offers to close idle ones. A source marked "Behind a transaction pooler" promises neither settings nor temporary tables.
 - **Careful:** Run reconnects (C9). `DESIGN.md` still says that Run is off.
+- **Also:** a session closes after 10 idle minutes (ADR 6), unless a transaction is open or it holds settings or temporary tables. T214 left this out.
 
 **T706 · What may have happened is written down first** · `todo`
 `store`, `runtime` · RUN-6 · after T701
 - **Done when:** the record of a write is on disk before the write is sent, and the transaction id before `COMMIT`. Killing the app in the four cases of RUN-6 gives messages that match the data. If our storage is broken, the human can still write, and the banner says what is missing.
+- **Also for reads:** after a crash a tab says that its statement was still running. Until then it says the same as after quitting.
 
 **T707 · Tests can cut a connection at an exact message** · `todo`
 `testkit` · RUN-7, SRC-3, later APR-6 · after T701
@@ -1049,8 +1402,10 @@ Planned in detail when S8 is on `main`.
 | S17 | Plan tree and editable grid | PLAN-2, GRID-12 |
 | S18 | SSH tunnel and chart | SRC-7, GRID-11 |
 | S19 | Installer, notifications on macOS, guide. **Phase 4 gate.** | APP-9, APP-10 |
+| G2 | Reach an instance without starting a proxy by hand, and without a password. After S9, or right after G1 if question 12 says so. | GCP-7, GCP-8 |
+| B2 | Parameters for BigQuery, and drafts by the agent. When the user asks. | BQ-12, BQ-13 |
 
-- S13 starts with the fake gcloud in `testkit` and with counting requests on a real project (**needs the user**).
+- S13 uses the crate `google`, the fake of T2004, and account and project of T2010. It starts with counting requests on a real project (**needs the user**).
 - S13 tests whether the connector idea holds: nothing in `app`, `mcp` or `policy` may ask which connector it has, and `Language` must fit the log filter too.
 
 **Dropped ids:** T311 is part of T318, T408 of T104, T502 of T313.

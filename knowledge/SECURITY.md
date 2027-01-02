@@ -173,8 +173,22 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 ## Secrets and logs
 
 - Passwords and tokens live in the OS keychain. Types that hold them print as `[secret]`.
+- **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and **the entry itself says for which login its password is.** Whoever reads it names the login that he wants it for, and a password of another login counts as not there. This is one rule in one place, `store/src/entry.rs`. So our own file decides nothing here: an older copy that comes back, or a host that somebody has written into it, gets no password, and Tandem asks once. The record of the source only says whether there is one to look for: after the keychain has confirmed it, and no longer once the source leads elsewhere. So an app that ends halfway also asks once more. Tests with random orders, ends of the app and older files look for a server that got one of another.
+- Database, TLS and certificate authority are not part of the login. Whoever can write our file can still turn TLS off for the same host.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
-- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, so the chosen account is really used.
+- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
+
+### Programs of Google that Tandem starts
+
+`gcloud` and `bq` sign in by themselves, and Tandem never sees how. Three habits of theirs would still leave a token where others can read it, so every call is made in the one place that prevents them (tested, `facts/bigquery.md`):
+
+- **`gcloud` writes its own answers into a log, and `bq` asks it for a token each time.** So each `bq` leaves a token in plain text in gcloud's folder. `CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1` in the child's environment stops that.
+- **With an impersonated service account `bq` puts the token on the command line of its child,** where every user of the machine sees it. `--use_google_auth=true` stops that.
+- **`--use_gcloud_config_cache` and `--httplib2_debuglevel`** write or print one. They are never used.
+
+Statements go in through standard input and parameter values through a file with mode 0600 in a folder of our own, never on a command line. `~/.bigqueryrc` is never read, since it can name a table to write into. Questions, update notices and usage reports of these programs are off. What they write on standard error can contain statements and rows, so it never goes into a log of ours.
+
+**BigQuery and agents.** All of this document rests on PostgreSQL's own tree of a statement. BigQuery has none, so a BigQuery source is Off for agents and cannot be switched on (BQ-11): no name, text, row, error or count of it is in any answer.
 
 ## Audit
 

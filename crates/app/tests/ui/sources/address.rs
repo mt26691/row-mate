@@ -14,7 +14,7 @@ use tandem_runtime::SourceDraft;
 const PASSWORD: &str = "tr0ub4dor";
 const ADDRESS: &str = "postgres://tester:tr0ub4dor@db.example.com:6432/orders?options=x";
 
-fn draft(config: PostgresConfig, password: Option<&str>) -> SourceDraft {
+pub fn draft(config: PostgresConfig, password: Option<&str>) -> SourceDraft {
     SourceDraft {
         config: SourceConfig::Postgres(config),
         password: password.map(Secret::new),
@@ -76,8 +76,7 @@ fn a_pasted_address_fills_the_form_and_its_password_is_seen_nowhere(cx: &mut Tes
     opened.look(cx, |window, cx| window.click("form-save", cx));
     opened.settle(cx);
     let id = sources(&opened, cx)[0].id;
-    let stored = tandem_core::SourceStore::password(&opened.store, id).unwrap();
-    assert_eq!(stored.unwrap().expose(), PASSWORD);
+    assert!(opened.store.has_password(id, PASSWORD));
 }
 
 /// Somebody who pastes in front of what stands there, or into the middle of it.

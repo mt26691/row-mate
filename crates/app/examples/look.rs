@@ -10,9 +10,18 @@
 //! Arguments, in any order:
 //!
 //! - `sources`: there are four. Otherwise there is none yet.
+//! - `six`, `twelve`, `sixty`: so many tabs of an earlier session. `closed`: some that were closed then. All of them
+//!   need `sources`, and nothing of them is stored.
+//! - `split`: two of them stand on the right side. `set-aside`: the file of that session was damaged.
+//! - `groups`: there are six sources, in three groups and without one. `folded`: two of the groups are folded.
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
-//! - `no-keychain`, `no-disk`: what refuses a source that is saved.
+//! - `asks`: the servers want the password `secret`. `remembers`: Tandem has an old one for each of the `sources`.
+//! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
+//! - `slow-keychain`: it takes ten seconds to delete a password, as if somebody was asked.
+//! - `not-understood`: two of the `sources` are from a newer version.
+//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`: what the schemas contain and how they
+//!   come, see `look/catalog.rs`.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -25,6 +34,7 @@
 //! | `pg_sleep` | nothing comes until Cancel |
 //! | `generate_series` | 50 rows, twice a second |
 //! | `lost` | the connection is lost after 400 rows |
+//! | `gone` | the connection is lost before the first row, and the rows of the run before stay |
 //! | `deaf` | 400 rows, then nothing, and no answer to Cancel either |
 //! | `amont` | there is no such column, and the server says where |
 //! | `vacuumed`, `payouts`, `slow`, `busy`, `aborted` | the five common causes, `vacuumed` after 300 rows |
@@ -47,16 +57,29 @@
 //! With the argument `little-memory` all results together have 4 MB, so `wide` stops early and older results go. Go back
 //! to its tab before `late` has its rows, and not one of them has room.
 
+// The tests use more of it.
+#[allow(dead_code)]
 #[path = "../tests/ui/support/store.rs"]
 mod store;
 
+#[path = "look/catalog.rs"]
+mod catalog;
+
 use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
-use std::{env, error::Error, future::pending, sync::Arc, time::Duration};
+use std::{
+    env,
+    error::Error,
+    future::pending,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use store::MemoryStore;
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
-    ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, PasswordState,
-    PostgresConfig, Secret, Source, SourceConfig, SourceId, TlsMode,
+    ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, GroupName,
+    NoRun, PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source,
+    SourceConfig, SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId, TlsMode,
+    Unreadable, UnreadableSource,
 };
 use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
@@ -67,16 +90,27 @@ use tandem_testkit::{FakeConnector, Script, column, database_error, records, scr
 fn main() -> Result<(), Box<dyn Error>> {
     let asked: Vec<_> = env::args().skip(1).collect();
     let asked = |what: &str| asked.iter().any(|asked| asked == what);
-    let sources = match asked("sources") {
+    let mut sources = match asked("sources") {
         true => vec![
             source(1, "orders-replica", Environment::Production),
             source(2, "orders-primary", Environment::Production),
             source(3, "orders-staging", Environment::Staging),
             source(4, "checkout_dev", Environment::Development),
         ],
+        false if asked("groups") => grouped(),
         false => Vec::new(),
     };
+    let store = MemoryStore::default();
+    if asked("remembers") {
+        for source in &mut sources {
+            source.password = PasswordState::InKeychain;
+            store.keep_password(source.id, "the one of last year");
+        }
+    }
     let connector = FakeConnector::new();
+    if asked("asks") {
+        connector.demand_password("secret");
+    }
     connector.on_any(|statement| {
         let pause = Duration::from_millis(500);
         let rows = [[Some("1"), Some("Nguyễn Thị Hằng")], [Some("2"), None]];
@@ -91,6 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 (0..100).fold(script(), |script, _| script.rows(50).wait(pause))
             }
             () if has("lost") => script().rows(400).wait(pause).lose_connection(),
+            () if has("gone") => script().wait(pause).lose_connection(),
             () if has("deaf") => script().rows(400).deaf().hang(),
             () if has("broken") => script().panic(),
             () if has("orders") => orders(),
@@ -120,6 +155,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             password: Some(Secret::new("secret")),
         },
     );
+    catalog::give(&connector, &asked);
     connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,
@@ -135,8 +171,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     if asked("found") {
         connector.set_found(found());
     }
-    let store = MemoryStore::default();
     store.lock_keychain(asked("no-keychain"));
+    if asked("slow-keychain") {
+        store.take_time(Duration::from_secs(10));
+    }
+    let mut sources = StoredSources::from(sources);
+    if asked("not-understood") {
+        let newer = sources.readable.split_off(2).into_iter();
+        let newer = newer.map(|source| UnreadableSource {
+            id: source.id,
+            name: source.name,
+            environment: Some(source.environment),
+            group: None,
+            why: Unreadable::Config,
+        });
+        sources.unreadable = newer.collect();
+    }
     store.fill_disk(asked("no-disk"));
 
     let workers = Workers::start()?;
@@ -152,10 +202,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let closer = runtime.closer();
     let wiring = Wiring {
-        stored: sources.into(),
+        stored: Stored {
+            sources,
+            workspace: earlier(&asked),
+            set_aside: asked("set-aside").then(|| SetAside {
+                path: "/home/user/.local/share/tandem/tandem-damaged-1.db".into(),
+                last_written: Some((SystemTime::now() - Duration::from_secs(8 * 60)).into()),
+            }),
+        },
         runtime,
         answers,
         ids,
+        account: Box::new(|source| format!("3f00c9/{source}")),
     };
     let (slow, trouble) = (asked("slow"), trouble(&asked));
     let opening = async move {
@@ -165,7 +223,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         match trouble {
             Some(trouble) => Err(NoWiring {
                 trouble,
-                folder: Some("/home/linh/.local/share/tandem".into()),
+                folder: Some("/home/user/.local/share/tandem".into()),
             }),
             None => Ok(wiring),
         }
@@ -177,6 +235,111 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || workers.finish(&closer),
     )?;
     Ok(())
+}
+
+/// Names that do not fit, and one in Vietnamese.
+fn grouped() -> Vec<Source> {
+    let all = [
+        ("checkout_dev", Environment::Local, None),
+        ("prod-replica", Environment::Production, Some("prod")),
+        ("prod-primary", Environment::Production, Some("prod")),
+        ("staging-primary", Environment::Staging, Some("test")),
+        ("refund-rehearsal", Environment::Production, Some("test")),
+        (
+            "warehouse_dev",
+            Environment::Development,
+            Some("kho hàng của các đối tác miền Trung"),
+        ),
+    ];
+    let all = all.into_iter().zip(1..);
+    let source = |((name, environment, group), number): ((&str, _, Option<&str>), _)| {
+        let mut source = source(number, name, environment);
+        source.group = group.and_then(|group| GroupName::new(group).ok());
+        source
+    };
+    all.map(source).collect()
+}
+
+/// Tabs as they come back after a restart. The words in their statements say what a run does.
+fn earlier(asked: &impl Fn(&str) -> bool) -> StoredWorkspace {
+    const TABS: [(u64, &str, &str); 12] = [
+        (
+            1,
+            "orders by status",
+            "SELECT id, customer, status\nFROM orders\nORDER BY id DESC;",
+        ),
+        (1, "attempts for 8841", "SELECT pg_sleep(600);"),
+        (1, "refunds today", "SELECT * FROM refunds;"),
+        (1, "failed captures", "SELECT amont FROM captures;"),
+        (1, "payments", "SELECT * FROM payments;"),
+        (3, "payments", "SELECT * FROM payments;"),
+        (1, "", "-- Đối soát hoàn tiền trong ngày\nSELECT 1;"),
+        (1, "captures per minute", ""),
+        (1, "customers", ""),
+        (3, "slow statements", ""),
+        (1, "đơn hoàn nhiều lần", "SELECT deaf;"),
+        (4, "feature flags", ""),
+    ];
+    const CLOSED: [(u64, &str, u64); 6] = [
+        (1, "refunds of yesterday", 20),
+        (2, "release stuck orders", 70),
+        (1, "customers by city", 400),
+        (3, "lock waits", 2 * 60 * 60),
+        (4, "lý do hoàn tiền", 26 * 60 * 60),
+        (1, "hoàn tiền tháng 12", 300 * 60 * 60),
+    ];
+    let tab = |number: usize, source, name: &str, text: &str| {
+        let number = 1_000 + number as u64;
+        Arc::new(Tab {
+            id: TabId::new(number),
+            source: SourceId::new(source),
+            title: (!name.is_empty()).then(|| name.into()),
+            from_text: None,
+            side: Side::Left,
+            text: text.into(),
+            revision: Revision::FIRST,
+            // Otherwise it says that nothing ever ran there.
+            run: (!text.is_empty()).then(|| RunId::new(number)),
+            no_run: NoRun::Never,
+        })
+    };
+    let many = [("six", 6), ("twelve", 12), ("sixty", 60)];
+    let many = many.into_iter().find(|(name, _)| asked(name));
+    let mut stored = StoredWorkspace::default();
+    for at in 0..many.map_or(0, |(_, many)| many) {
+        let (source, name, text) = TABS[at % TABS.len()];
+        let name = match at / TABS.len() {
+            _ if name.is_empty() => String::new(),
+            0 => name.to_owned(),
+            again => format!("{name} {}", again + 1),
+        };
+        stored.tabs.push(tab(at, source, &name, text));
+    }
+    if asked("split") {
+        for at in [3, 1] {
+            Arc::make_mut(&mut stored.tabs[at]).side = Side::Right;
+            stored.layout.right = Some(stored.tabs[at].id);
+        }
+    }
+    if asked("folded") {
+        let folded = ["prod", "test"].into_iter();
+        stored.layout.folded = folded
+            .filter_map(|name| GroupName::new(name).ok())
+            .collect();
+    }
+    stored.layout.left = stored.tabs.first().map(|tab| tab.id);
+    if asked("closed") {
+        let closed = CLOSED.iter().enumerate().map(|(at, (source, name, ago))| {
+            let closed_at = SystemTime::now() - Duration::from_secs(*ago);
+            ClosedTab {
+                tab: tab(500 + at, *source, name, "SELECT 1;"),
+                closed_at: closed_at.into(),
+                index: 0,
+            }
+        });
+        stored.closed = closed.collect();
+    }
+    stored
 }
 
 fn trouble(asked: &impl Fn(&str) -> bool) -> Option<Trouble> {

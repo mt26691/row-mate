@@ -1,9 +1,13 @@
 //! The form of a source. `found` and `address` are below it.
 
 mod address;
+mod changing;
 mod found;
+mod leaving;
+mod removing;
 mod saving;
 mod testing;
+mod unreadable;
 
 use crate::support::{Given, Opened, config, has_focus};
 use gpui_kit::{
@@ -38,8 +42,9 @@ fn filled(given: Given, cx: &mut TestAppContext) -> Opened {
 }
 
 fn fill(opened: &Opened, cx: &mut TestAppContext, field: &'static str, value: &str) {
+    // The field before hears that it was left only when the next frame is drawn, which is before anybody types.
+    opened.look(cx, |window, cx| window.click(field, cx));
     opened.look(cx, |window, cx| {
-        window.click(field, cx);
         window.press("secondary-a", cx);
         commit(value, window, cx);
     });
@@ -95,7 +100,8 @@ fn value(opened: &Opened, cx: &mut TestAppContext, field: &'static str) -> Strin
 }
 
 /// What is said there. `None` if nothing is.
-fn says(opened: &Opened, cx: &mut TestAppContext, id: &'static str) -> Option<String> {
+fn says(opened: &Opened, cx: &mut TestAppContext, id: impl Into<ElementId>) -> Option<String> {
+    let id = id.into();
     opened.look(cx, |window, _| {
         let said = window.try_find(id)?;
         said.label().map(str::to_owned)
@@ -174,6 +180,8 @@ fn a_source_is_added_with_the_keyboard_alone_and_without_a_test(cx: &mut TestApp
         tab_to("form-label", window, cx);
         window.input("orders-dev", cx);
         window.press("tab", cx);
+        assert!(has_focus(window, "group"), "which may stay empty");
+        window.press("tab", cx);
         window.press("right", cx);
         window.press("right", cx);
         window.press("left", cx);
@@ -201,8 +209,14 @@ fn a_source_is_added_with_the_keyboard_alone_and_without_a_test(cx: &mut TestApp
     });
     opened.look(cx, |window, _| {
         assert!(has_focus(window, "editor"));
-        assert_eq!(window.find("editor-source").label(), Some("orders-dev"));
-        assert!(window.try_find("tab-form").is_none(), "the form is done");
+        assert_eq!(
+            window.find("editor-source").label(),
+            Some("Source of this tab: orders-dev, Development")
+        );
+        assert!(
+            window.try_find(("tab-form", 1_u64)).is_none(),
+            "the form is done"
+        );
     });
     assert_eq!(opened.connector.connections(), 0);
 }
@@ -477,13 +491,13 @@ fn closing_the_form_goes_back_to_where_it_was_opened(cx: &mut TestAppContext) {
             window.find(("status", 0usize)).label(),
             Some("Not saved yet")
         );
-        assert_eq!(window.find("tab-form").label(), Some("New source"));
-        assert_eq!(window.find("tab-form").selected(), Some(true));
+        assert_eq!(window.find(("tab-form", 1_u64)).label(), Some("New source"));
+        assert_eq!(window.find(("tab-form", 1_u64)).selected(), Some(true));
         window.click("form-close", cx);
     });
     opened.look(cx, |window, _| {
         assert!(has_focus(window, "editor"));
-        assert!(window.try_find("tab-form").is_none());
+        assert!(window.try_find(("tab-form", 1_u64)).is_none());
     });
 }
 

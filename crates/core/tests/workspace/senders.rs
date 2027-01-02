@@ -1,0 +1,243 @@
+//! Who may send what, for every command there is. An agent can do nothing that is for the human alone.
+
+use std::collections::BTreeSet;
+
+use tandem_core::*;
+
+use crate::desk::{
+    Desk, add_source, agent, config, edit, edit_tab, open_tab, run_tab, source, tally,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Who {
+    Human,
+    HumanOrAgent,
+    System,
+}
+
+impl Who {
+    pub fn includes(self, actor: &Actor) -> bool {
+        match actor {
+            Actor::Human => self != Self::System,
+            Actor::Agent { .. } => self == Self::HumanOrAgent,
+            Actor::System => self == Self::System,
+        }
+    }
+}
+
+/// One list for both, so that a new command does not compile without a line here and does not pass without being sent.
+macro_rules! senders {
+    ($($command:pat => $name:literal, $who:ident;)*) => {
+        pub const ALL: &[&str] = &[$($name),*];
+
+        pub fn sender(command: &Command) -> (&'static str, Who) {
+            match command {
+                $($command => ($name, Who::$who),)*
+            }
+        }
+    };
+}
+
+// The table of architecture 3, as far as it is built. An agent edits from S4 on, runs and cancels from S5 on.
+senders! {
+    Command::AddSource { .. } => "AddSource", Human;
+    Command::SetPassword { .. } => "SetPassword", Human;
+    Command::StorePassword { .. } => "StorePassword", Human;
+    Command::AnswerPassword { .. } => "AnswerPassword", Human;
+    Command::ChangeSource { .. } => "ChangeSource", Human;
+    Command::SetGroup { .. } => "SetGroup", Human;
+    Command::RenameGroup { .. } => "RenameGroup", Human;
+    Command::RemoveSource { .. } => "RemoveSource", Human;
+    Command::OpenTab { .. } => "OpenTab", HumanOrAgent;
+    Command::RenameTab { .. } => "RenameTab", Human;
+    Command::MoveTab { .. } => "MoveTab", Human;
+    Command::DuplicateTab { .. } => "DuplicateTab", Human;
+    Command::CloseTab { .. } => "CloseTab", Human;
+    Command::ReopenTab { .. } => "ReopenTab", Human;
+    Command::SetTabSource { .. } => "SetTabSource", Human;
+    Command::EndSession { .. } => "EndSession", Human;
+    Command::EditTab { .. } => "EditTab", Human;
+    Command::RunTab { .. } => "RunTab", Human;
+    Command::CancelRun { .. } => "CancelRun", Human;
+    Command::LoadMore { .. } => "LoadMore", Human;
+    Command::SetLayout(_) => "SetLayout", Human;
+    Command::SourceChanged { .. } => "SourceChanged", System;
+    Command::RunProgress { .. } => "RunProgress", System;
+    Command::RunFinished { .. } => "RunFinished", System;
+    Command::ResultEvicted { .. } => "ResultEvicted", System;
+    Command::SessionChanged { .. } => "SessionChanged", System;
+    Command::CatalogChanged { .. } => "CatalogChanged", System;
+    Command::StorageChanged(_) => "StorageChanged", System;
+}
+
+/// A desk, and for each command one that works there if its sender is the right one.
+fn all_of_them() -> (Desk, Vec<Command>) {
+    let group = |name: &str| GroupName::new(name).unwrap();
+    let (first, asked, going) = (SourceId::new(1), SourceId::new(2), SourceId::new(3));
+    let mut desk = Desk::with(vec![
+        Source {
+            group: Some(group("test")),
+            ..source(1)
+        },
+        source(2),
+        source(3),
+    ]);
+    let tab = desk.open("SELECT 1");
+    let run = desk.paused(tab);
+    let other = desk.open("SELECT 2");
+    let closed = desk.open("SELECT 3");
+    desk.human(Command::CloseTab { tab: closed }).unwrap();
+    let password = PasswordState::OnlyThisSession;
+    let question = PasswordQuestion {
+        why: PasswordNeed::NotHandedOver,
+        run: None,
+        answered: false,
+    };
+    for (source, change) in [
+        (first, SourceChange::Password(password)),
+        (asked, SourceChange::Question(Some(question.clone()))),
+    ] {
+        desk.system(Command::SourceChanged { source, change })
+            .unwrap();
+    }
+    desk.human(Command::RemoveSource {
+        source: going,
+        leave_password: false,
+    })
+    .unwrap();
+
+    let revision = Revision::FIRST;
+    let commands = vec![
+        add_source(None),
+        Command::SetPassword {
+            source: first,
+            password: Secret::new("x"),
+        },
+        Command::StorePassword { source: first },
+        Command::AnswerPassword {
+            source: asked,
+            answer: PasswordAnswer::DoNotConnect,
+        },
+        Command::ChangeSource {
+            source: first,
+            name: "test".into(),
+            environment: Environment::Production,
+            config: config(),
+            password: PasswordChange::Keep,
+        },
+        Command::SetGroup {
+            sources: vec![first],
+            group: None,
+        },
+        Command::RenameGroup {
+            from: group("test"),
+            to: group("prod"),
+        },
+        Command::RemoveSource {
+            source: first,
+            leave_password: false,
+        },
+        open_tab(""),
+        Command::RenameTab {
+            tab,
+            title: Some("orders".into()),
+        },
+        Command::MoveTab {
+            tab,
+            side: Side::Right,
+            index: 0,
+        },
+        Command::DuplicateTab { tab },
+        Command::CloseTab { tab },
+        Command::ReopenTab { tab: closed },
+        Command::SetTabSource { tab, source: asked },
+        Command::EndSession { tab },
+        edit_tab(tab, revision, vec![edit(0, 0, "x")]),
+        run_tab(other, revision, RunTarget::All),
+        Command::CancelRun { run },
+        Command::LoadMore { run },
+        Command::SetLayout(Layout {
+            left: Some(tab),
+            ..desk.layout().clone()
+        }),
+        Command::SourceChanged {
+            source: first,
+            change: SourceChange::Password(PasswordState::InKeychain),
+        },
+        Command::SourceChanged {
+            source: first,
+            change: SourceChange::Saved(false),
+        },
+        Command::SourceChanged {
+            source: first,
+            change: SourceChange::PasswordLeftBehind,
+        },
+        Command::SourceChanged {
+            source: first,
+            change: SourceChange::Question(Some(question)),
+        },
+        Command::SourceChanged {
+            source: going,
+            change: SourceChange::Removed(Ok(())),
+        },
+        Command::RunProgress {
+            run,
+            progress: Progress::Rows(tally(20_000)),
+        },
+        Command::RunFinished {
+            run,
+            end: RunEnd::Succeeded(Extent::All),
+            tally: tally(20_000),
+        },
+        Command::ResultEvicted { run },
+        Command::SessionChanged { tab, open: true },
+        Command::CatalogChanged { source: first },
+        Command::StorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
+    ];
+    (desk, commands)
+}
+
+#[test]
+fn everyone_sends_only_what_is_theirs() {
+    let (desk, commands) = all_of_them();
+    let sent: BTreeSet<_> = commands.iter().map(|command| sender(command).0).collect();
+    assert_eq!(sent, ALL.iter().copied().collect(), "one is never sent");
+
+    for command in commands {
+        let (name, who) = sender(&command);
+        for actor in [Actor::Human, agent(), Actor::System] {
+            let may = who.includes(&actor);
+            // Each one starts from the same place, where the command is fine if its sender is.
+            let mut workspace = Workspace::clone(&desk);
+            let id = CommandId::new(900);
+            let result =
+                workspace.apply(Envelope::new(id, actor.clone(), desk.now, command.clone()));
+            if may {
+                let applied = result.expect(name);
+                let nothing = applied.events.is_empty() && applied.effects.is_empty();
+                assert!(!nothing, "{name} from {actor:?} did nothing");
+            } else {
+                assert_eq!(result, Err(Rejection::NotAllowed), "{name} from {actor:?}");
+                assert!(
+                    workspace == *desk,
+                    "{name} from {actor:?} changed something"
+                );
+            }
+        }
+    }
+}
+
+/// Nobody learns from the answer whether something exists that they may not touch.
+#[test]
+fn a_forbidden_sender_hears_only_that() {
+    let mut desk = Desk::new();
+    let (tab, source) = (TabId::new(404), SourceId::new(404));
+    let run = RunId::new(404);
+    for command in [
+        Command::CancelRun { run },
+        Command::CloseTab { tab },
+        Command::SetTabSource { tab, source },
+    ] {
+        assert_eq!(desk.send(agent(), command), Err(Rejection::NotAllowed));
+    }
+}

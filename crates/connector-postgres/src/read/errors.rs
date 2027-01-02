@@ -9,8 +9,10 @@ use tandem_connector_api::{DatabaseCause, DatabaseError, RunError};
 use tokio_postgres::Error;
 use tokio_postgres::error::{DbError, ErrorPosition, Severity, SqlState};
 
+use crate::language::is_reserved;
+
 /// Why an answer ended early.
-pub(super) enum Fault {
+pub(crate) enum Fault {
     /// The server refused the statement of the human, and the connection still works.
     Said(Box<DbError>),
     /// The same for something that we sent around it. A position in that is nothing to show.
@@ -54,15 +56,16 @@ fn is_no_utf8(error: &Error) -> bool {
     })
 }
 
-/// What the app has a sentence of its own for. `over` is the limit of the server for one statement, if so much time
-/// has passed.
-pub(super) fn cause(
-    code: &SqlState,
+/// What the app has a sentence of its own for. `text` is what the server was asked, and `over` its limit for one
+/// statement, if so much time has passed.
+pub(crate) fn cause(
+    said: &DbError,
+    text: Option<&str>,
     was_cancelled: bool,
     over: Option<Duration>,
     is_replica: bool,
 ) -> Option<DatabaseCause> {
-    match *code {
+    match *said.code() {
         // The limit of the server has the same code as a cancel. If it was neither, somebody else cancelled it, and
         // then the server's text says all there is.
         SqlState::QUERY_CANCELED if was_cancelled => None,
@@ -74,12 +77,48 @@ pub(super) fn cause(
         SqlState::TOO_MANY_CONNECTIONS => Some(DatabaseCause::NoFreeConnection),
         SqlState::INSUFFICIENT_PRIVILEGE => Some(DatabaseCause::MissingPrivilege),
         SqlState::IN_FAILED_SQL_TRANSACTION => Some(DatabaseCause::AbortedTransaction),
+        SqlState::UNDEFINED_TABLE
+        | SqlState::UNDEFINED_COLUMN
+        | SqlState::UNDEFINED_FUNCTION
+        | SqlState::UNDEFINED_OBJECT
+        | SqlState::INVALID_SCHEMA_NAME
+            if is_about_a_name(said, text) =>
+        {
+            Some(DatabaseCause::DoesNotExist)
+        }
         _ => None,
     }
 }
 
+/// Whether something that does not exist is a name in the statement. The same codes come from a function that misses
+/// something while it runs, and then the human did not write that name. And `id = 'a'::text` has the code of a function
+/// that does not exist, although every name in it can be right.
+fn is_about_a_name(said: &DbError, text: Option<&str>) -> bool {
+    // Without a text it is about something that we wrote around the statement.
+    let Some(text) = text.filter(|_| said.where_().is_none()) else {
+        return false;
+    };
+    if !matches!(
+        *said.code(),
+        SqlState::UNDEFINED_FUNCTION | SqlState::UNDEFINED_OBJECT
+    ) {
+        return true;
+    }
+    // For a function and a type the server says where it is. For the operator behind a `USING` and a setting it does not.
+    let Some(ErrorPosition::Original(at)) = said.position() else {
+        return false;
+    };
+    let rest = byte_of(text, *at).map_or("", |at| &text[at..]);
+    let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_'));
+    let word = rest[..end.unwrap_or(rest.len())].to_lowercase();
+    // Such as in `id IN ('a'::text)`.
+    let is_operator =
+        word.is_empty() || is_reserved(&word) || matches!(word.as_str(), "between" | "nullif");
+    rest.starts_with('"') || !is_operator
+}
+
 /// `text` is what the position counts in.
-pub(super) fn database_error(
+pub(crate) fn database_error(
     said: &DbError,
     text: Option<&str>,
     cause: Option<DatabaseCause>,
@@ -123,7 +162,7 @@ fn byte_of(text: &str, character: u32) -> Option<usize> {
 }
 
 /// A cancel that came before the statement was sent, in the words of the server.
-pub(super) fn cancelled_early() -> DatabaseError {
+pub(crate) fn cancelled_early() -> DatabaseError {
     ours(
         SqlState::QUERY_CANCELED,
         "canceling statement due to user request",

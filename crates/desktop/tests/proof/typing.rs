@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Where a display names the programs that compose letters.
+const XIM: &str = "XIM_SERVERS";
+
 /// Unikey on our display, through IBus, with settings and a session bus of its own.
 pub struct Unikey {
     bus: Child,
@@ -37,6 +40,8 @@ impl Unikey {
                         .map(|name| (name, &home)),
                 )
                 .env("GSETTINGS_BACKEND", "keyfile")
+                // Without it IBus loses the end of a word that ends in a letter such as `ả` or `ợ`.
+                .env("LC_ALL", "C.UTF-8")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
@@ -57,6 +62,10 @@ impl Unikey {
             .read_line(&mut address)
             .unwrap();
         let address = address.trim();
+        // The one before leaves its name there. It fails if there was none.
+        let _ = Command::new("xprop")
+            .args(["-root", "-remove", XIM])
+            .output();
         let ibus = program("ibus-daemon", Some(address))
             .args(["--xim", "--panel=disable", "--emoji-extension=disable"])
             .spawn()
@@ -74,7 +83,11 @@ impl Unikey {
                 .stdout(Stdio::piped())
                 .output()
                 .unwrap();
-            if now.stdout == b"Unikey\n" {
+            // Up to 0.14 s after the engine. An app asks for it once, when it starts, and without it all letters come
+            // as they are typed.
+            let server = run("xprop", &["-root", XIM]).stdout;
+            let has_server = String::from_utf8_lossy(&server).contains("@server=ibus");
+            if now.stdout == b"Unikey\n" && has_server {
                 return started;
             }
             assert!(since.elapsed() < Duration::from_secs(30), "no Unikey");

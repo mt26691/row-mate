@@ -4,19 +4,38 @@ use std::thread;
 
 use rusqlite::params;
 use tandem_core::{
-    Environment, PasswordState, Source, SourceConfig, SourceId, SourceStore, StoreError, TlsMode,
-    Unreadable, UnreadableSource, Workspace,
+    Environment, GroupName, PasswordState, Source, SourceConfig, SourceId, SourceStore, StoreError,
+    StoredSources, TlsMode, Unreadable, UnreadableSource, Workspace,
 };
 
 use super::{Place, source};
 use crate::Store;
 
 fn insert(store: &Store, id: i64, environment: &str, config: &str) {
-    let add = "INSERT INTO source VALUES (?1, 'kept', ?2, ?3, 'InKeychain')";
+    let add = "INSERT INTO source (id, name, environment, config, password_state)
+               VALUES (?1, 'kept', ?2, ?3, 'InKeychain')";
     store
         .database
         .write(|data| data.execute(add, params![id, environment, config]))
         .unwrap();
+}
+
+fn group(name: &str) -> Option<GroupName> {
+    Some(GroupName::new(name).unwrap())
+}
+
+fn in_group(source: Source, name: &str) -> Source {
+    let group = group(name);
+    Source { group, ..source }
+}
+
+/// One column of one source, as it stands in the file.
+fn column(store: &Store, name: &str, id: i64) -> Option<String> {
+    let column = format!("SELECT {name} FROM source WHERE id = ?1");
+    let read = store
+        .database
+        .read(|data| data.query_row(&column, [id], |row| row.get(0)));
+    read.unwrap()
 }
 
 #[test]
@@ -62,6 +81,7 @@ fn a_source_returns_exactly_as_it_was_saved() {
             environment,
             password,
             config: SourceConfig::Postgres(config),
+            group: group(["prod", "Kiểm thử"][number as usize % 2]),
             ..source(number)
         });
     }
@@ -121,11 +141,11 @@ fn saving_again_replaces_the_source_and_nothing_that_belongs_to_it() {
     let store = place.open().unwrap();
     store.save_source(&source(7)).unwrap();
     // As a later slice will have it.
-    let tab = "CREATE TABLE tab (source INTEGER REFERENCES source ON DELETE CASCADE) STRICT;
-               INSERT INTO tab VALUES (7);";
+    let note = "CREATE TABLE note (source INTEGER REFERENCES source ON DELETE CASCADE) STRICT;
+               INSERT INTO note VALUES (7);";
     store
         .database
-        .write(|data| data.execute_batch(tab))
+        .write(|data| data.execute_batch(note))
         .unwrap();
 
     let changed = Source {
@@ -136,12 +156,12 @@ fn saving_again_replaces_the_source_and_nothing_that_belongs_to_it() {
     store.save_source(&changed).unwrap();
 
     assert_eq!(store.sources(), Ok(vec![changed].into()));
-    let count = "SELECT count(*) FROM tab";
-    let tabs: i64 = store
+    let count = "SELECT count(*) FROM note";
+    let notes: i64 = store
         .database
         .read(|data| data.query_row(count, [], |row| row.get(0)))
         .unwrap();
-    assert_eq!(tabs, 1);
+    assert_eq!(notes, 1);
 }
 
 /// These rows are what the first version wrote. They stay as they are here, whatever becomes of the types. If this test
@@ -328,4 +348,111 @@ fn the_workspace_starts_with_what_was_stored() {
     };
     assert_eq!(state(1), PasswordState::NotGiven);
     assert_eq!(state(2), PasswordState::InKeychain);
+}
+
+/// With groups, as "Ungroup", renaming and joining need it.
+#[test]
+fn several_sources_change_in_one_step_or_not_at_all() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    for number in [1, 2, 3] {
+        store
+            .save_source(&in_group(source(number), "test"))
+            .unwrap();
+    }
+    insert(&store, 9, "Moon", "of a newer kind");
+    let unreadable = |name: Option<&str>| UnreadableSource {
+        id: SourceId::new(9),
+        name: "not written".into(),
+        environment: None,
+        group: name.and_then(group),
+        why: Unreadable::Environment,
+    };
+    let renamed = StoredSources {
+        readable: vec![in_group(source(1), "prod"), in_group(source(2), "prod")],
+        unreadable: vec![unreadable(Some("prod"))],
+    };
+    store.save_sources(&renamed).unwrap();
+    let groups = |store: &Store| {
+        let StoredSources {
+            readable,
+            unreadable,
+        } = store.sources().unwrap();
+        let readable = readable.into_iter().map(|source| source.group);
+        let unreadable = unreadable.into_iter().map(|source| source.group);
+        readable.chain(unreadable).collect::<Vec<_>>()
+    };
+    let expected = ["prod", "prod", "test", "prod"].map(group);
+    assert_eq!(groups(&store), expected);
+    assert_eq!(column(&store, "config", 9).unwrap(), "of a newer kind");
+    assert_eq!(column(&store, "name", 9).unwrap(), "kept");
+
+    // The last one cannot be written, so the others stay as well.
+    let mut odd = source(3);
+    let SourceConfig::Postgres(config) = &mut odd.config;
+    config.authority = Some(OsString::from_vec(vec![b'/', 0xff]).into());
+    let broken = StoredSources {
+        readable: vec![source(1), source(2), odd],
+        unreadable: vec![unreadable(None)],
+    };
+    assert_eq!(store.save_sources(&broken), Err(StoreError::NotWritable));
+    assert_eq!(groups(&store), expected);
+
+    let none = StoredSources {
+        readable: vec![source(1), source(2), source(3)],
+        unreadable: vec![unreadable(None)],
+    };
+    store.save_sources(&none).unwrap();
+    drop(store);
+    let store = place.open().unwrap();
+    assert_eq!(groups(&store), [None, None, None, None]);
+}
+
+#[test]
+fn a_removed_source_is_gone_and_the_others_stay() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    for number in [1, 2, u64::MAX] {
+        store.save_source(&source(number)).unwrap();
+    }
+    insert(&store, 9, "Moon", "of a newer kind");
+    for number in [1, 9, u64::MAX, 77] {
+        store.remove_source(SourceId::new(number)).unwrap();
+    }
+    drop(store);
+    let left = place.open().unwrap().sources();
+    assert_eq!(left, Ok(vec![source(2)].into()));
+}
+
+/// The password state changes by itself, and a group changes for many at once. Neither may cost what this version does
+/// not understand.
+#[test]
+fn what_a_newer_version_has_written_stays_until_the_human_changes_it() {
+    let place = Place::new();
+    let store = place.open().unwrap();
+    store.save_source(&source(1)).unwrap();
+    let newer = column(&store, "config", 1)
+        .unwrap()
+        .replace("{\"host\"", "{\"tunnel\":{\"to\":\"x\"},\"host\"");
+    let long = "a name that is much longer than what this version takes for a group";
+    let write = "UPDATE source SET config = ?1, group_name = ?2";
+    store
+        .database
+        .write(|data| data.execute(write, [&newer, long]))
+        .unwrap();
+
+    let mut found = store.sources().unwrap().readable.remove(0);
+    assert_eq!(found.group, None, "it is no reason to lose the source");
+    found.password = PasswordState::InKeychain;
+    store.save_source(&found).unwrap();
+    store.save_sources(&vec![found.clone()].into()).unwrap();
+    assert_eq!(column(&store, "password_state", 1).unwrap(), "InKeychain");
+    assert_eq!(column(&store, "config", 1).unwrap(), newer);
+    assert_eq!(column(&store, "group_name", 1).unwrap(), long);
+
+    found = in_group(found, "prod");
+    let SourceConfig::Postgres(config) = &mut found.config;
+    config.port = 6432;
+    store.save_source(&found).unwrap();
+    assert_eq!(store.sources(), Ok(vec![found].into()));
 }

@@ -328,6 +328,7 @@ fn effects() -> Vec<Effect> {
         },
         Effect::ForgetPassword {
             source: SourceId::new(1),
+            may_be_stored: true,
         },
         Effect::RemoveSource {
             source: SourceId::new(1),
@@ -383,7 +384,6 @@ fn rejections() -> Vec<Rejection> {
         Rejection::OutsideText,
         Rejection::AlreadyRunning(RunId::new(3)),
         Rejection::TooLate,
-        Rejection::NotBuilt,
     ];
     for rejection in &all {
         match rejection {
@@ -396,8 +396,7 @@ fn rejections() -> Vec<Rejection> {
             | Rejection::OldRevision { .. }
             | Rejection::OutsideText
             | Rejection::AlreadyRunning(_)
-            | Rejection::TooLate
-            | Rejection::NotBuilt => {}
+            | Rejection::TooLate => {}
         }
     }
     all

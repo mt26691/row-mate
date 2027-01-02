@@ -7,9 +7,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tandem_connector_api::{
     AddressError, Capabilities, CatalogScope, CatalogSink, ColumnKind, ConnectError, Connector,
-    Extent, Flow, FoundSources, Language, LineState, QuickLook, RowSink, RunError, RunLimits,
-    RunSummary, Secret, Session, SourceConfig, SourceDraft, SourceReport, Statement, StatementSpan,
-    StatementWish, Syntax, TextRange,
+    Extent, Flow, FoundSources, Language, LineState, QuickLook, RelationRef, RowSink, RunError,
+    RunLimits, RunSummary, Secret, Session, SourceConfig, SourceDraft, SourceReport, Statement,
+    StatementSpan, StatementWish, Syntax, TextRange,
 };
 use tandem_testkit::arrow::array::{ArrayRef, Float64Array, Int64Array};
 use tandem_testkit::{FakeConnector, FakeLanguage, column, records};
@@ -32,6 +32,7 @@ pub enum Way {
     /// Keeps the thread, instead of waiting as others do.
     BlocksWhileConnecting(Arc<Lock>),
     BlocksWhileRunning(Arc<Lock>),
+    BlocksInSplit(Arc<Lock>),
     PanicsInSplit,
     SplitsOutsideOfTheText,
     PanicsInEveryForm,
@@ -41,11 +42,18 @@ pub enum Way {
     /// The run ends at once, and the cancel is on its way until there is a permit.
     CancelsLate(Arc<Semaphore>),
     PanicsWhenDropped,
+    /// Takes its time to close a connection, and keeps the thread for that.
+    ClosesSlowly,
     SendsRowsWithoutColumns,
     SendsColumnsTwice,
     SendsTooFewColumns,
     SendsAnUnknownType,
     SaysThatItIsBroken,
+    /// The list of schemas instead of a schema, and the other way round.
+    SendsTheWrongCatalog,
+    SendsTheCatalogTwice,
+    /// Says that this was all, and there was nothing.
+    LeavesTheCatalogOut,
     /// Hands two rows over and does not wait for the answer. That is allowed.
     LeavesItsRows,
     /// Hands 1,000 rows over and then 1,000 more, without waiting for an answer, and ends a second later. Only for
@@ -233,7 +241,22 @@ impl Session for OddSession {
         scope: &CatalogScope,
         found: &mut dyn CatalogSink,
     ) -> Result<(), RunError> {
-        self.inner.catalog(scope, found).await
+        match &self.way {
+            Way::SendsTheWrongCatalog => {
+                let other = match scope {
+                    CatalogScope::Schemas => CatalogScope::Schema("public".into()),
+                    CatalogScope::Schema(_) => CatalogScope::Schemas,
+                };
+                self.inner.catalog(&other, found).await
+            }
+            Way::SendsTheCatalogTwice => {
+                self.inner.catalog(scope, found).await?;
+                self.inner.catalog(scope, found).await
+            }
+            Way::LeavesTheCatalogOut => Ok(()),
+            Way::SaysThatItIsBroken => Err(RunError::Broken),
+            _ => self.inner.catalog(scope, found).await,
+        }
     }
 
     async fn cancel(&self) {
@@ -257,8 +280,10 @@ async fn hand_over(rows: &mut dyn RowSink, values: ArrayRef) {
 
 impl Drop for OddSession {
     fn drop(&mut self) {
-        if let Way::PanicsWhenDropped = self.way {
-            panic!("{MARKER}");
+        match self.way {
+            Way::PanicsWhenDropped => panic!("{MARKER}"),
+            Way::ClosesSlowly => std::thread::sleep(Duration::from_millis(5)),
+            _ => {}
         }
     }
 }
@@ -267,17 +292,19 @@ struct OddLanguage(Way);
 
 impl Language for OddLanguage {
     fn split(&self, text: &str) -> Vec<StatementSpan> {
-        match self.0 {
+        match &self.0 {
+            Way::BlocksInSplit(lock) => lock.pass(),
             Way::PanicsInSplit => panic!("{MARKER} in {text}"),
             Way::SplitsOutsideOfTheText => {
                 let range = TextRange::new(1, text.len() + 1);
-                vec![StatementSpan {
+                return vec![StatementSpan {
                     range,
                     reach: range,
-                }]
+                }];
             }
-            _ => FakeLanguage.split(text),
+            _ => {}
         }
+        FakeLanguage.split(text)
     }
 
     fn quick_look(&self, statement: &str) -> QuickLook {
@@ -286,6 +313,10 @@ impl Language for OddLanguage {
 
     fn build(&self, wish: &StatementWish) -> String {
         FakeLanguage.build(wish)
+    }
+
+    fn name(&self, name: &RelationRef) -> String {
+        FakeLanguage.name(name)
     }
 
     fn color(

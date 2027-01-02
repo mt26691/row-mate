@@ -5,6 +5,9 @@
 - A task that was woken last sits in the LIFO slot of its worker, and no other worker can take it from there. So code that wakes a task and then blocks its thread leaves the task stranded until it returns. Our `RowSink` avoids it, see `runtime/src/run.rs`. (source, `worker.rs`)
 - With the clock paused, `Instant::now()` stands still until every task waits. Tests that need a real server must not pause it. (tested)
 
+- The paused clock also stands still while a thread of `spawn_blocking` is busy. A test that holds one with a lock and sleeps waits for ever. (tested)
+- `select!` keeps what a branch returns until its handler is done. If that borrows a field, such as the `Permit` of `Sender::reserve`, no other handler can change `self`. (compiler)
+
 ## Panics in Rust 1.100.1
 
 - `panic::take_hook` panics on a thread that is already panicking, which ends the process. `runtime/src/guard.rs` asks first. (source, not provoked in a test)

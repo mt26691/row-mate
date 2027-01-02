@@ -1,13 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, Command, Environment, PasswordState, PostgresConfig, Progress, Reply, RunEnd, RunId,
-    RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId, SourceStore,
-    StoreError, StoredSources, TabId, TextRange, TlsMode, Workspace,
+    Actor, Command, Envelope, Environment, PasswordAnswer, PasswordQuestion, PasswordState,
+    PostgresConfig, Progress, Reply, RunEnd, RunId, RunLimits, RunState, RunTarget, Secret, Source,
+    SourceConfig, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, TabId,
+    TextRange, TlsMode, Workspace, WorkspaceId, WorkspaceStore,
 };
-use tandem_runtime::{Answers, Ids, Parts, Runtime};
+use tandem_runtime::{Answers, DataStore, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
 use tandem_testkit::connector_api::Connector;
 use tokio::runtime::Handle;
@@ -66,6 +67,11 @@ impl App {
     }
 
     pub fn on(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<FakeStore>) -> Self {
+        Self::over(handle, connector, store)
+    }
+
+    /// With a store that is more than the fake.
+    pub fn over(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<dyn DataStore>) -> Self {
         let mut sources = store.sources().unwrap().readable;
         if sources.is_empty() {
             sources.push(stored(1, PasswordState::NotGiven));
@@ -142,6 +148,10 @@ impl App {
     pub async fn hear(&mut self) -> Option<Command> {
         let hour = Duration::from_secs(3600);
         let envelope = timeout(hour, self.answers.next()).await.ok()??;
+        Some(self.take(envelope))
+    }
+
+    fn take(&mut self, envelope: Envelope) -> Command {
         let command = envelope.command.clone();
         assert_eq!(envelope.actor, Actor::System);
         // One that passed a command of ours is refused, and that is no fault.
@@ -151,7 +161,7 @@ impl App {
             runtime.carry_out(applied.effects);
         }
         self.heard.push((Instant::now(), command.clone()));
-        Some(command)
+        command
     }
 
     pub async fn until(&mut self, met: impl Fn(&Self) -> bool) {
@@ -182,6 +192,40 @@ impl App {
     pub async fn until_state(&mut self, run: RunId, state: RunState) {
         self.until(|app| app.workspace.run(run).unwrap().state == state)
             .await;
+    }
+
+    /// Until the human is asked for a password of this source, and can answer.
+    pub async fn until_asked(&mut self, source: SourceId) -> PasswordQuestion {
+        let asked = |app: &Self| {
+            let question = app.workspace.password_question(source).cloned();
+            question.filter(|question| !question.answered)
+        };
+        self.until(|app| asked(app).is_some()).await;
+        asked(self).unwrap()
+    }
+
+    pub fn answer(&mut self, source: SourceId, answer: PasswordAnswer) {
+        self.press(Command::AnswerPassword { source, answer });
+    }
+
+    /// Lets happen whatever happens by itself within this time.
+    pub async fn listen_for(&mut self, time: Duration) {
+        let _ = timeout(time, async { while self.hear().await.is_some() {} }).await;
+    }
+
+    /// The same while something holds a whole thread. Then the clock of a test stands still, and only real time passes.
+    pub async fn listen_really(&mut self, time: Duration) {
+        let start = std::time::Instant::now();
+        while start.elapsed() < time {
+            while let Some(envelope) = self.answers.try_next() {
+                self.take(envelope);
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    pub fn password(&self, source: SourceId) -> PasswordState {
+        self.workspace.source(source).unwrap().password
     }
 
     pub fn end(&self, run: RunId) -> Option<RunEnd> {
@@ -219,11 +263,21 @@ pub fn selection(from: usize, to: usize) -> RunTarget {
 #[derive(Default)]
 pub struct FakeStore {
     pub sources: Mutex<BTreeMap<SourceId, Source>>,
-    pub passwords: Mutex<BTreeMap<SourceId, Secret>>,
+    /// Each with the login that it was given for, as in the real one.
+    pub passwords: Mutex<BTreeMap<SourceId, (SourceConfig, Secret)>>,
     pub disk: Mutex<Mood>,
     pub keychain: Mutex<Mood>,
     /// How often the keychain was asked for a password.
     pub asked: Mutex<usize>,
+    /// Every state that was saved, and when.
+    pub saves: Mutex<Vec<(Instant, StoredWorkspace)>>,
+    /// Every time that somebody tried to save tabs.
+    pub tries: Mutex<Vec<Instant>>,
+    /// Which sources and which passwords there were after each change. If the app had ended there, the next start would
+    /// have found this.
+    pub history: Mutex<Vec<(BTreeSet<SourceId>, BTreeSet<SourceId>)>>,
+    /// Somebody claimed to know what is stored here, and was wrong.
+    pub misled: Mutex<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -231,7 +285,10 @@ pub enum Mood {
     #[default]
     Works,
     Refuses,
+    IsFull,
     Panics,
+    /// It has written everything when it says that it has not. Only for tabs and layout.
+    FailsAfterwards,
     /// Does not answer before somebody opens it, and then it works.
     WaitsFor(Arc<Lock>),
 }
@@ -240,8 +297,9 @@ impl Mood {
     fn act(mood: &Mutex<Self>, error: StoreError) -> Result<(), StoreError> {
         let mood = mood.lock().unwrap().clone();
         match mood {
-            Self::Works => Ok(()),
+            Self::Works | Self::FailsAfterwards => Ok(()),
             Self::Refuses => Err(error),
+            Self::IsFull => Err(StoreError::DiskFull),
             Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
             Self::WaitsFor(lock) => {
                 lock.pass();
@@ -296,12 +354,31 @@ impl FakeStore {
         *self.keychain.lock().unwrap() = mood;
     }
 
+    pub fn set_disk(&self, mood: Mood) {
+        *self.disk.lock().unwrap() = mood;
+    }
+
     pub fn stored(&self, source: SourceId) -> Option<Source> {
         self.sources.lock().unwrap().get(&source).cloned()
     }
 
+    fn remember(&self) {
+        let sources = self.sources.lock().unwrap().keys().copied().collect();
+        let passwords = self.passwords.lock().unwrap().keys().copied().collect();
+        self.history.lock().unwrap().push((sources, passwords));
+    }
+
+    /// Whoever it was given for.
     pub fn stored_password(&self, source: SourceId) -> Option<Secret> {
-        self.passwords.lock().unwrap().get(&source).cloned()
+        let passwords = self.passwords.lock().unwrap();
+        passwords.get(&source).map(|(_, password)| password.clone())
+    }
+
+    /// For where the stored source leads, and without a word to anybody.
+    pub fn put_password(&self, source: SourceId, password: &str) {
+        let login = self.stored(source).unwrap().config;
+        let entry = (login, Secret::new(password));
+        self.passwords.lock().unwrap().insert(source, entry);
     }
 }
 
@@ -317,6 +394,7 @@ impl SourceStore for FakeStore {
             .lock()
             .unwrap()
             .insert(source.id, source.clone());
+        self.remember();
         Ok(())
     }
 
@@ -327,30 +405,82 @@ impl SourceStore for FakeStore {
         Ok(())
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
-        self.passwords
-            .lock()
-            .unwrap()
-            .insert(source, password.clone());
+        let entry = (login.clone(), password.clone());
+        self.passwords.lock().unwrap().insert(source, entry);
+        self.remember();
         Ok(())
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
         *self.asked.lock().unwrap() += 1;
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
-        Ok(self.stored_password(source))
+        let found = self.passwords.lock().unwrap().get(&source).cloned();
+        let found = found.filter(|(given_for, _)| given_for.is_same_login(login));
+        Ok(found.map(|(_, password)| password))
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
         self.passwords.lock().unwrap().remove(&source);
+        self.remember();
         Ok(())
     }
 
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
         Mood::act(&self.disk, StoreError::NotWritable)?;
         self.sources.lock().unwrap().remove(&source);
+        self.remember();
         Ok(())
+    }
+}
+
+impl WorkspaceStore for FakeStore {
+    fn workspace(&self, id: WorkspaceId) -> Result<Option<StoredWorkspace>, StoreError> {
+        let saves = self.saves.lock().unwrap();
+        let last = saves.iter().rfind(|(_, saved)| saved.id == id);
+        Ok(last.map(|(_, saved)| saved.clone()))
+    }
+
+    fn save_workspace(
+        &self,
+        now: &StoredWorkspace,
+        before: Option<&StoredWorkspace>,
+    ) -> Result<(), StoreError> {
+        self.tries.lock().unwrap().push(Instant::now());
+        Mood::act(&self.disk, StoreError::NotWritable)?;
+        let stored = self.workspace(now.id)?;
+        let Some(before) = before else {
+            self.saves
+                .lock()
+                .unwrap()
+                .push((Instant::now(), now.clone()));
+            return Ok(());
+        };
+        // The real one would write a difference to something else, and a tab would be gone.
+        if stored.unwrap_or_default() != *before {
+            *self.misled.lock().unwrap() = true;
+            return Err(StoreError::NotWritable);
+        }
+        if before != now {
+            self.saves
+                .lock()
+                .unwrap()
+                .push((Instant::now(), now.clone()));
+        }
+        match *self.disk.lock().unwrap() {
+            Mood::FailsAfterwards => Err(StoreError::NotWritable),
+            _ => Ok(()),
+        }
     }
 }

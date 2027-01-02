@@ -9,12 +9,15 @@ use arrow::array::{
     TimestampMicrosecondArray,
 };
 use gpui_kit::{
-    ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px, test::TestWindowExt,
+    ElementId, Pixels, Role, ScrollDelta, TestAppContext, Window, point, px,
+    test::{TestQueryExt, TestWindowExt},
 };
 use std::{sync::Arc, time::Duration};
-use tandem_core::{Command, RunLimits, RunTarget, TextEdit, TextRange};
+use tandem_core::{
+    Command, ConnectCause, Refusal, RunError, RunLimits, RunTarget, TextEdit, TextRange,
+};
 use tandem_runtime::{ColumnKind, ColumnMeta};
-use tandem_testkit::{Gate, Script, column, database_error, records, script};
+use tandem_testkit::{Gate, Script, column, connect_error, database_error, records, script};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -401,17 +404,24 @@ fn a_click_makes_a_cell_active(cx: &mut TestAppContext) {
     assert_eq!(active(&opened, cx), Some((2, 2)));
 }
 
-/// Copying and a menu come with S6. Until then nothing may hint at them.
+/// Copying and a menu of its own come with S6. Until then nothing may hint at them, and the key opens the menu of the
+/// tab, as everywhere in it.
 #[gpui_kit::test]
 fn a_right_click_opens_nothing(cx: &mut TestAppContext) {
     let opened = run(script().rows(50), cx);
     press(&opened, &["f6"], cx);
     opened.look(cx, |window, cx| {
         window.right_click(cell(3, 2), cx);
-        window.press("shift-f10", cx);
         assert!(window.try_find("popup-menu").is_none());
         assert!(has_focus(window, "table"));
     });
+    press(&opened, &["shift-f10"], cx);
+    opened.look(cx, |window, _| {
+        let entries = window.find_all_by_role(Role::MenuItem);
+        assert_eq!(entries[0].label(), Some("Rename"));
+    });
+    press(&opened, &["escape"], cx);
+    opened.look(cx, |window, _| assert!(has_focus(window, "table")));
 }
 
 #[gpui_kit::test]
@@ -776,21 +786,24 @@ fn the_bar_promises_only_what_its_button_does(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn rows_of_the_run_before_are_gone_before_the_next_one_answers(cx: &mut TestAppContext) {
+fn rows_of_the_run_before_say_so_at_once_and_go_when_the_next_one_answers(cx: &mut TestAppContext) {
     let opened = run(script().rows(7), cx);
     assert!(there(&opened, cell(0, 1), cx));
     let gate = Gate::new();
     let next = script().hold(&gate).text(["note"], &[[Some("new")]]);
     opened.connector.on("SELECT 1", next);
     opened.look(cx, |window, cx| window.press("secondary-enter", cx));
+    let before = Some("These 7 rows are from an earlier run, just now.");
     opened.without_runtime(cx, |cx, opened| {
-        assert!(!there(opened, "table", cx));
+        assert_eq!(says(opened, "rows-before", cx).as_deref(), before);
+        assert!(there(opened, cell(0, 1), cx));
         assert!(!there(opened, ("status", 0usize), cx));
     });
     opened.settle(cx);
-    assert!(!there(&opened, "table", cx));
+    assert_eq!(says(&opened, "rows-before", cx).as_deref(), before);
     gate.open();
     opened.settle(cx);
+    assert!(!there(&opened, "rows-before", cx));
     assert_eq!(says(&opened, cell(0, 1), cx).as_deref(), Some("new"));
     assert_eq!(
         says(&opened, "run-state", cx).as_deref(),
@@ -1098,4 +1111,112 @@ fn the_status_bar_says_how_many_rows_and_how_long(cx: &mut TestAppContext) {
     let opened = run(script().rows(300).fail(wrong), cx);
     let said = says(&opened, ("status", 0usize), cx);
     assert_eq!(said.as_deref(), Some("Failed after 300 rows"));
+}
+
+// ------------------------------------------------------------ the rows of the run before
+
+const BEFORE: &str = "These 3 rows are from an earlier run, just now.";
+
+/// Three rows that the human has gone into, and then another run of the same statement, which does what `script` says.
+fn rows_and_another_run(script_2: Script, cx: &mut TestAppContext) -> Opened {
+    let opened = run(script().rows(3), cx);
+    press(&opened, &["f6", "down", "down"], cx);
+    assert_eq!(active(&opened, cx), Some((2, 1)));
+    opened.connector.on("SELECT 1", script_2);
+    press(&opened, &["secondary-enter"], cx);
+    opened
+}
+
+/// RUN-1, GRID-1: the rows are still true, and they took time to get.
+#[gpui_kit::test]
+fn rows_stay_while_no_run_brings_an_answer(cx: &mut TestAppContext) {
+    let opened = rows_and_another_run(script().lose_connection(), cx);
+    let here = |opened: &Opened, cx: &mut TestAppContext| {
+        assert_eq!(says(opened, "rows-before", cx).as_deref(), Some(BEFORE));
+        assert_eq!(active(opened, cx), Some((2, 1)), "the place in the rows");
+        let [words, bar, rows] = ["run", "results-bar", "table"]
+            .map(|id| opened.look(cx, |window, _| window.find(id).bounds()));
+        assert!(words.bottom() <= bar.top() && bar.bottom() <= rows.top());
+    };
+    here(&opened, cx);
+    assert!(there(&opened, "error-how-far", cx));
+
+    let error = connect_error(ConnectCause::UnknownHost);
+    opened.connector.on_connect(script().fail(error));
+    press(&opened, &["secondary-enter"], cx);
+    here(&opened, cx);
+    assert!(there(&opened, "error-how-far", cx));
+    assert!(!there(&opened, "run-state", cx), "nothing says it twice");
+
+    opened.connector.on_connect(script().hang());
+    press(&opened, &["secondary-enter"], cx);
+    assert_eq!(says(&opened, "rows-before", cx).as_deref(), Some(BEFORE));
+    assert!(!there(&opened, "run", cx), "one line says that it connects");
+    press(&opened, &["secondary-."], cx);
+    here(&opened, cx);
+
+    // The keys still go to the rows, and the first answer takes their place.
+    press(&opened, &["up"], cx);
+    assert_eq!(active(&opened, cx), Some((1, 1)));
+    opened.connector.on_connect(script());
+    opened.connector.on("SELECT 1", script().rows(2));
+    press(&opened, &["secondary-enter"], cx);
+    assert_eq!(
+        says(&opened, "run-state", cx).as_deref(),
+        Some("2 rows, all loaded")
+    );
+    assert!(!there(&opened, "rows-before", cx) && !there(&opened, "run", cx));
+}
+
+/// The question for another one stands above the rows, also after the human has given up.
+#[gpui_kit::test]
+fn rows_stay_when_a_password_is_wrong(cx: &mut TestAppContext) {
+    let opened = rows_and_another_run(script().lose_connection(), cx);
+    let error = connect_error(ConnectCause::WrongPassword);
+    opened.connector.on_connect(script().fail(error));
+    press(&opened, &["secondary-enter"], cx);
+    for end in [None, Some("secondary-.")] {
+        end.inspect(|key| press(&opened, &[key], cx));
+        assert!(there(&opened, "run", cx), "{end:?}");
+        assert_eq!(says(&opened, "rows-before", cx).as_deref(), Some(BEFORE));
+        assert!(there(&opened, cell(2, 1), cx), "{end:?}");
+    }
+}
+
+/// It is not sent at all.
+#[gpui_kit::test]
+fn rows_stay_when_a_check_refuses_the_next_statement(cx: &mut TestAppContext) {
+    let opened = rows_and_another_run(script().fail(RunError::Refused(Refusal::OnlyReads)), cx);
+    assert_eq!(says(&opened, "rows-before", cx).as_deref(), Some(BEFORE));
+    assert!(there(&opened, "error-how-far", cx) && there(&opened, cell(2, 1), cx));
+}
+
+/// An answer of the server is about the statement as it is now, so nothing of an earlier one stands beside it.
+#[gpui_kit::test]
+fn rows_go_when_the_server_answers_with_an_error(cx: &mut TestAppContext) {
+    let error = database_error("42P01", "relation \"orders\" does not exist");
+    let opened = rows_and_another_run(script().fail(error), cx);
+    assert!(says(&opened, "error-how-far", cx).is_some());
+    assert!(!there(&opened, "rows-before", cx) && !there(&opened, cell(0, 1), cx));
+}
+
+#[gpui_kit::test]
+fn rows_stay_while_the_next_run_works_and_when_it_is_cancelled(cx: &mut TestAppContext) {
+    let gate = Gate::new();
+    let opened = rows_and_another_run(script().hold(&gate).rows(2), cx);
+    let (first, bar) = opened.look(cx, |window, _| {
+        let bounds = |id| window.find(id).bounds();
+        (bounds("results-bar"), bounds("grid"))
+    });
+    assert_eq!(first.top() - bar.top(), px(1.), "nothing pushes them down");
+    let works = says(&opened, "run-state", cx).unwrap();
+    assert!(works.starts_with("Running for "), "{works}");
+    assert_eq!(says(&opened, "rows-before", cx).as_deref(), Some(BEFORE));
+    assert!(there(&opened, cell(2, 1), cx));
+
+    press(&opened, &["secondary-."], cx);
+    let words = ["run-state", "rows-before"].map(|id| says(&opened, id, cx).unwrap());
+    assert!(words[0].starts_with("Cancelled after "), "{words:?}");
+    assert_eq!(words[1], BEFORE);
+    assert!(there(&opened, cell(2, 1), cx));
 }

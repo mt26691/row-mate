@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_postgres::{CancelToken, Client, Connection};
 
+use crate::catalog;
 use crate::connect::{Deadline, Heard, Line, Ready, Way};
 use crate::read::{self, PATIENCE};
 
@@ -205,11 +206,10 @@ impl Session for PostgresSession {
 
     async fn catalog(
         &self,
-        _scope: &CatalogScope,
-        _found: &mut dyn CatalogSink,
+        scope: &CatalogScope,
+        found: &mut dyn CatalogSink,
     ) -> Result<(), RunError> {
-        tracing::error!("reading the catalog of PostgreSQL is not built");
-        Err(RunError::Broken)
+        catalog::read(self, scope, found).await
     }
 
     async fn cancel(&self) {

@@ -66,9 +66,11 @@ pub enum Command {
         source: SourceId,
         answer: PasswordAnswer,
     },
-    /// What the form of a source says now. Closes no connection, see [`SessionState`](crate::SessionState). The name and
-    /// the environment count at once. The group stays: [`Self::SetGroup`] has that, so that a form which was open for a
-    /// while does not bring back a group that was renamed meanwhile.
+    /// What the form of a source says now. If it leads to [another login](crate::SourceConfig::is_same_login), the
+    /// source has no password any more, unless a new one comes with it. Closes no connection, see
+    /// [`SessionState`](crate::SessionState). The name and the environment count at once. The group stays:
+    /// [`Self::SetGroup`] has that, so that a form which was open for a while does not bring back a group that was
+    /// renamed meanwhile. What the disk refused is saved once more, also if nothing is different.
     ///
     /// Copying a source needs no command of its own. It is [`Self::AddSource`] with what the human left in the form and
     /// with the group, but without the password, because that could go to another host.
@@ -105,7 +107,7 @@ pub enum Command {
     /// [`Removal`]: crate::Removal
     RemoveSource {
         source: SourceId,
-        /// Remove it even if the keychain does not let go of the password. Only for a human who has seen it refuse:
+        /// Do not ask the keychain, and leave the password where it is. Only for a human who has seen it refuse:
         /// without this, a keychain that is broken for good would keep the source for ever.
         leave_password: bool,
     },
@@ -211,12 +213,19 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceChange {
     Password(PasswordState),
+    /// [`Effect::ForgetPassword`] has arrived. Once for each, and at once, whatever the keychain then says. Everything
+    /// that was told before is about a password that is not wanted any more, so none of it is believed until this comes.
+    Forgotten,
+    /// The keychain did not let go of a password that nobody uses any more. It is never read again, and it goes when
+    /// another one is stored or the source is removed. Comes right before [`Self::Removed`] if the source goes without it.
+    PasswordLeftBehind,
     /// What came of [`Effect::SaveSource`] or [`Effect::SaveSources`].
     Saved(bool),
     /// Somebody waits for a password, or nobody does any more. Comes again with another run if the one it named has
     /// ended and others still wait.
     Question(Option<PasswordQuestion>),
-    /// What came of [`Effect::RemoveSource`]. After an error the source is still there, and so is its password.
+    /// What came of [`Effect::RemoveSource`]. After an error the source is still there. So is its password if it was the
+    /// keychain that refused. If the disk did, the password is gone by then, and [`Self::Password`] has said so.
     Removed(Result<(), StoreError>),
 }
 
@@ -298,17 +307,26 @@ pub enum Effect {
     /// Go on with everything that waits for this source, or end it. Answer with [`SourceChange::Question`]: none if it
     /// is settled, or why it is asked again. Say what became of the password with [`SourceChange::Password`].
     ///
+    /// With [`PasswordAnswer::AskKeychainAgain`], it also comes behind a [`Self::SavePassword`]: the password was typed
+    /// elsewhere meanwhile.
+    ///
     /// Nothing fails for want of a password before somebody was asked. Only the keychain and the connector come first.
     AnswerPassword {
         source: SourceId,
         answer: PasswordAnswer,
     },
-    /// Forget it, and take it out of the keychain. Answer with [`SourceChange::Password`]: if the keychain refuses, it
-    /// still has the password.
-    ForgetPassword { source: SourceId },
+    /// The source has none any more, or is another server or role now. Answer with [`SourceChange::Forgotten`], and take it
+    /// out of the keychain. Nobody reads it there again, also if the keychain keeps it: never answer with `InKeychain`,
+    /// or the old password goes to the new host.
+    ForgetPassword {
+        source: SourceId,
+        /// As far as is known. If so, and the keychain refuses, say [`SourceChange::PasswordLeftBehind`].
+        may_be_stored: bool,
+    },
     /// Take the password out of the keychain, then the source off the disk, then forget everything that is held for
     /// it: its password, its catalog and the session for that. Answer with [`SourceChange::Removed`]. If the first step
-    /// fails, leave the rest, unless `leave_password` says otherwise.
+    /// fails, leave the rest. With `leave_password` there is no first step: do not ask the keychain, and say
+    /// [`SourceChange::PasswordLeftBehind`] before the answer.
     RemoveSource {
         source: SourceId,
         leave_password: bool,
@@ -341,6 +359,7 @@ pub enum Rejection {
     NotAllowed,
     #[error("no such source")]
     UnknownSource,
+    /// Or a layout has one on top of a side where it does not stand, or nothing on top of a side with tabs.
     #[error("no such tab")]
     UnknownTab,
     #[error("no such run")]
@@ -359,10 +378,8 @@ pub enum Rejection {
     OutsideText,
     #[error("the tab is running something else")]
     AlreadyRunning(RunId),
-    /// The run is over, or no longer paused.
+    /// The run is over or no longer paused, the question for a password is answered or gone, no password is held that
+    /// could be stored, or the source is being removed.
     #[error("too late for that")]
     TooLate,
-    /// T202 removes this together with the last command that needs it.
-    #[error("this version cannot do that yet")]
-    NotBuilt,
 }

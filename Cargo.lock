@@ -7992,6 +7992,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "async-trait",
+ "proptest",
  "tandem-connector-api",
  "tandem-core",
  "tandem-policy",
@@ -8000,6 +8001,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
 ]
 
 [[package]]

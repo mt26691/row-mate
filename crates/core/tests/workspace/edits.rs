@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 use tandem_core::*;
 
-use crate::desk::{Desk, edit, edit_tab};
+use crate::desk::{Desk, edit, edit_tab, work};
 
 /// "Đối soát giao dịch", with each letter as one character, and with its marks as characters of their own.
 const COMPOSED: &str = "-- Đối soát giao dịch\nSELECT 1;";
@@ -25,7 +25,7 @@ fn a_typed_character_arrives_and_raises_the_revision() {
     let revision = Revision::new(2);
     assert_eq!(applied.reply, Reply::Edited { revision });
     assert_eq!(applied.events, [Event::TabEdited { tab, revision }]);
-    assert_eq!(applied.effects, []);
+    assert_eq!(work(&applied), []);
     assert_eq!(desk.text(tab), "SELECT ế");
     assert_eq!(desk.tab(tab).unwrap().revision, revision);
 }

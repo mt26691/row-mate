@@ -16,6 +16,7 @@ mod group;
 mod hidden;
 mod ids;
 mod layout;
+mod naming;
 mod run;
 mod senders;
 mod source;

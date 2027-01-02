@@ -6,27 +6,35 @@ use tandem_connector_api::{
     StatementSpan,
 };
 use tandem_core::{
-    Actor, ConnectCause, ConnectError, Effect, Secret, SourceConfig, SourceStore, TabText,
+    Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceStore,
+    StorageState, StoreError, StoredWorkspace, TabText, WorkspaceStore,
 };
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
+use crate::catalog::Catalogs;
 use crate::connectors::{Connectors, Kind};
 use crate::effects::{Effects, Work};
 use crate::guard::{Broke, blocking, guard};
 use crate::results::{MEMORY_CAP, Memory, sweep};
+use crate::saving::OnDisk;
 use crate::{Answers, HumanResults, Ids, Pending, answers};
 
 /// A form waits this long for a connector that does not know when to stop. Connectors have limits of their own, which
 /// are shorter and say more.
 const FORM_PATIENCE: Duration = Duration::from_secs(60);
 
+/// Keeps all that outlives the program. Whoever keeps both parts of it is one.
+pub trait DataStore: SourceStore + WorkspaceStore {}
+
+impl<T: SourceStore + WorkspaceStore> DataStore for T {}
+
 /// What the runtime works with. `desktop` puts it together, and a test does with stand-ins.
 pub struct Parts {
     /// For every [`SourceConfig::Postgres`].
     pub postgres: Arc<dyn Connector>,
-    pub store: Arc<dyn SourceStore>,
+    pub store: Arc<dyn DataStore>,
     /// The same that the interface uses.
     pub ids: Ids,
 }
@@ -39,6 +47,8 @@ pub struct Runtime {
     connectors: Arc<Connectors>,
     work: mpsc::UnboundedSender<Work>,
     results: HumanResults,
+    catalogs: Catalogs,
+    on_disk: watch::Receiver<OnDisk>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -64,8 +74,11 @@ impl Runtime {
         on.spawn(sweep(garbage));
         let (all, store, end) = (connectors.clone(), parts.store, closer.clone());
         let results = HumanResults::new(memory.clone());
+        let catalogs = Catalogs::new(on, work.clone());
+        let for_effects = catalogs.clone();
+        let (saved, on_disk) = watch::channel(None);
         on.spawn(async move {
-            let effects = Effects::new(reply, all, store, memory);
+            let effects = Effects::new(reply, all, store, memory, for_effects, saved);
             effects.carry_out(waiting, end.closing.subscribe()).await;
             end.closed.send_replace(true);
         });
@@ -74,6 +87,8 @@ impl Runtime {
             connectors,
             work,
             results,
+            catalogs,
+            on_disk,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -98,11 +113,38 @@ impl Runtime {
                     self.results.forget(*run);
                     None
                 }
+                Effect::SaveSource(source) => {
+                    self.catalogs.source_is(source);
+                    None
+                }
                 _ => None,
             };
             // Nobody listens only after the end of tokio, and then the program ends too.
-            let _ = self.work.send(Work { effect, rows });
+            let _ = self.work.send(Work::Effect(effect, rows));
         }
+    }
+
+    /// For a human who has made room on the disk and does not want to wait for the next try, which comes by itself a few
+    /// seconds after each error. Says what came of it, which also arrives as
+    /// [`StorageChanged`](tandem_core::Command::StorageChanged) if it is news. Dropping the answer stops nothing.
+    pub fn save_again(&self) -> Pending<StorageState> {
+        let broken = || StorageState::NotSaved(StoreError::NotWritable);
+        let (answer, answered) = oneshot::channel();
+        let _ = self.work.send(Work::SaveAgain(answer));
+        Pending::start(&self.on, broken, async move {
+            answered.await.unwrap_or_else(|_| broken())
+        })
+    }
+
+    /// The last state of the tabs that the disk took. What the human has done since then is lost if the program ends and
+    /// cannot save it. `None` if nothing was saved since the start: then the disk has what was read from it.
+    pub fn saved_tabs(&self) -> Option<Arc<StoredWorkspace>> {
+        self.on_disk.borrow().clone()
+    }
+
+    /// What the sources contain.
+    pub fn catalogs(&self) -> &Catalogs {
+        &self.catalogs
     }
 
     /// The rows of all runs, for the human's eyes.
@@ -121,8 +163,9 @@ impl Runtime {
         self.connectors.of(of).capabilities
     }
 
-    /// For the colors of an editor, see [`Language::color`]. Everything else it can do has its own method here, off the
-    /// interface thread.
+    /// For the colors of an editor, see [`Language::color`], and for the statements that Tandem itself writes, see
+    /// [`Language::build`]. Both take a moment only. Everything else it can do has its own method here, off the interface
+    /// thread.
     pub fn language(&self, of: &SourceConfig) -> Arc<dyn Language> {
         self.connectors.of(of).language.clone()
     }
@@ -185,12 +228,31 @@ impl Runtime {
         password: Option<Secret>,
     ) -> Pending<Result<SourceReport, ConnectError>> {
         let connector = self.connectors.of(&to).connector.clone();
-        let broken = || Err(broken());
-        Pending::start(&self.on, broken, async move {
-            let test = guard(async { connector.test(&to, password.as_ref()).await });
-            match timeout(FORM_PATIENCE, test).await {
-                Ok(tested) => tested.unwrap_or_else(|Broke| broken()),
-                Err(_) => Err(no_answer("No answer within a minute.")),
+        Pending::start(&self.on, || Err(broken()), test(connector, to, password))
+    }
+
+    /// The same for a source that is being changed, as long as nobody has typed another password. It uses the one that
+    /// the source has, but only for [the same login](SourceConfig::is_same_login): to another host it is never sent, and
+    /// then this is a test without a password.
+    ///
+    /// The keychain may ask the human first, so this can take a minute longer.
+    pub fn test_change(
+        &self,
+        of: Arc<Source>,
+        to: SourceConfig,
+    ) -> Pending<Result<SourceReport, ConnectError>> {
+        let connector = self.connectors.of(&to).connector.clone();
+        let (answer, found) = oneshot::channel();
+        let _ = self.work.send(Work::FindPassword {
+            of,
+            to: to.clone(),
+            answer,
+        });
+        Pending::start(&self.on, || Err(broken()), async move {
+            match found.await {
+                Ok(Ok(password)) => test(connector, to, password).await,
+                Ok(Err(_)) => Err(no_answer(NOT_HANDED_OVER)),
+                Err(_) => Err(broken()),
             }
         })
     }
@@ -231,11 +293,25 @@ impl Closer {
     }
 }
 
+async fn test(
+    connector: Arc<dyn Connector>,
+    to: SourceConfig,
+    password: Option<Secret>,
+) -> Result<SourceReport, ConnectError> {
+    let test = guard(async { connector.test(&to, password.as_ref()).await });
+    match timeout(FORM_PATIENCE, test).await {
+        Ok(tested) => tested.unwrap_or_else(|Broke| Err(broken())),
+        Err(_) => Err(no_answer("No answer within a minute.")),
+    }
+}
+
+const NOT_HANDED_OVER: &str = "The keychain did not hand over the password of this source.";
+
 fn broken() -> ConnectError {
     no_answer("Tandem itself has a fault here. Its log says where.")
 }
 
-fn no_answer(message: &str) -> ConnectError {
+pub(crate) fn no_answer(message: &str) -> ConnectError {
     ConnectError {
         cause: ConnectCause::Other,
         code: None,

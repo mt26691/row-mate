@@ -55,6 +55,7 @@ fn table(name: &str) -> Relation {
             valid: true,
         }],
         partitions: None,
+        extension: None,
     }
 }
 
@@ -92,11 +93,13 @@ fn large() -> Schema {
             arguments: "int8".into(),
             returns: None,
             comment: Some(MARKER.into()),
+            extension: None,
         }]),
         types: Ok(vec![UserType {
             name: "payment_status".into(),
             kind: TypeKind::Enum,
             comment: Some(MARKER.into()),
+            extension: None,
         }]),
         ..Schema::new("public")
     }

@@ -6,10 +6,11 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    fs,
+    env, fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::net::UnixStream,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
@@ -59,7 +60,7 @@ fn what_was_added_is_there_again_however_it_ended_and_starting_connects_to_nothi
         let mut app = App::start_in(&home, |_| {});
         app.until("id:sidebar");
         assert_eq!(
-            app.drive("find role:ListBoxOption")["count"],
+            app.drive("find role:treeitem")["count"],
             before,
             "before {end}"
         );
@@ -76,7 +77,7 @@ fn what_was_added_is_there_again_however_it_ended_and_starting_connects_to_nothi
     let mut app = App::start_in(&home, |_| {});
     app.until("id:sidebar");
     for end in ends {
-        app.find(&format!("role:ListBoxOption label:{end}"));
+        app.find(&format!("role:treeitem label:{end}"));
     }
     app.photograph("sources-after-a-start");
     assert!(
@@ -203,11 +204,20 @@ fn app_1_what_a_crash_leaves_is_in_nobodys_way() {
     }
     let mut next = App::start_in(&home, |_| {});
     next.until("id:sidebar");
-    next.find("role:ListBoxOption label:kept");
+    next.find("role:treeitem label:kept");
     assert_handed_over(&mut App::start_again(&home));
 }
 
 /// It still waits for its server when the next one starts.
+/// A form that is filled in and not saved asks first. By keyboard, because the driver gets no answer from an app that has
+/// ended.
+fn quit_without_saving(app: &mut App) {
+    app.press("ctrl+q");
+    app.until("id:quit-all-the-same");
+    app.press("shift+Tab");
+    app.press("Return");
+}
+
 #[test]
 #[ignore = "run scripts/prove.sh"]
 fn app_1_a_start_right_after_quitting_is_a_new_one() {
@@ -220,7 +230,7 @@ fn app_1_a_start_right_after_quitting_is_a_new_one() {
     );
     first.drive("click id:form-test");
     let _guest = server.guests.recv_timeout(Duration::from_secs(30)).unwrap();
-    first.press("ctrl+q");
+    quit_without_saving(&mut first);
     let mut next = App::start_in(&home, |_| {});
     next.until("id:sidebar");
     assert!(first.end().success(), "{}", first.stderr());
@@ -286,20 +296,76 @@ fn app_1_nonsense_and_asking_without_end_leave_the_app_usable() {
     let times: Vec<u32> = asked.1.iter().collect();
     println!("Meanwhile they asked {times:?} times.");
     assert!(times.iter().all(|times| *times > 3), "{times:?}");
-    first.find("role:ListBoxOption label:\"none of these letters is lost\"");
+    first.find("role:treeitem label:\"none of these letters is lost\"");
+}
+
+/// A program of this name stands in for the one that shows folders, and writes down what it was asked for.
+fn folders_are_shown_by(home: &Path) -> (PathBuf, PathBuf) {
+    let (programs, asked) = (home.join("programs"), home.join("asked"));
+    fs::create_dir(&programs).unwrap();
+    let program = programs.join("xdg-open");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\necho \"$1\" >>'{}'\n", asked.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    (programs, asked)
 }
 
 #[test]
 #[ignore = "run scripts/prove.sh"]
-fn a_damaged_file_is_named_in_the_window_and_left_alone() {
+fn app_5_a_damaged_file_is_set_aside_and_the_window_says_where() {
     let home = new_home();
     fs::create_dir(data(&home)).unwrap();
-    let file = data(&home).join("tandem.db");
     let damaged = [b'x'; 8192];
-    fs::write(&file, damaged).unwrap();
+    fs::write(data(&home).join("tandem.db"), damaged).unwrap();
+    let (programs, asked) = folders_are_shown_by(&home);
+    let path = format!("{}:{}", programs.display(), env::var("PATH").unwrap());
+
+    // Whoever does nothing is told again at the next start.
+    for start in ["first", "second"] {
+        let mut app = App::start_in(&home, |command| {
+            command.env("PATH", &path);
+        });
+        let said = title(&app.until("id:set-aside")).to_owned();
+        assert_eq!(said, "Your sources and tabs could not be read", "{start}");
+        // As people write it, and the home folder of this app is its own.
+        let kept = app.says("id:set-aside-path").unwrap();
+        let kept = home.join(kept.strip_prefix("~/").unwrap());
+        assert_eq!(fs::read(&kept).unwrap(), damaged, "{start}");
+        assert_eq!(
+            app.says("id:set-aside-written").as_deref(),
+            Some("just now")
+        );
+        if start == "first" {
+            app.photograph("damaged-file");
+            app.drive("click id:set-aside-show");
+            let shown = app.wait("somebody who shows the folder", || {
+                fs::read_to_string(&asked)
+                    .ok()
+                    .filter(|asked| asked.ends_with('\n'))
+            });
+            assert_eq!(Path::new(shown.trim()), data(&home));
+        } else {
+            app.add_source("again", "postgres://tester@localhost/shop");
+        }
+        app.press("ctrl+q");
+        assert!(app.end().success(), "{}", app.stderr());
+    }
     let mut app = App::start_in(&home, |_| {});
-    assert_refused(&mut app, "Your sources could not be read");
-    assert_eq!(fs::read(&file).unwrap(), damaged);
+    app.until("role:treeitem label:again");
+    assert!(!app.is_there("id:set-aside"));
+}
+
+/// Also for an administrator, who may write everywhere.
+#[test]
+#[ignore = "run scripts/prove.sh"]
+fn a_first_start_that_could_keep_nothing_is_refused() {
+    let home = new_home();
+    fs::write(data(&home), "a file in the place of the folder").unwrap();
+    let mut app = App::start_in(&home, |_| {});
+    assert_refused(&mut app, "The folder for your data cannot be written");
 }
 
 /// The window says it, offers no work, and Enter closes it. Whoever started the app in a terminal reads it there too.
@@ -331,7 +397,7 @@ fn a_server_that_does_not_answer_holds_up_no_end_and_is_let_go() {
         let started = Instant::now();
         match signal {
             true => app.terminate(),
-            false => app.press("ctrl+q"),
+            false => quit_without_saving(&mut app),
         }
         assert!(app.end().success(), "{}", app.stderr());
         assert!(started.elapsed() < END, "{:?}", started.elapsed());

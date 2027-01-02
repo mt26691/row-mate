@@ -18,6 +18,10 @@ pub trait Language: Send + Sync {
     /// The same wish always gives the same text. So a tab that still has exactly this text was not changed since.
     fn build(&self, wish: &StatementWish) -> String;
 
+    /// The name of a table, or of anything else that a schema has, as it stands in a statement: with its schema if it
+    /// has one, and quoted where it needs that and only there. [`Self::build`] writes the same name.
+    fn name(&self, name: &RelationRef) -> String;
+
     /// The colors of one line, for an editor that draws only the lines it shows and reads on from the line that
     /// changed. The only method for the UI thread: it takes as long as the line is.
     ///

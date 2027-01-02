@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -50,6 +50,26 @@ impl App {
             Path::new(env!("CARGO_BIN_EXE_tandem-desktop")),
             change,
         )
+    }
+
+    /// On a disk that [`Self::break_disk`] can break.
+    pub fn start_on_a_weak_disk(home: &Path) -> Self {
+        // The system ends a program whose file may not grow. What is ignored before it starts stays ignored.
+        let start = home.join("start");
+        let binary = env!("CARGO_BIN_EXE_tandem-desktop");
+        let script = format!("#!/bin/sh\ntrap '' XFSZ\nexec '{binary}'\n");
+        fs::write(&start, script).unwrap();
+        fs::set_permissions(&start, fs::Permissions::from_mode(0o700)).unwrap();
+        Self::start_binary(home, &start, |_| {})
+    }
+
+    /// No file of this app can grow from now on, or all can again. Every write fails then, as on a disk that broke.
+    pub fn break_disk(&self, broken: bool) {
+        let limit = match broken {
+            true => "--fsize=0:unlimited",
+            false => "--fsize=unlimited:unlimited",
+        };
+        run("prlimit", &["--pid", &self.child.id().to_string(), limit]);
     }
 
     /// A start that is not expected to open a window, because there is one already.
@@ -275,8 +295,11 @@ impl App {
         picture
     }
 
-    /// The same for a window with a clock in it, which never stays as it is.
-    pub fn photograph_moving(&mut self, name: &str) {
+    /// The same while a statement works. Its time changes ten times a second, and on a busy machine two pictures take
+    /// longer than that, so none would be like the one before.
+    pub fn photograph_at_work(&mut self, name: &str) {
+        // What the driver has found is on the display one frame later.
+        thread::sleep(Duration::from_millis(100));
         let picture = Picture::of_window(&self.window());
         picture.save(&from_script("TANDEM_PROOF_PICTURES").join(format!("{name}.png")));
     }

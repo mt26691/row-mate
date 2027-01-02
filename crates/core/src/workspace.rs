@@ -1,14 +1,18 @@
+mod groups;
+mod runs;
+mod sources;
+mod tabs;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::edits::edited;
+use crate::naming::named_by;
 use crate::senders::may_send;
 use crate::{
-    Applied, CancelReason, ClosedTab, Command, CommandId, Effect, Envelope, Event, Extent,
-    GroupName, Layout, NoRun, PasswordQuestion, PasswordState, Progress, Rejection, Removal, Reply,
-    Revision, Run, RunEnd, RunId, RunState, RunTarget, Secret, SessionState, SetAside, Side,
-    Source, SourceChange, SourceId, StorageState, Stored, StoredSources, StoredWorkspace, Tab,
-    TabId, Tally, TextEdit, TextRange, Timestamp, UnreadableSource, WorkspaceId,
+    Actor, Applied, ClosedTab, Command, CommandId, Effect, Envelope, Event, GroupName, Layout,
+    NoRun, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Revision, Run, RunId,
+    RunState, SessionState, SetAside, Source, SourceId, StorageState, Stored, StoredSources,
+    StoredWorkspace, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
 };
 
 /// All state that matters, in one plain value on the UI thread.
@@ -19,57 +23,102 @@ pub struct Workspace {
     unreadable: Vec<UnreadableSource>,
     /// Those that the disk refused. They end with this session, or go back to what was stored before.
     unsaved: BTreeSet<SourceId>,
+    questions: BTreeMap<SourceId, PasswordQuestion>,
+    removals: BTreeMap<SourceId, Removal>,
+    /// How many times the runtime has still to say that it has forgotten a password. What it tells until then about a
+    /// password or a question is about the old one.
+    forgetting: BTreeMap<SourceId, usize>,
+    /// The keychain still has a password of these that nobody uses any more.
+    left_passwords: BTreeSet<SourceId>,
+    /// Those of them whose password the keychain has refused to delete since somebody wants to remove the source.
+    going_without: BTreeSet<SourceId>,
     /// In the order of the tab bar.
     tabs: Vec<Arc<Tab>>,
     /// The one that was closed last comes first.
     closed: Vec<ClosedTab>,
     layout: Layout,
+    /// Of open tabs.
+    sessions: BTreeMap<TabId, SessionState>,
+    /// Tabs, open or closed, that have not run since they or their source went elsewhere. A connection that is reported
+    /// for one of them was on its way before and leads to the old place.
+    behind: BTreeSet<TabId>,
+    /// Tabs, open or closed, whose text is still the one that was stored.
+    as_stored: BTreeSet<TabId>,
     storage: StorageState,
     set_aside: Option<SetAside>,
-    /// All of this session. A run that its tab no longer names is finished, and its rows are gone.
+    /// All of this session. One that its tab no longer names is over or about to be, and then its rows are gone, unless
+    /// they are in `before`.
     runs: BTreeMap<RunId, Arc<Run>>,
+    /// The run whose rows a tab still shows, because its newest one has brought nothing that could take their place.
+    before: BTreeMap<TabId, RunId>,
+    /// What the runtime was told to save last, or what it has read.
+    saved: Arc<StoredWorkspace>,
 }
 
 impl Workspace {
-    /// Starts with what was stored. A password that was held for a session ended with that. One whose saving was cut off
-    /// by the end of the app can be there, so it is looked for when it is needed.
+    /// Starts with what was stored. A password that was held for a session ended with that. So did one that was still on
+    /// its way to the keychain: what is there can be the one before it, for another server or role. So it is not read, and
+    /// the human is asked once more.
+    ///
+    /// Nothing that a damaged file can say is refused: a layout that does not fit the tabs is made to fit.
     pub fn new(stored: impl Into<Stored>) -> Self {
         let Stored {
-            sources:
-                StoredSources {
-                    readable,
-                    unreadable,
-                },
+            mut sources,
             workspace:
                 StoredWorkspace {
                     id,
-                    tabs,
-                    closed,
+                    mut tabs,
+                    mut closed,
                     layout,
                 },
             set_aside,
         } = stored.into();
+        groups::with_one_spelling(&mut sources);
+        let StoredSources {
+            readable,
+            unreadable,
+        } = sources;
         let sources = readable.into_iter().map(|mut source| {
             source.password = match source.password {
-                PasswordState::InKeychain | PasswordState::Saving => PasswordState::InKeychain,
+                PasswordState::InKeychain => PasswordState::InKeychain,
                 PasswordState::NotGiven
+                | PasswordState::Saving
                 | PasswordState::OnlyThisSession
                 | PasswordState::OnlyThisSessionByChoice => PasswordState::NotGiven,
             };
             (source.id, source.into())
         });
-        Self {
+        closed.truncate(ClosedTab::MOST);
+        let closed_ones = closed.iter_mut().map(|closed| &mut closed.tab);
+        let all: Vec<_> = tabs.iter_mut().chain(closed_ones).collect();
+        let as_stored = all.iter().map(|tab| tab.id).collect();
+        all.into_iter().for_each(restored);
+        let mut workspace = Self {
             id,
             sources: sources.collect(),
             unreadable,
             unsaved: BTreeSet::new(),
+            questions: BTreeMap::new(),
+            removals: BTreeMap::new(),
+            forgetting: BTreeMap::new(),
+            left_passwords: BTreeSet::new(),
+            going_without: BTreeSet::new(),
             tabs,
             closed,
             layout,
+            sessions: BTreeMap::new(),
+            behind: BTreeSet::new(),
+            as_stored,
             storage: StorageState::default(),
             set_aside,
             runs: BTreeMap::new(),
-        }
+            before: BTreeMap::new(),
+            saved: Arc::default(),
+        };
+        let layout = workspace.layout.clone();
+        workspace.settle(&layout, &mut done(None, None));
+        workspace.saved = workspace.to_save().into();
+        workspace
     }
 
     /// The only way to change anything. A rejection changes nothing.
@@ -85,7 +134,23 @@ impl Workspace {
         if !may_send(&actor, &command) {
             return Err(Rejection::NotAllowed);
         }
-        // Each of these checks everything first and changes something only afterwards.
+        let mut applied = self.carry_out(id, actor, at, command)?;
+        if !self.is_as_saved() {
+            self.saved = self.to_save().into();
+            let save = Effect::SaveWorkspace(self.saved.clone());
+            applied.effects.push(save);
+        }
+        Ok(applied)
+    }
+
+    /// Each of these checks everything first and changes something only afterwards.
+    fn carry_out(
+        &mut self,
+        id: CommandId,
+        actor: Actor,
+        at: Timestamp,
+        command: Command,
+    ) -> Result<Applied, Rejection> {
         match command {
             Command::AddSource {
                 name,
@@ -94,10 +159,6 @@ impl Workspace {
                 password,
                 group,
             } => {
-                // `store` has no place for it yet, and it would be lost without a word.
-                if group.is_some() {
-                    return Err(Rejection::NotBuilt);
-                }
                 let source = Source {
                     id: self.unused(id)?.into(),
                     name,
@@ -107,37 +168,60 @@ impl Workspace {
                         Some(_) => PasswordState::Saving,
                         None => PasswordState::NotGiven,
                     },
-                    group,
+                    group: group.map(|group| self.as_spelled(group, &[])),
                 };
                 Ok(self.add_source(source, password))
             }
             Command::SetPassword { source, password } => self.set_password(source, password),
-            Command::SourceChanged { source, change } => match change {
-                SourceChange::Password(state) => self.password_is(source, state),
-                SourceChange::Saved(saved) => self.source_is_saved(source, saved),
-                SourceChange::Question(_) | SourceChange::Removed(_) => Err(Rejection::NotBuilt),
-            },
+            Command::StorePassword { source } => self.store_password(source),
+            Command::AnswerPassword { source, answer } => self.answer_password(source, answer),
+            Command::ChangeSource {
+                source,
+                name,
+                environment,
+                config,
+                password,
+            } => self.change_source(source, name, environment, config, password),
+            Command::SetGroup { sources, group } => self.set_group(&sources, group),
+            Command::RenameGroup { from, to } => self.rename_group(&from, to),
+            Command::RemoveSource {
+                source,
+                leave_password,
+            } => self.remove_source(source, leave_password, at),
+            Command::SourceChanged { source, change } => self.source_changed(source, change),
+            Command::CatalogChanged { source } => {
+                self.source(source).ok_or(Rejection::UnknownSource)?;
+                Ok(done([Event::CatalogChanged(source)], None))
+            }
+
             Command::OpenTab {
                 source,
                 title,
                 text,
             } => {
-                if !self.sources.contains_key(&source) {
-                    return Err(Rejection::UnknownSource);
-                }
+                self.usable(source)?;
                 let tab = Tab {
                     id: self.unused(id)?.into(),
                     source,
-                    title,
-                    from_text: None,
-                    side: Side::Left,
+                    title: tabs::given_name(title),
+                    from_text: named_by(&text),
+                    side: self.layout.focused,
                     text,
                     revision: Revision::FIRST,
                     run: None,
                     no_run: NoRun::Never,
                 };
-                Ok(self.open_tab(tab))
+                Ok(self.open_tab(tab, actor == Actor::Human))
             }
+            Command::RenameTab { tab, title } => self.rename_tab(tab, title),
+            Command::MoveTab { tab, side, index } => self.move_tab(tab, side, index),
+            Command::DuplicateTab { tab } => self.duplicate_tab(tab, id),
+            Command::CloseTab { tab } => self.close_tab(tab, at),
+            Command::ReopenTab { tab } => self.reopen_tab(tab),
+            Command::SetTabSource { tab, source } => self.set_tab_source(tab, source, at),
+            Command::EndSession { tab } => self.end_session(tab),
+            Command::SessionChanged { tab, open } => self.session_changed(tab, open),
+            Command::SetLayout(layout) => self.set_layout(layout),
             Command::EditTab {
                 tab,
                 base_revision,
@@ -152,7 +236,7 @@ impl Workspace {
             } => {
                 let id = self.unused(id)?.into();
                 let tab = self.tab(tab).ok_or(Rejection::UnknownTab)?;
-                same_revision(tab, revision)?;
+                tabs::same_revision(tab, revision)?;
                 self.run_tab(Run {
                     id,
                     tab: tab.id,
@@ -177,24 +261,11 @@ impl Workspace {
             Command::RunProgress { run, progress } => self.run_progress(run, progress, at),
             Command::RunFinished { run, end, tally } => self.run_finished(run, end, tally, at),
             Command::ResultEvicted { run } => self.result_evicted(run),
-
-            Command::StorePassword { .. }
-            | Command::AnswerPassword { .. }
-            | Command::ChangeSource { .. }
-            | Command::SetGroup { .. }
-            | Command::RenameGroup { .. }
-            | Command::RemoveSource { .. }
-            | Command::RenameTab { .. }
-            | Command::MoveTab { .. }
-            | Command::DuplicateTab { .. }
-            | Command::CloseTab { .. }
-            | Command::ReopenTab { .. }
-            | Command::SetTabSource { .. }
-            | Command::EndSession { .. }
-            | Command::SetLayout(_)
-            | Command::SessionChanged { .. }
-            | Command::CatalogChanged { .. }
-            | Command::StorageChanged(_) => Err(Rejection::NotBuilt),
+            Command::StorageChanged(state) => {
+                let event = (self.storage != state).then_some(Event::StorageChanged);
+                self.storage = state;
+                Ok(done(event, None))
+            }
         }
     }
 
@@ -233,21 +304,24 @@ impl Workspace {
     }
 
     /// What has to be asked before anything can connect to this source.
-    pub fn password_question(&self, _source: SourceId) -> Option<&PasswordQuestion> {
-        // True as long as `SourceChange::Question` is rejected.
-        None
+    pub fn password_question(&self, source: SourceId) -> Option<&PasswordQuestion> {
+        self.questions.get(&source)
+    }
+
+    /// The keychain did not let go of a password that this source had before. Tandem never reads it again, but it is still
+    /// there. Also true of a source that was removed without its password, because nobody else knows of it then.
+    pub fn has_left_password(&self, source: SourceId) -> bool {
+        self.left_passwords.contains(&source)
     }
 
     /// The connection of a tab. `None` if none was reported, or if it is closed.
-    pub fn session(&self, _tab: TabId) -> Option<SessionState> {
-        // True as long as `SessionChanged` is rejected.
-        None
+    pub fn session(&self, tab: TabId) -> Option<SessionState> {
+        self.sessions.get(&tab).copied()
     }
 
     /// `None` if nobody wants to remove this source.
-    pub fn removal(&self, _source: SourceId) -> Option<Removal> {
-        // True as long as `RemoveSource` is rejected.
-        None
+    pub fn removal(&self, source: SourceId) -> Option<Removal> {
+        self.removals.get(&source).copied()
     }
 
     /// In the order of the tab bar, those of both sides together. Each side shows its own in this order.
@@ -283,10 +357,33 @@ impl Workspace {
         self.runs.get(&id)
     }
 
+    /// An earlier run of this tab whose rows are still there to be seen, because the newest one has had no answer from
+    /// the server: it waits for it, could not connect, or was not sent. Nobody loses rows to a run that brings none.
+    pub fn rows_before(&self, tab: TabId) -> Option<&Arc<Run>> {
+        self.run(*self.before.get(&tab)?)
+    }
+
+    fn to_save(&self) -> StoredWorkspace {
+        StoredWorkspace {
+            id: self.id,
+            tabs: self.tabs.clone(),
+            closed: self.closed.clone(),
+            layout: self.layout.clone(),
+        }
+    }
+
+    /// Looks at no text: this is asked after every command, and a text can be long.
+    fn is_as_saved(&self) -> bool {
+        let saved = &self.saved;
+        let closed = self.closed.iter().map(|closed| &closed.tab);
+        same(self.tabs.iter(), saved.tabs.iter())
+            && same(closed, saved.closed.iter().map(|closed| &closed.tab))
+            && self.layout == saved.layout
+    }
+
     /// For a command that creates something. One id names one thing, of whatever kind.
     fn unused(&self, id: CommandId) -> Result<CommandId, Rejection> {
-        let used = self.sources.contains_key(&id.into())
-            || self.unreadable.iter().any(|source| source.id == id.into())
+        let used = self.is_known(id.into())
             || self.tab(id.into()).is_some()
             || self.closed.iter().any(|closed| closed.tab.id == id.into())
             || self.runs.contains_key(&id.into());
@@ -296,251 +393,39 @@ impl Workspace {
             Ok(id)
         }
     }
+}
 
-    fn add_source(&mut self, source: Source, password: Option<Secret>) -> Applied {
-        let id = source.id;
-        let source = Arc::new(source);
-        self.sources.insert(id, source.clone());
-        let mut effects = vec![Effect::SaveSource(source)];
-        effects.extend(password.map(|password| Effect::SavePassword {
-            source: id,
-            password,
-        }));
-        Applied {
-            reply: Reply::SourceAdded(id),
-            events: vec![Event::SourceAdded(id)],
-            effects,
-        }
-    }
-
-    fn set_password(&mut self, id: SourceId, password: Secret) -> Result<Applied, Rejection> {
-        let event = self.set_password_state(id, PasswordState::Saving)?;
-        let effect = Effect::SavePassword {
-            source: id,
-            password,
-        };
-        Ok(done(event, [effect]))
-    }
-
-    /// The source is stored again, or the next start would believe what was true before.
-    fn password_is(&mut self, id: SourceId, state: PasswordState) -> Result<Applied, Rejection> {
-        let event = self.set_password_state(id, state)?;
-        let changed = event.and(self.source(id)).cloned();
-        Ok(done(event, changed.map(Effect::SaveSource)))
-    }
-
-    fn source_is_saved(&mut self, id: SourceId, saved: bool) -> Result<Applied, Rejection> {
-        if !self.sources.contains_key(&id) {
-            return Err(Rejection::UnknownSource);
-        }
-        let news = if saved {
-            self.unsaved.remove(&id)
-        } else {
-            self.unsaved.insert(id)
-        };
-        Ok(done(news.then_some(Event::SourceChanged(id)), None))
-    }
-
-    /// Returns the event if this is news.
-    fn set_password_state(
-        &mut self,
-        id: SourceId,
-        state: PasswordState,
-    ) -> Result<Option<Event>, Rejection> {
-        let source = self.sources.get_mut(&id).ok_or(Rejection::UnknownSource)?;
-        if source.password == state {
-            return Ok(None);
-        }
-        Arc::make_mut(source).password = state;
-        Ok(Some(Event::SourceChanged(id)))
-    }
-
-    fn open_tab(&mut self, tab: Tab) -> Applied {
-        let (id, revision) = (tab.id, tab.revision);
-        self.tabs.push(tab.into());
-        Applied {
-            reply: Reply::TabOpened { tab: id, revision },
-            events: vec![Event::TabOpened(id)],
-            effects: Vec::new(),
-        }
-    }
-
-    fn edit_tab(
-        &mut self,
-        id: TabId,
-        base: Revision,
-        edits: Vec<TextEdit>,
-    ) -> Result<Applied, Rejection> {
-        let tab = tab_mut(&mut self.tabs, id)?;
-        same_revision(tab, base)?;
-        let mut events = Vec::new();
-        if let Some(text) = edited(&tab.text, edits)? {
-            let tab = Arc::make_mut(tab);
-            tab.text = text.into();
-            tab.revision = tab.revision.next();
-            events.push(Event::TabEdited {
-                tab: id,
-                revision: tab.revision,
-            });
-        }
-        Ok(Applied {
-            reply: Reply::Edited {
-                revision: tab.revision,
-            },
-            events,
-            effects: Vec::new(),
-        })
-    }
-
-    /// A tab has one active run and shows the rows of its newest one. So this waits for nothing: it is refused while
-    /// another run works, and it ends one that is only paused.
-    fn run_tab(&mut self, run: Run) -> Result<Applied, Rejection> {
-        let target = match run.target {
-            RunTarget::AtCursor(at) => TextRange::new(at, at),
-            RunTarget::Selection(range) => range,
-            RunTarget::All => TextRange::new(0, run.text.len()),
-        };
-        if !target.fits(&run.text) {
-            return Err(Rejection::OutsideText);
-        }
-        let source = self
-            .source(run.source)
-            .ok_or(Rejection::UnknownSource)?
-            .clone();
-        let tab = tab_mut(&mut self.tabs, run.tab)?;
-
-        let (mut events, mut effects) = (Vec::new(), Vec::new());
-        if let Some(before) = tab.run.and_then(|id| self.runs.get_mut(&id)) {
-            match before.state {
-                RunState::Finished(_) => {}
-                RunState::Paused { .. } => {
-                    effects.push(Effect::EndPause { run: before.id });
-                    Arc::make_mut(before).finish(RunEnd::Succeeded(Extent::Limit), run.created_at);
-                }
-                RunState::Queued
-                | RunState::Running
-                | RunState::Streaming
-                | RunState::Cancelling(_) => return Err(Rejection::AlreadyRunning(before.id)),
-            }
-            if !before.evicted {
-                effects.push(Effect::DropResult { run: before.id });
-                Arc::make_mut(before).evicted = true;
-            }
-            if !effects.is_empty() {
-                events.push(changed(before));
-            }
-        }
-
-        let run = Arc::new(run);
-        Arc::make_mut(tab).run = Some(run.id);
-        self.runs.insert(run.id, run.clone());
-        events.push(changed(&run));
-        let reply = Reply::RunStarted(run.id);
-        effects.push(Effect::StartRun { run, source });
-        Ok(Applied {
-            reply,
-            events,
-            effects,
-        })
-    }
-
-    fn cancel_run(&mut self, id: RunId) -> Result<Applied, Rejection> {
-        let run = self.active_run_mut(id)?;
-        if let RunState::Cancelling(_) = run.state {
-            return Ok(done(None, None));
-        }
-        let reason = CancelReason::ByHuman;
-        Arc::make_mut(run).state = RunState::Cancelling(reason);
-        Ok(done(
-            [changed(run)],
-            [Effect::CancelRun { run: id, reason }],
-        ))
-    }
-
-    fn load_more(&mut self, id: RunId, at: Timestamp) -> Result<Applied, Rejection> {
-        let run = self.active_run_mut(id)?;
-        match run.state {
-            // Without the rows so far, the next ones would be a result with a hole at the top.
-            RunState::Paused { until } if at < until && !run.evicted => {}
-            _ => return Err(Rejection::TooLate),
-        }
-        Arc::make_mut(run).state = RunState::Streaming;
-        Ok(done([changed(run)], [Effect::ContinueRun { run: id }]))
-    }
-
-    fn run_progress(
-        &mut self,
-        id: RunId,
-        progress: Progress,
-        at: Timestamp,
-    ) -> Result<Applied, Rejection> {
-        let run = self.active_run_mut(id)?;
-        if let Progress::Found(statement) = progress
-            && !statement.fits(&run.text)
-        {
-            return Err(Rejection::OutsideText);
-        }
-        let run = Arc::make_mut(run);
-        // Without the text, which is long and never changes.
-        let known = |run: &Run| (run.statement, run.started_at, run.tally, run.state.clone());
-        let before = known(run);
-        run.learn(progress, at);
-        let event = (known(run) != before).then(|| changed(run));
-        Ok(done(event, None))
-    }
-
-    fn run_finished(
-        &mut self,
-        id: RunId,
-        end: RunEnd,
-        tally: Tally,
-        at: Timestamp,
-    ) -> Result<Applied, Rejection> {
-        let run = Arc::make_mut(self.active_run_mut(id)?);
-        run.tally = run.tally.or_more(tally);
-        run.finish(end, at);
-        Ok(done([changed(run)], None))
-    }
-
-    fn result_evicted(&mut self, id: RunId) -> Result<Applied, Rejection> {
-        let run = self.runs.get_mut(&id).ok_or(Rejection::UnknownRun)?;
-        if run.evicted {
-            return Ok(done(None, None));
-        }
-        Arc::make_mut(run).evicted = true;
-        Ok(done([changed(run)], None))
-    }
-
-    fn active_run_mut(&mut self, id: RunId) -> Result<&mut Arc<Run>, Rejection> {
-        let run = self.runs.get_mut(&id).ok_or(Rejection::UnknownRun)?;
-        match run.state {
-            RunState::Finished(_) => Err(Rejection::TooLate),
-            _ => Ok(run),
-        }
+/// A tab from an earlier session. It names itself again, because another version may have read its text in another way.
+fn restored(tab: &mut Arc<Tab>) {
+    let from_text = named_by(&tab.text);
+    let no_run = tab.no_run_after(NoRun::Restarted);
+    if tab.run.is_some() || tab.no_run != no_run || tab.from_text != from_text {
+        let tab = Arc::make_mut(tab);
+        tab.run = None;
+        tab.no_run = no_run;
+        tab.from_text = from_text;
     }
 }
 
-/// Takes the tabs alone, so that the runs can change at the same time.
+/// The same ones in the same order. One that has changed is another one.
+fn same<'a>(
+    ours: impl ExactSizeIterator<Item = &'a Arc<Tab>>,
+    theirs: impl ExactSizeIterator<Item = &'a Arc<Tab>>,
+) -> bool {
+    ours.len() == theirs.len() && ours.zip(theirs).all(|(one, other)| Arc::ptr_eq(one, other))
+}
+
+/// Takes the tabs alone, so that the rest can change at the same time.
 fn tab_mut(tabs: &mut [Arc<Tab>], id: TabId) -> Result<&mut Arc<Tab>, Rejection> {
     tabs.iter_mut()
         .find(|tab| tab.id == id)
         .ok_or(Rejection::UnknownTab)
 }
 
-fn same_revision(tab: &Tab, seen: Revision) -> Result<(), Rejection> {
-    if tab.revision == seen {
-        return Ok(());
-    }
-    Err(Rejection::OldRevision {
-        current: tab.revision,
-        text: tab.text.clone(),
-    })
-}
-
-fn changed(run: &Run) -> Event {
-    Event::RunChanged {
-        run: run.id,
-        tab: run.tab,
+/// Says it once, whatever else has said it already.
+fn note(applied: &mut Applied, event: Event) {
+    if !applied.events.contains(&event) {
+        applied.events.push(event);
     }
 }
 

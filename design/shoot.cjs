@@ -1,8 +1,8 @@
-// node design/shoot.cjs — retakes design/shots: the first state of every screen in light, the main screens in dark too. Then run shrink.py.
+// node design/shoot.cjs — retakes design/shots: the first state of every screen in light, those of MORE, the main screens in dark too. Then run shrink.py.
 // node design/shoot.cjs outDir [scale] [ids] [themes] — other screens, every state. ids: comma separated, or "first". themes: light,dark.
 // MOCKUPS=/path/to/other.html shoots another build.
 const { chromium } = require('playwright'), path = require('path'), fs = require('fs');
-const MAIN = ['solo', 'workspace', 'agent-edit', 'approval', 'logs'], kept = !process.argv[2];
+const MAIN = ['solo', 'agent-edit', 'approval', 'logs'], MORE = ['bigquery/1', 'bigquery/2'], kept = !process.argv[2];
 (async () => {
   const out = path.resolve(process.argv[2] || path.join(__dirname, 'shots')), scale = +(process.argv[3] || (kept ? 1.5 : 2));
   fs.mkdirSync(out, { recursive: true });
@@ -17,7 +17,7 @@ const MAIN = ['solo', 'workspace', 'agent-edit', 'approval', 'logs'], kept = !pr
     const n = {};
     for (const [s, name, sheet] of list) {
       const i = n[s] = (n[s] ?? -1) + 1;
-      if (first && i) continue;
+      if (first && i && !(kept && theme === 'light' && MORE.includes(`${s}/${i}`))) continue;
       await p.evaluate(h => { location.hash = h; }, `${s}/${i}`);
       await p.waitForFunction(([s, i]) => document.querySelectorAll(`.screen[data-s="${s}"]`)[i].classList.contains('on'), [s, i]);
       const file = path.join(out, `${s}${name === 'Default' ? '' : '-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${theme}.png`);

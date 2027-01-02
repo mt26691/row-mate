@@ -35,6 +35,15 @@ pub enum SourceConfig {
     Postgres(PostgresConfig),
 }
 
+impl SourceConfig {
+    /// Whether a password of the one is also a password of the other: the same role on the same host and port. A form can
+    /// ask this before the change is sent, to say what will become of the password.
+    pub fn is_same_login(&self, other: &Self) -> bool {
+        let (Self::Postgres(one), Self::Postgres(other)) = (self, other);
+        (&one.host, one.port, &one.role) == (&other.host, other.port, &other.role)
+    }
+}
+
 /// Empty text is a field that the human still has to fill in. `Debug` leaves out everything that names a server.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostgresConfig {
@@ -90,8 +99,10 @@ impl TlsMode {
 pub enum PasswordState {
     /// We hold none. The connector may still find one, such as in `.pgpass`.
     NotGiven,
-    /// On its way to the keychain. Not stored yet, and the interface does not claim so.
+    /// On its way to the keychain. Not stored yet, and the interface does not claim so. Whatever the keychain has now can
+    /// be for another server, so a start does not look there.
     Saving,
+    /// The keychain has confirmed it, for the host, port and role of this record.
     InKeychain,
     /// The keychain refused it. It works until the app ends, and is asked for again after that.
     OnlyThisSession,
@@ -111,7 +122,8 @@ pub enum KeepPassword {
 /// what to do with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasswordChange {
-    /// The one that the source has stays, wherever it is, also if the host is another one now.
+    /// The one that the source has stays, wherever it is. With another host, port or role this is the same as
+    /// [`Self::Forget`]: it was for the old one, and must not be sent to another.
     Keep,
     /// From now on there is none.
     Forget,
@@ -168,7 +180,8 @@ pub enum SessionState {
 pub enum Removal {
     /// The keychain may be asking the human.
     UnderWay,
-    /// Nothing was removed.
+    /// The source is still there, and [`SourceChange::Removed`](crate::SourceChange::Removed) says what became of its
+    /// password.
     Failed(StoreError),
 }
 
@@ -223,10 +236,22 @@ pub trait SourceStore: Send + Sync {
     fn save_source(&self, source: &Source) -> Result<(), StoreError>;
     /// The same for several, all or none. Of those that this version cannot read, only the group is written.
     fn save_sources(&self, sources: &StoredSources) -> Result<(), StoreError>;
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError>;
-    /// `None` if the keychain works and has none for this source.
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError>;
-    /// Fine if the keychain works and has none.
+    /// Replaces the one that is there, whoever that was given for. The entry itself says for which login this one is,
+    /// because the record of the source can be an older one at the next start.
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError>;
+    /// `None` if the keychain works and has none for this source, or only one that was given for another login than this
+    /// one, see [`SourceConfig::is_same_login`].
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError>;
+    /// Whoever it was given for. Fine if the keychain works and has none.
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError>;
     /// Leaves the password alone. Remove that first: if only one of the two works, a source without its password can be
     /// seen and repaired, and a password without its source is never found again.

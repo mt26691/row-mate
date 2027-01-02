@@ -3,12 +3,23 @@
 //! - **Every call may block**, on the disk or on a human who has to unlock the keychain. Never call one on the UI thread.
 //! - **A password touches the keychain only.** It is in no file, no log line and no error.
 //! - **To store something new,** add a migration in `migrations.rs` and a module that uses `Database::read` and
-//!   `Database::write`, as `sources.rs` does.
+//!   `Database::write`, as `sources.rs` does. `rows.rs` writes what has changed and leaves the rest alone.
+//!
+//! What can lie in the data folder, readable only by its owner:
+//!
+//! | File | What |
+//! | --- | --- |
+//! | `tandem.db`, `tandem.db-wal` | The data, and what SQLite has not yet moved into it. They belong together. |
+//! | `tandem-version-1.db` | The data before an update changed its format, here from version 1 |
+//! | `tandem-damaged-1.db`, `…-wal` | One that could not be read. Counts up, and is never deleted or changed. |
+//! | `….new`, `….new-journal` | One that was not finished. The next start throws it away. |
 
 mod database;
+mod entry;
 mod folder;
 mod keychain;
 mod migrations;
+mod rows;
 mod sources;
 mod workspaces;
 
@@ -18,7 +29,7 @@ mod tests;
 use std::path::Path;
 use std::time::Duration;
 
-use tandem_core::{SourceStore, StoreError, Stored, WorkspaceId, WorkspaceStore};
+use tandem_core::{SourceStore, StoreError, Stored, StoredSources, WorkspaceId, WorkspaceStore};
 use thiserror::Error;
 
 use crate::database::Database;
@@ -37,11 +48,28 @@ impl Store {
     ///
     /// An error leaves the data as it was.
     pub fn open(folder: &Path) -> Result<Self, OpenError> {
-        Self::with(folder, SystemKeychain, PATIENCE)
+        let database = Database::open(folder, migrations::ALL)?;
+        Self::with(database, SystemKeychain, PATIENCE)
     }
 
-    fn with(folder: &Path, keychain: impl Keychain, patience: Duration) -> Result<Self, OpenError> {
-        let database = Database::open(folder, migrations::ALL)?;
+    /// The same for an app that can say what is wrong and lets the human go on working, as APP-5 wants it.
+    ///
+    /// - **Damaged:** the file is moved aside, and a new and empty one begins. [`Self::stored`] says where the old one is,
+    ///   and only then may this be used: an empty list without a word looks as if everything was lost.
+    /// - **Not writable:** what is stored can be read if it has the format of this version. Every call that writes is an
+    ///   error until the folder can be written, and each one tries that first.
+    ///
+    /// All other errors stay, above all that of a newer Tandem, whose data is left alone.
+    pub fn open_leniently(folder: &Path) -> Result<Self, OpenError> {
+        let database = Database::open_leniently(folder, migrations::ALL)?;
+        Self::with(database, SystemKeychain, PATIENCE)
+    }
+
+    fn with(
+        database: Database,
+        keychain: impl Keychain,
+        patience: Duration,
+    ) -> Result<Self, OpenError> {
         let keychain_name = database
             .read(|data| data.query_row("SELECT name FROM keychain", [], |row| row.get(0)))
             .map_err(|_| OpenError::Damaged)?;
@@ -54,10 +82,14 @@ impl Store {
 
     /// Everything the app starts with. Call it once, before anything is saved.
     pub fn stored(&self) -> Result<Stored, StoreError> {
+        let sources = self.sources()?;
+        let workspace = self.workspace(WorkspaceId::FIRST)?;
+        // Not only at the start that moved the file: nobody may have seen that one, and the list is still empty.
+        let empty = workspace.is_none() && sources == StoredSources::default();
         Ok(Stored {
-            sources: self.sources()?,
-            workspace: self.workspace(WorkspaceId::FIRST)?.unwrap_or_default(),
-            set_aside: None,
+            sources,
+            workspace: workspace.unwrap_or_default(),
+            set_aside: empty.then(|| self.database.set_aside()).flatten(),
         })
     }
 }
