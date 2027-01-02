@@ -292,7 +292,7 @@ thrown away · removes a risk of AGT-8 · before T401
 `runtime` · RUN-1 · after T101, T108
 - **Done when:** each tab gets its own session on first run. A connector that panics fails only its run. A slow one never delays `apply`. Progress arrives at most 30 times a second. The first rows are published at once.
 - **How to use it** is at the top of `runtime/src/lib.rs`. Which end a run gets, and when its session is kept, is in `ARCHITECTURE.md`, section 6.
-- **For T105 and every connector:** report your own cancel as code `57014` without a `cause`, or return `Extent::Limit`. Anything else counts as the statement's real end. `cancel` is repeated every 500 ms until the run ends, and after 5 s (`CANCEL_PATIENCE`) the session is dropped. `run` may not return `Connect` or `Broken`: both count as a fault of the connector.
+- **For T105 and every connector:** report your own cancel with the cause `DatabaseCause::Cancelled` (since T2003, before it was the code `57014` without a cause), or return `Extent::Limit`. Anything else counts as the statement's real end. `cancel` is repeated every 500 ms until the run ends, and after the time in `Capabilities::cancel` the session is dropped. `run` may not return `Connect` or `Broken`: both count as a fault of the connector.
 - **For T109:** every form call is a `Pending` that always answers, after a minute at the latest, and dropping it gives it up. After a fault of our own, `test_source` says so and `find_sources` is empty, which looks like "nothing found". A double for `SourceStore` with a keychain that refuses, waits or panics is in `runtime/tests/runtime/support.rs`; move it to `testkit` when a second crate needs it.
 - **For T110 and T111:** ask `results().rows(run)` again at every `RunChanged`. It takes no lock and about 60 ns, so asking in every frame is fine too. Do not keep an old `ResultRows`, because it keeps its rows in memory. `Cell::Text` in a date column is `infinity` and the like.
 - **For T112:** open the store before `Ids::open`, because the store holds the lock of the folder. Set a panic hook before `Runtime::start`: ours calls the one it finds, except for panics that it stopped, whose text it never prints. A panic in a task that a connector started by itself does reach the usual hook, with its text. At the end call `Workers::finish`, which blocks for 2 s at most.
@@ -739,10 +739,19 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **For T2112:** two places are for the time without a connector, and both go: `can_be_opened` in `store/src/sources.rs`, which shows such a source as one that this version cannot use, and `runtime/src/connectors/not_built.rs`, in case one gets further.
 - **`ConnectCause::NoAnswer` and `Cloud`** have the words of "Tandem could not connect" with what was said below. Nothing reports them yet: T2007 is the first, and T2010 and T2115 give them their own.
 
-**T2003 · The contract fits a server without sessions** · `todo`
+**T2003 · The contract fits a server without sessions** · `review`
 `connector-api`, and every place that no longer compiles · GCP-3, BQ-2, BQ-6 · after T2001, T301, T213, beside T2002
 - **Brings:** `Connector::databases`, the three new `Capabilities`, `cancel` as a time that `runtime` then waits, `DatabaseCause::Cancelled`, `SourceReport` for both kinds, `CatalogScope::Relation`, columns and numbers of tables that are not known yet, nested fields, size, partition column, clustering and `days`.
 - **Done when:** nothing looks different: the pictures of S2 are the same, and a cancel on 15 to 19 ends as `Cancelled` while an administrator's `57014` does not. In the fake catalog a table with unread columns is found by its name, and nothing says that it has none.
+- **For everybody who reads columns (T304, T314, T310):** `Relation::columns` is an `Option`. `known_columns()` gives those that are known. Who decides something from "no such column" asks for `None` first, because that means "not read".
+- **Whoever makes a `Relation`** writes `..Relation::new(relation, kind)`, so the next field breaks nothing.
+- **A connector says itself that a run was cancelled,** with `DatabaseCause::Cancelled`, and only if Tandem asked for it. Without that the run counts as failed, and `contract::check` says so. `CANCEL_PATIENCE` is gone: the time is `Capabilities::cancel`.
+- **`Connector::databases`** answers a fault of ours until T2007 writes it for PostgreSQL. The fake has `set_databases`, for T2009.
+- **For the logs:** `cancel`, `password`, `test` and reading fit. Three things are missing, and each is small while nothing depends on it. A source cannot say that it has no catalog, so the tree would say "This database has no tables yet": that needs one more of `Capabilities`. `Findings` and `SourceConfig` need a third kind, and the compiler names each place. What a run costs in requests has no place in `RunLimits` and `RunSummary`, and the range of time none in `Statement`. Older entries are a run of their own with another range, and not `rows_later`.
+- **Written and tested, but nobody fills it before B1:** `Column::fields`, `Relation::{size, partition_column, clustering, days}`, `CatalogScope::Relation` and `Findings::BigQuery`. **Left for B1** is what the next three points name.
+- **For T2101:** nothing says yet that a dataset has more tables than the 50,000 of BQ-2. That is a field of `Schema`, and the tree needs words for it.
+- **For T2106 and T2112:** `contract::check_catalog` reads each table alone, compares it with the one in the list, and checks `days`. `FakeConnector::tell_columns_later` makes the fake such a server.
+- **For T2116:** unfolding a table whose columns are `None` has to ask for `CatalogScope::Relation`. Until then the tree says "The columns are not read yet.", and nobody can get there, because no connector has such tables. The search does not know `days`: `events_20270101` finds nothing while the row is called `events_*`.
 
 **T2004 · A fake `gcloud` records what it receives** · `done`
 `testkit`, folder `google` · GCP-1 to GCP-6 · waits for nothing
@@ -1190,7 +1199,7 @@ Screens: `bigquery`, `bigquery-form`, `bigquery-states`. A run is in architectur
 **T2101 · Types for the number, the question and the job** · `todo`
 `core`, `connector-api` · all of B1 · after G1, T301
 - **`core`:** `Estimate`, `RunLimits::most_bytes`, `RunState::{Checking, AwaitingApproval}` with `Question::Cost`, `JobId`, `JobRef`, `Job`, the trait `JobStore`, `Preview`, the refusals and causes of BQ-6 and BQ-10, `RunError::NeverArrived`; the commands `EstimateTab`, `AnswerQuestion`, `OpenPreview` of the human, `Estimated` and `RowsRead` of the system.
-- **`connector-api`:** `Connector::estimate`, `Session::read`, `Kept`, `Statement::job`, `RunSummary::billed`, `Stage` and `RowSink::stage`.
+- **`connector-api`:** `Connector::estimate`, `Session::read`, `Kept`, `Statement::job`, `RunSummary::billed`, `Stage` and `RowSink::stage`, and that a schema has more tables than were read (BQ-2).
 - **Careful:** T409 and S8 ask the human in the same state `AwaitingApproval`, with questions of their own. It gets no field that only fits costs.
 
 **T2102 · A fake `bq` keeps jobs and prints as the real one does** · `todo`

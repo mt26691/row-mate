@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tandem_connector_api::Connector;
 use tandem_core::{
     Actor, CancelReason, ClientId, Command, Effect, Extent, Run, RunEnd, RunId, RunLimits,
     RunState, RunTarget, TabId,
 };
-use tandem_runtime::{CANCEL_PATIENCE, Cell};
+use tandem_runtime::Cell;
 use tandem_testkit::arrow::array::{ArrayRef, StringArray};
 use tandem_testkit::{FakeConnector, script};
 use tokio::time::{Instant, sleep};
@@ -381,5 +382,6 @@ async fn a_connector_that_hangs_when_the_memory_is_full_is_given_up() {
         );
         assert_eq!(fake.connections(), connections);
     }
-    assert_eq!(start.elapsed(), CANCEL_PATIENCE * 2);
+    let patience = fake.capabilities().cancel.unwrap();
+    assert_eq!(start.elapsed(), patience * 2);
 }

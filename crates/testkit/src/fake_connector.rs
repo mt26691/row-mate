@@ -5,15 +5,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tandem_connector_api::{
     AddressError, Capabilities, CatalogPart, CatalogScope, CatalogSink, ConnectCause, ConnectError,
-    Connector, DatabaseCause, DatabaseError, Extent, Flow, FoundSources, Language, RowSink,
-    RunError, RunLimits, RunSummary, Schema, SchemaList, Secret, Session, SourceConfig,
-    SourceDraft, SourceReport, Statement,
+    Connector, DatabaseCause, DatabaseError, DatabaseReport, Extent, Findings, Flow, FoundSources,
+    Language, Relation, RowSink, RunError, RunLimits, RunSummary, Schema, SchemaList, Secret,
+    Session, SourceConfig, SourceDraft, SourceReport, Statement,
 };
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::script::{Step, Table};
-use crate::{FakeLanguage, Script, connect_error, database_error, schema_list, script};
+use crate::{FakeLanguage, Script, connect_error, database_error, listed, schema_list, script};
 
 /// Rows in one batch, as `knowledge/ARCHITECTURE.md` has it for the real connector.
 const BATCH: u64 = 500;
@@ -47,8 +47,10 @@ struct Server {
     report: SourceReport,
     addresses: Vec<(String, SourceDraft)>,
     found: FoundSources,
+    databases: Vec<String>,
     schemas: SchemaList,
     contents: Vec<Schema>,
+    has_columns_later: bool,
     reading: Vec<(CatalogScope, Script)>,
     lines: Vec<Weak<Line>>,
     connections: usize,
@@ -60,7 +62,8 @@ struct Server {
 type Answers = Arc<dyn Fn(&str) -> Option<Script> + Send + Sync>;
 
 impl FakeConnector {
-    /// Connects at once, without a password. Can cancel, and has no other capability. Contains an empty schema `public`.
+    /// Connects at once, without a password. Can cancel, as fast as PostgreSQL, and may need a password. It has no other
+    /// capability. Contains an empty schema `public`.
     pub fn new() -> Self {
         let contents = vec![Schema::new("public")];
         Self(Arc::new(Mutex::new(Server {
@@ -70,27 +73,34 @@ impl FakeConnector {
             wait_at_limit: Duration::from_secs(60),
             capabilities: Capabilities {
                 transactions: false,
-                cancel: true,
+                cancel: Some(Duration::from_secs(5)),
                 explain: false,
                 time_range: false,
                 follow: false,
                 editable_rows: false,
+                password: true,
+                estimate: false,
+                rows_later: false,
             },
             report: SourceReport {
                 took: Duration::ZERO,
-                server: "Fake server 1.0".into(),
-                tls: None,
-                role: "tester".into(),
-                readable_tables: 3,
-                writable_tables: 1,
+                found: Findings::Database(DatabaseReport {
+                    server: "Fake server 1.0".into(),
+                    tls: None,
+                    role: "tester".into(),
+                    readable_tables: 3,
+                    writable_tables: 1,
+                }),
             },
             addresses: Vec::new(),
             found: FoundSources {
                 sources: Vec::new(),
                 ignored: Vec::new(),
             },
+            databases: vec!["test".into()],
             schemas: schema_list(&contents),
             contents,
+            has_columns_later: false,
             reading: Vec::new(),
             lines: Vec::new(),
             connections: 0,
@@ -166,6 +176,18 @@ impl FakeConnector {
         let mut server = self.server();
         server.schemas = list;
         server.contents = contents;
+    }
+
+    /// From now on, a schema comes with the names of its relations only, and the rest with [`CatalogScope::Relation`].
+    /// The list of schemas does not know how many tables they have. So it is in BigQuery.
+    pub fn tell_columns_later(&self) {
+        self.server().has_columns_later = true;
+    }
+
+    /// What the login may open, for [`Connector::databases`].
+    pub fn set_databases(&self, databases: &[&str]) {
+        let databases = databases.iter().map(|name| (*name).to_owned());
+        self.server().databases = databases.collect();
     }
 
     /// What happens while this scope is read, from now on. `rows(100)` are its next 100 relations, and what is left
@@ -321,6 +343,17 @@ impl Connector for FakeConnector {
             line,
         }))
     }
+
+    async fn databases(
+        &self,
+        _to: &SourceConfig,
+        password: Option<&Secret>,
+        reach: Duration,
+    ) -> Result<Vec<String>, ConnectError> {
+        let reached = timeout(reach, self.reach(password)).await;
+        reached.unwrap_or_else(|_| Err(connect_error(ConnectCause::NoAnswer)))?;
+        Ok(self.server().databases.clone())
+    }
 }
 
 struct FakeSession {
@@ -375,21 +408,33 @@ impl FakeSession {
         scope: &CatalogScope,
         found: &mut dyn CatalogSink,
     ) -> Result<(), RunError> {
-        let (script, schemas, contents) = {
+        let (script, mut schemas, contents, has_columns_later) = {
             let server = self.connector.server();
             let answer = server.reading.iter().rev().find(|(of, _)| of == scope);
             (
                 answer.map_or_else(script, |(_, script)| script.clone()),
                 server.schemas.clone(),
                 server.contents.clone(),
+                server.has_columns_later,
             )
         };
-        let schema = match scope {
-            CatalogScope::Schemas => None,
-            CatalogScope::Schema(name) => Some(open_schema(name, &schemas, contents)?),
+        let (schema, relations) = match scope {
+            CatalogScope::Schemas => (None, Vec::new()),
+            CatalogScope::Schema(name) => {
+                let schema = open_schema(name, &schemas, contents)?;
+                let relations = schema.relations.iter().map(|one| match has_columns_later {
+                    true => listed(one),
+                    false => Relation::clone(one),
+                });
+                let relations = relations.collect();
+                (Some(schema), relations)
+            }
+            CatalogScope::Relation { schema, name } => {
+                let schema = open_schema(schema, &schemas, contents)?;
+                (None, vec![find_relation(&schema, name)?])
+            }
         };
-        let relations = schema.iter().flat_map(|schema| &schema.relations);
-        let mut relations = relations.map(|one| (**one).clone());
+        let mut relations = relations.into_iter();
         let mut deaf = false;
         for step in script.steps {
             match step {
@@ -409,16 +454,19 @@ impl FakeSession {
                 }
             }
         }
-        match &schema {
-            None => found.take(CatalogPart::Schemas(schemas)),
-            Some(schema) => {
-                let rest: Vec<_> = relations.collect();
-                if !rest.is_empty() {
-                    found.take(CatalogPart::Relations(rest));
-                }
-                found.take(CatalogPart::Functions(schema.functions.clone()));
-                found.take(CatalogPart::Types(schema.types.clone()));
+        if *scope == CatalogScope::Schemas {
+            if has_columns_later {
+                schemas.schemas.iter_mut().for_each(|one| one.tables = None);
             }
+            found.take(CatalogPart::Schemas(schemas));
+        }
+        let rest: Vec<_> = relations.collect();
+        if !rest.is_empty() {
+            found.take(CatalogPart::Relations(rest));
+        }
+        if let Some(schema) = schema {
+            found.take(CatalogPart::Functions(schema.functions));
+            found.take(CatalogPart::Types(schema.types));
         }
         Ok(())
     }
@@ -511,14 +559,6 @@ fn open_schema(
 ) -> Result<Schema, RunError> {
     let listed = schemas.schemas.iter().find(|schema| schema.name == name);
     let content = contents.into_iter().find(|schema| schema.name == name);
-    // What PostgreSQL says.
-    let said = |code, message, cause| {
-        RunError::from(DatabaseError {
-            cause: Some(cause),
-            ran: false,
-            ..database_error(code, message)
-        })
-    };
     match (listed, content) {
         (Some(listed), _) if listed.no_access.is_some() => Err(said(
             "42501",
@@ -532,6 +572,27 @@ fn open_schema(
         )),
         (_, content) => Ok(content.unwrap_or_else(|| Schema::new(name))),
     }
+}
+
+fn find_relation(schema: &Schema, name: &str) -> Result<Relation, RunError> {
+    let mut relations = schema.relations.iter();
+    let found = relations.find(|one| one.relation.name == name);
+    found.map(|one| Relation::clone(one)).ok_or_else(|| {
+        said(
+            "42P01",
+            &format!("relation \"{}.{name}\" does not exist", schema.name),
+            DatabaseCause::DoesNotExist,
+        )
+    })
+}
+
+/// What PostgreSQL says before anything has run.
+fn said(code: &str, message: &str, cause: DatabaseCause) -> RunError {
+    RunError::from(DatabaseError {
+        cause: Some(cause),
+        ran: false,
+        ..database_error(code, message)
+    })
 }
 
 struct Progress {
@@ -594,7 +655,10 @@ impl Line {
                 RunError::ConnectionLost
             } else {
                 // What PostgreSQL says.
-                database_error("57014", "canceling statement due to user request").into()
+                RunError::from(DatabaseError {
+                    cause: Some(DatabaseCause::Cancelled),
+                    ..database_error("57014", "canceling statement due to user request")
+                })
             }),
             done = work => Ok(done),
         }

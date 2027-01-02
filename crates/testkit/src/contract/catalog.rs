@@ -11,7 +11,7 @@ use tandem_connector_api::{
 
 use tokio::time::{sleep, timeout};
 
-use super::{Given, SOON, rule, run, still_works};
+use super::{Given, rule, run, still_works};
 use crate::{AtLimit, Collector};
 
 /// What the checks have to know about the schemas that the role of [`Given::login`] finds.
@@ -57,12 +57,11 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
             matches!(one.kind, RelationKind::Table | RelationKind::ForeignTable)
                 && one.extension.is_none()
         });
-        let listed = info(&list, &catalog.open).map(|info| info.tables);
-        assert_eq!(
-            listed,
-            Some(tables.count() as u64),
-            "the number of tables in the list"
-        );
+        let listed = info(&list, &catalog.open).and_then(|info| info.tables);
+        if let Some(listed) = listed {
+            let tables = tables.count() as u64;
+            assert_eq!(listed, tables, "the number of tables in the list");
+        }
         still_works(&*session, given).await;
     })
     .await;
@@ -91,6 +90,48 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
     })
     .await;
 
+    rule("one relation is the same alone as in its schema", async {
+        let session = connect().await;
+        for known in read_listed(&*session, &catalog.open).await.relations {
+            let name = &known.relation.name;
+            let alone = read_relation(&*session, &catalog.open, name).await;
+            assert_eq!(
+                (&alone.relation, alone.kind),
+                (&known.relation, known.kind),
+                "another one came for {name}"
+            );
+            if known.columns.is_some() {
+                assert_eq!(alone.columns, known.columns, "the columns of {name}");
+                assert_eq!(alone.keys, known.keys, "the keys of {name}");
+                assert_eq!(alone.indexes, known.indexes, "the indexes of {name}");
+            } else {
+                assert!(
+                    known.keys.is_empty() && known.indexes.is_empty(),
+                    "{name} has keys of columns that nobody knows"
+                );
+            }
+        }
+        still_works(&*session, given).await;
+    })
+    .await;
+
+    rule("a relation that does not exist is an error", async {
+        let session = connect().await;
+        for (schema, cause) in [
+            (&catalog.open, DatabaseCause::DoesNotExist),
+            (&catalog.missing, DatabaseCause::DoesNotExist),
+            (&catalog.closed, DatabaseCause::MissingPrivilege),
+        ] {
+            let scope = CatalogScope::Relation {
+                schema: schema.clone(),
+                name: "no such relation".into(),
+            };
+            expect_cause(&*session, &scope, cause).await;
+            still_works(&*session, given).await;
+        }
+    })
+    .await;
+
     rule("every table can be opened under its name", async {
         let session = connect().await;
         let language = connector.language();
@@ -101,18 +142,15 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
             assert!(end.is_ok(), "{text} ended with {end:?}");
             let columns = rows.columns().unwrap_or_default();
             let columns: Vec<&str> = columns.iter().map(|one| one.name.as_str()).collect();
-            let known: Vec<&str> = relation
-                .columns
-                .iter()
-                .map(|one| one.name.as_str())
-                .collect();
+            let known = relation.known_columns();
+            let known: Vec<&str> = known.iter().map(|one| one.name.as_str()).collect();
             assert_eq!(columns, known, "{text} has other columns");
             // A human and an agent see both next to each other.
             for (one, known) in rows
                 .columns()
                 .unwrap_or_default()
                 .iter()
-                .zip(&relation.columns)
+                .zip(relation.known_columns())
             {
                 assert_eq!(
                     one.type_name, known.type_name,
@@ -124,7 +162,7 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
     })
     .await;
 
-    if connector.capabilities().cancel {
+    if let Some(patience) = connector.capabilities().cancel {
         rule("a reading that was cancelled is never a whole one", async {
             let session = connect().await;
             let whole = read_schema(&*session, &catalog.open).await.names();
@@ -137,12 +175,13 @@ pub async fn check_catalog(connector: &dyn Connector, given: &Given, catalog: &G
                     session.cancel().await;
                 };
                 let ends_soon = async { tokio::join!(reading, asked).0 };
-                let (end, parts) = timeout(SOON, ends_soon)
+                let (end, parts) = timeout(patience, ends_soon)
                     .await
                     .expect("it did not end after a cancel");
                 match end {
                     Ok(()) => assert_eq!(put_together(parts).names(), whole, "it ended well"),
-                    Err(RunError::Database(_)) => {}
+                    Err(RunError::Database(error))
+                        if error.cause == Some(DatabaseCause::Cancelled) => {}
                     Err(other) => panic!("expected what the server said, and got {other:?}"),
                 }
                 still_works(&*session, given).await;
@@ -199,10 +238,38 @@ async fn read_list(session: &dyn Session) -> SchemaList {
     }
 }
 
-async fn read_schema(session: &dyn Session, name: &str) -> Found {
+/// As the server tells it at once.
+async fn read_listed(session: &dyn Session, name: &str) -> Found {
     let (end, parts) = read(session, &CatalogScope::Schema(name.to_owned())).await;
     assert_eq!(end, Ok(()));
     put_together(parts)
+}
+
+/// With everything that has to be asked for table by table.
+async fn read_schema(session: &dyn Session, name: &str) -> Found {
+    let mut found = read_listed(session, name).await;
+    for one in &mut found.relations {
+        if one.columns.is_none() {
+            *one = read_relation(session, name, &one.relation.name).await;
+        }
+    }
+    found
+}
+
+async fn read_relation(session: &dyn Session, schema: &str, name: &str) -> Relation {
+    let scope = CatalogScope::Relation {
+        schema: schema.to_owned(),
+        name: name.to_owned(),
+    };
+    let (end, mut parts) = read(session, &scope).await;
+    assert_eq!(end, Ok(()), "{name} alone");
+    let Some(CatalogPart::Relations(mut found)) = parts.pop() else {
+        panic!("{name} alone is no relation");
+    };
+    let one = found.pop().filter(|_| found.is_empty() && parts.is_empty());
+    let one = one.unwrap_or_else(|| panic!("{name} alone is one piece with one relation"));
+    assert!(one.columns.is_some(), "{name} alone has no columns either");
+    one
 }
 
 fn put_together(parts: Vec<CatalogPart>) -> Found {
@@ -269,6 +336,10 @@ fn check_schema(found: &Found, schema: &str) {
             "the schema of {name}"
         );
         check_keys(one);
+        check_days(one);
+        for column in &one.clustering {
+            assert_column(name, column, one);
+        }
         if let Some(below) = &one.partitions {
             check_parts(name, &below.by, one);
             assert_eq!(one.rows, rows_below(below), "the rows of {name}");
@@ -318,6 +389,22 @@ fn check_schema(found: &Found, schema: &str) {
     }
 }
 
+fn check_days(one: &Relation) {
+    let Some(days) = &one.days else {
+        return;
+    };
+    let name = &one.relation.name;
+    assert_eq!(
+        *name,
+        format!("{}*", days.prefix),
+        "the name of daily tables"
+    );
+    assert!(!days.all.is_empty(), "{name} has no day");
+    for pair in days.all.windows(2) {
+        assert!(pair[0] > pair[1], "{name}: days out of order: {pair:?}");
+    }
+}
+
 fn check_keys(one: &Relation) {
     let name = &one.relation.name;
     for (at, key) in one.keys.iter().enumerate() {
@@ -361,7 +448,7 @@ fn check_parts(name: &str, parts: &[KeyPart], one: &Relation) {
 
 fn assert_column(name: &str, column: &str, one: &Relation) {
     assert!(
-        one.columns.iter().any(|known| known.name == column),
+        one.known_columns().iter().any(|known| known.name == column),
         "{name} has no column {column}"
     );
 }

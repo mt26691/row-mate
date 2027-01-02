@@ -120,20 +120,18 @@ impl<'a> Page<'a> {
         has_expressions: bool,
     ) -> Result<Self, RunError> {
         let answers = asker.ask(&questions(tables, has_expressions)).await?;
-        let relations = tables.iter().map(|one| Relation {
-            relation: RelationRef {
+        let relations = tables.iter().map(|one| {
+            let relation = RelationRef {
                 number: Some(one.number),
                 schema: Some(schema.to_owned()),
                 name: one.name.clone(),
-            },
-            kind: one.kind,
-            rows: one.rows,
-            comment: None,
-            columns: Vec::new(),
-            keys: Vec::new(),
-            indexes: Vec::new(),
-            partitions: None,
-            extension: one.extension.clone(),
+            };
+            Relation {
+                rows: one.rows,
+                columns: Some(Vec::new()),
+                extension: one.extension.clone(),
+                ..Relation::new(relation, one.kind)
+            }
         });
         Ok(Self {
             answers,
@@ -154,26 +152,26 @@ impl<'a> Page<'a> {
             .each(|row| {
                 let text = row.text(7);
                 let expression = || text.unwrap_or(NOT_READ).into();
-                relations[*places.get(&row.number(0)?)?]
-                    .columns
-                    .push(Column {
-                        number: Some(row.number(1)?),
-                        name: row.owned(2)?,
-                        type_name: row.owned(3)?,
-                        nullable: !(row.is(5)? || strict.contains(&row.number(4)?)),
-                        default: match row.text(6) {
-                            None => None,
-                            Some("counter") => Some(ColumnDefault::Counter),
-                            Some("generated") => Some(ColumnDefault::Generated(expression())),
-                            Some(_) => Some(ColumnDefault::Expression(expression())),
-                        },
-                        comment: None,
-                    });
+                let columns = relations[*places.get(&row.number(0)?)?].columns.as_mut()?;
+                columns.push(Column {
+                    number: Some(row.number(1)?),
+                    name: row.owned(2)?,
+                    type_name: row.owned(3)?,
+                    nullable: !(row.is(5)? || strict.contains(&row.number(4)?)),
+                    default: match row.text(6) {
+                        None => None,
+                        Some("counter") => Some(ColumnDefault::Counter),
+                        Some("generated") => Some(ColumnDefault::Generated(expression())),
+                        Some(_) => Some(ColumnDefault::Expression(expression())),
+                    },
+                    comment: None,
+                    fields: Vec::new(),
+                });
                 Some(())
             })
             .await?;
-        for one in &mut relations {
-            one.columns.sort_unstable_by_key(|column| column.number);
+        for columns in relations.iter_mut().filter_map(|one| one.columns.as_mut()) {
+            columns.sort_unstable_by_key(|column| column.number);
         }
 
         answers
@@ -203,7 +201,7 @@ impl<'a> Page<'a> {
 
 /// The columns are in the order of their numbers.
 fn column(relation: &mut Relation, number: u32) -> Option<&mut Column> {
-    let columns = &mut relation.columns;
+    let columns = relation.columns.as_mut()?;
     let at = columns.binary_search_by_key(&Some(number), |column| column.number);
     columns.get_mut(at.ok()?)
 }

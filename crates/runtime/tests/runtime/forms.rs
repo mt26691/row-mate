@@ -131,7 +131,7 @@ async fn the_editor_learns_where_the_statements_are() {
     assert_eq!(found.len(), 2);
     let second = statement_at(&found, 15).unwrap();
     assert_eq!(second.range, TextRange::new(14, 22));
-    assert!(app.runtime().capabilities(&config()).cancel);
+    assert!(app.runtime().capabilities(&config()).cancel.is_some());
 }
 
 #[tokio::test(start_paused = true)]

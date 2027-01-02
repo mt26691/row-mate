@@ -20,8 +20,8 @@
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow-keychain`: it takes ten seconds to delete a password, as if somebody was asked.
 //! - `not-understood`: two of the `sources` are from a newer version.
-//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`: what the schemas contain and how they
-//!   come, see `look/catalog.rs`.
+//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`, `columns-later`: what the schemas contain
+//!   and how they come, see `look/catalog.rs`.
 //! - `listens`: agents can call on port 7433, and nobody does. `calls`: each one that is connected calls three seconds
 //!   later, which the example plays. `stranger`: somebody else calls instead, with a token that nobody has. `agents`: two
 //!   were connected before the start, and without `listens` they cannot call any more. `no-rules`: what was decided about
@@ -90,8 +90,8 @@ use tandem_core::{
     StoredSources, StoredWorkspace, Tab, TabId, TlsMode, TokenHash, Unreadable, UnreadableSource,
 };
 use tandem_runtime::{
-    ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
-    SourceDraft, SourceReport, TlsReport, Workers,
+    ColumnKind, DatabaseReport, Findings, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy,
+    Parts, Runtime, SourceDraft, SourceReport, TlsReport, Workers,
 };
 use tandem_testkit::{
     FakeConnector, Script, column, database_error, policy::Gate, records, script,
@@ -169,14 +169,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,
-        server: "PostgreSQL 16.4".into(),
-        tls: Some(TlsReport {
-            version: "TLS 1.3".into(),
-            verified: true,
+        found: Findings::Database(DatabaseReport {
+            server: "PostgreSQL 16.4".into(),
+            tls: Some(TlsReport {
+                version: "TLS 1.3".into(),
+                verified: true,
+            }),
+            role: "linh_ro".into(),
+            readable_tables: 18,
+            writable_tables: 0,
         }),
-        role: "linh_ro".into(),
-        readable_tables: 18,
-        writable_tables: 0,
     });
     if asked("found") {
         connector.set_found(found());

@@ -16,8 +16,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use tandem_connector_api::{
-    Connector, DatabaseError, Extent, Language, LineState, RunError, RunLimits, RunSummary,
-    Session, Statement,
+    Connector, DatabaseCause, DatabaseError, Extent, Findings, Language, LineState, RunError,
+    RunLimits, RunSummary, Session, Statement,
 };
 use tandem_core::Rope;
 use tokio::time::{Instant, sleep, timeout};
@@ -51,8 +51,8 @@ pub struct Given {
     pub slow: String,
 }
 
-/// After this time the runtime gives up a connection that was asked to cancel (RUN-1), so a connector must be faster.
-const SOON: Duration = tandem_runtime::CANCEL_PATIENCE;
+/// For what has to end by itself, and then takes no time worth speaking of.
+const SOON: Duration = Duration::from_secs(5);
 
 /// Runs all checks, one after the other, and panics at the first rule that does not hold. Needs tokio with its clock.
 pub async fn check(connector: &dyn Connector, given: &Given) {
@@ -168,6 +168,11 @@ pub async fn check(connector: &dyn Connector, given: &Given) {
         let (end, rows) = run(&*session, &given.wrong, 10, Collector::new()).await;
         let error = expect_database_error(end);
         assert!(!error.code.is_empty(), "an error without a code");
+        assert_ne!(
+            error.cause,
+            Some(DatabaseCause::Cancelled),
+            "nobody cancelled it"
+        );
         if let Some(position) = error.position {
             assert!(
                 given.wrong.is_char_boundary(position),
@@ -223,12 +228,18 @@ pub async fn check(connector: &dyn Connector, given: &Given) {
             .test(&login.config, login.password.as_ref())
             .await
             .expect("the login of the contract test must work");
-        assert!(!report.server.is_empty());
+        match report.found {
+            Findings::Database(found) => assert!(!found.server.is_empty()),
+            Findings::BigQuery(found) => assert!(
+                found.datasets.is_ok() || found.queries.is_ok(),
+                "a test that found nothing that works is a failed one"
+            ),
+        }
     })
     .await;
 
-    if connector.capabilities().cancel {
-        check_cancel(given, connect).await;
+    if let Some(patience) = connector.capabilities().cancel {
+        check_cancel(given, patience, connect).await;
     }
 
     rule("statements are found in any text", async {
@@ -237,13 +248,15 @@ pub async fn check(connector: &dyn Connector, given: &Given) {
     .await;
 }
 
+/// After `patience` the runtime gives up a connection that was asked to cancel (RUN-1), so a connector must be faster.
 async fn check_cancel<F: Future<Output = Arc<dyn Session>>>(
     given: &Given,
+    patience: Duration,
     connect: impl Fn() -> F,
 ) {
     rule("a cancel ends a statement that is at work", async {
         let session = connect().await;
-        expect_database_error(cancelled(&*session, &given.slow).await);
+        expect_cancelled(cancelled(&*session, &given.slow, patience).await);
         still_works(&*session, given).await;
     })
     .await;
@@ -258,7 +271,7 @@ async fn check_cancel<F: Future<Output = Arc<dyn Session>>>(
             session.cancel().await;
         };
         let ends_soon = async { tokio::join!(run(&*session, &text, 10, waiting), asked).0 };
-        let (end, rows) = timeout(SOON, ends_soon)
+        let (end, rows) = timeout(patience, ends_soon)
             .await
             .expect("the run did not end after a cancel");
         // The server may have finished before. Then it has nothing to say about the cancel, and the run stops here.
@@ -267,7 +280,7 @@ async fn check_cancel<F: Future<Output = Arc<dyn Session>>>(
                 extent: Extent::Limit,
             })
         {
-            expect_database_error(end);
+            expect_cancelled(end);
         }
         assert_counted(&rows, 10);
         still_works(&*session, given).await;
@@ -396,7 +409,11 @@ async fn still_works(session: &dyn Session, given: &Given) {
 }
 
 /// Asks again until the run ends, because a cancel that comes before the statement is at work may do nothing.
-async fn cancelled(session: &dyn Session, text: &str) -> Result<RunSummary, RunError> {
+async fn cancelled(
+    session: &dyn Session,
+    text: &str,
+    patience: Duration,
+) -> Result<RunSummary, RunError> {
     let ended = AtomicBool::new(false);
     let running = async {
         let (end, _) = run(session, text, 10, Collector::new()).await;
@@ -412,7 +429,7 @@ async fn cancelled(session: &dyn Session, text: &str) -> Result<RunSummary, RunE
             session.cancel().await;
         }
     };
-    timeout(SOON, async { tokio::join!(running, asking).0 })
+    timeout(patience, async { tokio::join!(running, asking).0 })
         .await
         .expect("the run did not end after a cancel")
 }
@@ -422,6 +439,14 @@ fn expect_database_error(end: Result<RunSummary, RunError>) -> Box<DatabaseError
         Err(RunError::Database(error)) => error,
         other => panic!("expected what the server said, and got {other:?}"),
     }
+}
+
+fn expect_cancelled(end: Result<RunSummary, RunError>) {
+    assert_eq!(
+        expect_database_error(end).cause,
+        Some(DatabaseCause::Cancelled),
+        "nobody can tell that it ended because of the cancel"
+    );
 }
 
 /// The first column says 1, 2, 3 and so on.

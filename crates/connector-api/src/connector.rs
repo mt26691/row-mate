@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::{
-    CatalogScope, CatalogSink, ConnectError, Extent, Hidden, Language, RowSink, RunError,
-    RunLimits, Secret, SourceConfig,
+    CatalogScope, CatalogSink, ConnectCause, ConnectError, Extent, Hidden, Language, RowSink,
+    RunError, RunLimits, Secret, SourceConfig,
 };
 
 /// One kind of server. There is one of these in the app, for all its sources.
@@ -40,6 +40,25 @@ pub trait Connector: Send + Sync {
         to: &SourceConfig,
         password: Option<&Secret>,
     ) -> Result<Arc<dyn Session>, ConnectError>;
+
+    /// The names of the databases on this server that the login may open, whatever `to` has in that place. Passwords as in
+    /// [`Self::test`]. An address that stays silent for `reach` is [`ConnectCause::NoAnswer`], so that the next one can
+    /// be tried.
+    ///
+    /// Only for an address that Google named, so a connector that nobody asks this needs no answer.
+    async fn databases(
+        &self,
+        _to: &SourceConfig,
+        _password: Option<&Secret>,
+        _reach: Duration,
+    ) -> Result<Vec<String>, ConnectError> {
+        Err(ConnectError {
+            cause: ConnectCause::Other,
+            code: None,
+            message: "Tandem asked for the databases of a server that has no such list. This is a fault in Tandem."
+                .into(),
+        })
+    }
 }
 
 /// One connection with its own settings, temporary tables and at most one running statement.
@@ -70,6 +89,8 @@ pub trait Session: Send + Sync {
     ///
     /// If only the functions or only the types cannot be read, that is no error: [`CatalogPart`] says so.
     ///
+    /// For one relation, one that does not exist is an error too, and so is one that the role may not look at.
+    ///
     /// Dropping the future, [`Self::cancel`] and the errors are as with [`Self::run`].
     ///
     /// [`DatabaseCause::DoesNotExist`]: crate::DatabaseCause::DoesNotExist
@@ -83,7 +104,10 @@ pub trait Session: Send + Sync {
     ) -> Result<(), RunError>;
 
     /// Asks the server to end what runs here. Returns once it was asked, and `run` then returns with what the server
-    /// said. If nothing runs, nothing happens.
+    /// said, as [`DatabaseCause::Cancelled`]. Nothing else has that cause, also not what somebody else has ended. If
+    /// nothing runs, nothing happens.
+    ///
+    /// [`DatabaseCause::Cancelled`]: crate::DatabaseCause::Cancelled
     async fn cancel(&self);
 }
 
@@ -91,12 +115,20 @@ pub trait Session: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     pub transactions: bool,
-    pub cancel: bool,
+    /// How long a run may take to end after [`Session::cancel`]. Then its session is given up (RUN-1). `None` if there is
+    /// no way to cancel.
+    pub cancel: Option<Duration>,
     pub explain: bool,
     pub time_range: bool,
     /// Can watch for new entries.
     pub follow: bool,
     pub editable_rows: bool,
+    /// A login can need a password. Without this, nobody asks the human for one.
+    pub password: bool,
+    /// Can say what a statement would read before it runs.
+    pub estimate: bool,
+    /// Keeps the rows of a finished run, so that more of them can be read later without running it again.
+    pub rows_later: bool,
 }
 
 /// Exactly one statement, as the human or the agent wrote it.
@@ -115,6 +147,19 @@ pub struct RunSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceReport {
     pub took: Duration,
+    pub found: Findings,
+}
+
+/// By the kind of the source, because what matters is not the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Findings {
+    Database(DatabaseReport),
+    BigQuery(BigQueryReport),
+}
+
+/// It can be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseReport {
     /// Product and version, such as `PostgreSQL 16.4`.
     pub server: String,
     /// `None` if the connection is not encrypted.
@@ -122,6 +167,16 @@ pub struct SourceReport {
     pub role: Hidden<String>,
     pub readable_tables: u64,
     pub writable_tables: u64,
+}
+
+/// What the account may do there. Each works without the other, so one refusal is no failed test. If neither works, the
+/// test fails instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BigQueryReport {
+    /// How many datasets it can list in the project that pays.
+    pub datasets: Result<u64, ConnectError>,
+    /// Whether it may run queries that this project pays for.
+    pub queries: Result<(), ConnectError>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
