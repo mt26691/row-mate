@@ -85,10 +85,7 @@ fn login_tokens() {
         (format!("{HEAD}.{BODY}"), "[masked:jwt]"),
         (format!("{HEAD}.eyJzdW"), "[masked:jwt]"),
         (HEAD[..24].to_owned(), "[masked:jwt]"),
-        (
-            format!("Cookie: session={whole}; a=1"),
-            "Cookie: session=[masked:jwt]; a=1",
-        ),
+        (format!("session={whole}; a=1"), "session=[masked:jwt]; a=1"),
         (format!("{HEAD}..iv.text.tag"), "[masked:jwt]"),
         // {"x5t":"a"}, which no usual word gives away.
         ("eyJ4NXQiOiJhIn0.c2lnbmF0dXJl".to_owned(), "[masked:jwt]"),
@@ -220,6 +217,127 @@ fn keys_and_passwords() {
             "authorization: basic [masked:password]",
         ),
     ]);
+}
+
+/// Nobody knows where these end, so all that stands behind them goes too.
+#[test]
+fn a_value_that_begins_with_a_bracket_is_masked_to_the_end() {
+    each(&[
+        (
+            r#"credentials={"user":"anna","key":"hunter2zq""#,
+            "credentials=[masked:credential]",
+        ),
+        (
+            "secrets=['hunter2zq','hunter3zq']",
+            "secrets=[masked:secret]",
+        ),
+        (
+            "secrets=['hunter2zq','hunter3zq'] and more",
+            "secrets=[masked:secret]",
+        ),
+        ("secret: ['hunter2zq', 'b']", "secret: [masked:secret]"),
+        ("secrets: ('hunter2zq', 'b')", "secrets: [masked:secret]"),
+        ("token = {a: hunter2zq}", "token = [masked:token]"),
+        (
+            "password=<hunter2zq> user=app",
+            "password=[masked:password] user=app",
+        ),
+        // A whole one ends where it ends.
+        (
+            r#"secrets=["hunter2zq","b"] user=app"#,
+            "secrets=[masked:secret] user=app",
+        ),
+    ]);
+}
+
+/// However far the value stands from its name, and with whatever a language writes in front of it.
+#[test]
+fn a_value_is_found_behind_its_name_in_every_writing() {
+    each(&[
+        (
+            "password=E'hunter2 zq' user=app",
+            "password=[masked:password] user=app",
+        ),
+        (
+            "password = b\"hunter2 zq\", a = 1",
+            "password = [masked:password], a = 1",
+        ),
+        (
+            "password            = 'hunter2zq'",
+            "password            = [masked:password]",
+        ),
+        (
+            "password =                 hunter2zq",
+            "password =                 [masked:password]",
+        ),
+        ("secret=/hunter2zq+abc= x=1", "secret=[masked:secret] x=1"),
+        (
+            "secret/* the old one */='hunter2zq'",
+            "secret/* the old one */=[masked:secret]",
+        ),
+        (
+            "PGPASSWORD=hunter2zq psql",
+            "PGPASSWORD=[masked:password] psql",
+        ),
+    ]);
+}
+
+#[test]
+fn logins_in_headers_and_in_sql() {
+    each(&[
+        ("X-Api-Key: hunter2zq", "X-Api-Key: [masked:key]"),
+        (
+            "curl -H 'X-Api-Key: hunter2zq' https://example.com",
+            "curl -H 'X-Api-Key: [masked:key]' https://example.com",
+        ),
+        (
+            "Cookie: session=hunter2zq; theme=dark\nHost: example.com",
+            "Cookie: [masked:cookie]\nHost: example.com",
+        ),
+        (
+            "set-cookie: sid=hunter2zq; Path=/; HttpOnly",
+            "set-cookie: [masked:cookie]",
+        ),
+        (
+            "Authorization: Token hunter2zq",
+            "Authorization: Token [masked:token]",
+        ),
+        (
+            "Authorization: Token token=\"hunter2zq\", nonce=\"b\"\nHost: a",
+            "Authorization: Token [masked:token]\nHost: a",
+        ),
+        (
+            "\"Authorization: Bearer hunter2zq\" -v",
+            "\"Authorization: Bearer [masked:token]\" -v",
+        ),
+        ("Authorization: hunter2zq", "Authorization: [masked:token]"),
+        (
+            "ALTER ROLE app PASSWORD 'hunter2zq'",
+            "ALTER ROLE app PASSWORD [masked:password]",
+        ),
+        (
+            "create user app encrypted password 'hunter2 zq' valid until 'x'",
+            "create user app encrypted password [masked:password] valid until 'x'",
+        ),
+        (
+            "CREATE USER app IDENTIFIED BY 'hunter2zq'",
+            "CREATE USER app IDENTIFIED BY [masked:password]",
+        ),
+    ]);
+}
+
+#[test]
+fn what_is_made_of_a_password_before_it_is_stored() {
+    let salted = "N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+    for value in [
+        format!("$2b$10${salted}"),
+        format!("$2a$12${salted}"),
+        format!("$argon2id$v=19$m=65536,t=3,p=4${salted}"),
+        format!("$6$rounds=5000${salted}"),
+        format!("SCRAM-SHA-256$4096:{salted}$abc=:def="),
+    ] {
+        assert_eq!(open(&format!("was {value} now")), "was [masked:hash] now");
+    }
 }
 
 #[test]

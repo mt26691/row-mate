@@ -51,6 +51,7 @@ senders! {
     Command::SetGroup { .. } => "SetGroup", Human;
     Command::RenameGroup { .. } => "RenameGroup", Human;
     Command::RemoveSource { .. } => "RemoveSource", Human;
+    Command::SaveSourcesAgain { .. } => "SaveSourcesAgain", Human;
     Command::OpenTab { .. } => "OpenTab", HumanOrAgent;
     Command::RenameTab { .. } => "RenameTab", Human;
     Command::MoveTab { .. } => "MoveTab", Human;
@@ -86,6 +87,7 @@ senders! {
     Command::StorageChanged(_) => "StorageChanged", System;
     Command::AgentStorageChanged(_) => "AgentStorageChanged", System;
     Command::AgentsSaved(_) => "AgentsSaved", System;
+    Command::AgentsNotSaved { .. } => "AgentsNotSaved", System;
     Command::StartAgentsOver => "StartAgentsOver", Human;
 }
 
@@ -139,6 +141,14 @@ fn all_of_them() -> (Desk, Vec<Command>) {
     })
     .unwrap();
 
+    desk.human(Command::PauseAgents { pause: true }).unwrap();
+    let resumed = desk.human(Command::PauseAgents { pause: false }).unwrap();
+    let mut effects = resumed.effects.into_iter();
+    let tried = effects.find_map(|effect| match effect {
+        Effect::SaveAgents(agents) => Some(agents),
+        _ => None,
+    });
+
     let revision = Revision::FIRST;
     let commands = vec![
         add_source(None),
@@ -169,6 +179,9 @@ fn all_of_them() -> (Desk, Vec<Command>) {
         Command::RemoveSource {
             source: first,
             leave_password: false,
+        },
+        Command::SaveSourcesAgain {
+            sources: vec![first],
         },
         open_tab(""),
         Command::RenameTab {
@@ -278,6 +291,10 @@ fn all_of_them() -> (Desk, Vec<Command>) {
         seen(desk.now),
         Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull)),
         Command::AgentsSaved(Arc::default()),
+        Command::AgentsNotSaved {
+            tried: tried.unwrap(),
+            there: Arc::default(),
+        },
         Command::StartAgentsOver,
     ];
     (desk, commands)

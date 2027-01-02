@@ -169,8 +169,13 @@ pub enum Forgotten {
 }
 
 impl StoredAgents {
-    /// What is closed here and open in `stored`, which is what the next start would find.
-    pub(crate) fn what_comes_back(&self, stored: &Self) -> Vec<ComesBack> {
+    /// What is closed here and would be open after the next start if that finds `stored`. `next` says what it would make of
+    /// a policy: it believes none that is about something else.
+    pub(crate) fn what_comes_back(
+        &self,
+        stored: &Self,
+        next: impl Fn(SourceId, &Arc<SourcePolicy>) -> Vec<Arc<SourcePolicy>>,
+    ) -> Vec<ComesBack> {
         let clients = stored.clients.values().filter_map(|then| {
             let now = self.clients.get(&then.id);
             match now {
@@ -181,7 +186,14 @@ impl StoredAgents {
         });
         let sources = stored.policies.iter().filter(|(source, then)| {
             let now = self.policies.get(source);
-            now.is_some_and(|now| now.is_closer_than(then))
+            let is_closer = |now: &Arc<SourcePolicy>| {
+                // Without this, each of them would be made for nothing.
+                now.is_closer_than(then)
+                    && next(**source, then)
+                        .iter()
+                        .any(|then| now.is_closer_than(then))
+            };
+            now.is_some_and(is_closer)
         });
         let paused = self.paused && !stored.paused;
         clients
@@ -190,8 +202,12 @@ impl StoredAgents {
             .collect()
     }
 
-    /// What else was decided here and is not in `stored`. The same source can be in both lists.
-    pub(crate) fn what_is_forgotten(&self, stored: &Self) -> Vec<Forgotten> {
+    /// What else was decided here and would not hold after the next start. The same source can be in both lists.
+    pub(crate) fn what_is_forgotten(
+        &self,
+        stored: &Self,
+        next: impl Fn(SourceId, &Arc<SourcePolicy>) -> Arc<SourcePolicy>,
+    ) -> Vec<Forgotten> {
         let clients = self.clients.values().filter_map(|now| {
             let name = now.name.clone();
             match stored.clients.get(&now.id) {
@@ -199,10 +215,11 @@ impl StoredAgents {
                 Some(then) => (then.name != name).then_some(Forgotten::Name(name)),
             }
         });
-        let first = SourcePolicy::at_first();
+        let first = Arc::new(SourcePolicy::at_first());
         let sources = self.policies.iter().filter(|(source, now)| {
             let then = stored.policies.get(source);
-            !now.is_decided_in(then.map_or(&first, |then| then))
+            let then = then.map_or_else(|| first.clone(), |then| next(**source, then));
+            !now.is_decided_in(&then)
         });
         let resumed = stored.paused && !self.paused;
         clients

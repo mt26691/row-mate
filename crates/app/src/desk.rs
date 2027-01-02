@@ -25,8 +25,7 @@ use on_disk::SourcesOnDisk;
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tandem_core::{
     Actor, Applied, Command, Effect, Envelope, Event, Layout, PasswordState, PolicyGate, Rejection,
-    Removal, Reply, Side, SourceChange, SourceId, Stored, StoredSources, StoredWorkspace, Tab,
-    TabId, Workspace,
+    Removal, Reply, Side, SourceChange, SourceId, Stored, StoredWorkspace, Tab, TabId, Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -196,6 +195,14 @@ impl Desk {
         unsaved
     }
 
+    /// Those whose removal has not ended. Until then the next start would have them again.
+    pub fn sources_that_go(&self) -> Vec<SourceId> {
+        let unreadable = self.workspace.unreadable_sources().iter();
+        let all = self.workspace.sources().map(|one| one.id);
+        let all = all.chain(unreadable.map(|one| one.id));
+        all.filter(|source| self.goes(*source)).collect()
+    }
+
     fn goes(&self, source: SourceId) -> bool {
         self.workspace.removal(source) == Some(Removal::UnderWay)
     }
@@ -211,25 +218,14 @@ impl Desk {
         sources.any(|one| one.password == PasswordState::Saving && !self.goes(one.id))
     }
 
-    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form. Without a
-    /// command, because nothing changes, and because none of them saves a group again that stays as it is.
-    pub fn save_sources_again(&mut self) {
-        let mut unsaved = self.unsaved_sources();
-        unsaved.retain(|source| !self.sources.is_at_work_on(*source));
-        let readable = unsaved.iter().filter_map(|id| self.workspace.source(*id));
-        let mut effects: Vec<_> = readable.cloned().map(Effect::SaveSource).collect();
-        let unreadable = self.workspace.unreadable_sources().iter();
-        let unreadable: Vec<_> = unreadable
-            .filter(|one| unsaved.contains(&one.id))
-            .cloned()
-            .collect();
-        if !unreadable.is_empty() {
-            effects.push(Effect::SaveSources(StoredSources {
-                readable: Vec::new(),
-                unreadable,
-            }));
+    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form.
+    pub fn save_sources_again(&mut self, cx: &mut Context<Self>) {
+        let mut sources = self.unsaved_sources();
+        sources.retain(|source| !self.sources.is_at_work_on(*source));
+        if !sources.is_empty() {
+            // Nobody refuses that.
+            let _ = self.send(Command::SaveSourcesAgain { sources }, cx);
         }
-        self.carry_out(effects);
     }
 
     /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
@@ -297,6 +293,11 @@ impl Desk {
                 let is_refused = !self.workspace.is_saved(source);
                 let is_so = is_refused && *state == PasswordState::OnlyThisSession;
                 self.sources.is_without_password(source, is_so);
+                cx.emit(Event::StorageChanged);
+                None
+            }
+            // Whoever wants to quit waits for it.
+            SourceChange::Removed(_) => {
                 cx.emit(Event::StorageChanged);
                 None
             }

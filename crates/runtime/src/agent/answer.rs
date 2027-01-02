@@ -1,5 +1,7 @@
 //! What an answer is made of. Nothing here takes a `String`, a number or a `bool`, because a value of a row can be each of
-//! them. So none gets into an answer before `policy` has looked at it, whoever writes the answer.
+//! them. So nobody forgets to ask `policy` first.
+//!
+//! This stops a mistake, and nobody who means to get around it: a [`Revision`] or a [`Tally`] can be made of any number.
 //!
 //! **If you need another number,** give [`Count`] a function that takes what it is counted from, and not the number.
 
@@ -125,7 +127,7 @@ impl From<Flag> for Content {
     }
 }
 
-/// A number that comes from counting or measuring, and never from a row.
+/// A number that comes from counting or measuring. One from a row does not fit by itself.
 ///
 /// ```compile_fail,E0423
 /// # use tandem_runtime::Count;

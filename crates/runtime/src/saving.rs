@@ -42,6 +42,10 @@ pub(crate) trait Saved: Send + Sync + 'static {
 
     /// Says that the disk has this one now, if the workspace wants to know.
     fn is_saved(this: Arc<Self>) -> Option<Command>;
+
+    /// Right after an error, and it may block too: looks what is there now, if the workspace wants to know.
+    fn is_not_saved(this: &Arc<Self>, before: Option<&Self>, on: &dyn DataStore)
+    -> Option<Command>;
 }
 
 impl Saved for StoredWorkspace {
@@ -64,6 +68,10 @@ impl Saved for StoredWorkspace {
     }
 
     fn is_saved(_: Arc<Self>) -> Option<Command> {
+        None
+    }
+
+    fn is_not_saved(_: &Arc<Self>, _: Option<&Self>, _: &dyn DataStore) -> Option<Command> {
         None
     }
 }
@@ -90,6 +98,27 @@ impl Saved for StoredAgents {
     /// The very one that it sent, so that it finds it again without comparing all of it.
     fn is_saved(this: Arc<Self>) -> Option<Command> {
         Some(Command::AgentsSaved(this))
+    }
+
+    fn is_not_saved(
+        this: &Arc<Self>,
+        before: Option<&Self>,
+        on: &dyn DataStore,
+    ) -> Option<Command> {
+        // Without an answer everything that could be there stays possible.
+        let mut there = on.agents().ok()?;
+        // What is equal is the same again, or the thread of the interface would compare thousands of columns.
+        for (id, policy) in &mut there.policies {
+            let known = [Some(&**this), before].into_iter().flatten();
+            let mut known = known.filter_map(|known| known.policies.get(id));
+            if let Some(known) = known.find(|known| *known == policy) {
+                *policy = known.clone();
+            }
+        }
+        Some(Command::AgentsNotSaved {
+            tried: this.clone(),
+            there: there.into(),
+        })
     }
 }
 
@@ -119,12 +148,15 @@ pub(crate) struct Saving<T> {
     state: StorageState,
     /// What the interface knows.
     told: StorageState,
-    /// The newest one that was saved and that the interface does not know of.
+    /// What the interface does not know yet of the newest try: that it was saved, or what is there instead.
     untold: Option<Command>,
 }
 
+/// An error, and what to tell about it.
+type Ended = Result<(), (StoreError, Option<Box<Command>>)>;
+
 struct Save<T> {
-    work: Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send>>,
+    work: Pin<Box<dyn Future<Output = Ended> + Send>>,
     /// `None` if it only asks whether saving works.
     of: Option<Arc<T>>,
     waiting: Vec<oneshot::Sender<StorageState>>,
@@ -159,7 +191,13 @@ impl<T: Saved> Saving<T> {
                 ask = asked.recv(), if open => match ask {
                     Some(Ask::Save(now)) => {
                         self.newest = Some(now);
-                        self.due.get_or_insert_with(|| Instant::now() + T::PAUSE);
+                        let due = Instant::now() + T::PAUSE;
+                        if T::PAUSE.is_zero() {
+                            // Also soon after an error: until then, what was taken back would be named as not saved.
+                            self.due = Some(due);
+                        } else {
+                            self.due.get_or_insert(due);
+                        }
                     }
                     Some(Ask::TryAgain(answer)) => self.try_again(answer),
                     None => {
@@ -222,19 +260,22 @@ impl<T: Saved> Saving<T> {
         let (now, before) = (self.newest.clone(), self.stored.clone());
         let (of, store) = (now.clone(), self.store.clone());
         let work = blocking(move || match &now {
-            Some(now) => now.save(before.as_deref(), &*store),
-            None => T::try_saving(&*store),
+            Some(now) => now.save(before.as_deref(), &*store).map_err(|error| {
+                let there = T::is_not_saved(now, before.as_deref(), &*store);
+                (error, there.map(Box::new))
+            }),
+            None => T::try_saving(&*store).map_err(|error| (error, None)),
         });
         self.running = Some(Save {
             // Only the log knows where it panicked.
-            work: Box::pin(async { work.await.unwrap_or(Err(StoreError::NotWritable)) }),
+            work: Box::pin(async { work.await.unwrap_or(Err((StoreError::NotWritable, None))) }),
             of,
             waiting: take(&mut self.waiting),
             late: Some(Instant::now() + PATIENCE),
         });
     }
 
-    fn ended(&mut self, saved: Result<(), StoreError>, open: bool) {
+    fn ended(&mut self, saved: Ended, open: bool) {
         let Some(Save { of, waiting, .. }) = self.running.take() else {
             return;
         };
@@ -252,7 +293,8 @@ impl<T: Saved> Saving<T> {
                     self.due = None;
                 }
             }
-            Err(error) => {
+            Err((error, there)) => {
+                self.untold = there.map(|there| *there).or(self.untold.take());
                 if self.state != StorageState::NotSaved(error) {
                     tracing::warn!(%error, "{} were not saved", T::WHAT);
                 }
@@ -294,7 +336,7 @@ async fn until(moment: Option<Instant>) {
     }
 }
 
-async fn end<T>(running: &mut Option<Save<T>>) -> Result<(), StoreError> {
+async fn end<T>(running: &mut Option<Save<T>>) -> Ended {
     match running {
         Some(save) => save.work.as_mut().await,
         None => pending().await,

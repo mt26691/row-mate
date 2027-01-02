@@ -21,10 +21,13 @@ pub struct MemoryStore {
     /// How often it still works before it is full.
     room_for: Arc<Mutex<Option<usize>>>,
     keychain_is_locked: Arc<AtomicBool>,
+    /// Until something else is saved.
+    agents_are_damaged: Arc<AtomicBool>,
     takes: Arc<Mutex<Duration>>,
     pub sources_gate: Gate,
     pub tabs_gate: Gate,
     pub keychain_gate: Gate,
+    pub agents_gate: Gate,
 }
 
 /// Before a part of the store that can hang.
@@ -93,6 +96,10 @@ impl MemoryStore {
             }
             None => true,
         }
+    }
+
+    pub fn damage_agents(&self) {
+        self.agents_are_damaged.store(true, Ordering::Relaxed);
     }
 
     /// Whether it takes, gives and deletes no password from now on.
@@ -232,6 +239,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
+        self.keychain_gate.pass();
         let takes = *self.takes.lock().expect("nobody panics with it");
         if !takes.is_zero() {
             std::thread::sleep(takes);
@@ -273,6 +281,9 @@ impl WorkspaceStore for MemoryStore {
 
 impl AgentStore for MemoryStore {
     fn agents(&self) -> Result<StoredAgents, StoreError> {
+        if self.agents_are_damaged.load(Ordering::Relaxed) {
+            return Err(StoreError::NotReadable);
+        }
         Ok(self.kept().agents.clone())
     }
 
@@ -281,10 +292,12 @@ impl AgentStore for MemoryStore {
         now: &StoredAgents,
         _before: Option<&StoredAgents>,
     ) -> Result<(), StoreError> {
+        self.agents_gate.pass();
         if self.disk_is_full.load(Ordering::Relaxed) {
             return Err(StoreError::DiskFull);
         }
         self.kept().agents = now.clone();
+        self.agents_are_damaged.store(false, Ordering::Relaxed);
         Ok(())
     }
 }

@@ -185,6 +185,10 @@ pub struct Slow {
     pub saved: Arc<StoredAgents>,
     /// Since the start.
     pub has_saved_agents: bool,
+    /// What could not be saved the last time, and what was there afterwards.
+    pub refused: Option<(Arc<StoredAgents>, Arc<StoredAgents>)>,
+    /// The workspace has heard of that, and nothing has happened since.
+    has_heard: bool,
 }
 
 /// First who is connected, and then one policy after the other.
@@ -206,7 +210,14 @@ impl Slow {
             agents: None,
             answers: VecDeque::new(),
             has_saved_agents: false,
+            refused: None,
+            has_heard: false,
         }
+    }
+
+    /// Whether the workspace can know exactly what is there.
+    pub fn is_known(&self) -> bool {
+        self.has_heard && self.sources.is_empty() && self.answers.is_empty()
     }
 
     pub fn take(&mut self, envelope: &Envelope, applied: &Applied, meant: &Meant) {
@@ -221,6 +232,15 @@ impl Slow {
                 waiting.unreadable.retain(|one| one.id != *source);
             }
         }
+        match &envelope.command {
+            Command::AgentsNotSaved { tried, .. } => {
+                let mut job = self.agents.iter();
+                self.has_heard = job.any(|job| job.next == 0 && Arc::ptr_eq(&job.agents, tried));
+            }
+            // In these tests that can also be something that was there long ago.
+            Command::AgentsSaved(_) => self.has_heard = false,
+            _ => {}
+        }
         for effect in &applied.effects {
             match effect {
                 Effect::SaveSource(source) => {
@@ -231,7 +251,10 @@ impl Slow {
                 Effect::SaveWorkspace(workspace) => {
                     self.tabs = Some((workspace.clone(), meant.texts.clone()));
                 }
-                Effect::SaveAgents(agents) => self.agents = Some(self.job(agents, meant)),
+                Effect::SaveAgents(agents) => {
+                    self.agents = Some(self.job(agents, meant));
+                    self.has_heard = false;
+                }
                 _ => {}
             }
         }
@@ -284,6 +307,7 @@ impl Slow {
             }
             Part::Agents => {
                 let Some(job) = &mut self.agents else { return };
+                self.has_heard = false;
                 match job.steps[job.next] {
                     _ if !does => job.refused = true,
                     None => self.disk.save_clients(&job.agents),
@@ -295,10 +319,13 @@ impl Slow {
                 }
                 if job.refused {
                     (job.next, job.refused) = (0, false);
+                    let there = self.disk.agents().cloned();
+                    self.refused = there.map(|there| (job.agents.clone(), there.into()));
                 } else {
                     self.saved = job.agents.clone();
                     self.has_saved_agents = true;
                     self.agents = None;
+                    self.refused = None;
                 }
             }
         }

@@ -352,6 +352,21 @@ impl Done<'_> {
                     work.push(Effect::SaveSources(changed));
                 }
             }
+            Command::SaveSourcesAgain { sources } => {
+                let goes = |id| after.removal(id) == Some(Removal::UnderWay);
+                let is_wanted = |id: SourceId| sources.contains(&id) && !goes(id);
+                let readable = after.sources().filter(|one| is_wanted(one.id));
+                work.extend(readable.cloned().map(Effect::SaveSource));
+                let unreadable = after.unreadable_sources().iter();
+                let unreadable = unreadable.filter(|one| is_wanted(one.id)).cloned();
+                let unreadable: Vec<_> = unreadable.collect();
+                work.extend((!unreadable.is_empty()).then_some(Effect::SaveSources(
+                    StoredSources {
+                        readable: vec![],
+                        unreadable,
+                    },
+                )));
+            }
             Command::RemoveSource { source, .. } => work.extend(self.ended_question(*source)),
             Command::SourceChanged { source, change } => {
                 let save_now = match change {
@@ -452,10 +467,9 @@ impl Done<'_> {
         for &id in self.runs {
             let now = after.run(id).unwrap();
             let is_on = after.agent_mode(now.source) > AgentMode::Off;
-            let removal = after.removal(now.source);
-            let is_going = removal == Some(Removal::UnderWay) || after.source(now.source).is_none();
+            let is_gone = after.source(now.source).is_none();
             let is_closed = now.check == ResultCheck::NotWanted;
-            assert!(is_on || is_going || is_closed, "{id} is still checked");
+            assert!(is_on || is_gone || is_closed, "{id} is still checked");
             let Some(then) = before.run(id) else { continue };
             if then.check == ResultCheck::NotWanted {
                 assert!(is_closed, "{id} was loaded before");
