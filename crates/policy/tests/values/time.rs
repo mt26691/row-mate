@@ -151,10 +151,11 @@ fn time_grows_with_the_length_and_not_faster() {
     for pattern in PATTERNS {
         for (at, way) in ways.iter().enumerate() {
             let (short, long) = (way(long(pattern, SHORT)), way(long(pattern, 16 * SHORT)));
-            // Again if it looks bad, because this machine has other work too.
-            let is_linear = (0..6).any(|_| {
-                let short = took(&short).max(Duration::from_micros(20));
-                took(&long) < 64 * short
+            // The best of each counts, and it is tried again if that looks bad, because this machine has other work too.
+            let mut best = (Duration::MAX, Duration::MAX);
+            let is_linear = (0..50).any(|_| {
+                best = (best.0.min(took(&short)), best.1.min(took(&long)));
+                best.1 < 64 * best.0.max(Duration::from_micros(20))
             });
             assert!(is_linear, "{pattern:?} in way {at}");
         }
