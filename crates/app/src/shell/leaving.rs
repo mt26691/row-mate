@@ -49,6 +49,8 @@ pub struct Leaving {
     /// When patience with the disk ends.
     until: Instant,
     _clock: Task<()>,
+    /// The same for the keychain, which can be asking the human, from the moment in which nothing else was missing.
+    keychain: Option<(Instant, Task<()>)>,
     again: Option<Task<()>>,
     /// The question that stands there now. `None` while nobody was asked.
     asks: Option<About>,
@@ -68,6 +70,8 @@ pub enum Next {
     /// The disk usually answers before anybody could read a question.
     Wait,
     Save,
+    /// Only a password is still on its way.
+    WaitForKeychain,
     Ask,
     /// Nothing is lost, or only what may be.
     Go,
@@ -99,7 +103,8 @@ impl Leaving {
         cx: &mut App,
     ) -> Option<Self> {
         let forms = tabs.read(cx).unsaved_forms(cx);
-        if forms.is_empty() && is_all_saved(desk.read(cx)) {
+        let on_disk = desk.read(cx);
+        if forms.is_empty() && is_all_saved(on_disk) && !on_disk.is_storing_passwords() {
             return None;
         }
         let (until, clock) = patience(storage, cx);
@@ -113,6 +118,7 @@ impl Leaving {
             has_tried: false,
             until,
             _clock: clock,
+            keychain: None,
             again: None,
             asks: None,
             before: None,
@@ -137,25 +143,35 @@ impl Leaving {
         self.save(window, cx);
     }
 
+    /// When it has the password, the disk still has to hear of that. Without, the next start would ask for it again.
+    pub fn wait_for_keychain(&mut self, cx: &mut App) {
+        self.keychain = Some(patience(&self.storage, cx));
+    }
+
     pub fn next(&self, cx: &App) -> Next {
         if !self.forms.is_empty() && !self.forms_may_go {
             return Next::Ask;
         }
         let desk = self.desk.read(cx);
+        let now = cx.background_executor().now();
         if is_all_saved(desk) {
-            return Next::Go;
+            return match &self.keychain {
+                _ if !desk.is_storing_passwords() => Next::Go,
+                None => Next::WaitForKeychain,
+                Some((until, _)) if now < *until => Next::Wait,
+                Some(_) => Next::Go,
+            };
         }
         let storage = self.storage.read(cx);
         if storage.is_trying() {
-            let is_late = cx.background_executor().now() >= self.until;
-            return match is_late || storage.is_slow() {
+            return match now >= self.until || storage.is_slow() {
                 true => Next::Ask,
                 false => Next::Wait,
             };
         }
         // It worked, and an agent has gone on writing.
         let is_behind = || {
-            let works = storage.trouble().is_none();
+            let works = storage.trouble().is_none() && !storage.do_sources_hang();
             works && (!desk.unsaved_tabs().is_empty() || desk.is_saving_sources())
         };
         match !self.has_tried || is_behind() {
@@ -279,7 +295,7 @@ impl Leaving {
         let workspace = desk.workspace();
         let seen = self.tabs.read(cx).seen(cx);
         let on_top = tabs.iter().find(|tab| Some(tab.id) == seen);
-        let source = || tabs::source_in_words(sources.first()?.id, workspace);
+        let source = || tabs::source_in_words(*sources.first()?, workspace);
         let tab = |tab: &Arc<Tab>| tabs::in_words(tab, workspace);
         let name = on_top.map(tab).or_else(source);
         let name = name.or_else(|| tabs.first().map(tab))?;
@@ -287,9 +303,11 @@ impl Leaving {
 
         let storage = self.storage.read(cx);
         // What is known stays there during the next try.
-        let refused = sources.iter().any(|one| !workspace.is_saved(one.id));
+        let refused = sources.iter().any(|one| !workspace.is_saved(*one));
         let refused = refused.then_some(text::SOURCE_REFUSED);
-        let (title, why) = match storage.trouble().map(text::why_only).or(refused) {
+        let hangs = storage.do_sources_hang().then_some(text::DISK_IS_SLOW);
+        let why = storage.trouble().map(text::why_only).or(refused).or(hangs);
+        let (title, why) = match why {
             Some(why) => {
                 let still = storage.is_still_not_saved();
                 (text::not_saved(&name, more, still), why)

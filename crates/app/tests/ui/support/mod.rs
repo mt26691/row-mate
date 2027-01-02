@@ -355,6 +355,24 @@ impl Opened {
         });
     }
 
+    /// Both go on until this is so, while a save may hang. No time passes for them, but some can for a busy machine.
+    pub fn until(
+        &self,
+        cx: &mut TestAppContext,
+        what: &str,
+        mut is_so: impl FnMut(&mut TestAppContext) -> bool,
+    ) {
+        for _ in 0..5_000 {
+            if is_so(cx) {
+                return;
+            }
+            self.begin(4);
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("{what} does not happen");
+    }
+
     /// As if the human had pulled at the edge of the window.
     pub fn resize(&self, cx: &mut TestAppContext, width: f32, height: f32) {
         let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height));
