@@ -65,6 +65,58 @@ async fn the_login_shell_knows_where_gcloud_and_its_python_are() {
     assert!(!call.environment.values().any(|value| value == MARKER));
 }
 
+/// A value with several lines looks like several variables to whoever reads lines.
+#[tokio::test]
+async fn a_value_of_the_shell_sets_no_other_variable() {
+    let (google, folder) = (FakeGoogle::new(), Folder::new());
+    let before = "NOTE='first\nCLOUDSDK_CONFIG=/elsewhere\n'\nCLOUDSDK_X='one\ntwo=\n'\nexport NOTE CLOUDSDK_X";
+    let asked = Google::new(Machine {
+        shell: shell(&folder, before),
+        ..machine(&google)
+    });
+    asked.program(None).await.unwrap();
+    let environment = &google.calls()[0].environment;
+    assert_eq!(environment.get("CLOUDSDK_CONFIG"), None);
+    assert_eq!(environment["CLOUDSDK_X"], "one\ntwo=\n");
+}
+
+/// What Tandem was started with is nearer to this call than a file that the shell reads each time.
+#[tokio::test]
+async fn our_own_variables_win_over_those_of_the_shell() {
+    let (google, folder) = (FakeGoogle::new(), Folder::new());
+    let before = "export CLOUDSDK_CONFIG=/theirs HTTPS_PROXY=http://theirs.example.com CLOUDSDK_PYTHON=/theirs";
+    let mut with = Machine {
+        shell: shell(&folder, before),
+        ..machine(&google)
+    };
+    for (name, value) in [
+        ("CLOUDSDK_CONFIG", "/ours"),
+        ("HTTPS_PROXY", "http://ours.example.com"),
+    ] {
+        with.environment.insert(name.into(), value.into());
+    }
+    Google::new(with).program(None).await.unwrap();
+    let environment = &google.calls()[0].environment;
+    assert_eq!(environment["CLOUDSDK_CONFIG"], "/ours");
+    assert_eq!(environment["HTTPS_PROXY"], "http://ours.example.com");
+    assert_eq!(environment["CLOUDSDK_PYTHON"], "/theirs");
+}
+
+/// Such a folder is another one for each program, and somebody else may have put a gcloud there.
+#[tokio::test]
+async fn folders_that_depend_on_where_somebody_stands_are_left_out() {
+    let (google, folder) = (FakeGoogle::new(), Folder::new());
+    let mut with = machine(&google);
+    let tools = path(&google);
+    with.environment
+        .insert("PATH".into(), format!(".:tools::{tools}:../x").into());
+    with.shell = shell(&folder, "export PATH=\"bin:$PATH:\"");
+    Google::new(with).program(None).await.unwrap();
+    let call = &google.calls()[0];
+    let folders: Vec<_> = std::env::split_paths(&call.environment["PATH"]).collect();
+    assert_eq!(folders, [PathBuf::from(tools), bin(&google)]);
+}
+
 /// The real ones, as far as this computer has them, each with a file that asks and greets.
 #[tokio::test]
 async fn shells_that_people_use_answer_in_their_own_way() {
@@ -156,6 +208,42 @@ async fn a_login_shell_that_hangs_costs_three_seconds() {
     let start = Instant::now();
     asked.program(None).await.unwrap();
     assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+/// Some shells say that they stay when their terminal closes.
+#[tokio::test]
+async fn a_hanging_shell_that_ignores_the_end_of_its_terminal_ends_too() {
+    let (google, folder) = (FakeGoogle::new(), Folder::new());
+    let at = folder.0.display();
+    let before = format!("trap '' HUP TERM INT\necho $$ > '{at}/id'\nread -r x < '{at}/pipe'");
+    let made = Command::new("mkfifo").arg(folder.0.join("pipe")).status();
+    assert!(made.unwrap().success());
+    let asked = Google::new(Machine {
+        shell: shell(&folder, &before),
+        shell_takes: Duration::from_millis(500),
+        ..machine(&google)
+    });
+    asked.program(None).await.unwrap();
+    assert!(!folder.read("id").is_empty(), "it had no time to start");
+    until("the shell is gone", || !runs(folder.read("id").trim()));
+}
+
+#[tokio::test]
+async fn the_shell_does_not_go_on_when_nobody_waits_any_more() {
+    let (google, folder) = (FakeGoogle::new(), Folder::new());
+    let at = folder.0.display();
+    let asked = Google::new(Machine {
+        shell: shell(&folder, &format!("echo $$ > '{at}/id'; exec sleep 600")),
+        shell_takes: 10 * SOON,
+        ..machine(&google)
+    });
+    let waiting = tokio::spawn(async move { asked.program(None).await });
+    while folder.read("id").is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    waiting.abort();
+    assert!(waiting.await.unwrap_err().is_cancelled());
+    until("the shell is gone", || !runs(folder.read("id").trim()));
 }
 
 /// A second shell behind the first one would be stopped by the system. And there is nothing that it could add.
@@ -256,7 +344,11 @@ async fn a_chosen_file_is_taken_or_named_and_no_other_one_is() {
     let calls = google.calls().len();
 
     let quiet = "It ended without a word.";
+    let whole = "A whole path is needed";
     for (path, exists, said) in [
+        // It would be found from here. Where Tandem stands, nobody knows.
+        ("Cargo.toml".into(), false, whole),
+        ("gcloud".into(), false, whole),
         (folder.0.join("missing"), false, "No such file"),
         (folder.0.clone(), true, "Permission denied"),
         (
@@ -333,11 +425,32 @@ async fn one_that_does_not_work_makes_way_or_says_why() {
     assert_eq!(refusal, CloudRefusal::NoProgram { searched });
 }
 
+/// Not even what this test was started with, which a program gets by itself if nobody says otherwise.
+#[tokio::test]
+async fn a_program_gets_nothing_that_was_not_meant_for_it() {
+    let ours = "CARGO_PKG_NAME";
+    assert!(std::env::var_os(ours).is_some());
+    let google = FakeGoogle::new();
+    Google::new(machine(&google)).program(None).await.unwrap();
+    let environment = &google.calls()[0].environment;
+    let strange = environment.keys().filter(|name| {
+        // Python may choose the last one itself.
+        !name.starts_with("CLOUDSDK_") && !["PATH", "LC_CTYPE", "PWD"].contains(&name.as_str())
+    });
+    assert_eq!(strange.collect::<Vec<_>>(), [""; 0]);
+}
+
 #[tokio::test]
 async fn the_call_gets_our_surroundings_without_a_token_and_with_every_lock() {
     let google = FakeGoogle::new();
     let mut with = machine(&google);
     for (name, value) in [
+        ("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", MARKER),
+        ("CLOUDSDK_AUTH_AUTHORITY_SELECTOR", MARKER),
+        ("CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE", MARKER),
+        ("CLOUDSDK_CORE_API_KEY", MARKER),
+        ("CLOUDSDK_CORE_LOG_HTTP_REDACT_TOKEN", "false"),
+        ("CLOUDSDK_CORE_DRY_RUN", "1"),
         ("CLOUDSDK_AUTH_ACCESS_TOKEN", MARKER),
         ("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", MARKER),
         ("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", MARKER),
@@ -369,6 +482,26 @@ async fn the_call_gets_our_surroundings_without_a_token_and_with_every_lock() {
         ("CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK", "1"),
         ("CLOUDSDK_CORE_VERBOSITY", "warning"),
         ("CLOUDSDK_CORE_USER_OUTPUT_ENABLED", "true"),
+        ("CLOUDSDK_CORE_CONSOLE_LOG_FORMAT", "standard"),
+        ("CLOUDSDK_CORE_SHOW_STRUCTURED_LOGS", "never"),
+        ("CLOUDSDK_CORE_LOG_HTTP", "false"),
+        ("CLOUDSDK_CORE_LOG_HTTP_REDACT_TOKEN", "true"),
+        ("CLOUDSDK_CORE_LOG_HTTP_SHOW_REQUEST_BODY", "false"),
+        ("CLOUDSDK_CORE_LOG_HTTP_STREAMING_BODY", "false"),
+        ("CLOUDSDK_CORE_PRINT_HANDLED_TRACEBACKS", "false"),
+        ("CLOUDSDK_CORE_PRINT_UNHANDLED_TRACEBACKS", "false"),
+        ("CLOUDSDK_CORE_PARSE_ERROR_DETAILS", "true"),
+        ("CLOUDSDK_CORE_LINT", "none"),
+        ("CLOUDSDK_CORE_DRY_RUN", "0"),
+        // Empty and not left out, because the configuration of the person could have them too.
+        ("CLOUDSDK_AUTH_ACCESS_TOKEN", ""),
+        ("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", ""),
+        ("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", ""),
+        ("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", ""),
+        ("CLOUDSDK_AUTH_AUTHORITY_SELECTOR", ""),
+        ("CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE", ""),
+        ("CLOUDSDK_CORE_API_KEY", ""),
+        ("CLOUDSDK_AUTH_DISABLE_CREDENTIALS", "false"),
     ] {
         assert_eq!(call.environment[name], value, "{name}");
     }

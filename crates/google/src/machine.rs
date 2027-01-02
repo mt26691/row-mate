@@ -64,8 +64,10 @@ impl Machine {
         }
         // Interactive too, because the installer of gcloud adds its folder to `.zshrc`, which zsh only reads then. That is
         // also where greetings and questions are. So the answer stands between two marks, and the shell has no input.
-        // Programs and not words of the shell, because fish and others have their own.
-        let say = format!("/bin/echo {BEGIN}; /usr/bin/env; /bin/echo {END}");
+        // Programs and not words of the shell, because fish and others have their own. `env` writes lines, and a value can
+        // have several, which would then look like variables of their own. Not every `env` can do better, so it is `awk`.
+        let list = r#"BEGIN { for (name in ENVIRON) printf "%s=%s%c", name, ENVIRON[name], 0 }"#;
+        let say = format!("/bin/echo {BEGIN}; /usr/bin/awk '{list}'; /bin/echo {END}");
         let is_c_shell = self.shell.file_name().is_some_and(|name| {
             let name = name.as_bytes();
             name == b"csh" || name == b"tcsh"
@@ -81,7 +83,16 @@ impl Machine {
         Some(variables(between_the_marks(&said)?))
     }
 
-    /// For every program of Google. `shells` is what the login shell has.
+    /// What the person has set for Google's programs to act as somebody else, if it is in their surroundings. `None`
+    /// means that only the configuration of gcloud can have it.
+    pub(crate) fn acts_as(&self, shells: Option<&Environment>) -> Option<String> {
+        let name = OsStr::new(ACT_AS);
+        let theirs = self.environment.get(name);
+        let theirs = theirs.or_else(|| shells?.get(name))?;
+        Some(theirs.to_string_lossy().into_owned())
+    }
+
+    /// For every program of Google, so also for `bq`. `shells` is what the login shell has.
     pub(crate) fn for_google(&self, shells: Option<&Environment>) -> Environment {
         let mut environment = self.environment.clone();
         // What the person has set for gcloud in the files of their shell holds for Tandem too, or it would have another
@@ -91,10 +102,7 @@ impl Machine {
                 environment.insert(name.clone(), value.clone());
             }
         }
-        for name in WINS_OVER_THE_ACCOUNT {
-            environment.remove(OsStr::new(name));
-        }
-        for (name, value) in ALWAYS {
+        for (name, value) in NOBODY_ELSE.into_iter().chain(ALWAYS) {
             environment.insert(name.into(), value.into());
         }
         // gcloud looks here for its Python. The short `PATH` from the Dock leads to Apple's, which may be no more than a
@@ -121,16 +129,27 @@ impl Machine {
 const BEGIN: &str = "tandem-begins-here";
 const END: &str = "tandem-ends-here";
 
-/// These win over the account that we name, so the answer would be somebody else's. And no token passes through Tandem.
-const WINS_OVER_THE_ACCOUNT: [&str; 3] = [
-    "CLOUDSDK_AUTH_ACCESS_TOKEN",
-    "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
-    "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+/// Whom gcloud acts as, in the place of the account.
+pub(crate) const ACT_AS: &str = "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT";
+
+/// These win over the account that we name, or change who asks, so the answer would be somebody else's. They are set and
+/// not left out, because each of them can also stand in the configuration of the person, which then would count. gcloud
+/// takes an empty one as none. And no token passes through Tandem.
+const NOBODY_ELSE: [(&str, &str); 8] = [
+    ("CLOUDSDK_AUTH_ACCESS_TOKEN", ""),
+    ("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", ""),
+    ("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", ""),
+    (ACT_AS, ""),
+    ("CLOUDSDK_AUTH_AUTHORITY_SELECTOR", ""),
+    ("CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE", ""),
+    ("CLOUDSDK_CORE_API_KEY", ""),
+    // With this one nobody asks at all, and a proxy of the company may then answer for somebody.
+    ("CLOUDSDK_AUTH_DISABLE_CREDENTIALS", "false"),
 ];
 
 /// `knowledge/facts/gcp-databases.md` says what each one is for. They hold for one call and win over the configuration of
 /// the person, which stays as it is.
-const ALWAYS: [(&str, &str); 8] = [
+const ALWAYS: [(&str, &str); 18] = [
     ("CLOUDSDK_CORE_DISABLE_PROMPTS", "1"),
     ("CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API", "0"),
     ("CLOUDSDK_CORE_DISABLE_FILE_LOGGING", "1"),
@@ -140,6 +159,19 @@ const ALWAYS: [(&str, &str); 8] = [
     ("CLOUDSDK_CORE_VERBOSITY", "warning"),
     ("CLOUDSDK_CORE_USER_OUTPUT_ENABLED", "true"),
     ("CLOUDSDK_CORE_CONSOLE_LOG_FORMAT", "standard"),
+    ("CLOUDSDK_CORE_SHOW_STRUCTURED_LOGS", "never"),
+    // Every request and every answer beside the error, with the token in it if the second one is off.
+    ("CLOUDSDK_CORE_LOG_HTTP", "false"),
+    ("CLOUDSDK_CORE_LOG_HTTP_REDACT_TOKEN", "true"),
+    ("CLOUDSDK_CORE_LOG_HTTP_SHOW_REQUEST_BODY", "false"),
+    ("CLOUDSDK_CORE_LOG_HTTP_STREAMING_BODY", "false"),
+    ("CLOUDSDK_CORE_PRINT_HANDLED_TRACEBACKS", "false"),
+    ("CLOUDSDK_CORE_PRINT_UNHANDLED_TRACEBACKS", "false"),
+    ("CLOUDSDK_CORE_PARSE_ERROR_DETAILS", "true"),
+    // For those who write gcloud. With it, every list of ours fails.
+    ("CLOUDSDK_CORE_LINT", "none"),
+    // It would end well, without an answer and without having asked.
+    ("CLOUDSDK_CORE_DRY_RUN", "0"),
 ];
 
 fn is_for_google(name: &OsStr) -> bool {
@@ -166,33 +198,27 @@ pub(crate) fn path_of(environment: &Environment) -> Vec<PathBuf> {
 
 /// The last ones, because a shell that shows what it runs prints the marks before.
 fn between_the_marks(said: &[u8]) -> Option<&[u8]> {
-    let end = find_last(said, format!("\n{END}\n").as_bytes())?;
+    let end = find_last(said, format!("\0{END}\n").as_bytes())?;
     let begin = format!("{BEGIN}\n");
     let start = find_last(&said[..end], begin.as_bytes())?;
-    Some(&said[start + begin.len()..end])
+    said.get(start + begin.len()..end)
 }
 
 fn find_last(text: &[u8], part: &[u8]) -> Option<usize> {
     text.windows(part.len()).rposition(|window| window == part)
 }
 
-/// One in each line. The further lines of a longer value look like nothing or like a name that nobody asks for.
-fn variables(lines: &[u8]) -> Environment {
-    let lines = lines.split(|byte| *byte == b'\n');
-    let pairs = lines.filter_map(|line| {
-        let at = line.iter().position(|byte| *byte == b'=')?;
-        let (name, value) = (&line[..at], &line[at + 1..]);
+/// Each ends with a byte that none of them can have.
+fn variables(said: &[u8]) -> Environment {
+    let pairs = said.split(|byte| *byte == 0).filter_map(|pair| {
+        let at = pair.iter().position(|byte| *byte == b'=')?;
+        let (name, value) = (&pair[..at], &pair[at + 1..]);
         Some((
             OsString::from_vec(name.to_vec()),
             OsString::from_vec(value.to_vec()),
         ))
     });
-    // The first one counts.
-    let mut variables = Environment::new();
-    for (name, value) in pairs {
-        variables.entry(name).or_insert(value);
-    }
-    variables
+    pairs.collect()
 }
 
 /// Whether somebody could start this file.

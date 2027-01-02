@@ -27,9 +27,17 @@ bq ls --datasets=true --max_results=10000 P:            (see bigquery.md)
 
 The environment of the child:
 
-- Removed: `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`. Each wins over the account that we name. (source, `core/credentials/store.py`)
+- **Set to nothing, and not left out,** so that the account that we name answers or nobody does: `CLOUDSDK_AUTH_ACCESS_TOKEN`, `…_AUTH_ACCESS_TOKEN_FILE`, `…_AUTH_CREDENTIAL_FILE_OVERRIDE` and `…_AUTH_IMPERSONATE_SERVICE_ACCOUNT`. Each wins over the account, and all but the first can also stand in the configuration, where leaving out the variable changes nothing. gcloud takes an empty one as none. (tested for each, from the file and from the environment) The same for `…_AUTH_AUTHORITY_SELECTOR`, `…_AUTH_AUTHORIZATION_TOKEN_FILE` and `…_CORE_API_KEY`, which add a second identity to the request (the key: tested, the others: source), and `CLOUDSDK_AUTH_DISABLE_CREDENTIALS=false`, as with `true` gcloud asks as nobody. (tested)
 - Set as locks and for silence: `CLOUDSDK_CORE_DISABLE_PROMPTS=1`, `CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API=0`, `CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1`, `CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=1`, `CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1`.
-- **Set because the person may have set something else in their own configuration:** `CLOUDSDK_CORE_VERBOSITY=warning`, as `error` hides the warning about a silent region and `none` the reason of an error too; `CLOUDSDK_CORE_USER_OUTPUT_ENABLED=true`, as `false` gives exit code 0 and nothing on standard output; `CLOUDSDK_CORE_CONSOLE_LOG_FORMAT=standard`, as `detailed` puts the date before `WARNING:`. (tested)
+- **Set because the person may have set something else in their own configuration:** `CLOUDSDK_CORE_VERBOSITY=warning`, as `error` hides the warning about a silent region and `none` the reason of an error too; `CLOUDSDK_CORE_USER_OUTPUT_ENABLED=true`, as `false` gives exit code 0 and nothing on standard output; `CLOUDSDK_CORE_CONSOLE_LOG_FORMAT=standard`, as `detailed` puts the date before `WARNING:`. (tested) The rest of `core` in `core/properties/sections/core.py` was read for others:
+  - `show_structured_logs=never`: as `always` or `log`, every warning and error is a line of JSON, without `ERROR:`. (tested)
+  - `log_http=false`, `log_http_redact_token=true`, `log_http_show_request_body=false`, `log_http_streaming_body=false`: **otherwise each request stands on standard error, the one for the login with its refresh token, and with the second one off the access token too.** (tested)
+  - `print_handled_tracebacks=false`, `print_unhandled_tracebacks=false`, `parse_error_details=true`: more or other text after the error. (tested, the last one made no difference here)
+  - `lint=none`: with `AddCacheUpdater` every list of ours fails. (tested)
+  - `CLOUDSDK_CORE_DRY_RUN=0`, which is no property: with `1` gcloud asks nobody, prints nothing and ends with 0. (tested)
+  - Without an effect on our calls: `color_theme`, `interactive_ux_style`, `display_hints`, `format`, `default_format`. `--format=json` wins over the last two. (tested, `default_format` only read in the source)
+- **Who gcloud acts as, it says itself:** `gcloud config get auth/impersonate_service_account --format=json --quiet`, 1 s and no network. A text, or `[]` and `(unset)` on standard error. The value can be a chain with commas; the last one is who acts. (tested, the chain from the source)
+- **Limit: Tandem does not impersonate in this version.** Who has a role only as the service account that gcloud is set to act as gets a refusal. The refusal names that account, and Tandem asks gcloud for it only then. To act as it in Tandem, sign in with a key or with a login that has the role itself.
 
 Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_ALLOYDB`, `…_SQL`, `…_CLOUDRESOURCEMANAGER`, `…_SERVICEUSAGE`, each with a `/` at the end, and `CLOUDSDK_AUTH_TOKEN_HOST`. (tested)
 
@@ -69,10 +77,11 @@ Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_
 | Sign-in with the Google account | `settings.databaseFlags[]` has `cloudsql.iam_authentication` = `on` (the name of the flag: unverified) |
 | TLS | `settings.ipConfiguration.sslMode`. `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` needs a client certificate, which our connector cannot send |
 | Only through a proxy or connector | `settings.connectorEnforcement` is `REQUIRED` |
-| Certificate of the authority | `serverCaCert.cert`, with `sha1Fingerprint`, which `gcloud sql ssl server-ca-certs list` shows too, and `settings.ipConfiguration.serverCaMode`. `CA_MODE_UNSPECIFIED` is "effectively the same as" `GOOGLE_MANAGED_INTERNAL_CA` |
+| Certificate of the authority, see below | `serverCaCert.cert`, with `sha1Fingerprint`, which `gcloud sql ssl server-ca-certs list` shows too, and `settings.ipConfiguration.serverCaMode`. |
 | Name for the proxy | `connectionName`: `P:R:I` |
 
 - **Trusting only the authority is enough for `GOOGLE_MANAGED_INTERNAL_CA`, where each instance has its own.** With `GOOGLE_MANAGED_CAS_CA` and `CUSTOMER_MANAGED_CAS_CA` the authority is shared, so the name has to be checked too, and that is `dnsName` or `dnsNames`, not the address. (source of the connector)
+- **Google says what `CA_MODE_UNSPECIFIED` means, and nothing about a field that is missing:** "CA mode is unspecified. It is effectively the same as `GOOGLE_MANAGED_INTERNAL_CA`." (source, the description of the API) We take a missing `serverCaMode` as the same, because Google's APIs usually leave such values out. (unverified) If that is wrong, an authority that others share would be taken for one of its own, so look at it with a real project.
 - Words that gcloud does not know, such as a new `serverCaMode` or `instanceType`, come through as they are. A new field of an instance of Cloud SQL does not. (tested)
 - Labels: AlloyDB has `labels`, Cloud SQL has `settings.userLabels`, a project has `labels`. (source)
 
@@ -80,6 +89,7 @@ Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_
 
 - `bin/gcloud` is a shell script. It follows links by itself, and takes its Python from `CLOUDSDK_PYTHON`, then from the one that came with it, then `python3` and others from `PATH`. At the end it becomes that Python with `exec`, so gcloud is one process. (source) Without a `PATH` that has a Python it fails, so the child gets the `PATH` of the login shell.
 - Google's installer writes the `PATH` into `.zshrc`, which zsh reads only when it is interactive. So the shell is started with `-i -l -c`. Only bash was tried. That tcsh takes `-l` only when it is alone is from memory, and zsh and fish are not on this machine. (unverified)
+- The shell lists its variables through `/usr/bin/awk`, with a zero byte after each. `env` writes lines, and a value with several lines then looks like variables of its own; `env -0` may be missing on a Mac (unverified). The awk of a Mac is the one that Debian calls `original-awk`: that one, `mawk`, `gawk` and the one of `busybox` all write zero bytes, line breaks and bytes that are no UTF-8 as they are. (tested, on Linux)
 - An interactive shell in a process group of its own is stopped by the system if it has a terminal, as it wants to be in front. So with a terminal we do not ask it: then Tandem has the surroundings of that shell already.
 - **A process group may only be ended before its leader was waited for.** After that the number is free, and the system can give it to a program of the person. `waitid` with `WNOWAIT` sees the end of the leader and leaves the number taken.
 - Programs that the files of the login shell start, such as an agent for keys, stand in the same group. They get what they get when a terminal closes (SIGHUP) if the shell hangs, and nothing if it ended by itself. What was started with `nohup` goes on in both cases.
@@ -93,7 +103,9 @@ Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_
 | --- | --- | --- |
 | API switched off | `… API has not been used in project P before or it is disabled. Enable it by visiting …`, and a line `reason: SERVICE_DISABLED` | 1, 1.5 s |
 | Permission missing | AlloyDB: `PERMISSION_DENIED: Permission '…' denied …`. Cloud SQL: `[A] does not have permission to access projects instance [P] (or it may not exist)`. Then `reason: IAM_PERMISSION_DENIED` | 1, 1.6 s |
-| Unknown project | `NOT_FOUND: …`, `… not found: …` | 1, 1.5 s |
+| Unknown project | `NOT_FOUND: Project P not found.` (the sentence after the status: unverified). The list of Cloud SQL: `Projects instance [P] not found: …`, without a status, and a `:` in P as `%3A` | 1, 1.5 s |
+| A name or nothing in the place of a project | `(gcloud) The project property must be set to a valid project ID, …` and the advice to run `gcloud config set project`. A number: AlloyDB's commands refuse it, Cloud SQL's ask Google for it | 0, 0.7 s |
+| An empty `--account=` | As without an account. It does not mean the active one | 0, 0.9 s |
 | Login expired | `There was a problem refreshing your current auth tokens: …invalid_grant…`, or `Reauthentication failed. cannot prompt during non-interactive execution.` | 0, 1 s |
 | No account | `You do not currently have an active account selected.` | 0, 0.9 s |
 | Login refused by the API (401) | `UNAUTHENTICATED: …` | 3, 1.5 to 2 s |
@@ -110,9 +122,12 @@ Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_
   - Its texts for 429 and 503 are `RESOURCE_EXHAUSTED: …` and `UNAVAILABLE: …`, not `HttpError accessing`. (tested)
 - **A region that does not answer.** AlloyDB: exit code 0, the list without it, and on standard error `WARNING: The following locations were unreachable: projects/P/locations/R`. Cloud SQL: exit code 0, the list without it, **and nothing else**. The API does say it, in `warnings`, but gcloud drops that. (tested)
   - So whether an instance of Cloud SQL is gone: `gcloud sql instances describe I --project=P`, which fails with `NOT_FOUND`. (tested) What it says while the region is silent is open. (unverified)
+  - **Only Google's own words mean "gone":** a line `ERROR: (gcloud.` with our command, then `NOT_FOUND: `, then the instance with its whole path. "Not found" is also what a shell says about Python, and docker about an image. Cloud SQL's sentence has no name in it, `The Cloud SQL instance does not exist.` (Google's documentation, unverified with a real project), so there the whole answer has to be this sentence, to a command that asked for one instance. Everything else means "could not be checked".
+  - Cloud SQL finds an instance by its name alone. If its `region` is another one than ours, it is another instance. A project cannot have a name twice at the same time.
+  - gcloud puts `--cluster` and `--region` into the path of AlloyDB as they are: `--cluster=x/../../other/…` is another place. So each part has to look like a name before it is used.
   - `--log-http` prints the API's answer with the warning to standard error, and the token as `--- Token Redacted ---`. (tested) It is a debugging output; I would not build on it.
 
-To repeat this table: `cargo test-one tandem-testkit --test google -- --ignored --nocapture` asks the real gcloud and the fake one the same questions, about three and a half minutes long, and nothing reaches Google. `cargo test-one tandem-google --test google -- --ignored --nocapture` does the same with what Tandem makes of the answers.
+To repeat this table: `cargo test-one tandem-testkit --test google -- --ignored --nocapture` asks the real gcloud and the fake one the same questions, about five minutes long, and nothing reaches Google. `cargo test-one tandem-google --test google -- --ignored --nocapture` does the same with what Tandem makes of the answers.
 
 **Does gcloud switch on an API?** Yes. Without `--quiet` it asks "API […] not enabled on project […]. Would you like to enable and retry?", and it takes the answer from standard input even when that is a pipe. With `y` both `alloydb` lists and `sql instances list` sent `…:enable` for their API. (tested) Three locks, each enough alone for these commands:
 

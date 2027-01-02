@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 sys.dont_write_bytecode = True
 
-from world import World, refusal  # noqa: E402
+from world import MADE_UP, World, refusal  # noqa: E402
 
 FOLDER = sys.argv[1]
 MOST = {'projects': 500, 'clusters': 100, 'instances': 100, 'items': 1000}
@@ -30,8 +30,12 @@ class Handler(BaseHTTPRequestHandler):
     def answer(self):
         url = urlparse(self.path)
         query = {key: value[0] for key, value in parse_qs(url.query).items()}
-        self.rfile.read(int(self.headers.get('Content-Length') or 0))
-        code, answer = route(World(FOLDER), unquote(url.path), query)
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode()
+        if url.path.startswith('/token/'):
+            code, answer = login(url.path, {key: value[0] for key, value in parse_qs(body).items()})
+        else:
+            token = (self.headers.get('Authorization') or '').removeprefix('Bearer ')
+            code, answer = route(World(FOLDER), unquote(url.path), query, token.removeprefix(MADE_UP) or 'nobody')
         text = json.dumps(answer, ensure_ascii=False).encode()
         try:
             self.send_response(code)
@@ -46,13 +50,19 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = answer
 
 
-def route(world, path, query):
-    token = re.fullmatch(r'/token/([a-z-]+)', path)
-    if token:
-        if token[1] in ('login-expired', 'login-again'):
-            again = {'error_subtype': 'invalid_rapt'} if token[1] == 'login-again' else {}
-            return 400, {'error': 'invalid_grant', 'error_description': 'Bad Request', **again}
-        return 200, {'access_token': 'invented-and-only-for-this-stand-in', 'expires_in': 3599, 'token_type': 'Bearer'}
+def login(path, form):
+    case = path.removeprefix('/token/')
+    if case in ('login-expired', 'login-again'):
+        again = {'error_subtype': 'invalid_rapt'} if case == 'login-again' else {}
+        return 400, {'error': 'invalid_grant', 'error_description': 'Bad Request', **again}
+    return 200, {'access_token': form['refresh_token'], 'expires_in': 3599, 'token_type': 'Bearer'}
+
+
+def route(world, path, query, who):
+    other = re.fullmatch(r'/v1/projects/-/serviceAccounts/([^/]+):generateAccessToken', path)
+    if other:
+        return 200, {'accessToken': MADE_UP + other[1], 'expireTime': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 3600))}
+    world.asked_by(who)
     if path == '/v1/projects':
         return asked(world, 'projects list', None) or page(query, 'projects', world.projects())
     switch = re.fullmatch(r'/v1/projects/([^/]+)/services/([^/:]+):enable', path)

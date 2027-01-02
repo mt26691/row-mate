@@ -9,6 +9,7 @@ and writes down what it was asked. It needs Python and nothing else. In a test:
   google.calls();                                                   // arguments, environment, input, start and end of each
   google.running();                                                 // the gcloud and its child, if they are still there
   google.switched_on();                                             // what a careless caller has switched on
+  google.askers();                                                  // as whom Google was asked, one for each request
 
 Which accounts, projects and databases there are is in `world.json`. All names are invented.
 
@@ -21,13 +22,14 @@ that nothing can reach Google, and becomes the real gcloud, which then asks `api
 import fcntl
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
 import sys
 import textwrap
 import time
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 sys.dont_write_bytecode = True
 
@@ -45,7 +47,7 @@ def kind_of_input():
 # Before anything opens a file, which would get the number of a closed input.
 INPUT = kind_of_input()
 
-from world import SERVICES, World  # noqa: E402
+from world import MADE_UP, SERVICES, World  # noqa: E402
 
 FOLDER = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -94,6 +96,10 @@ def fault(record, text):
 
 # A token in the environment would win over the account, and a proxy of the user would take the calls away from here.
 TOKEN = 'CLOUDSDK_AUTH_TOKEN_HOST'
+# Except these, which the caller is tested with. Only if somebody has invented what they hold.
+IDENTITIES = ['CLOUDSDK_AUTH_' + name for name in (
+    'ACCESS_TOKEN', 'ACCESS_TOKEN_FILE', 'CREDENTIAL_FILE_OVERRIDE', 'IMPERSONATE_SERVICE_ACCOUNT', 'DISABLE_CREDENTIALS',
+    'AUTHORITY_SELECTOR', 'AUTHORIZATION_TOKEN_FILE')]
 NEVER = ('CLOUDSDK_AUTH_', 'CLOUDSDK_PROXY_', 'CLOUDSDK_API_ENDPOINT_OVERRIDES_', 'CLOUDSDK_CONTEXT_AWARE_')
 DEAD = 'http://127.0.0.1:9'
 REAL = os.path.join(FOLDER, 'real.json')
@@ -104,7 +110,8 @@ def become_real(record, world, words, project):
         real = json.load(file)
     config = record.path + '.config'
     case = world.case(' '.join(words), project)
-    environment = {name: value for name, value in os.environ.items() if not name.startswith(NEVER)}
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.startswith(NEVER) or name in IDENTITIES and is_invented(value)}
     environment.update(real['endpoints'])
     for name in real['endpoints']:
         if name == TOKEN:
@@ -124,9 +131,20 @@ def become_real(record, world, words, project):
     os.execve(real['program'], [real['program'], *sys.argv[1:]], environment)
 
 
+def is_invented(value):
+    """Nothing, a switch, something of this test, or a file with something of this test."""
+    try:
+        with open(value, encoding='utf-8') as file:
+            value = file.read()
+    except (OSError, ValueError):
+        pass
+    return value in ('', 'true', 'false') or MADE_UP in value or value.endswith('.iam.gserviceaccount.com')
+
+
 def leaves_this_machine(environment):
     """The first variable that would let the real gcloud talk to somebody else, or that is missing."""
-    endpoints = ['CLOUDSDK_API_ENDPOINT_OVERRIDES_' + name for name in ('ALLOYDB', 'SQL', 'CLOUDRESOURCEMANAGER', 'SERVICEUSAGE')]
+    endpoints = ['CLOUDSDK_API_ENDPOINT_OVERRIDES_' + name for name in (
+        'ALLOYDB', 'SQL', 'CLOUDRESOURCEMANAGER', 'SERVICEUSAGE', 'IAMCREDENTIALS')]
     others = [name for name in environment if name.startswith('CLOUDSDK_API_ENDPOINT_OVERRIDES_')]
     for name in [*endpoints, *others, TOKEN]:
         url = urlparse(environment.get(name, ''))
@@ -143,7 +161,7 @@ def log_in(config, accounts, settings, token):
     store.execute('CREATE TABLE "credentials" (account_id TEXT PRIMARY KEY, value BLOB)')
     for account in accounts:
         store.execute('INSERT INTO credentials VALUES (?, ?)', (account, json.dumps({
-            'type': 'authorized_user', 'client_id': 'invented', 'client_secret': 'invented', 'refresh_token': 'invented',
+            'type': 'authorized_user', 'client_id': 'invented', 'client_secret': 'invented', 'refresh_token': MADE_UP + account,
             'token_uri': token, 'scopes': ['https://www.googleapis.com/auth/cloud-platform'],
         })))
     store.commit()
@@ -151,7 +169,9 @@ def log_in(config, accounts, settings, token):
     active = [account for account, status in accounts.items() if status == 'ACTIVE']
     with open(config + '/configurations/config_default', 'w', encoding='utf-8') as file:
         file.write('[core]\n' + ''.join('account = %s\n' % account for account in active))
-        file.write(''.join('%s = %s\n' % setting for setting in settings.items()))
+        for name, value in settings.items():
+            section, name = name.split('/') if '/' in name else ('core', name)
+            file.write('[%s]\n%s = %s\n' % (section, name, value) if section != 'core' else '%s = %s\n' % (name, value))
     with open(config + '/active_config', 'w', encoding='utf-8') as file:
         file.write('default')
 
@@ -161,6 +181,7 @@ def log_in(config, accounts, settings, token):
 # What each command needs besides the account and the format. A list goes over all regions and clusters in one call.
 COMMANDS = {
     'auth list': {},
+    'config get auth/impersonate_service_account': {},
     'version': {},
     'projects list': {},
     'alloydb clusters list': {'project': None},
@@ -200,6 +221,15 @@ You may set it for your current workspace by running:
   $ gcloud config set project VALUE
 
 or it can be set temporarily by the environment variable [CLOUDSDK_CORE_PROJECT]"""
+TO_SET_IT = """
+To set your project, run:
+
+  $ gcloud config set project PROJECT_ID
+
+or to unset it, run:
+
+  $ gcloud config unset project"""
+EMPTY_PROJECT = 'The project property is set to the empty string, which is invalid.' + TO_SET_IT
 CRASHED = """
 
 If you would like to report this issue, please run the following command:
@@ -232,6 +262,7 @@ class Call:
             if name != 'project' and (not options.get(name) or only and options[name] != only or not only and options[name] == '-'):
                 fault(record, '--%s has to be %s in `%s`' % (name, only or 'a name', self.command))
         self.project = options.get('project')
+        self.asks_as = None
         self.saw_api_off = False
         self.case = world.case(self.command, self.project)
 
@@ -250,9 +281,90 @@ class Call:
             sys.stdout.write(json.dumps(answer, indent=2, sort_keys=True, ensure_ascii=False) + '\n')
         self.record.end(0)
 
-    def setting(self, name, otherwise):
-        """What the caller says for this call, or else what the person has in their configuration."""
-        return os.environ.get('CLOUDSDK_CORE_' + name.upper()) or self.world.all['settings'].get(name, otherwise)
+    def setting(self, name, otherwise=''):
+        """What the caller says for this call, also if that is nothing, or else what the person has in their configuration."""
+        section, short = name.split('/') if '/' in name else ('core', name)
+        said = os.environ.get('CLOUDSDK_%s_%s' % (section.upper(), short.upper()))
+        return said if said is not None else self.world.all['settings'].get(name, otherwise)
+
+    def says(self, level, text):
+        """What is not the answer. How it looks and whether it comes at all, the person can set."""
+        levels = ['debug', 'info', 'warning', 'error', 'critical', 'none']
+        if levels.index(level) < levels.index(self.setting('verbosity', 'warning')):
+            return
+        name, now = level.upper(), time.strftime('%Y-%m-%d %H:%M:%S')
+        if self.setting('show_structured_logs', 'never') in ('always', 'log'):
+            line = json.dumps({'version': '0.0.1', 'verbosity': name, 'timestamp': now, 'message': text}) + '\n'
+        elif self.setting('console_log_format', 'standard') == 'detailed':
+            line = '%s,000 %s: %s' % (now, name, text)
+        else:
+            line = '%s: %s' % (name, text)
+        sys.stderr.write(line + '\n')
+
+    def check_project(self):
+        """Before it looks who asks."""
+        project = self.project
+        if project is None or project == '' and self.command.startswith('sql'):
+            # Cloud SQL's commands notice an empty one only when they know who asks.
+            return
+        if project == '':
+            self.fail(EMPTY_PROJECT)
+        if re.fullmatch(r'((([-a-z0-9]{1,63}\.)*([a-z]([-a-z0-9]{0,61}[a-z0-9])?):)?([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?))', project):
+            return
+        elif re.match('[-0-9A-Z]', project) or any(sign in project for sign in ' !"\''):
+            text = 'The project property must be set to a valid project ID, not the project name [%s]' % project
+        else:
+            text = 'The project property must be set to a valid project ID, [%s] is not a valid project ID.' % project
+        self.fail(text + TO_SET_IT, by='(gcloud)')
+
+    def who_asks(self, accounts):
+        """The name behind the token, and how gcloud calls that account and its login. Each of the others wins over the account."""
+        other = self.setting('auth/impersonate_service_account')
+        if other:
+            self.says('warning', 'This command is using service account impersonation. All API calls will be executed as [%s].' % other)
+            name, _, _ = self.who_has_the_token(accounts)
+            return other, other, ('authenticated as %s which is the active account specified by the [core/account] property. '
+                                    'Impersonation is used to impersonate %s') % (name, other)
+        return self.who_has_the_token(accounts)
+
+    def who_has_the_token(self, accounts):
+        token = os.environ.get('CLOUDSDK_AUTH_ACCESS_TOKEN')
+        if token:
+            return token.removeprefix(MADE_UP), None, (
+                'authenticated with an access token from the CLOUDSDK_AUTH_ACCESS_TOKEN environment variable')
+        file = self.setting('auth/access_token_file')
+        if file:
+            return self.content(file).strip().removeprefix(MADE_UP), None, (
+                'authenticated with an access token from %s specified by the [auth/access_token_file] property' % file)
+        file = self.setting('auth/credential_file_override')
+        if file:
+            return json.loads(self.content(file))['refresh_token'].removeprefix(MADE_UP), None, (
+                'authenticated as None using the credentials in %s, specified by the [auth/credential_file_override] property' % file)
+        if is_true(self.setting('auth/disable_credentials')):
+            return 'nobody', None, None
+        # An empty one is none, and not the active one.
+        account = self.options.get('account', next((name for name in accounts if accounts[name] == 'ACTIVE'), None))
+        if not account:
+            self.fail(NO_ACCOUNT)
+        if account not in accounts:
+            self.fail('Your current active account [%s] does not have any valid credentials%s%s'
+                      % (account, LOG_IN_AGAIN, SERVICE_ACCOUNT))
+        return account, account, 'authenticated as %s which is the active account specified by the [core/account] property' % account
+
+    def content(self, file):
+        try:
+            with open(file, encoding='utf-8') as text:
+                return text.read()
+        except OSError:
+            fault(self.record, 'it does not know what gcloud says about a login in a file that is missing')
+
+    def asks_google(self, host):
+        self.world.asked_by(self.asks_as)
+        if is_true(self.setting('log_http')) and self.setting('user_output_enabled', 'true') != 'false':
+            token = '--- Token Redacted ---' if is_true(self.setting('log_http_redact_token', 'true')) else MADE_UP + self.asks_as
+            line = '=' * 23
+            sys.stderr.write(line + "\n==== request start ====\nuri: https://%s%s\nmethod: GET\n== headers start ==\n"
+                             "b'authorization': b'Bearer %s'\n== headers end ==\n==== request end ====\n" % (host, self.path(), token))
 
     def answer(self):
         accounts = self.world.all['accounts']
@@ -260,14 +372,17 @@ class Call:
             return VERSION
         if self.command == 'auth list':
             return [{'account': account, 'status': accounts[account]} for account in sorted(accounts)]
-        if not self.project and 'project' in COMMANDS[self.command]:
+        if self.command.startswith('config get'):
+            other = self.setting('auth/impersonate_service_account')
+            if not other:
+                sys.stderr.write('(unset)\n')
+            return other or []
+        self.check_project()
+        if self.command.startswith('alloydb') and (self.project or '').isdigit():
+            self.fail("The value of ``--project'' flag was set to Project number.To use this command, set it to PROJECT ID instead.")
+        if self.project is None and 'project' in COMMANDS[self.command]:
             self.fail(NO_PROJECT)
-        self.account = self.options.get('account') or next((name for name in accounts if accounts[name] == 'ACTIVE'), None)
-        if not self.account:
-            self.fail(NO_ACCOUNT)
-        if self.account not in accounts:
-            self.fail('Your current active account [%s] does not have any valid credentials%s%s'
-                      % (self.account, LOG_IN_AGAIN, SERVICE_ACCOUNT))
+        self.asks_as, self.account, self.login = self.who_asks(accounts)
         login = {
             'login-expired': "('invalid_grant: Bad Request', {'error': 'invalid_grant', 'error_description': 'Bad Request'})",
             'login-again': 'Reauthentication failed. cannot prompt during non-interactive execution.',
@@ -275,11 +390,15 @@ class Call:
         }.get(self.case)
         if login:
             self.fail('There was a problem refreshing your current auth tokens: %s%s%s' % (login, LOG_IN_AGAIN, OTHER_ACCOUNT))
+        if self.project == '':
+            self.fail(EMPTY_PROJECT)
         host = SERVICES[self.command.split()[0]][0]
         if self.case == 'no-network':
             self.crash('ConnectionError', nobody_there(host, self.path()))
         if self.case == 'silent-server':
+            self.asks_google(host)
             self.crash('ReadTimeout', "HTTPSConnectionPool(host='%s', port=443): Read timed out. (read timeout=300)" % host)
+        self.asks_google(host)
         refused = self.world.refused(self.command, self.project)
         off = refused and reason_of(refused) == 'SERVICE_DISABLED'
         # Without this lock, gcloud looks at the error before anything else does, and its own words go through.
@@ -305,8 +424,8 @@ class Call:
                 self.refuse((code, answer))
             return with_advice(as_gcloud_shows(answer)) if self.command.startswith('sql') else answer
         silent = self.world.unreachable(self.project)
-        if silent and self.setting('verbosity', 'warning') in ('debug', 'info', 'warning'):
-            sys.stderr.write('WARNING: The following locations were unreachable: %s\n' % ', '.join(silent))
+        if silent:
+            self.says('warning', 'The following locations were unreachable: %s' % ', '.join(silent))
         return self.world.alloydb(self.project, self.command.split()[1])
 
     def path(self):
@@ -351,23 +470,22 @@ class Call:
         # Cloud SQL has words of its own for a list, and they are the same for an API that is off and for a missing permission.
         if self.command == 'sql instances list' and code == 403:
             said = '[%s] does not have permission to access projects instance [%s] (or it may not exist): %s' % (
-                self.account, self.project, message)
+                self.account, quote(self.project), message)
         if self.command == 'sql instances list' and code == 404:
-            said = 'Projects instance [%s] not found: %s' % (self.project, message)
-        if code in (401, 403, 404):
+            said = 'Projects instance [%s] not found: %s' % (quote(self.project), message)
+        if code in (401, 403, 404) and self.login:
             dot = '.' if said.endswith('.') else ''
-            said = ('%s. This command is authenticated as %s which is the active account specified by the [core/account] '
-                    'property%s') % (said.removesuffix('.'), self.account, dot)
+            said = '%s. This command is %s%s' % (said.removesuffix('.'), self.login, dot)
         for detail in error.get('details', []):
             said += "\n- '@type': %s\n  domain: %s\n  reason: %s" % (detail['@type'], detail['domain'], detail['reason'])
         self.fail(said, after_looking=True)
 
     def crash(self, kind, text):
-        sys.stderr.write('ERROR: gcloud crashed (%s): %s%s\n' % (kind, text, CRASHED))
+        self.says('error', 'gcloud crashed (%s): %s%s' % (kind, text, CRASHED))
         self.end_with_nothing(after_looking=True)
 
-    def fail(self, text, after_looking=False):
-        sys.stderr.write('ERROR: (gcloud.%s) %s\n' % (self.command.replace(' ', '.'), text))
+    def fail(self, text, after_looking=False, by=None):
+        self.says('error', '%s %s' % (by or '(gcloud.%s)' % self.command.replace(' ', '.'), text))
         self.end_with_nothing(after_looking)
 
     def end_with_nothing(self, after_looking):

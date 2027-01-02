@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tandem_core::CloudService;
 use tandem_testkit::{FakeGoogle, GoogleCase};
 
-use crate::{LOCKS, Said, ask, bare, gcloud, with_input};
+use crate::{LINH, LOCKS, Said, ask, bare, gcloud, with_input};
 
 /// No real gcloud here, so that nothing could leave this machine even if the check did not work.
 #[test]
@@ -33,7 +33,7 @@ fn the_real_gcloud_does_not_start_if_an_endpoint_is_elsewhere() {
     };
     assert_eq!(started(&right).code, Some(0));
     let names = right["endpoints"].as_object().unwrap().keys();
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), 6);
     for name in names {
         for elsewhere in [
             json!("https://sqladmin.googleapis.com/"),
@@ -79,6 +79,7 @@ fn compared(said: Said) -> Said {
     for (from, to) in [
         ("://", "/"),
         ("host='", "'"),
+        ("/tandem-google-", "/login"),
         ("port=", ")"),
         ("response: <{", "'status'"),
         ("(read timeout=", ")"),
@@ -169,8 +170,102 @@ fn the_real_gcloud_says_the_same() {
         "sql instances describe nope --project=shop-prod",
         "sql instances list",
         "auth list",
+        "config get auth/impersonate_service_account",
+        "projects list --account=",
+        "projects list --account=Linh --quiet",
+        "sql instances list --project=shop-prod --account=",
     ] {
         questions.push((words.into(), nothing(), asks(words)));
+    }
+    // What a person types for a project.
+    for project in [
+        "Shop Prod",
+        "123456",
+        "1shop",
+        "shop_prod",
+        "-shop",
+        "shop-prod ",
+        "example.com:shop",
+        "",
+    ] {
+        for (command, account) in [
+            ("sql instances list", LINH),
+            ("sql instances list", "nobody@example.com"),
+            ("sql instances list", ""),
+            ("alloydb clusters list", LINH),
+            ("alloydb instances list --cluster=- --region=-", ""),
+        ] {
+            let typed: Ask = Box::new(move |google| {
+                let mut call = bare(google, &format!("{command} --account={account}"));
+                call.arg(format!("--project={project}")).arg("--quiet");
+                call.output().unwrap().into()
+            });
+            questions.push((format!("{command} in {project:?}"), nothing(), typed));
+        }
+    }
+    // Who else gcloud can be told to be.
+    let other = "somebody@example.net";
+    let robot = "robot@shop-prod.iam.gserviceaccount.com";
+    let somebody = move |google: &FakeGoogle, name: &str| match name {
+        "access_token_file" => google.login_of(other, false).display().to_string(),
+        "credential_file_override" => google.login_of(other, true).display().to_string(),
+        "access_token" => format!("invented-for-{other}"),
+        "disable_credentials" => "true".into(),
+        _ => robot.into(),
+    };
+    for name in [
+        "access_token",
+        "access_token_file",
+        "credential_file_override",
+        "impersonate_service_account",
+        "disable_credentials",
+    ] {
+        for (words, case) in [
+            ("projects list", None),
+            (commands[2], None),
+            (commands[2], Some(NoPermission)),
+            (commands[4], Some(NoPermission)),
+            (commands[5], Some(NoPermission)),
+        ] {
+            let play = move |google: &FakeGoogle| {
+                if let Some(case) = case {
+                    google.play("", case);
+                }
+            };
+            let variable = format!("CLOUDSDK_AUTH_{}", name.to_uppercase());
+            let (in_it, empty) = (variable.clone(), variable);
+            let set: Ask = Box::new(move |google| {
+                let mut call = gcloud(google, words);
+                call.env(&in_it, somebody(google, name));
+                call.output().unwrap().into()
+            });
+            let from = format!("{words}: {name} in the environment, {case:?}");
+            questions.push((from, Box::new(play), set));
+            if name == "access_token" {
+                // There is no such setting in a file.
+                continue;
+            }
+            let in_file = move || -> Setup {
+                Box::new(move |google| {
+                    play(google);
+                    let value = somebody(google, name);
+                    google.change(|world| {
+                        world["settings"][format!("auth/{name}")] = value.into();
+                    });
+                })
+            };
+            let from = format!("{words}: {name} in the file, {case:?}");
+            questions.push((from, in_file(), asks(words)));
+            let none: Ask = Box::new(move |google| {
+                let mut call = gcloud(google, words);
+                // A switch is off, and everything else is nothing.
+                let off = ["", "false"][usize::from(name == "disable_credentials")];
+                call.env(&empty, off).output().unwrap().into()
+            });
+            let from =
+                format!("{words}: {name} in the file and empty in the environment, {case:?}");
+            questions.push((from, in_file(), none));
+        }
     }
     let silent = || -> Setup {
         Box::new(|google| {
@@ -204,7 +299,8 @@ fn the_real_gcloud_says_the_same() {
         let unnamed: Ask = Box::new(|google| {
             let mut call = Command::new(google.program());
             call.args(words.split(' '))
-                .args(["--format=json", "--quiet"]);
+                .args(["--format=json", "--quiet"])
+                .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN");
             with_input(call, "")
         });
         questions.push((format!("{words}: none named"), none(), unnamed));
@@ -238,11 +334,16 @@ fn the_real_gcloud_says_the_same() {
                     setup(&fake);
                     setup(&real);
                     let (expected, said) = (compared(ask(&real)), compared(ask(&fake)));
-                    if said != expected || fake.switched_on() != real.switched_on() {
+                    // The real one tries again where the fake does not.
+                    let askers = |google: &FakeGoogle| {
+                        let mut askers = google.askers();
+                        askers.dedup();
+                        (askers, google.switched_on())
+                    };
+                    let (by_fake, by_real) = (askers(&fake), askers(&real));
+                    if said != expected || by_fake != by_real {
                         different.lock().unwrap().push(format!(
-                            "{name}\nthe real one: {expected:#?} {:?}\nthe fake: {said:#?} {:?}",
-                            real.switched_on(),
-                            fake.switched_on(),
+                            "{name}\nthe real one: {expected:#?} {by_real:?}\nthe fake: {said:#?} {by_fake:?}",
                         ));
                     }
                 }

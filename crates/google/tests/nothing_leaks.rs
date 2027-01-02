@@ -102,7 +102,7 @@ async fn nothing_that_gcloud_gets_or_says_is_in_the_log() {
     };
     let instance = InstanceName::CloudSql {
         project: MARKER.into(),
-        region: MARKER.into(),
+        region: format!("{MARKER}1").into(),
         instance: MARKER.into(),
     };
     assert_eq!(asked.accounts().await.unwrap().len(), 2);

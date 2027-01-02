@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 use tandem_testkit::FakeGoogle;
 
-const ACCOUNT: &str = "--account=linh@example.com";
+const LINH: &str = "linh@example.com";
 /// Each of them alone is enough, `--quiet` and an empty input are two more.
 const LOCKS: [(&str, &str); 2] = [
     ("CLOUDSDK_CORE_DISABLE_PROMPTS", "1"),
@@ -51,11 +51,16 @@ fn gcloud(google: &FakeGoogle, words: &str) -> Command {
 fn bare(google: &FakeGoogle, words: &str) -> Command {
     let mut command = Command::new(google.program());
     command.args(words.split(' ')).arg("--format=json");
-    if !words.contains("--account") && !words.starts_with("auth") && words != "version" {
-        command.arg(ACCOUNT);
+    let about_itself = ["auth", "config", "version"];
+    let is_about_itself = about_itself.iter().any(|word| words.starts_with(word));
+    if !words.contains("--account") && !is_about_itself {
+        command.arg(format!("--account={LINH}"));
     }
-    for (name, _) in LOCKS {
-        command.env_remove(name);
+    // Whoever runs this may have set gcloud up in their own way.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("CLOUDSDK_") {
+            command.env_remove(name);
+        }
     }
     command
         // The real one waits for a silent server five times.

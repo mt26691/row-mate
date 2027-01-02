@@ -21,7 +21,10 @@ pub(crate) type Environment = BTreeMap<OsString, OsString>;
 
 /// 2,000 projects are half a MiB.
 const MOST_OUTPUT: u64 = 64 << 20;
+/// gcloud says little beside its answer. Who makes it say more than this has something else in mind than we have.
 const MOST_WORDS: u64 = 256 << 10;
+/// Of a shell, which also says what its files print.
+const MOST_OF_A_SHELL: u64 = 256 << 10;
 /// For what is still in a pipe when its program has ended.
 const REST: Duration = Duration::from_millis(500);
 
@@ -109,6 +112,8 @@ pub(crate) struct Ended {
     /// `None` if it was too much to be an answer.
     pub(crate) output: Option<Vec<u8>>,
     pub(crate) words: String,
+    /// There was more of them. So nobody can say what was not in them.
+    pub(crate) words_are_cut: bool,
 }
 
 pub(crate) enum Failed {
@@ -155,10 +160,12 @@ pub(crate) async fn run(
         .map_err(|_| Failed::Silent)?
         .map_err(Failed::NotStarted)?;
     let is_whole = kept_output.len() as u64 <= MOST_OUTPUT;
+    let words_are_cut = kept_words.len() as u64 > MOST_WORDS;
     Ok(Ended {
         code: status.and_then(|status| status.code()),
         output: is_whole.then_some(kept_output),
         words: String::from_utf8_lossy(&kept_words).into_owned(),
+        words_are_cut,
     })
 }
 
@@ -210,10 +217,44 @@ pub(crate) async fn ask_shell(
 async fn until(mut pipe: ChildStdout, enough: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     let mut said = Vec::new();
     while !enough(&said) {
-        let read = (&mut pipe).take(MOST_WORDS).read_buf(&mut said).await;
-        if !matches!(read, Ok(1..)) || said.len() as u64 > MOST_WORDS {
+        let read = (&mut pipe).take(MOST_OF_A_SHELL).read_buf(&mut said).await;
+        if !matches!(read, Ok(1..)) || said.len() as u64 > MOST_OF_A_SHELL {
             return None;
         }
     }
     Some(said)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Then its number can be that of a program of the person. Here it is that of a group that goes on, which stands for
+    /// such a one.
+    #[tokio::test]
+    async fn nobody_gets_a_signal_once_the_leader_was_waited_for() {
+        let environment = std::env::vars_os().collect();
+        for ending in [Ending::KillAll, Ending::HangUp] {
+            let mut command = command(Path::new("/bin/sh"), &environment);
+            command.args(["-c", "sleep 600 > /dev/null & echo $!"]);
+            command.stdout(Stdio::piped());
+            let mut group = Group::start(&mut command, ending).unwrap();
+            let mut theirs = String::new();
+            let mut output = group.leader.stdout.take().unwrap();
+            output.read_to_string(&mut theirs).await.unwrap();
+            group.leader.wait().await.unwrap();
+            drop(group);
+
+            // A signal would have arrived long before.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let id = theirs.trim();
+            let look = std::process::Command::new("/bin/ps")
+                .args(["-o", "stat=", "-p", id])
+                .output();
+            let state = String::from_utf8(look.unwrap().stdout).unwrap();
+            let _ = kill_process(Pid::from_raw(id.parse().unwrap()).unwrap(), Signal::KILL);
+            // One that has ended stays in the list as `Z` until somebody has asked for its end.
+            assert!(state.starts_with('S'), "it is gone: {state:?}");
+        }
+    }
 }

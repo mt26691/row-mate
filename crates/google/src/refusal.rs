@@ -1,31 +1,34 @@
 //! Why gcloud failed, read from what it wrote. `knowledge/facts/gcp-databases.md` has the texts and where they are from.
 
-use tandem_connector_api::CloudRefusal;
+use tandem_connector_api::{CloudRefusal, Hidden};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub(crate) enum No {
-    /// What was asked for, and Google did not say that it is the project.
+    /// Google says in these words that something is not there, and it is not the project. Only who knows what was asked
+    /// for can tell whether they are about that.
     #[error("not found")]
-    NotFound,
+    NotFound(Hidden<String>),
     #[error(transparent)]
     Refusal(#[from] CloudRefusal),
 }
 
-/// For a list, where nothing else than the project can be missing.
 impl From<No> for CloudRefusal {
     fn from(no: No) -> Self {
         match no {
-            No::NotFound => Self::UnknownProject,
+            No::NotFound(said) => Self::Other { said },
             No::Refusal(refusal) => refusal,
         }
     }
 }
 
+/// `None` if gcloud gave no error of its own. Then it is not Google that speaks, but a Python that does not work, a
+/// wrapper or the system, and nothing in their words says anything about a project.
+///
 /// The order matters: several of these texts hold the words of a later one.
-pub(crate) fn read(words: &str) -> No {
-    let words = words.find("ERROR: ").map_or(words, |at| &words[at..]);
-    let has = |parts: &[&str]| parts.iter().any(|part| words.contains(part));
+pub(crate) fn read(words: &str, command: &str, project: Option<&str>) -> Option<No> {
+    let error = &error_in(words)?;
+    let has = |parts: &[&str]| parts.iter().any(|part| error.contains(part));
     let refusal = if has(&["do not currently have an active account"]) {
         CloudRefusal::NoAccount
     } else if has(&[
@@ -40,7 +43,7 @@ pub(crate) fn read(words: &str) -> No {
         CloudRefusal::ApiOff
     } else if has(&["SSLError"]) {
         // Somebody answers, and with a certificate that gcloud does not trust. Only its own words help here.
-        other(words)
+        other(error)
     } else if has(&[
         "crashed (ConnectionError)",
         "crashed (ConnectTimeout)",
@@ -63,19 +66,50 @@ pub(crate) fn read(words: &str) -> No {
         "or you are not authorized to access it",
     ]) {
         CloudRefusal::NoPermission {
-            said: in_short(words).into(),
-        }
-    } else if has(&["NOT_FOUND", " not found: "]) {
-        // "Project shop-prod not found", and not "Resource 'projects/shop-prod/…' was not found".
-        if words.to_lowercase().contains("project ") {
-            CloudRefusal::UnknownProject
-        } else {
-            return No::NotFound;
+            said: in_short(error).into(),
         }
     } else {
-        other(words)
+        return Some(what_is_missing(error, command, project));
     };
-    No::Refusal(refusal)
+    Some(No::Refusal(refusal))
+}
+
+/// "Not found" is also what a shell says about a program. So it has to be this command, with the status of Google's API.
+fn what_is_missing(error: &str, command: &str, project: Option<&str>) -> No {
+    let by = format!("ERROR: (gcloud.{}) ", command.replace(' ', "."));
+    let said = error.strip_prefix(&by).unwrap_or_default();
+    let missing = said.strip_prefix("NOT_FOUND: ");
+    if let Some(project) = project {
+        // The list of Cloud SQL has words of gcloud in the place of the status, and the project as in a path.
+        let in_a_path = project.replace(':', "%3A");
+        let of_the_list = format!("Projects instance [{in_a_path}] not found: ");
+        if said.starts_with(&of_the_list) || missing.is_some_and(|text| is_about(text, project)) {
+            return CloudRefusal::UnknownProject.into();
+        }
+    }
+    match missing {
+        Some(_) => No::NotFound(in_short(error).into()),
+        None => other(error).into(),
+    }
+}
+
+/// "Project shop-prod not found", and not "Resource 'projects/shop-prod/…' was not found" or "Project shop-prod-2 …".
+fn is_about(text: &str, project: &str) -> bool {
+    whole(text, project).any(|(before, after)| {
+        let before = before.trim_end_matches(['\'', '"', '[']);
+        let names_one = ["project ", "Project ", "projects/"];
+        !after.starts_with('/') && names_one.iter().any(|word| before.ends_with(word))
+    })
+}
+
+/// What stands before and after each place where the text has this name, and not only a part of a longer one.
+pub(crate) fn whole<'a>(text: &'a str, name: &str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let goes_on = |c: char| c.is_ascii_alphanumeric() || "-_:".contains(c);
+    let places = text.match_indices(name).map(|(at, name)| {
+        let (before, rest) = text.split_at(at);
+        (before, &rest[name.len()..])
+    });
+    places.filter(move |(before, after)| !before.ends_with(goes_on) && !after.starts_with(goes_on))
 }
 
 pub(crate) fn other(words: &str) -> CloudRefusal {
@@ -84,29 +118,65 @@ pub(crate) fn other(words: &str) -> CloudRefusal {
     }
 }
 
+/// The lines that begin with `ERROR:`, and what belongs to them. A person can set gcloud to say much more than that, and
+/// some of it is a token. All such settings are overruled, and this is for the one that we do not know.
+fn error_in(words: &str) -> Option<String> {
+    const OTHER_VOICES: [&str; 9] = [
+        "WARNING: ",
+        "INFO: ",
+        "DEBUG: ",
+        "CRITICAL: ",
+        // Requests and answers.
+        "===",
+        "---",
+        "-- ",
+        // The same errors as data.
+        "{",
+        "Traceback (",
+    ];
+    let mut is_error = false;
+    let lines = words.lines().filter(|line| {
+        if line.starts_with("ERROR: ") {
+            is_error = true;
+        } else if OTHER_VOICES.iter().any(|voice| line.starts_with(voice)) {
+            is_error = false;
+        }
+        is_error
+    });
+    let error = lines.collect::<Vec<_>>().join("\n");
+    (!error.is_empty()).then_some(error)
+}
+
 /// Without which of its commands it was, whose login it is, and the error once more as data. And without the advice to
-/// sign in: where that helps, it is a refusal of its own.
+/// sign in or to change a setting: where the first one helps, it is a refusal of its own, and the second one never does,
+/// because Tandem names account and project in each call.
 pub(crate) fn in_short(words: &str) -> String {
     const MOST: usize = 2_000;
     let words = words.strip_prefix("ERROR: ").unwrap_or(words);
-    let words = match words.strip_prefix("(gcloud.") {
+    let words = match words.strip_prefix("(gcloud") {
         Some(rest) => rest.split_once(") ").map_or(words, |(_, rest)| rest),
         None => words,
     };
     let ends = [
-        " This command is authenticated as ",
+        " This command is authenticated ",
         "\n- '@type': ",
         "\nPlease run:\n",
+        "\nTo set your project, run:",
+        "\nIt can be set on a per-command basis",
         "\nIf you would like to report this issue",
     ];
     let end = ends.iter().filter_map(|end| words.find(end)).min();
-    let words = words[..end.unwrap_or(words.len())].trim();
-    if words.is_empty() {
+    let short = words[..end.unwrap_or(words.len())].trim();
+    // Behind whose login it is. Without this, the person would look for the missing role at the wrong account.
+    let acts = words.find("Impersonation is used to impersonate ");
+    let acts = acts.and_then(|at| words[at..].lines().next());
+    let acts = acts.map(|acts| format!(" {acts}")).unwrap_or_default();
+    if short.is_empty() {
         return "It ended without a word.".to_owned();
     }
-    match words.char_indices().nth(MOST) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words.to_owned(),
+    match short.char_indices().nth(MOST) {
+        Some((end, _)) => format!("{}…{acts}", &short[..end]),
+        None => format!("{short}{acts}"),
     }
 }
 
@@ -116,8 +186,8 @@ mod tests {
     use super::*;
 
     fn said(words: &str) -> String {
-        match read(words) {
-            No::Refusal(CloudRefusal::Other { said }) => said.to_string(),
+        match read(words, "sql instances list", Some("shop-prod")) {
+            Some(No::Refusal(CloudRefusal::Other { said })) => said.to_string(),
             other => panic!("{other:?}"),
         }
     }
@@ -151,14 +221,83 @@ mod tests {
             said("ERROR: (gcloud.sql.instances.list) Something new\n"),
             "Something new"
         );
-        assert_eq!(
-            said("bin/gcloud: 1: python: not found"),
-            "bin/gcloud: 1: python: not found"
-        );
-        assert_eq!(said(" \n"), "It ended without a word.");
-        let long = said(&"ư".repeat(5_000));
+        assert_eq!(said("ERROR: (gcloud) Something old\n"), "Something old");
+        assert_eq!(in_short("python: not found"), "python: not found");
+        assert_eq!(in_short(" \n"), "It ended without a word.");
+        let long = said(&format!("ERROR: {}", "ư".repeat(5_000)));
         assert_eq!(long.chars().count(), 2_001);
         assert!(long.ends_with('…'));
+    }
+
+    /// Each of these was once taken for Google, and then a database was "gone".
+    #[test]
+    fn only_google_says_that_something_is_not_there() {
+        let asked = |words: &str| read(words, "alloydb instances describe", Some("shop-prod"));
+        for words in [
+            "dyld: Symbol not found: _XML_SetReparseDeferralEnabled",
+            "zsh: command not found: python3",
+            "docker: Error response from daemon: manifest for cloud-sdk:latest not found: manifest unknown",
+            "NOT_FOUND: Project shop-prod not found.",
+            "WARNING: (gcloud.alloydb.instances.describe) NOT_FOUND: Project shop-prod not found.",
+            "",
+        ] {
+            assert!(asked(words).is_none(), "{words:?}: {:?}", asked(words));
+        }
+        for words in [
+            "ERROR: gcloud crashed (ImportError): dlopen(pyexpat.so): Symbol not found: _XML_SetReparseDeferralEnabled",
+            "ERROR: (gcloud.alloydb.instances.describe) command not found: python3, for project shop-prod",
+            // About something that we have not asked for, or without the status.
+            "ERROR: (gcloud.sql.instances.list) NOT_FOUND: Project shop-prod not found.",
+            "ERROR: (gcloud.alloydb.instances.describe) Project shop-prod not found.",
+            "ERROR: (gcloud.alloydb.instances.describe) Projects instance [shop-prod-2] not found: Project shop-prod-2 not found.",
+        ] {
+            let no = asked(words);
+            let is_other = matches!(no, Some(No::Refusal(CloudRefusal::Other { .. })));
+            assert!(is_other, "{words:?}: {no:?}");
+        }
+        for about in [
+            "Project shop-prod-2 not found.",
+            "Project my:shop-prod not found.",
+            "Resource 'projects/shop-prod/locations/r/clusters/c/instances/i' was not found",
+            "The location shop-prod was not found.",
+        ] {
+            let words = format!("ERROR: (gcloud.alloydb.instances.describe) NOT_FOUND: {about}");
+            assert!(matches!(asked(&words), Some(No::NotFound(_))), "{words}");
+        }
+        for about in [
+            "Project shop-prod not found.",
+            "Project 'projects/shop-prod' not found or deleted.",
+            "Requested project [shop-prod] not found",
+            "Project: shop-prod was not found. Check the project 'shop-prod'.",
+        ] {
+            let words = format!("ERROR: (gcloud.alloydb.instances.describe) NOT_FOUND: {about}");
+            let no = asked(&words);
+            let is_unknown = matches!(no, Some(No::Refusal(CloudRefusal::UnknownProject)));
+            assert!(is_unknown, "{words}: {no:?}");
+        }
+    }
+
+    /// The settings that lead to this are all overruled. This is for one that comes with a later gcloud.
+    #[test]
+    fn what_stands_around_an_error_is_not_part_of_it() {
+        let words = "=======\nuri: https://oauth2.example.com\nrefresh_token=zq-marker\n\
+            WARNING: zq-marker\n\
+            ERROR: (gcloud.sql.instances.list) Something new\nin two lines\n\
+            ---- response start ----\n{\"access_token\": \"zq-marker\"}\n\
+            {\"verbosity\": \"ERROR\", \"message\": \"zq-marker\"}\n\
+            ERROR: and one more\nINFO: zq-marker\n";
+        let expected = "Something new\nin two lines\nERROR: and one more";
+        assert_eq!(said(words), expected);
+    }
+
+    /// It stands behind whose login it is, which is left out otherwise.
+    #[test]
+    fn who_acts_for_whom_is_said() {
+        let words = "ERROR: (gcloud.sql.instances.list) Something new. This command is authenticated as a@example.com \
+            which is the active account specified by the [core/account] property. Impersonation is used to impersonate \
+            robot@shop-prod.iam.gserviceaccount.com.\n- '@type': type.googleapis.com/google.rpc.ErrorInfo\n";
+        let acts = "Impersonation is used to impersonate robot@shop-prod.iam.gserviceaccount.com.";
+        assert_eq!(said(words), format!("Something new. {acts}"));
     }
 
     /// gcloud says many things before it fails, and only the failure counts.
@@ -166,9 +305,8 @@ mod tests {
     fn a_warning_is_not_the_reason() {
         let words = "WARNING: API has not been used in project x before.\n\
             ERROR: (gcloud.sql.instances.list) RESOURCE_EXHAUSTED: Quota exceeded.\n";
-        assert!(matches!(
-            read(words),
-            No::Refusal(CloudRefusal::TooManyRequests)
-        ));
+        let no = read(words, "sql instances list", None);
+        let is_so = matches!(no, Some(No::Refusal(CloudRefusal::TooManyRequests)));
+        assert!(is_so, "{no:?}");
     }
 }

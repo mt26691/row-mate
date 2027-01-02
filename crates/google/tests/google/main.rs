@@ -93,6 +93,23 @@ fn shell(folder: &Folder, before: &str) -> PathBuf {
     folder.script("shell", &text)
 }
 
+/// A gcloud that knows its version, and otherwise does what it is told. The fake is better wherever it can play that.
+fn gcloud_that(folder: &Folder, does: &str) -> Machine {
+    let version = r#"{"Google Cloud SDK": "1.2.3"}"#;
+    let text =
+        format!("#!/bin/sh\nif [ \"$1\" = version ]; then echo '{version}'; exit; fi\n{does}\n");
+    folder.script("gcloud", &text);
+    Machine {
+        environment: [("PATH".into(), "/nonexistent".into())].into(),
+        in_terminal: false,
+        shell: "/bin/false".into(),
+        folders: vec![folder.0.clone()],
+        shell_takes: SOON,
+        version_takes: SOON,
+        list_takes: SOON,
+    }
+}
+
 /// One that has ended and that nobody has waited for yet is still listed, as `Z`. That does not count.
 fn runs(id: &str) -> bool {
     let asked = Command::new("ps").args(["-o", "stat=", "-p", id]).output();

@@ -6,6 +6,7 @@ mod lists;
 mod machine;
 mod refusal;
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -46,12 +47,25 @@ struct State {
 struct Found {
     program: CloudProgram,
     environment: Environment,
+    /// As [`Machine::acts_as`].
+    acts_as: Option<String>,
 }
+
+impl Found {
+    /// What the person can paste to see for themselves.
+    fn in_a_terminal(&self, arguments: &[String]) -> String {
+        find::in_a_terminal(&self.program.path, self.program.found, arguments)
+    }
+}
+
+/// gcloud did not say it.
+struct NotKnown;
 
 /// What gcloud printed, and what it said beside that.
 struct Answer {
     output: Option<Vec<u8>>,
     words: String,
+    words_are_cut: bool,
 }
 
 impl Answer {
@@ -81,10 +95,10 @@ impl Google {
         }
         let shells = state.shell.as_ref().and_then(Option::as_ref);
         let program = find::find(&self.machine, shells, state.chosen.as_deref()).await?;
-        let environment = self.machine.for_google(shells);
         let found = Found {
             program,
-            environment,
+            environment: self.machine.for_google(shells),
+            acts_as: self.machine.acts_as(shells),
         };
         state.found = Some(found.clone());
         Ok(found)
@@ -127,12 +141,26 @@ impl Google {
             Ok(ended) if ended.code == Some(0) => Ok(Answer {
                 output: ended.output,
                 words: ended.words,
+                words_are_cut: ended.words_are_cut,
             }),
-            Ok(ended) => Err(refusal::read(&ended.words)),
+            Ok(ended) => match refusal::read(&ended.words, command, project) {
+                Some(no) => Err(self.with_whose_role(no, &gcloud, account, project).await),
+                None => {
+                    // What it said instead may be anything, and so it is not for the screen.
+                    let how = match ended.code {
+                        Some(code) => {
+                            format!("gcloud ended with code {code}, and gave no error of its own.")
+                        }
+                        None => "Something on this computer ended gcloud.".to_owned(),
+                    };
+                    let command = gcloud.in_a_terminal(&arguments);
+                    let said = format!("{how} To see what it says, run: {command}");
+                    Err(CloudRefusal::Other { said: said.into() }.into())
+                }
+            },
             Err(Failed::NotStarted(error)) => Err(refusal::other(&error.to_string()).into()),
             Err(Failed::Silent) => {
-                let CloudProgram { path, found, .. } = &gcloud.program;
-                let command = find::in_a_terminal(path, *found, &arguments).into();
+                let command = gcloud.in_a_terminal(&arguments).into();
                 let after = self.machine.list_takes;
                 Err(CloudRefusal::NoAnswer { after, command }.into())
             }
@@ -143,6 +171,69 @@ impl Google {
             Err(no) => tracing::warn!(command, ?took, %no, "gcloud has refused"),
         }
         answer
+    }
+
+    /// The person may have set gcloud to act as another account, and have a role only there. Tandem does not do that, so
+    /// "the account has no role" would be a riddle to them: in their terminal the same command works.
+    async fn with_whose_role(
+        &self,
+        no: No,
+        gcloud: &Found,
+        account: Option<&str>,
+        project: Option<&str>,
+    ) -> No {
+        let said = match &no {
+            No::Refusal(CloudRefusal::NoPermission { said }) => said.to_string(),
+            No::Refusal(CloudRefusal::UnknownProject) => {
+                let (project, account) = (project.unwrap_or_default(), account.unwrap_or_default());
+                format!(
+                    "Google does not know the project {project}, or {account} has no role in it."
+                )
+            }
+            _ => return no,
+        };
+        let whose = match self.acts_as(gcloud).await {
+            Ok(None) => return no,
+            Ok(Some(other)) => format!("gcloud is set to act as {other}. Tandem does not do that"),
+            Err(NotKnown) => {
+                "Whether gcloud is set to act as another account is not known. Tandem does not do that".to_owned()
+            }
+        };
+        let account = account.unwrap_or_default();
+        let said = format!("{said} {whose}, and asked as {account}.").into();
+        // The unknown project has no place for words. Without them it would say less than we know.
+        match no {
+            No::Refusal(CloudRefusal::NoPermission { .. }) => {
+                CloudRefusal::NoPermission { said }.into()
+            }
+            _ => CloudRefusal::Other { said }.into(),
+        }
+    }
+
+    async fn acts_as(&self, gcloud: &Found) -> Result<Option<String>, NotKnown> {
+        let set = match &gcloud.acts_as {
+            Some(set) => set.clone(),
+            None => {
+                let mut theirs = gcloud.clone();
+                theirs.environment.remove(OsStr::new(machine::ACT_AS));
+                let ask = "config get auth/impersonate_service_account --format=json --quiet";
+                let arguments: Vec<String> = ask.split(' ').map(str::to_owned).collect();
+                let ended = self.call(&theirs, &arguments).await.map_err(|_| NotKnown)?;
+                let output = ended
+                    .output
+                    .filter(|_| ended.code == Some(0))
+                    .ok_or(NotKnown)?;
+                // Without one it is an empty list.
+                match serde_json::from_slice(&output).map_err(|_| NotKnown)? {
+                    serde_json::Value::String(set) => set,
+                    serde_json::Value::Array(none) if none.is_empty() => return Ok(None),
+                    _ => return Err(NotKnown),
+                }
+            }
+        };
+        // The last one is who acts, and those before it lend each other the right to.
+        let last = set.rsplit(',').next().unwrap_or_default().trim();
+        Ok((!last.is_empty()).then(|| last.to_owned()))
     }
 
     async fn call(&self, gcloud: &Found, arguments: &[String]) -> Result<call::Ended, Failed> {

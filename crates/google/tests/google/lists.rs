@@ -10,9 +10,11 @@ use tandem_connector_api::{
 use tandem_google::{Google, Machine};
 use tandem_testkit::{FakeGoogle, GoogleCase, GoogleInput};
 
-use crate::{SOON, machine};
+use crate::{Folder, SOON, gcloud_that, machine, shell};
 
 pub(crate) const LINH: &str = "linh@example.com";
+pub(crate) const SOMEBODY: &str = "somebody@example.net";
+pub(crate) const ROBOT: &str = "robot@shop-prod.iam.gserviceaccount.com";
 
 /// What each call has to have, so that gcloud asks nothing and switches nothing on.
 const LOCKS: [(&str, &str); 2] = [
@@ -153,6 +155,20 @@ async fn alloydb_says_what_there_is_in_every_region() {
     let other = named(&found, "copy-psc");
     assert_eq!(other.state, InstanceState::Other("MAINTENANCE".into()));
     assert_eq!(other.needs_proxy(), Some(WhyProxy::NoAddress));
+}
+
+/// So it may write it, and then the same instance would be another one than it was in the last look.
+#[tokio::test]
+async fn the_project_is_called_as_we_asked_for_it() {
+    let folder = Folder::new();
+    let row = r#"[{"name":"projects/1000/locations/r1/clusters/c1/instances/i1","instanceType":"PRIMARY"}]"#;
+    let asked = Google::new(gcloud_that(&folder, &format!("echo '{row}'")));
+    let found = list(&asked, "shop-prod", CloudService::AlloyDb).await;
+    let found = found.unwrap();
+    assert_eq!(
+        found.instances[0].name,
+        alloy("shop-prod", "r1", "c1", "i1")
+    );
 }
 
 #[tokio::test]
@@ -444,6 +460,281 @@ async fn a_silent_region_is_named_by_alloydb_alone() {
     assert_eq!(sql.silent, SilentRegions::NeverSaid);
 }
 
+/// "Every region has answered" is a promise. It takes that we have read everything, and understood it.
+#[tokio::test]
+async fn a_warning_that_nobody_can_read_leaves_the_regions_open() {
+    let named = "WARNING: The following locations were unreachable: projects/p/locations/r9";
+    let much = "i=0; while [ $i -lt 3000 ]; do echo 'WARNING: one hundred characters that say nothing about a region, \
+        and there are many of them, so that is that.'; i=$((i+1)); done >&2";
+    for (says, expected) in [
+        (
+            "echo 'WARNING: Something else.' >&2".to_owned(),
+            SilentRegions::Named(vec![]),
+        ),
+        (
+            format!("echo '{named}' >&2"),
+            SilentRegions::Named(vec!["r9".into()]),
+        ),
+        (
+            "echo 'WARNING: 2 locations are unreachable at the moment.' >&2".to_owned(),
+            SilentRegions::NeverSaid,
+        ),
+        (
+            format!("{much}; echo '{named}' >&2"),
+            SilentRegions::NeverSaid,
+        ),
+    ] {
+        let folder = Folder::new();
+        let asked = Google::new(gcloud_that(&folder, &format!("{says}\necho '[]'")));
+        let found = list(&asked, "shop-prod", CloudService::AlloyDb).await;
+        assert_eq!(found.unwrap().silent, expected, "{says}");
+    }
+}
+
+/// A computer that runs out of memory ends the largest program. What that had said may even look whole.
+#[tokio::test]
+async fn an_end_from_outside_is_no_answer() {
+    let folder = Folder::new();
+    let asked = Google::new(gcloud_that(&folder, "echo '[]'\nkill -KILL $$"));
+    let refusal = list(&asked, "shop-prod", CloudService::CloudSql)
+        .await
+        .unwrap_err();
+    let CloudRefusal::Other { said } = refusal else {
+        panic!("{refusal:?}");
+    };
+    assert!(
+        said.starts_with("Something on this computer ended gcloud. To see"),
+        "{}",
+        *said
+    );
+}
+
+/// It may be anything, also what a wrapper of the company writes about its login.
+#[tokio::test]
+async fn what_is_no_error_of_gcloud_stays_out_of_sight() {
+    let folder = Folder::new();
+    let asked = Google::new(gcloud_that(
+        &folder,
+        "echo 'dyld: Symbol not found: _XML_x' >&2; exit 134",
+    ));
+    let program = folder.0.join("gcloud").display().to_string();
+    let run = format!(
+        "{program} sql instances list --project=shop-prod --account={LINH} --format=json --quiet"
+    );
+    let said = format!(
+        "gcloud ended with code 134, and gave no error of its own. To see what it says, run: {run}"
+    );
+    let refusal = list(&asked, "shop-prod", CloudService::CloudSql).await;
+    assert_eq!(refusal, Err(CloudRefusal::Other { said: said.into() }));
+}
+
+/// Each of them is a Python, and a computer has four to eight cores.
+#[tokio::test]
+async fn six_programs_run_at_once_and_the_others_wait() {
+    let google = FakeGoogle::new();
+    let asked = Arc::new(asked(&google));
+    asked.program(None).await.unwrap();
+    google.play("sql", GoogleCase::NeverAnswers);
+    let mut waiting = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        let asked = Arc::clone(&asked);
+        waiting.spawn(async move { list(&asked, "shop-prod", CloudService::CloudSql).await });
+    }
+    google.until_running(6, SOON).await.unwrap();
+    let more = google.until_running(7, Duration::from_secs(1)).await;
+    assert!(more.is_err());
+    waiting.shutdown().await;
+    google.until_running(0, SOON).await.unwrap();
+}
+
+/// What a person types for a project. Where gcloud then tells them to change their configuration, we do not.
+#[tokio::test]
+async fn a_project_that_is_none_is_refused_without_advice() {
+    let google = FakeGoogle::new();
+    let asked = asked(&google);
+    let named =
+        "The project property must be set to a valid project ID, not the project name [Shop Prod]";
+    for (project, service, expected) in [
+        ("Shop Prod", CloudService::AlloyDb, named),
+        ("Shop Prod", CloudService::CloudSql, named),
+        (
+            "shop_prod",
+            CloudService::CloudSql,
+            "The project property must be set to a valid project ID, [shop_prod] is not a valid project ID.",
+        ),
+        (
+            "",
+            CloudService::CloudSql,
+            "The project property is set to the empty string, which is invalid.",
+        ),
+        (
+            "123456",
+            CloudService::AlloyDb,
+            "The value of ``--project'' flag was set to Project number.To use this command, set it to PROJECT ID instead.",
+        ),
+    ] {
+        let said = Err(CloudRefusal::Other {
+            said: expected.into(),
+        });
+        let refusal = list(&asked, project, service).await;
+        assert_eq!(refusal, said, "{project:?} {refusal:?}");
+    }
+    let number = list(&asked, "123456", CloudService::CloudSql).await;
+    assert_eq!(number, Err(CloudRefusal::UnknownProject));
+
+    // Nobody is meant, and not the one who is active.
+    assert_eq!(asked.projects("").await, Err(CloudRefusal::NoAccount));
+    google.change(|world| world["accounts"] = json!({}));
+    let nobody = list(&asked, "shop-prod", CloudService::CloudSql).await;
+    assert_eq!(nobody, Err(CloudRefusal::LoginExpired));
+}
+
+/// Both win over the account that we name, wherever they stand, and their answer would be shown as that of the account.
+#[tokio::test]
+async fn the_account_that_we_name_answers_and_nobody_else() {
+    for name in [
+        "access_token",
+        "access_token_file",
+        "credential_file_override",
+        "impersonate_service_account",
+        "disable_credentials",
+    ] {
+        for place in ["environment", "shell", "file"] {
+            let (google, folder) = (FakeGoogle::new(), Folder::new());
+            let value = match name {
+                "access_token" => format!("invented-for-{SOMEBODY}"),
+                "access_token_file" => google.login_of(SOMEBODY, false).display().to_string(),
+                "credential_file_override" => google.login_of(SOMEBODY, true).display().to_string(),
+                "disable_credentials" => "true".to_owned(),
+                _ => ROBOT.to_owned(),
+            };
+            let variable = format!("CLOUDSDK_AUTH_{}", name.to_uppercase());
+            let mut with = machine(&google);
+            match place {
+                "environment" => {
+                    with.environment.insert(variable.into(), value.into());
+                }
+                "shell" => with.shell = shell(&folder, &format!("export {variable}='{value}'")),
+                _ => google.change(|world| {
+                    world["settings"][format!("auth/{name}")] = value.into();
+                }),
+            }
+            let asked = Google::new(with);
+            asked.projects(LINH).await.unwrap();
+            for service in [CloudService::AlloyDb, CloudService::CloudSql] {
+                list(&asked, "shop-prod", service).await.unwrap();
+            }
+            assert_eq!(google.askers(), [LINH; 4], "{name} in the {place}");
+
+            // And an account without a login does not borrow one.
+            let refusal = asked.projects("nobody@example.com").await;
+            assert_eq!(
+                refusal,
+                Err(CloudRefusal::LoginExpired),
+                "{name} in the {place}"
+            );
+            assert_eq!(google.askers().len(), 4, "{name} in the {place}");
+        }
+    }
+}
+
+/// In their terminal the same command works, because gcloud acts as another account there.
+#[tokio::test]
+async fn whoever_lets_gcloud_act_as_another_account_hears_that_we_did_not() {
+    let sentence =
+        format!("gcloud is set to act as {ROBOT}. Tandem does not do that, and asked as {LINH}.");
+    for place in ["environment", "shell", "file", "nowhere", "empty", "broken"] {
+        let (google, folder) = (FakeGoogle::new(), Folder::new());
+        google.play("sql", GoogleCase::NoPermission);
+        let mut with = machine(&google);
+        let chain = format!("first@shop-prod.iam.gserviceaccount.com, {ROBOT}");
+        let variable = "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT";
+        let in_file = || {
+            google.change(|world| {
+                world["settings"]["auth/impersonate_service_account"] = chain.clone().into();
+            });
+        };
+        match place {
+            "environment" => {
+                with.environment.insert(variable.into(), ROBOT.into());
+            }
+            "shell" => with.shell = shell(&folder, &format!("export {variable}='{chain}'")),
+            "file" => in_file(),
+            // The person has it in the file, and has switched it off for this terminal.
+            "empty" => {
+                in_file();
+                with.environment.insert(variable.into(), "".into());
+            }
+            "broken" => google.play("config", GoogleCase::BrokenJson),
+            _ => {}
+        }
+        let asked = Google::new(with);
+        let refusal = list(&asked, "shop-prod", CloudService::CloudSql).await;
+        let Err(CloudRefusal::NoPermission { said }) = refusal else {
+            panic!("{refusal:?}");
+        };
+        let unknown = list(&asked, "nowhere", CloudService::AlloyDb)
+            .await
+            .unwrap_err();
+        let plain = "projects/shop-prod' (or it may not exist).";
+        match place {
+            "nowhere" | "empty" => {
+                assert!(said.ends_with(plain), "{place}: {}", *said);
+                assert_eq!(unknown, CloudRefusal::UnknownProject);
+                continue;
+            }
+            "broken" => {
+                let not_known = "Whether gcloud is set to act as another account is not known. Tandem does not do that";
+                assert!(said.contains(not_known), "{place}: {}", *said);
+            }
+            _ => {
+                assert!(
+                    said.ends_with(&format!("{plain} {sentence}")),
+                    "{place}: {}",
+                    *said
+                );
+                let said = format!(
+                    "Google does not know the project nowhere, or {LINH} has no role in it. {sentence}"
+                );
+                assert_eq!(unknown, CloudRefusal::Other { said: said.into() });
+            }
+        }
+    }
+}
+
+/// Somebody has looked for a fault, and has left everything switched on.
+#[tokio::test]
+async fn what_the_person_lets_gcloud_say_changes_nothing() {
+    let google = FakeGoogle::new();
+    google.silence(CloudService::AlloyDb, "asia-southeast2");
+    google.play("sql", GoogleCase::NoPermission);
+    let asked = asked(&google);
+    let everything = async || {
+        let alloy = list(&asked, "shop-prod", CloudService::AlloyDb).await;
+        (
+            alloy,
+            list(&asked, "shop-prod", CloudService::CloudSql).await,
+        )
+    };
+    let before = everything().await;
+    let (Ok(found), Err(CloudRefusal::NoPermission { .. })) = &before else {
+        panic!("{before:?}");
+    };
+    assert_eq!(
+        found.silent,
+        SilentRegions::Named(vec!["asia-southeast2".into()])
+    );
+    for settings in [
+        json!({ "console_log_format": "detailed" }),
+        json!({ "show_structured_logs": "always" }),
+        json!({ "show_structured_logs": "always", "log_http": "true", "log_http_redact_token": "false" }),
+        json!({ "verbosity": "none", "user_output_enabled": "false" }),
+    ] {
+        google.change(|world| world["settings"] = settings.clone());
+        assert_eq!(everything().await, before, "{settings}");
+    }
+}
+
 #[tokio::test]
 async fn only_not_found_says_that_an_instance_is_gone() {
     use GoogleCase::*;
@@ -493,6 +784,181 @@ async fn only_not_found_says_that_an_instance_is_gone() {
     assert_eq!(answer, Err(CloudRefusal::UnknownProject));
 }
 
+/// AlloyDB names what is missing. Cloud SQL has one sentence, and no name in it.
+#[tokio::test]
+async fn gone_is_only_what_google_calls_by_its_name() {
+    let (main, billing) = (
+        alloy("shop-prod", "r1", "c1", "i1"),
+        sql("shop-prod", "r1", "billing-db"),
+    );
+    let path = "projects/shop-prod/locations/r1/clusters/c1/instances/i1";
+    let of_alloy = |text: &str| format!("ERROR: (gcloud.alloydb.instances.describe) {text}");
+    let of_sql = |text: &str| format!("ERROR: (gcloud.sql.instances.describe) {text}");
+    let gone = "NOT_FOUND: The Cloud SQL instance does not exist.";
+    for (name, words, is_gone) in [
+        (
+            &main,
+            of_alloy(&format!("NOT_FOUND: Resource '{path}' was not found")),
+            true,
+        ),
+        (
+            &main,
+            of_alloy(&format!("NOT_FOUND: Resource '{path}-2' was not found")),
+            false,
+        ),
+        (
+            &main,
+            of_alloy(&format!(
+                "NOT_FOUND: Resource '{path}/users/u' was not found"
+            )),
+            false,
+        ),
+        (
+            &main,
+            of_alloy(&format!(
+                "NOT_FOUND: Resource '{}' was not found",
+                path.replace("r1", "r2")
+            )),
+            false,
+        ),
+        (
+            &main,
+            of_alloy(&format!(
+                "NOT_FOUND: Resource '{}' was not found",
+                path.replace("prod", "test")
+            )),
+            false,
+        ),
+        (
+            &main,
+            of_alloy(
+                "NOT_FOUND: Resource 'projects/shop-prod/locations/r1/clusters/c1' was not found",
+            ),
+            false,
+        ),
+        (
+            &main,
+            of_alloy("NOT_FOUND: The instance i1 was not found"),
+            false,
+        ),
+        (
+            &main,
+            of_alloy(&format!("Resource '{path}' was not found")),
+            false,
+        ),
+        (&main, of_alloy(gone), false),
+        (
+            &main,
+            format!("python3: not found: NOT_FOUND {path}"),
+            false,
+        ),
+        (&billing, of_sql(gone), true),
+        (
+            &billing,
+            of_sql(&format!(
+                "{gone} This command is authenticated as {LINH} which is the active"
+            )),
+            true,
+        ),
+        (
+            &billing,
+            of_sql("The Cloud SQL instance does not exist."),
+            false,
+        ),
+        (
+            &billing,
+            of_sql("NOT_FOUND: The Cloud SQL instance does not exist in this region."),
+            false,
+        ),
+        (&billing, of_sql("NOT_FOUND: Something else."), false),
+        (
+            &billing,
+            format!("ERROR: (gcloud.sql.instances.list) {gone}"),
+            false,
+        ),
+        (&billing, format!("WARNING: {gone}"), false),
+        (&billing, "Symbol not found: _XML_x".to_owned(), false),
+    ] {
+        let folder = Folder::new();
+        let asked = Google::new(gcloud_that(
+            &folder,
+            &format!("echo \"{words}\" >&2; exit 1"),
+        ));
+        let answer = asked.is_there(LINH, name).await;
+        match is_gone {
+            true => assert_eq!(answer, Ok(Presence::NotFound), "{words}"),
+            false => assert!(
+                matches!(answer, Err(CloudRefusal::Other { .. })),
+                "{words}: {answer:?}"
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_answer_about_another_instance_is_none() {
+    let (main, billing) = (
+        alloy("shop-prod", "r1", "c1", "i1"),
+        sql("shop-prod", "r1", "billing-db"),
+    );
+    let row = |path: &str| json!({ "name": path, "region": "r1" });
+    let not_understood = Err(CloudRefusal::NotUnderstood);
+    let elsewhere = CloudRefusal::Other {
+        said: "Google has this name in r2, and not in r1.".into(),
+    };
+    for (name, row, expected) in [
+        (
+            &main,
+            row("projects/shop-prod/locations/r1/clusters/c1/instances/i1"),
+            Ok(Presence::There),
+        ),
+        // The number of the project, which Google uses in other places.
+        (
+            &main,
+            row("projects/1000/locations/r1/clusters/c1/instances/i1"),
+            Ok(Presence::There),
+        ),
+        (
+            &main,
+            row("projects/shop-test/locations/r1/clusters/c1/instances/i1"),
+            not_understood.clone(),
+        ),
+        (
+            &main,
+            row("projects/shop-prod/locations/r2/clusters/c1/instances/i1"),
+            not_understood.clone(),
+        ),
+        (
+            &main,
+            row("projects/shop-prod/locations/r1/clusters/c2/instances/i1"),
+            not_understood.clone(),
+        ),
+        (
+            &main,
+            row("projects/shop-prod/locations/r1/clusters/c1/instances/i2"),
+            not_understood.clone(),
+        ),
+        (&main, row("i1"), not_understood.clone()),
+        (&billing, row("billing-db"), Ok(Presence::There)),
+        (&billing, row("billing-db-2"), not_understood.clone()),
+        (
+            &billing,
+            row("projects/other/instances/billing-db"),
+            not_understood.clone(),
+        ),
+        (&billing, json!({ "name": "billing-db" }), not_understood),
+        (
+            &billing,
+            json!({ "name": "billing-db", "region": "r2" }),
+            Err(elsewhere),
+        ),
+    ] {
+        let folder = Folder::new();
+        let asked = Google::new(gcloud_that(&folder, &format!("echo '{row}'")));
+        assert_eq!(asked.is_there(LINH, name).await, expected, "{row}");
+    }
+}
+
 /// It comes from a file that somebody else may have written.
 #[tokio::test]
 async fn a_name_is_never_an_option_or_a_path() {
@@ -506,11 +972,23 @@ async fn a_name_is_never_an_option_or_a_path() {
         "projects/other/instances/billing-db",
         "https://sqladmin.googleapis.com/v1/projects/other/instances/billing-db",
         "two words",
+        "x/../../../../../shop-prod/locations/r/clusters/c",
+        "..",
+        // gcloud takes it for every one.
+        "-",
+        "billing-db-",
+        "billing-DB",
+        "billing_db",
+        "billing-db\n",
+        "1billing",
         "",
     ] {
         for name in [
             sql("shop-prod", "r", name),
+            sql("shop-prod", name, "billing-db"),
             alloy("shop-prod", "r", "c", name),
+            alloy("shop-prod", "r", name, "i"),
+            alloy("shop-prod", name, "c", "i"),
         ] {
             let answer = asked.is_there(LINH, &name).await;
             assert!(
@@ -519,14 +997,46 @@ async fn a_name_is_never_an_option_or_a_path() {
             );
         }
     }
+    for project in [
+        "--account=somebody@example.com",
+        "shop prod",
+        "shop-prod/locations/r/clusters/c/instances/i",
+        "..",
+        "-",
+        "",
+        "Shop",
+        "example.com:",
+        ":shop",
+        "a/b:shop",
+        "example..com:shop",
+    ] {
+        for name in [
+            sql(project, "r", "billing-db"),
+            alloy(project, "r", "c", "i"),
+        ] {
+            let answer = asked.is_there(LINH, &name).await;
+            assert!(
+                matches!(answer, Err(CloudRefusal::Other { .. })),
+                "{project:?}"
+            );
+        }
+    }
     assert_eq!(google.calls().len(), calls);
+
+    // The old projects of a company have its domain before their name.
+    for project in ["example.com:shop", "1shop", "123456"] {
+        let name = sql(project, "r", "billing-db");
+        let answer = asked.is_there(LINH, &name).await;
+        assert_eq!(answer, Err(CloudRefusal::UnknownProject), "{project}");
+    }
+    assert!(google.calls().len() > calls);
 }
 
 #[tokio::test]
 async fn only_known_calls_are_made_and_each_one_has_its_locks() {
     let google = FakeGoogle::new();
     google.play("sql", GoogleCase::ApiOff);
-    google.play_in("shop-staging", "alloydb", GoogleCase::ApiOff);
+    google.play_in("shop-staging", "alloydb", GoogleCase::NoPermission);
     let asked = asked(&google);
     asked.accounts().await.unwrap();
     asked.projects(LINH).await.unwrap();
@@ -549,7 +1059,12 @@ async fn only_known_calls_are_made_and_each_one_has_its_locks() {
         for (lock, value) in LOCKS {
             assert_eq!(call.environment[lock], value, "{call:?}");
         }
-        let has_account = !matches!(&*about, "version" | "auth list");
+        let asks_nobody = [
+            "version",
+            "auth list",
+            "config get auth/impersonate_service_account",
+        ];
+        let has_account = !asks_nobody.contains(&&*about);
         assert_eq!(
             call.option("account"),
             has_account.then_some(LINH),
@@ -568,6 +1083,7 @@ async fn only_known_calls_are_made_and_each_one_has_its_locks() {
             "alloydb instances describe",
             "alloydb instances list",
             "auth list",
+            "config get auth/impersonate_service_account",
             "projects list",
             "sql instances describe",
             "sql instances list",

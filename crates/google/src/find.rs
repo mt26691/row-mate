@@ -36,6 +36,14 @@ async fn search(
 ) -> Result<CloudProgram, CloudRefusal> {
     let environment = machine.for_google(shells);
     if let Some(path) = chosen {
+        if !path.is_absolute() {
+            // Each place where somebody stands has another one, so nobody knows which one was meant.
+            return Err(CloudRefusal::ChosenProgram {
+                path: path.to_owned().into(),
+                exists: false,
+                said: "A whole path is needed, one that begins with /.".into(),
+            });
+        }
         let works = works(machine, &environment, path, ProgramFound::Chosen).await;
         return works.map_err(|said| CloudRefusal::ChosenProgram {
             path: path.to_owned().into(),

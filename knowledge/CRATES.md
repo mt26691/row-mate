@@ -42,7 +42,8 @@ Read: `facts/gcp-databases.md`, architecture 9, [ADR 9](adr/0009-instance-by-nam
 - Arguments are a list, with account and project always among them. No token, no change of the user's configuration, and nothing that switches on an API: `--quiet`, the variable for it and `/dev/null` as input are in every call of `gcloud`.
 - First the exit code, then the output. Exit code 0 with anything else than the JSON we expect is `NotUnderstood` and never an empty list.
 - Every call has a time limit, and ends as a whole group: at the limit, when its future is dropped, and when Tandem quits.
-- A list never says that an instance is gone. Only `Presence::NotFound` does, after asking for its name.
+- A list never says that an instance is gone. Only `Presence::NotFound` does, after asking for its name, and only with Google's own words about this very instance. Everything else is "could not be checked".
+- The account that we name answers, or nobody. What wins over it, or changes what gcloud prints, is overruled for every program in `for_google`, and never by leaving a variable out: the person's configuration can say the same.
 - A shared authority without a DNS name proves nothing. It is `SharedWithoutName` and never `Own`. So is an authority of a kind that we do not know.
 - The log gets the kind of call, its time and the refusal. Never the arguments or anything that the program wrote.
 - A process group is only ended while its leader was not waited for. After that, its number can belong to a program of the person.

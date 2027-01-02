@@ -9,8 +9,8 @@ use tandem_connector_api::{
     InstanceName, InstanceState, NotPostgres, Presence, SilentRegions,
 };
 
-use crate::Google;
-use crate::refusal::{No, other};
+use crate::refusal::{No, other, whole};
+use crate::{Answer, Google};
 
 type Labels = BTreeMap<String, String>;
 
@@ -78,6 +78,13 @@ pub(crate) async fn is_there(
     #[derive(Deserialize)]
     struct Instance {
         name: String,
+        /// Only Cloud SQL has it here. In the name of AlloyDB it is a part.
+        region: Option<String>,
+    }
+    // They stand in arguments and in the path that gcloud makes of them. It would take `--impersonate-service-account=…`
+    // for an option, a whole path for an instance of another project, and `-` for every one.
+    if !is_well_formed(name) {
+        return Err(other("This is not the name of an instance."));
     }
     let (command, options, instance) = match name {
         InstanceName::AlloyDb {
@@ -94,12 +101,6 @@ pub(crate) async fn is_there(
         }
         InstanceName::CloudSql { instance, .. } => ("sql instances describe", Vec::new(), instance),
     };
-    // It stands alone among the arguments. gcloud would take `--impersonate-service-account=…` for an option, and a whole
-    // path for an instance of another project.
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    if instance.starts_with('-') || instance.is_empty() || !instance.chars().all(is_plain) {
-        return Err(other("This is not the name of an instance."));
-    }
     let mut arguments = vec![(**instance).clone()];
     arguments.extend(options);
     let project = Some(name.project());
@@ -109,13 +110,111 @@ pub(crate) async fn is_there(
     {
         Ok(answer) => {
             let found: Instance = answer.read()?;
-            let is_it = last_part(&found.name) == **instance;
-            is_it
-                .then_some(Presence::There)
-                .ok_or(CloudRefusal::NotUnderstood)
+            if !is_answer_about(&found.name, name) {
+                return Err(CloudRefusal::NotUnderstood);
+            }
+            match (name, &found.region) {
+                (InstanceName::CloudSql { region, .. }, Some(other_one))
+                    if *other_one != **region =>
+                {
+                    // A name is there once in a project of Cloud SQL, and Google finds it without the region.
+                    let said = format!(
+                        "Google has this name in {other_one}, and not in {}.",
+                        **region
+                    );
+                    Err(other(&said))
+                }
+                (InstanceName::CloudSql { .. }, None) => Err(CloudRefusal::NotUnderstood),
+                _ => Ok(Presence::There),
+            }
         }
-        Err(No::NotFound) => Ok(Presence::NotFound),
-        Err(No::Refusal(refusal)) => Err(refusal),
+        Err(No::NotFound(said)) if says_gone(&said, name) => Ok(Presence::NotFound),
+        Err(no) => Err(no.into()),
+    }
+}
+
+/// Each part as Google lets people name it. The project can be an old one: with the domain of its company, or with a digit
+/// at the beginning. Cloud SQL also takes the number of a project.
+fn is_well_formed(name: &InstanceName) -> bool {
+    let is_plain = |part: &str, most: usize| {
+        let plain = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
+        (1..=most).contains(&part.len())
+            && part.bytes().all(plain)
+            && !part.starts_with('-')
+            && !part.ends_with('-')
+    };
+    let is_part = |part: &str, most| {
+        is_plain(part, most) && part.starts_with(|c: char| c.is_ascii_lowercase())
+    };
+    let is_project = |project: &str| match project.split_once(':') {
+        Some((domain, id)) => is_plain(id, 63) && domain.split('.').all(|part| is_plain(part, 63)),
+        None => is_plain(project, 63),
+    };
+    match name {
+        InstanceName::AlloyDb {
+            project,
+            region,
+            cluster,
+            instance,
+        } => {
+            is_project(project)
+                && [region, cluster, instance]
+                    .iter()
+                    .all(|part| is_part(part, 63))
+        }
+        InstanceName::CloudSql {
+            project,
+            region,
+            instance,
+        } => is_project(project) && is_part(region, 63) && is_part(instance, 98),
+    }
+}
+
+/// Whether this is what Google calls the instance that we asked for. AlloyDB writes the whole path.
+fn is_answer_about(found: &str, name: &InstanceName) -> bool {
+    match name {
+        InstanceName::AlloyDb { project, .. } => {
+            let Some((of, rest)) = found
+                .strip_prefix("projects/")
+                .and_then(|path| path.split_once('/'))
+            else {
+                return false;
+            };
+            // The number of the project says nothing against it. Another name does.
+            let is_number = of.bytes().all(|byte| byte.is_ascii_digit());
+            (of == **project || is_number)
+                && format!("projects/{}/{rest}", **project) == path_of(name)
+        }
+        InstanceName::CloudSql { instance, .. } => found == **instance,
+    }
+}
+
+/// As AlloyDB names an instance. Cloud SQL has no such path.
+fn path_of(name: &InstanceName) -> String {
+    match name {
+        InstanceName::AlloyDb {
+            project,
+            region,
+            cluster,
+            instance,
+        } => format!(
+            "projects/{}/locations/{}/clusters/{}/instances/{}",
+            **project, **region, **cluster, **instance
+        ),
+        InstanceName::CloudSql { instance, .. } => (**instance).clone(),
+    }
+}
+
+/// Only a sentence about this very instance. AlloyDB names it. Cloud SQL does not, and its whole answer is one sentence
+/// that it has for nothing else, to a command that asked for one instance only.
+fn says_gone(said: &str, name: &InstanceName) -> bool {
+    match name {
+        InstanceName::AlloyDb { .. } => {
+            whole(said, &path_of(name)).any(|(_, after)| !after.starts_with('/'))
+        }
+        InstanceName::CloudSql { .. } => {
+            said == "NOT_FOUND: The Cloud SQL instance does not exist."
+        }
     }
 }
 
@@ -166,11 +265,11 @@ async fn alloy_db(google: &Google, of: &CloudPlace) -> Result<FoundInstances, Cl
     let (instances, clusters) = tokio::try_join!(instances, clusters)?;
 
     let mut silent = Silent::default();
-    silent.add(&instances.words);
+    silent.add(&instances);
     let rows: Vec<AlloyInstance> = instances.read()?;
     let mut of_clusters = BTreeMap::new();
     if let Ok(clusters) = clusters {
-        silent.add(&clusters.words);
+        silent.add(&clusters);
         for cluster in clusters.read::<Vec<AlloyCluster>>().unwrap_or_default() {
             of_clusters.insert(cluster.name.clone(), cluster);
         }
@@ -254,13 +353,18 @@ fn alloy_instance(
 #[derive(Default)]
 struct Silent {
     named: Vec<Hidden<String>>,
-    /// There is a warning of this kind that we cannot read.
+    /// There is a warning of this kind that we cannot read, or there can be one that we have not seen.
     is_unclear: bool,
 }
 
 impl Silent {
-    fn add(&mut self, words: &str) {
-        for line in words.lines().filter(|line| line.contains("unreachable")) {
+    fn add(&mut self, answer: &Answer) {
+        self.is_unclear |= answer.words_are_cut;
+        for line in answer
+            .words
+            .lines()
+            .filter(|line| line.contains("unreachable"))
+        {
             let Some((_, places)) = line.split_once("locations were unreachable: ") else {
                 self.is_unclear = true;
                 continue;
@@ -443,8 +547,9 @@ fn certificate(
         certificate,
         fingerprint: some_text(given.sha1_fingerprint),
     };
-    // Google's description of the API says that no word means the first kind. Every other word, also one that is new to
-    // us, is a kind that others may share.
+    // "Unspecified" is the first kind, as Google's description of the API says. That nothing at all is the same is only
+    // what we make of it: Google leaves such values out. Every other word, also one that is new to us, is a kind that
+    // others may share.
     let is_own = matches!(
         mode,
         None | Some("GOOGLE_MANAGED_INTERNAL_CA" | "CA_MODE_UNSPECIFIED")

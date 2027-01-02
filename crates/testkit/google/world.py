@@ -2,8 +2,10 @@
 
 Each test has a folder of its own, and every call reads it again:
   world.json    accounts, projects, AlloyDB clusters and Cloud SQL instances by their short names, silent regions, cases,
-                and under `settings` what the person has in the part `core` of their gcloud configuration
+                and under `settings` what the person has in their gcloud configuration: `verbosity` is in its part `core`,
+                `auth/access_token_file` in another one
   switched_on   a line for each API that somebody has switched on
+  askers        a line for each request to Google: the name behind its token
 """
 import json
 import os
@@ -14,6 +16,10 @@ SERVICES = {
     'sql': ('sqladmin.googleapis.com', 'Cloud SQL Admin API'),
     'projects': ('cloudresourcemanager.googleapis.com', 'Cloud Resource Manager API'),
 }
+
+
+# Each token and each login begins with this, and then says whose it is.
+MADE_UP = 'invented-for-'
 
 
 class World:
@@ -40,6 +46,10 @@ class World:
     def switch_on(self, project, service):
         with open(os.path.join(self.folder, 'switched_on'), 'a', encoding='utf-8') as file:
             file.write('%s %s\n' % (project, service))
+
+    def asked_by(self, name):
+        with open(os.path.join(self.folder, 'askers'), 'a', encoding='utf-8') as file:
+            file.write('%s\n' % name)
 
     def projects(self):
         return [{'projectId': id, 'projectNumber': str(1000 + at), 'lifecycleState': 'ACTIVE',

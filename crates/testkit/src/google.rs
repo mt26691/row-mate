@@ -222,6 +222,7 @@ impl FakeGoogle {
             format!("{of_api}_SQL"): here,
             format!("{of_api}_CLOUDRESOURCEMANAGER"): here,
             format!("{of_api}_SERVICEUSAGE"): here,
+            format!("{of_api}_IAMCREDENTIALS"): here,
         }});
         fs::write(google.folder.join("real.json"), real.to_string()).expect("real.json");
         google
@@ -243,7 +244,7 @@ impl FakeGoogle {
     }
 
     fn play_if(&self, project: Value, command: &str, case: GoogleCase) {
-        let local = ["auth", "version", "--version"];
+        let local = ["auth", "config", "version", "--version"];
         let is_local = local.iter().any(|word| command.starts_with(word));
         let groups = ["", "projects", "alloydb", "sql"];
         let known = groups.contains(&command.split(' ').next().unwrap_or_default());
@@ -347,7 +348,31 @@ impl FakeGoogle {
 
     /// `shop-prod alloydb.googleapis.com` for each API that a call has switched on.
     pub fn switched_on(&self) -> Vec<String> {
-        let text = fs::read_to_string(self.folder.join("switched_on")).unwrap_or_default();
+        self.lines_of("switched_on")
+    }
+
+    /// As whom Google was asked, for each request the name behind its token. `nobody` if it had none.
+    pub fn askers(&self) -> Vec<String> {
+        self.lines_of("askers")
+    }
+
+    /// A login of somebody else, in a file that gcloud takes for `auth/credential_file_override` if `is_whole`, and for
+    /// `auth/access_token_file` if not.
+    pub fn login_of(&self, name: &str, is_whole: bool) -> PathBuf {
+        let token = format!("invented-for-{name}");
+        let text = match is_whole {
+            true => json!({ "type": "authorized_user", "client_id": "invented", "client_secret": "invented",
+                "refresh_token": token })
+            .to_string(),
+            false => token,
+        };
+        let file = self.folder.join(format!("login-{is_whole}"));
+        fs::write(&file, text).expect("a login");
+        file
+    }
+
+    fn lines_of(&self, file: &str) -> Vec<String> {
+        let text = fs::read_to_string(self.folder.join(file)).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
     }
 

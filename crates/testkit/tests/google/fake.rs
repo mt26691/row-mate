@@ -8,7 +8,7 @@ use serde_json::json;
 use tandem_core::CloudService;
 use tandem_testkit::{FakeGoogle, GoogleCase, GoogleInput};
 
-use crate::{LOCKS, Said, ask, bare, gcloud, with_input};
+use crate::{LINH, LOCKS, Said, ask, bare, gcloud, with_input};
 
 const CLUSTERS: &str = "alloydb clusters list --project=shop-prod";
 const INSTANCES: &str = "alloydb instances list --cluster=- --region=- --project=shop-prod";
@@ -156,6 +156,118 @@ fn without_an_account_it_says_so() {
         said.error.contains("does not have any valid credentials"),
         "{said:?}"
     );
+}
+
+/// As the real one does it: an empty account is none, and not the active one.
+#[test]
+fn what_a_person_can_type_is_refused_in_the_words_of_gcloud() {
+    let google = FakeGoogle::new();
+    for (words, project, expected) in [
+        (
+            "sql instances list",
+            "Shop Prod",
+            "ERROR: (gcloud) The project property must be set to a valid project ID, not the project name [Shop Prod]\n\
+             To set your project, run:\n\n  $ gcloud config set project PROJECT_ID\n",
+        ),
+        (
+            "sql instances list",
+            "123456",
+            "ERROR: (gcloud.sql.instances.list) Projects instance [123456] not found: Project 123456 not found. This",
+        ),
+        (
+            "alloydb clusters list",
+            "123456",
+            "ERROR: (gcloud.alloydb.clusters.list) The value of ``--project'' flag was set to Project number.To use",
+        ),
+        (
+            "alloydb clusters list",
+            "",
+            "ERROR: (gcloud.alloydb.clusters.list) The project property is set to the empty string, which is invalid.\n",
+        ),
+        (
+            "sql instances list",
+            "",
+            "ERROR: (gcloud.sql.instances.list) The project property is set to the empty string, which is invalid.\n\
+             To set your project, run:\n",
+        ),
+        // Cloud SQL's commands look first who asks.
+        (
+            "sql instances list --account=",
+            "",
+            "ERROR: (gcloud.sql.instances.list) You do not currently have an active account selected.\n",
+        ),
+        (
+            "sql instances list --account=",
+            "shop-prod",
+            "ERROR: (gcloud.sql.instances.list) You do not currently have an active account selected.\n",
+        ),
+    ] {
+        let mut call = gcloud(&google, words);
+        let said = call.arg(format!("--project={project}")).output().unwrap();
+        let said = Said::from(said);
+        assert_eq!(said.code, Some(1), "{project:?}");
+        assert!(
+            said.error.starts_with(expected),
+            "{project:?}: {}",
+            said.error
+        );
+    }
+}
+
+/// A test can see who was let in, and not only that somebody was.
+#[test]
+fn others_win_over_the_account_as_in_the_real_one() {
+    let (other, robot) = (
+        "somebody@example.net",
+        "robot@shop-prod.iam.gserviceaccount.com",
+    );
+    for (name, whole) in [
+        ("access_token_file", false),
+        ("credential_file_override", true),
+    ] {
+        let google = FakeGoogle::new();
+        let file = google.login_of(other, whole).display().to_string();
+        let mut call = gcloud(&google, SQL);
+        call.env(format!("CLOUDSDK_AUTH_{}", name.to_uppercase()), &file);
+        assert!(call.output().unwrap().status.success());
+        google.change(|world| world["settings"][format!("auth/{name}")] = file.into());
+        ask(&google, SQL);
+        let mut call = gcloud(&google, SQL);
+        call.env(format!("CLOUDSDK_AUTH_{}", name.to_uppercase()), "");
+        assert!(call.output().unwrap().status.success());
+        assert_eq!(google.askers(), [other, other, LINH], "{name}");
+    }
+    let google = FakeGoogle::new();
+    google.change(|world| world["settings"]["auth/impersonate_service_account"] = robot.into());
+    let said = ask(&google, SQL);
+    assert!(
+        said.error
+            .starts_with("WARNING: This command is using service account impersonation.")
+    );
+    assert_eq!(google.askers(), [robot]);
+    let said = ask(&google, "config get auth/impersonate_service_account");
+    assert_eq!(said.output, format!("\"{robot}\"\n"));
+}
+
+/// What a person sets while they look for a fault, and forgets.
+#[test]
+fn it_can_be_told_to_say_far_too_much() {
+    let google = FakeGoogle::new();
+    google.play("sql", GoogleCase::NoPermission);
+    let says = |settings: serde_json::Value| {
+        google.change(|world| world["settings"] = settings);
+        ask(&google, SQL).error
+    };
+    let token = format!("Bearer invented-for-{LINH}");
+    let said = says(json!({ "log_http": "true" }));
+    assert!(said.contains("b'Bearer --- Token Redacted ---'"), "{said}");
+    let all = json!({ "log_http": "true", "log_http_redact_token": "false", "show_structured_logs": "always" });
+    let said = says(all);
+    assert!(said.contains(&token), "{said}");
+    assert!(!said.contains("ERROR: "), "{said}");
+    assert!(said.contains("\"verbosity\": \"ERROR\""), "{said}");
+    let said = says(json!({ "console_log_format": "detailed" }));
+    assert!(said.contains(",000 ERROR: (gcloud.sql"), "{said}");
 }
 
 #[test]

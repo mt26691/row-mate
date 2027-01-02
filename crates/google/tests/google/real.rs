@@ -6,10 +6,15 @@ use tandem_google::{Google, Machine};
 use tandem_testkit::{FakeGoogle, GoogleCase};
 use tokio::task::JoinSet;
 
-use crate::lists::{LINH, alloy, place, sql};
+use crate::lists::{LINH, ROBOT, SOMEBODY, alloy, place, sql};
 use crate::machine;
 
 type Setup = fn(&FakeGoogle);
+
+/// In the configuration of the person.
+fn set(google: &FakeGoogle, name: &str, value: String) {
+    google.change(|world| world["settings"][name] = value.into());
+}
 
 /// Everything that can be asked, as text. Names are compared too, which `Debug` would hide.
 async fn everything(google: &Google) -> Vec<(String, Result<String, CloudRefusal>)> {
@@ -34,7 +39,20 @@ async fn everything(google: &Google) -> Vec<(String, Result<String, CloudRefusal
             }),
         ),
     ];
-    for project in ["shop-prod", "shop-staging", "shop-archive-7f3a", "nowhere"] {
+    for account in ["", "nobody@example.com"] {
+        let refusal = google.projects(account).await.map(|_| String::new());
+        answers.push((format!("projects of {account:?}"), refusal));
+    }
+    for project in [
+        "shop-prod",
+        "shop-staging",
+        "shop-archive-7f3a",
+        "nowhere",
+        "Shop Prod",
+        "123456",
+        "example.com:shop",
+        "",
+    ] {
         let of: CloudPlace = place(project);
         for service in [CloudService::AlloyDb, CloudService::CloudSql] {
             let found = google.instances(&of, service).await.map(|found| {
@@ -58,8 +76,11 @@ async fn everything(google: &Google) -> Vec<(String, Result<String, CloudRefusal
     for name in [
         alloy("shop-prod", region, "checkout", "checkout-main"),
         alloy("shop-prod", region, "checkout", "gone"),
+        alloy("nowhere", region, "checkout", "checkout-main"),
         sql("shop-prod", region, "billing-db"),
+        sql("shop-prod", "europe-west1", "billing-db"),
         sql("shop-prod", region, "gone"),
+        sql("nowhere", region, "billing-db"),
     ] {
         let there = google.is_there(LINH, &name).await;
         let name = serde_json::to_string(&name).unwrap();
@@ -77,7 +98,45 @@ async fn the_real_gcloud_leads_to_the_same_answers() {
     let mut programs = std::env::split_paths(&folders).map(|folder| folder.join("gcloud"));
     let program: PathBuf = programs.find(|program| program.is_file()).expect("gcloud");
 
-    let cases: [(&str, Setup); 14] = [
+    let cases: [(&str, Setup); 19] = [
+        ("an access token in the configuration", |google| {
+            let file = google.login_of(SOMEBODY, false).display().to_string();
+            set(google, "auth/access_token_file", file);
+        }),
+        ("a login in the configuration", |google| {
+            let file = google.login_of(SOMEBODY, true).display().to_string();
+            set(google, "auth/credential_file_override", file);
+        }),
+        ("another account in the configuration", |google| {
+            set(google, "auth/impersonate_service_account", ROBOT.into());
+        }),
+        ("another account, and it was needed", |google| {
+            set(google, "auth/impersonate_service_account", ROBOT.into());
+            google.play("", NoPermission);
+        }),
+        ("somebody has looked for a fault", |google| {
+            for (name, value) in [
+                ("console_log_format", "detailed"),
+                ("show_structured_logs", "always"),
+                ("log_http", "true"),
+                ("log_http_redact_token", "false"),
+                ("log_http_show_request_body", "true"),
+                ("log_http_streaming_body", "true"),
+                ("print_handled_tracebacks", "true"),
+                ("print_unhandled_tracebacks", "true"),
+                ("parse_error_details", "false"),
+                ("lint", "AddCacheUpdater"),
+                ("color_theme", "testing"),
+                ("interactive_ux_style", "TESTING"),
+                ("display_hints", "true"),
+                ("format", "text"),
+                ("auth/disable_credentials", "true"),
+            ] {
+                set(google, name, value.into());
+            }
+            google.silence(CloudService::AlloyDb, "asia-southeast2");
+            google.play("sql", NoPermission);
+        }),
         ("all is well", |_| {}),
         (
             "regions are silent, and nobody wants to hear it",
@@ -128,7 +187,12 @@ async fn the_real_gcloud_leads_to_the_same_answers() {
                 });
                 // Never one of this computer.
                 asked.program(Some(&google.program())).await.unwrap();
-                answers.push(everything(&asked).await);
+                let mut all = everything(&asked).await;
+                // Nobody else, whatever the configuration says. The real one tries again where the fake does not.
+                let mut askers = google.askers();
+                askers.dedup();
+                all.push(("who asked".to_owned(), Ok(askers.join(", "))));
+                answers.push(all);
                 assert!(google.switched_on().is_empty());
             }
             (name, answers)
@@ -137,6 +201,8 @@ async fn the_real_gcloud_leads_to_the_same_answers() {
     let (mut count, mut different) = (0, Vec::new());
     while let Some(done) = running.join_next().await {
         let (name, answers) = done.unwrap();
+        let who = &answers[1].last().unwrap().1;
+        assert!(matches!(who.as_deref(), Ok("" | LINH)), "{name}: {who:?}");
         for (fake, real) in answers[0].iter().zip(&answers[1]) {
             count += 1;
             if fake != real {
