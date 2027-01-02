@@ -472,15 +472,12 @@ impl Workspace {
             return;
         };
         let is_production = now.environment == Environment::Production;
-        let became_production = is_production && environment != Environment::Production;
-        let is_other_database = !now.config.is_same_database(config);
+        // The same rule as in `SourcePolicy::meet`, which sees the change if the app ended before this was saved.
+        let is_another = now.environment != environment || !now.config.is_same_database(config);
         let before = self.agent_mode(id);
         let changed = self.change_policy(id, |policy| {
-            if is_other_database {
+            if is_another {
                 policy.close();
-            }
-            if became_production {
-                policy.mode = AgentMode::Off;
             }
             policy.for_production &= is_production && policy.mode > AgentMode::Off;
         });
@@ -488,7 +485,7 @@ impl Workspace {
         if changed == Ok(true) {
             note(applied, Event::SourceChanged(id));
         }
-        if is_other_database {
+        if is_another {
             self.masked.remove(&id);
         }
         if self.agent_mode(id) == AgentMode::Off {

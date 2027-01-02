@@ -141,12 +141,8 @@ impl Agents {
                 let (old, new) = (before.source(*source), after.source(*source));
                 let (old, new) = (old.unwrap(), new.unwrap());
                 let said = self.said(*source);
-                let production = Environment::Production;
-                if new.environment == production && old.environment != production {
-                    said.draft = false;
-                }
-                if old.config != new.config {
-                    // These tests change nothing but the host.
+                // Of the address these tests change nothing but the host.
+                if about(old) != about(new) {
                     said.draft = false;
                     said.shown.clear();
                 }
