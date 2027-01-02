@@ -2,7 +2,7 @@
 
 use super::{Sidebar, mark::Mark};
 use crate::{
-    commands::{self, tabs::NEW},
+    commands::{self, sources::REMOVE, tabs::NEW},
     parts::menu::{OpenMenu, entry, line},
     strings::sources as text,
 };
@@ -94,6 +94,11 @@ impl Sidebar {
                 });
             },
         );
+        let remove = item(
+            text::REMOVE.into(),
+            Some(&REMOVE),
+            |side, source, window, cx| side.ask_to_remove(source, window, cx),
+        );
         let menu = OpenMenu::open(
             Some(at),
             |side: &mut Self| &mut side.menu,
@@ -106,6 +111,8 @@ impl Sidebar {
                     .item(edit)
                     .item(copy)
                     .item(close.disabled(idle.is_empty()))
+                    .separator()
+                    .item(remove)
             },
             window,
             cx,

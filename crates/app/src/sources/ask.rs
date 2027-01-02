@@ -101,6 +101,13 @@ impl Ask {
         self.around.contains_focused(window, cx)
     }
 
+    pub fn focus(&self, cx: &App) -> Focus {
+        Focus {
+            around: self.around.clone(),
+            first: self.field.focus_handle(cx),
+        }
+    }
+
     /// Whether the password that was typed here should be in the keychain by now.
     pub fn wants_it_stored(&self) -> bool {
         self.gave == Some(Gave::Password(KeepPassword::InKeychain))
@@ -356,12 +363,6 @@ fn beyond_our_words(error: &ConnectError) -> Option<&str> {
     Some(more).filter(|more| !more.is_empty())
 }
 
-impl Focusable for Ask {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.field.focus_handle(cx)
-    }
-}
-
 impl Render for Ask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
@@ -398,10 +399,7 @@ impl Render for Ask {
         let leave = move |_: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |ask, cx| ask.do_not_connect(cx));
         };
-        let focus = Focus {
-            around: self.around.clone(),
-            first: self.field.focus_handle(cx),
-        };
+        let focus = self.focus(cx);
         let said = why.says();
         let question = Question::new("password-question", title, said, focus, leave.clone())
             .environment(Some(environment))

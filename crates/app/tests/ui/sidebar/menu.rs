@@ -23,7 +23,7 @@ fn given() -> Given {
 }
 
 /// What is in the open menu, and whether it can be chosen.
-fn entries(opened: &Opened, cx: &mut TestAppContext) -> Vec<(String, bool)> {
+pub fn entries(opened: &Opened, cx: &mut TestAppContext) -> Vec<(String, bool)> {
     opened.look(cx, |window, _| {
         let items = window.find_all_by_role(Role::MenuItem);
         let items = items.iter();

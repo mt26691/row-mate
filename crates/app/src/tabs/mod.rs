@@ -19,6 +19,7 @@
 //! | `forms` | the forms in which sources are added and changed |
 //! | `split` | the two sides of the window |
 //! | `cover` | the question that covers what is on top |
+//! | `removing` | the questions before a source is removed, and what came of it |
 //! | `unstored` | says that the keychain did not take a password |
 
 mod bar;
@@ -33,6 +34,7 @@ mod names;
 mod news;
 mod nothing;
 mod pane;
+mod removing;
 mod rename;
 mod split;
 #[cfg(test)]
@@ -60,6 +62,7 @@ use names::Name;
 use news::News;
 use nothing::{Nothing, NothingEvent};
 use pane::Pane;
+use removing::Removing;
 use split::Half;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -97,6 +100,7 @@ pub struct Tabs {
     forms: Vec<OpenForm>,
     last_form: FormId,
     covers: Covers,
+    removing: Removing,
     unstored: Unstored,
     list: Option<OpenList>,
     menu: Option<OpenMenu>,
@@ -149,6 +153,7 @@ impl Tabs {
             forms: Vec::new(),
             last_form: FormId::default(),
             covers: Covers::default(),
+            removing: Removing::default(),
             unstored: Unstored::default(),
             list: None,
             menu: None,
@@ -759,8 +764,8 @@ impl Tabs {
 
 impl Focusable for Tabs {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if let Some(question) = self.question_at(self.top(cx)) {
-            return question.focus_handle(cx);
+        if let Some((_, question)) = self.question_at(self.top(cx), cx) {
+            return question.first;
         }
         let top = match self.top(cx) {
             Place::Tab(top) => self.panes.get(&top).map(|pane| pane.focus_handle(cx)),

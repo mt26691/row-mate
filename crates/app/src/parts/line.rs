@@ -16,16 +16,16 @@ use gpui_kit::{
 
 #[derive(IntoElement)]
 pub(crate) struct Line {
-    id: &'static str,
+    id: ElementId,
     tone: Tone,
     words: Words,
     buttons: Vec<AnyElement>,
 }
 
 impl Line {
-    pub fn new(id: &'static str, tone: Tone, words: Words) -> Self {
+    pub fn new(id: impl Into<ElementId>, tone: Tone, words: Words) -> Self {
         Self {
-            id,
+            id: id.into(),
             tone,
             words,
             buttons: Vec::new(),

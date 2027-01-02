@@ -3,8 +3,10 @@
 mod address;
 mod changing;
 mod found;
+mod removing;
 mod saving;
 mod testing;
+mod unreadable;
 
 use crate::support::{Given, Opened, config, has_focus};
 use gpui_kit::{

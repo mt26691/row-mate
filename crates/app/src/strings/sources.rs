@@ -52,6 +52,7 @@ pub fn menu_of(name: &str) -> String {
 pub const NEW_TAB: &str = "New tab here";
 pub const EDIT: &str = "Edit…";
 pub const COPY: &str = "Copy…";
+pub const REMOVE: &str = "Remove…";
 /// Where it is not clear which source is meant, such as below an error.
 pub const OPEN_SETTINGS: &str = "Open the source settings";
 
@@ -69,7 +70,7 @@ pub fn close_sessions(idle: usize) -> String {
 pub const COPY_ACCOUNT: &str = "Copy the account";
 
 /// The name of the program in which a person sees it.
-const KEYCHAIN_APP: &str = if cfg!(target_os = "macos") {
+pub(super) const KEYCHAIN_APP: &str = if cfg!(target_os = "macos") {
     "Keychain Access"
 } else {
     "Passwords and Keys"

@@ -3,7 +3,7 @@
 use super::button;
 use crate::strings::errors::COPIED;
 use gpui_kit::{
-    App, ClipboardItem, FocusHandle, IntoElement, RenderOnce, SharedString, Task, Window,
+    App, ClipboardItem, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Task, Window,
 };
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ const SAID_FOR: Duration = Duration::from_secs(2);
 
 #[derive(IntoElement)]
 pub(crate) struct Copy {
-    id: &'static str,
+    id: ElementId,
     label: &'static str,
     words: SharedString,
     focus: FocusHandle,
@@ -19,13 +19,13 @@ pub(crate) struct Copy {
 
 impl Copy {
     pub fn new(
-        id: &'static str,
+        id: impl Into<ElementId>,
         label: &'static str,
         words: impl Into<SharedString>,
         focus: &FocusHandle,
     ) -> Self {
         Self {
-            id,
+            id: id.into(),
             label,
             words: words.into(),
             focus: focus.clone(),
@@ -35,7 +35,8 @@ impl Copy {
 
 impl RenderOnce for Copy {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let copied = window.use_keyed_state((self.id, 0_usize), cx, |_, _| None::<Task<()>>);
+        let copied =
+            window.use_keyed_state((self.id.clone(), "copied"), cx, |_, _| None::<Task<()>>);
         let label = match copied.read(cx) {
             Some(_) => COPIED,
             None => self.label,

@@ -118,7 +118,7 @@ pub fn not_stored() -> Words {
 pub const STORING: &str = "Storing in the keychain…";
 
 /// Who keeps the keychain.
-fn system() -> &'static str {
+pub(super) fn system() -> &'static str {
     match cfg!(target_os = "macos") {
         true => "macOS",
         false => "The system",

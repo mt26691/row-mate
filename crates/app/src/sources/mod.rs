@@ -1,19 +1,24 @@
-//! Adding and changing a source: the form, and what other programs on this computer already know.
+//! Adding, changing and removing a source: the form, the questions about a source, and what other programs on this
+//! computer already know.
 
 mod address;
 mod ask;
 mod field;
 mod form;
 mod found;
+mod remove;
 mod rows;
 mod set_aside;
 mod start;
+mod unreadable;
 
 pub(crate) use ask::Ask;
 pub use form::{FormEvent, READING_ENDS_AFTER, SourceForm, TEST_ENDS_AFTER};
 pub use found::Found;
+pub(crate) use remove::{Failed, Remove, RemoveEvent};
 pub(crate) use start::start_screen;
 pub use start::{Start, StartEvent};
+pub(crate) use unreadable::{Unreadable, UnreadableEvent};
 
 use tandem_core::SourceId;
 
