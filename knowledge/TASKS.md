@@ -514,7 +514,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T207:** `Tabs::open` takes only a source. Send `OpenTab` with title and text through `Tabs::open_with`, which also goes there. `Tabs::turn_to` brings an unchanged tab forward with the focus. Then the words `HOW_TO_OPEN` in `strings/tabs.rs` can speak of a table. `tabs::find` finds without accents, and `Findable` says where, for the tree too. The menu of a row is `parts::menu::OpenMenu`, and its key the kit's `ShowContextMenu`.
 - **For T213:** `Editor::choose_source` lists all sources in the order of `Workspace::sources`, without groups. A source that is removed leaves its tabs with the button "Choose a source", and `T209` can rely on that. `⌘G` is free, and a field that gives a name in its place is `tabs::rename`.
 
-**T207 · The schema tree opens a table** · `review` · **UI**
+**T207 · The schema tree opens a table** · `done` · **UI**
 `app`, module `schema` · SCH-1, SCH-3 · after T205
 - **Done when:** typing filters, and Enter opens and runs the table. An unchanged tab comes forward instead of a second one. Loading, empty, partial and failed schemas look different.
 - **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
