@@ -5,14 +5,14 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | File | What it is |
 | --- | --- |
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
-| `shots/` | The first state of every screen in light, the preview and the question of `bigquery`, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
+| `shots/` | The first state of every screen in light, the preview and the question of `bigquery`, logs beside SQL of `first-logs`, and `solo`, `agent-edit`, `approval`, `logs` and `first-logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
-| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. `cloud` holds the databases of a Google Cloud project, `bigquery` what its name says; both use `cloud.css`. |
+| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `first-logs` holds logs as they are built now. `tabs` holds tabs, split and schema tree, also Phase 1. `cloud` holds the databases of a Google Cloud project, `bigquery` what its name says; both use `cloud.css`. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
 node design/shoot.cjs /tmp/shots 2 run-states,solo dark # any screen, every state, any theme, needs Playwright
-node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 11,500,000 bytes
+node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 13,000,000 bytes
 ```
 
 Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0.
@@ -95,16 +95,16 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | SAFE-4 Allow a function for agents | 2 | `allow-function` Refused · The question · The question, it writes · In the source settings |
 | NOTE-1 Notes | 2 | `workspace` Notes<br>`activity-notes` Only for this run · Its row is not here · Edit your own note · Deleted, with the way back |
 | NOTE-2 Incident summary | 3 | `incident` Summary · Summary with values |
-| LOG-1 Add a Google Cloud source | 3 | `log-source` Tested · gcloud not found<br>`first-use` No source, with logs and agents |
-| LOG-2 Write and run a filter | 3 | `logs`<br>`log-states` Severity menu · Filter error · Empty answer, but failed |
-| LOG-3 Time range | 3 | `logs`<br>`log-states` Time picker · Range set in the filter |
-| LOG-4 Histogram | 3 | `logs`<br>`log-tab` Partly loaded<br>`log-states` Range set by dragging |
-| LOG-5 Entries, details and older entries | 3 | `logs`<br>`log-tab` Partly loaded<br>`log-states` Entry without a message, entry that cannot be read |
-| LOG-6 Filter from a field or a trace | 3 | `log-tab` Trace<br>`logs`<br>`log-states` Added from a field, not run yet |
+| LOG-1 Add a source of Google Cloud logs | 1, L1 | `first-logs-source` all<br>`first-logs-states` the group “The source, the zone and the status bar”<br>**Later, with agents:** `log-source`; `first-use` No source, with logs and agents<br>Words, keys: [Google Cloud logs](#google-cloud-logs) |
+| LOG-2 Write and run a filter | 1, L1 | `first-logs` Entries · A new tab<br>`first-logs-states` Severity menu · A bracket or quote is never closed · Longer than Google takes · Google refuses the filter · From Run to the entries · Nothing found · Nothing found, with a severity · Empty answer, but failed · The word for every severity<br>**The goal:** `logs` |
+| LOG-3 Time range | 1, L1 | `first-logs` Choosing a range<br>`first-logs-states` At 03:05, somebody types 23:50 · The end is before the start · What a typed time can mean · The filter sets the range itself · The day changes |
+| LOG-4 Histogram | 1, L2 | `logs`<br>`log-tab` Partly loaded<br>`log-states` Range set by dragging |
+| LOG-5 Entries, details and older entries | 1, L1 | `first-logs` Entries · A field as a column · Five columns at 1240 · Beside SQL<br>`first-logs-states` the group “Entries” · The bar when nothing runs · Older entries failed |
+| LOG-6 Filter from a field or a trace | 1, L2 | `log-tab` Trace<br>`logs`<br>`log-states` Added from a field, not run yet |
 | LOG-7 Entries around this one | 3 | `log-tab` Around one entry |
 | LOG-8 Follow new entries | 3 | `log-tab` Following while scrolled<br>`log-states` Stopped after 30 minutes · Two tabs follow already · Following, no requests left |
-| LOG-9 Request budget | 3 | `log-tab` Following while scrolled<br>`log-states` Following, no requests left · No requests left for your run · No requests left for the agent · Google says the limit is reached |
-| LOG-10 Login and gcloud problems | 3 | `log-source` gcloud not found<br>`states` Logs, login expired<br>`log-states` No permission · Unknown project · API is off · gcloud is silent |
+| LOG-9 Request budget | 1, L1 | `first-logs-states` the group “Requests to Google”<br>**Later, with agents and following:** `log-tab` Following while scrolled; `log-states` Following, no requests left · No requests left for the agent |
+| LOG-10 Login and gcloud problems | 1, L1 | `first-logs-source` gcloud not found<br>`states` Logs, login expired<br>`first-logs-states` Nothing for 60 s · Nothing for 60 s, with entries there · Nothing for 10 minutes · Nothing for 10 minutes, with entries there · Login expired · No permission · Unknown project · API is off · No network |
 | LOG-11 Take logs elsewhere | 3 | `log-states` Copy or export · The command that is copied · Export |
 | GCP-1 Choose a Google account and project | 1, G1 | `google-cloud` Choose a project<br>`google-states` In the form for a new source · The first source of all · In the palette · While the list loads, an id works · The list is refused · No project in the list · Another account · Nothing matches<br>Words, keys: [From Google Cloud](#from-google-cloud) |
 | GCP-2 See which databases a project has | 1, G1 | `google-cloud` Databases to tick<br>`google-states` One kind refused, the other works · Both are being read · A region without an answer · Nothing found |
@@ -129,7 +129,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | APP-1 Window, panels and split | 1 | `solo` Ready<br>`split` all<br>`workspace` Agent working<br>`logs` |
 | APP-2 Palette and search | 1 | `solo` Search<br>`workspace` Command palette |
 | APP-3 Shortcuts and keymaps | 1 | `settings` Shortcuts |
-| APP-4 Settings, appearance, time zone | 1 | `settings` General · Results and files<br>`foundations` |
+| APP-4 Settings, appearance, time zone | 1 | `settings` General · Results and files<br>`foundations`<br>**Time zone, L1:** `first-logs` Zone of all times<br>`first-logs-states` The computer does not say its zone |
 | APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Quitting, text not on the disk · Damaged file<br>`split` Not being saved · Not being saved, 1240 wide |
 | APP-6 Diagnostics | 1 | `settings` Diagnostics |
 | APP-7 Accessibility | 1 | `foundations`<br>Also [Accessibility](#accessibility) |
@@ -163,11 +163,12 @@ Two people ride this window. At any moment you can tell who did what without rea
 
 - Cancel is off while nothing runs. Run stays on when the connection is lost, and connects again.
 - A BigQuery tab has source, Run, the number of bytes and Cancel. What it cannot do is not there, also not greyed.
+- A log tab has source, range, Severity, Run and Cancel. In a narrow pane first the key hints go, then Severity, which stays in the palette, then PRODUCTION becomes PROD. Source, range, Run and Cancel always stay. A range that is still too long loses its end, and its tooltip has all of it.
 - The commit mode is a button that says "Manual commit" or "Automatic commit". It is per tab.
 
 **Results.** Tabs are Results, Plan, Raw. Chart joins after Results in Phase 4. Raw shows a number when the server sent messages.
 
-**Status bar.** It is never empty, `run-states` has its words for every moment. Left: connection, version, replica delay, rows, time, revision. While the form of a source is in front: Not saved yet, Nothing is changed yet, or Saved until the next change. "No tab open" stands there only if nothing is open. Right: the log requests left when there is a log source, then always the time zone, "Times in UTC+7".
+**Status bar.** It is never empty, `run-states` has its words for every moment. Left: connection, version, replica delay, rows, time, revision. While the form of a source is in front: Not saved yet, Nothing is changed yet, or Saved until the next change. "No tab open" stands there only if nothing is open. Right: the log requests left while a tab with logs is in front, for its project, such as “Log requests left: 31 of 40”. What agents have left is added only once an agent may read logs. Then always the time zone, “Times in UTC+7”. These words are a button with a menu. They look like words until the mouse or the focus is on them.
 
 **Lines across a tab.** One thing to know, with its buttons at the right. Neutral for facts, amber for a risk, red for a failure. They cover nothing.
 
@@ -269,11 +270,11 @@ The results panel is drawn on `states`. The other panels use these words.
 
 | State | Sources | Editor | Logs | Agent panel |
 | --- | --- | --- | --- | --- |
-| First use | Sources you add appear here. | Write SQL, or open a table from the sidebar. | Choose a time range and run. | No agent connected. Connect Claude Code and everything it does is listed here. |
-| Empty | No tables in this schema. · This database has no tables yet | as first use | No entries in this range. Widen it or change the filter. | Nothing yet. Claude Code is connected. |
-| Loading | Reading the schemas… · Reading public… | not used | Running for 2.1 s. gcloud takes a moment to start. | not used |
-| Streaming | 1,200 so far | not used | 400 entries so far | Live entry, tinted, with Cancel |
-| Partial | Some schemas need privileges you do not have. | not used | Loaded back to 10:11:57. Load older. | not used |
+| First use | Sources you add appear here. | Write SQL, or open a table from the sidebar. | **Nothing has run here yet** and four examples | No agent connected. Connect Claude Code and everything it does is listed here. |
+| Empty | No tables in this schema. · This database has no tables yet | as first use | **No entries in this range**, with the times that were asked for | Nothing yet. Claude Code is connected. |
+| Loading | Reading the schemas… · Reading public… | not used | Running for 2 s. gcloud takes a moment to start. | not used |
+| Streaming | 1,200 so far | not used | **400 entries so far**, back to 10:08:12 | Live entry, tinted, with Cancel |
+| Partial | Some schemas need privileges you do not have. | not used | **1,000 entries**, loaded back to 10:04:31. Load older. | not used |
 | Error | billing could not be read, with the server’s text. Try again. | Underline at the position, hint inline | Google Cloud login has expired. Run this in your terminal, then try again. | Could not edit attempts for 8841. You had changed the same line. It was given the current text. |
 | Disconnected | Connection to prod-replica lost. This schema was read 48 min ago and may have changed since. Connect again. | no change, editing and Run both work | not used | Claude Code last called at 10:34. This app cannot wake it. |
 | Waiting for approval | Badge on the source | Replaced by the approval card | not used | Approvals (1) |
@@ -537,21 +538,49 @@ The results panel is drawn on `states`. The other panels use these words.
 
 Notifications name the source and the kind, never the statement or a value.
 
-### Logs and pivots
+### Log tabs, as they are built now
 
 | When | Text | Buttons |
 | --- | --- | --- |
-| gcloud missing | **gcloud not found** Tandem reads logs through the Google Cloud CLI. | Choose file… / Look again |
-| No permission | linh@example.com may not read logs in checkout-prod | Copy role name / Try again |
-| Unknown project | Google does not know the project “checkout-prd” | Edit source / Try again |
-| API off | The Logging API is off in checkout-staging | Copy command / Try again |
-| Silent | gcloud gave no answer for 60 s | Run again / Copy gcloud command |
-| Empty but failed | **gcloud failed** It sent an empty list and then ended with code 1, so this does not mean there are no entries. | Run again / Show what gcloud said |
-| Filter error | **Google rejected the filter** Nothing was loaded. The entries from your last run were kept. | Go to the error / Send to agent |
-| Range in the filter | Your filter sets timestamp, so the time picker is off. | |
-| Following | Following stopped at 11:33. No input for 30 minutes. · Two tabs already follow checkout-prod | Follow again · Stop it and follow here |
-| Requests used up | Your run starts in 0:18 · No requests left until 11:04:12. · Google’s limit for checkout-prod is reached | Cancel |
-| Unreadable entry | Could not be read, shown as received | |
+| Nothing has run | **Nothing has run here yet** Run reads the newest 1,000 entries of the last hour. Or start from an example. It is written into the filter and does not run. | The four examples |
+| No text in the filter | Without a filter, everything is read | |
+| It starts · entries arrive | Running for 2 s. gcloud takes a moment to start. · **400 entries so far**, back to **10:08:12** | Cancel in the toolbar |
+| 1,000 are there | **1,000 entries**, loaded back to **10:04:31** Asked for 10:00:00 to 10:13:00, UTC+7 | Load older |
+| Older ones are read | **1,000 entries**, loaded back to **10:04:31**. Looking further back | Cancel in the toolbar |
+| There is no more | **1,412 entries**, all loaded | |
+| Cancelled | **Cancelled after 12 s.** 400 entries, back to **10:08:12** | Run again |
+| Range or filter changed | From before your change: **1,000 entries**, loaded back to **10:04:31** | |
+| A bracket or quote is open | **The bracket in line 2 is never closed.** · **The quote in line 2 is never closed.** Nothing was sent to Google. | Go to it |
+| Too long | **This filter is too long.** It has 21,300 characters. Google takes 20,000, with the range. Nothing was sent. | |
+| Google refuses the filter | **Google refused the filter in line 2.** Google’s words, unchanged. If they name a line: Google counts one line more, because Tandem puts the range around your filter. Without a place: **Google refused the filter.** | Go to the error |
+| Entries below a refused filter | From the run at 11:02: **1,000 entries**, loaded back to **10:04:31** | |
+| The filter sets `timestamp` | On the button: Range set in filter. Your filter sets `timestamp`, so the range above is off. It comes back when you take that out. | |
+| An end that cannot be | This is before the start · This is not a time. Write 10:00 or 2027-01-01 10:00. · The clock went from 02:00 to 03:00 that night, so there was no 02:30. | Use this range is off |
+| Nothing found | **No entries in this range** Tandem asked for 10:04:12 to 11:04:12, UTC+7. Choose a longer range, or take a condition out of the filter. With a severity: Entries without a severity are not among them. | Choose a longer range |
+| Nothing for 60 s | **Google has sent nothing for 60 s.** A rare match in a long range can take minutes. | Cancel |
+| Nothing for 10 minutes | **No answer for 10 minutes** Nobody knows whether there is more. Choose a shorter range, or add a condition on `resource.type`, which Google finds faster. | Choose a shorter range / Run again · with entries: Run again |
+| No requests left | **Your run starts by itself in 23 s** Tandem has made its 40 requests of this minute to checkout-prod. You can go on working. · for older entries: **More in 23 s.** **1,000 entries**, loaded back to **10:04:31** | Cancel |
+| Google’s own limit | **Google takes no more requests for checkout-prod right now.** Its limit holds for everybody who uses the project. What is here stays. If you run again now, Tandem waits until the minute is over. | Run again |
+| Older entries failed | **Older entries could not be loaded.** Google could not be reached. What is here stays. | Run again |
+| Empty but failed | **gcloud failed** It sent an empty list and then ended with code 1, so this does not mean that there are no entries. And gcloud’s words. | Run again |
+| Login expired | **Google Cloud login has expired** Run this in your terminal, then try again. And the command. | Copy command / Try again |
+| No permission | **linh@example.com may not read logs in checkout-prod** Ask for this role in the project: `roles/logging.viewer` | Copy role name / Try again |
+| Unknown project | **Google does not know the project “checkout-prd”** It does not exist, or linh@example.com has no role in it. Google does not say which. | Edit the source / Try again |
+| API off | **The Logging API is off in checkout-staging** Tandem cannot read logs there, and does not switch it on. Someone who manages the project can. After that it takes a few minutes. | Try again |
+| No network | **Google could not be reached** Nothing was loaded. Check your connection, then try again. | Try again |
+| gcloud missing | **gcloud not found** Tandem reads logs through the Google Cloud CLI. Choose the file, or install it and look again. And the places it looked at. | Choose file… / Look for it again |
+| One entry cannot be read | **Could not be read, shown as received** · **One entry of 21 MiB was left out.** Tandem reads up to 16 MiB. | |
+| Around an entry | In the new tab: **Nothing has run here yet** This is the filter of “capture errors”, 5 minutes before and after the entry. Take out the line that hides the cause, then run. · Off, because your filter sets timestamp itself | Open around this time |
+| The test | **linh@example.com may read logs in checkout-prod.** The newest entry is from 11:02:40 today, UTC+7. Reading it took 1.4 s. · **No entry in the last hour.** Is it the right project, or are its logs collected in another one? · **gcloud gave no answer for 60 s.** The source can be saved, and tested again later. | Read one entry |
+| Part of a bucket | Fill in all three, or none | |
+| Agents | Off: They do not know this source · Draft: Not here yet. Tandem cannot yet tell what to mask in logs. | |
+| The zone | All times in Tandem: UTC · This computer’s zone, UTC+7. What you copy stays as the server sent it. · This computer does not say which zone it is in, so times stay in UTC. | |
+
+### Later logs, and pivots
+
+| When | Text | Buttons |
+| --- | --- | --- |
+| Following | Following stopped at 11:33. No input for 30 minutes. · Two tabs already follow checkout-prod · No requests left until 11:04:12. Then it catches up, without a gap. | Follow again · Stop it and follow here |
 | Rule is no read | **This is not a read** A rule runs as soon as you press its button, so it can only read. | Save rule is off |
 | Broken rule | This rule is not offered. | Try with this value |
 | Pivot, wrong type | Not run. “web-8841” is not an int8. Change the value, then run. | Run |
@@ -573,9 +602,11 @@ Notifications name the source and the kind, never the statement or a value.
 | Tab | `t1` with `mark`, `from`, `rename`; `many` for a bar that is too full | `tabs`, `tab-states`, `split` |
 | Approval card and endings | `.card.agent`, `.g-done`, `.g-told` | `approval`, `write-endings` |
 | Comparison | `.g-diff`, `.g-out` | Versions, changed before a run |
-| Log list | `.l-list`, `.l-head`, `.l-raw` | Every log tab |
+| Log list | `.l-list`, `.l-head`, `.l-cols`, `.l-raw`, `.fl-daybar` | Every log tab |
+| Bar of a run above the entries | `entriesBar(text, more, buttons)` | How many, how far back, Load older |
+| The zone in the status bar | `zoneMenu(zone, open)` | Every window |
 | Chart | `.l-chart`, `.l-plot`, `.l-chip` | Bars and lines |
-| Agent and log settings of a source | right half of `source-form` and `log-source` | What agents can do here, roles, masking |
+| Agent and log settings of a source | right half of `source-form` and `first-logs-source`, later `log-source` | What agents can do here, roles, masking |
 
 ## Layout
 
@@ -719,7 +750,7 @@ Screens `schema-states` and `source-states`, feature SRC-8. A group is a name on
 - **Moving a source, Ungroup and putting two groups together** ask nothing, because no source is lost. The foot of the sidebar says what happened and offers Undo until the next change, or until Esc.
 - **"Fold all others"** folds the other groups and is missing if there is only one.
 - **A copy** of a source is in the same group. Sources move one at a time.
-- **Log sources** (Phase 3) have the same field after Label and stand in the same groups.
+- **Sources of logs** have the same field after Label and stand in the same groups.
 - **The list of sources above a tab** has the same order, with the names of the groups as headings. Nothing is folded there, and the arrow keys skip the headings. Every other list of sources to choose from is the same.
 - **Filter.** Groups without a match go, the others are open and show no number. Clearing the filter folds them as they were. It looks at names of tables, views, functions and types, not at names of groups.
 - **Sources this version cannot read** are one line below all groups, with a line above it. Their group is not shown. Renaming or ungrouping counts for them too, so that no old name comes back with a newer Tandem.
@@ -852,9 +883,9 @@ Screens `bigquery`, `bigquery-form` and `bigquery-states`, features BQ-1 to BQ-1
 - On a column, “partition” and “cluster 1” stand before the type, because the type is cut first. Fields of a STRUCT or ARRAY are one step further in. Deeper than that nothing moves in any further, and the tooltip has the whole path.
 - `⌘C` on the row of daily tables copies the name with `*`, on a day its own name.
 
-**The form.** PostgreSQL and BigQuery are two buttons beside “New source”. Left is what the source is, right what a run may read. “Refuse above” must be at least as much as “Ask above”. A price is never guessed: the field is empty at first, and empty means that no money appears anywhere.
+**The form.** BigQuery is one more button in the row Kind, from B1 on and not before. Left is what the source is, right what a run may read. “Refuse above” must be at least as much as “Ask above”. A price is never guessed: the field is empty at first, and empty means that no money appears anywhere.
 
-**Agents.** Off is chosen and Draft is greyed with its reason below. This is the one place where a mode is greyed, because other sources have it. “Masked columns…” and “Hide my tabs and results” are not in the menu, and no word about agents stands above the rows.
+**Agents.** Off is chosen and Draft is greyed with its reason below. Only here and on a source of logs is a mode greyed, because other sources have it. “Masked columns…” and “Hide my tabs and results” are not in the menu, and no word about agents stands above the rows.
 
 | Key | Does |
 | --- | --- |
@@ -865,6 +896,52 @@ Screens `bigquery`, `bigquery-form` and `bigquery-states`, features BQ-1 to BQ-1
 | `→` on “Show 100 more”, Enter | Shows them |
 
 **Screen reader.** When typing pauses and the check is done, politely: “Reads 1.2 gibibytes”, “Reads 340 gibibytes, about 2 dollars 8, Run asks first”. At once: “Error in line 2”. Run is read with the number: “Run, reads 1.2 gibibytes”. The question is announced with its title, price and tables. The preview is a table called “Preview of events_20270101, not a result”. A run says “Running in BigQuery” once, then “7 rows, billed 1.2 gibibytes”. Nested values are read as their number of fields or elements, and the viewer has them whole.
+
+## Google Cloud logs
+
+Screens `first-logs`, `first-logs-source` and `first-logs-states`, features LOG-1, 2, 3, 5, 9, 10 and the time zone of APP-4, built with L1.
+
+`logs` is the picture of the goal and stays. `log-tab`, `log-states` and `log-source` hold what comes after L1: histogram, filter from a field, trace, following, export, pivot, agents. Nothing of it is in the app before it works, also not greyed.
+
+**The bar above the entries** says how many are loaded, how far back they go, and which times were asked for. “Load older” stands there, because a line below 1,000 entries is never seen. Nothing ever says how many Google has. Its place is the same for every moment of a run, and a message stands between the filter and this bar.
+
+**Older than the filter.** The entries of the last run stay until the first entry of the next one arrives. Until then the bar says where they are from: “From before your change”, or after a refusal “From the run at 11:02”.
+
+**Waiting, or over.** A bar with the blue line above it means that the run goes on, and its button is Cancel. Without that line it is over, and the button is Run again. Our own 40 requests are a wait: the run starts by itself. Google’s limit ends the run, and Run again then waits with a countdown.
+
+**The list.**
+
+- Four columns: time, severity, service, message. All others are in the details, and each can become a column between service and message. The message keeps 180 px. With less, the list scrolls sideways.
+- A line with date and zone stands at the top and wherever the day changes. So the time needs no date, and the head no zone.
+- Severity is a word of three letters: `DEF`, `DBG`, `INF`, `NTC`, `WRN`, `ERR`, `CRT`, `ALR`, `EMG`. Red from Error on, amber for Warning, grey for the rest. Its tooltip has the whole word.
+- Without a message, the first fields stand there, with their names in grey. A line break is `↵`, and colour codes and signs that turn the direction of writing stand as their number, as in the grid.
+- In a column a dash means that the entry has no such field, `null` is grey italic, and an empty text is the dashed `empty`. The `×` of a column appears with the mouse or the focus. In a column of numbers it stands before the name, so that nothing moves.
+
+**An entry, unfolded.** Above its fields stands what one can do with the whole entry, beside a field what one can do with that field. Times there are as Google sent them, in UTC with a `Z`. A text of several lines keeps them, with a line at its left. Nothing copies a command that reads logs; only the login command can be copied.
+
+**The range.** The button always has the zone: “Last 1 hour, UTC+7”, “10:00 to 10:13, UTC+7”. Over midnight it has both days: “31 Dec, 23:50 to 1 Jan, 00:20, UTC+7”. If the clock changed in between, each end has its own zone: “27 Mar, 23:00, UTC+1 to 28 Mar, 04:00, UTC+2”. Below each field the picker says the full date that it understood. Choosing runs nothing.
+
+**The zone.** One for the whole app, UTC at first, and remembered. The mockups show UTC+7 chosen. Switching writes every moment anew and asks Google nothing. Settings has the same choice.
+
+**The source.**
+
+- Kind is the first row of the form: PostgreSQL or Google Cloud logs. “From Google Cloud…” finds databases, so it stands beside PostgreSQL only. Changing the kind keeps label, group and environment.
+- Account and project are the parts of [From Google Cloud](#from-google-cloud). Nobody types a project, but a whole id works in the field of the list.
+- Off is chosen for agents. Draft is greyed, with the reason below. No Read and no masking, because nothing of it exists yet.
+- In the sidebar the source has no arrow, because there is nothing to unfold. Enter or `⌘T` opens a tab.
+
+| Key | Does |
+| --- | --- |
+| `⌘↩`, `⌘.` | Runs, cancels, as everywhere |
+| `F2` | Goes to the error or to the open bracket |
+| `↑`, `↓` | Go through the entries, and through the fields of one that is unfolded. They skip the line of a day |
+| `→`, `←` | Unfold and fold an entry or a field |
+| `⌘C` | On an entry the entry as JSON, on a field its value. The hint stands on the button that it means |
+| Tab | From the entry to its buttons, from a field to “Show as column” and “Copy” |
+| `↓`, `↩` in an empty tab | Goes to the examples, writes one. With the first letter typed they go |
+| Tab, `↩` in the status bar | Opens the choice of the zone |
+
+**Screen reader.** An entry: “10:12:07, error, checkout-api, capture failed: lock timeout on payments, folded, 8 of 1,000 loaded”. The line of a day is a heading. Polite: “400 entries”, grouped to one every 5 seconds, then “1,000 entries, back to 10:04:31”, “Google has sent nothing for 60 seconds”, “Your run starts in 23 seconds” once and not every second. At once: “Google refused the filter in line 2”, “Older entries could not be loaded”.
 
 ## The first agent, S3
 
@@ -921,7 +998,7 @@ System font for the interface, system monospace for code and data. Sizes: 11, 12
 - A value that the computer cannot draw whole is a dashed `cannot be drawn` label on the grey patch. No part of it stands there as if it were all.
 - A value that does not fit ends with `…` on that patch, never in the middle of a letter. `⌥→`, `⌥←` and `⌥↓` widen, narrow and fit the column of the active cell, and so does its edge with the mouse.
 - No number is grouped: `1290000`, because what stands there is what the server sent. Our own counts and sums are, such as 8,412,077 rows.
-- Until the time zone is a setting, a `timestamptz` is shown in UTC with `+00`, and the status bar says "Times in UTC".
+- A `timestamptz` is shown in the zone of the app, with the offset of its own day, such as `+07`. In UTC it is `+00`. What is copied stays as the server sent it.
 - There is one results bar, above the rows, with at most one button. "Load more" stands there, because a line below the rows would be 500 rows away or more.
 - A run stops after 500 rows, and "Load more" brings 500 more. **With S6** the button gets an arrow for more at a time, drawn in `run-states` Choosing a number. Choosing one loads that many at once and keeps the number for this tab, also after a restart. The button then names it: "Load 10,000 more". A typed number may have commas, dots or spaces between its digits. `↓` on the button opens the choices. A screen reader hears "Rows at a time, for this tab, 500, menu". The number for new tabs is in Settings, "Rows at a time". Before S6 the arrow is nowhere.
 - While a statement runs, a whole line of 2 px stands above its place. It never shows a share, because nobody knows how much is left.

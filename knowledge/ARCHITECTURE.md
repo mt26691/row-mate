@@ -359,7 +359,7 @@ pub struct StatementFacts {                                     // lives in `cor
 - `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` is always masked: `policy` does not know whether the source masks anything. Where it masks nothing, whoever collects the facts can say `Clean`.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
-- The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.
+- The Google Cloud connector always reports `Read`. An entry is one value of JSON, so masking by key and by content works as for a column of JSON. What a run costs in requests is not known, before or after. Its `Language` is the log filter's.
 
 ### What Google's databases change in it
 
@@ -481,11 +481,16 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 
 ### Logs
 
-- Each read is one call through `google`, so cancel ends its children too.
-- The JSON array is parsed as it arrives. Entries appear after the first page.
-- The exit code decides success. `[]` with a failed exit is an error, not an empty result.
-- **Request budget.** Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project.
-- Paging and follow mode share one rule: ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page shares one timestamp, ask again with a higher limit at that timestamp.
+Built in L1. What is measured is in `facts/gcloud.md`.
+
+- **Each read is one call through `google`,** whose output is handed on as it arrives. So entries appear after the first page, and cancel ends the children too. Its limit is a time without output. gcloud is also silent while Google searches and finds nothing, so the run says it after 60 seconds and ends only after 10 minutes.
+- **The filter goes in through the input** and not as an argument, where every user of the computer could read it.
+- **The exit code decides success.** `[]` with a failed exit is an error, not an empty result. So is a whole array with one, and its entries stay.
+- **A range is fixed when a run starts.** `core` calculates it from the time of the command, the run keeps it, and `Statement` hands it to the connector. If the filter sets `timestamp`, no range is added.
+- **Older entries belong to the same run.** After 1,000 entries the connector answers `limit_reached` and waits, for a day if need be, without a process. "Load more" then starts the next call. So an open result has one range, and `core` needs no result made of several runs. `rows_later` stays false.
+- **Paging and following share one rule:** ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page brings nothing new, ask again with a higher limit at that timestamp.
+- **Request budget,** one for each project in `connector-gcloud`, over all its sources. Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. The run that met it is over and keeps its entries. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project. What is left is read from memory through `Connector::allowance`, and waiting is a `Stage` of the run.
+- **Columns that the human adds** are found in the entry by `runtime`. The connector sends the same columns for each run.
 
 ## 10. Results, and the agent's door
 
@@ -495,7 +500,7 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 - What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
-- **Rows never seem to belong to another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. The rows of an earlier run stay until the newest one has its first answer from the server: rows, a result without any, or an error of its own. Until then the bar above them says that they are from an earlier run, and how long ago that was. A failed connection, a cancelled run and a refused one are no answer. `Workspace::rows_before` says which run it is, so there are at most two results per tab. A run that needs their memory gets it.
+- **Rows never seem to belong to another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. The rows of an earlier run stay until the newest one has its first answer from the server: rows, a result without any, or an error of its own. Until then the bar above them says that they are from an earlier run, and how long ago that was. A failed connection, a cancelled run and a refused one are no answer, and neither is a log filter that Google refuses, because nothing was read. `Workspace::rows_before` says which run it is, so there are at most two results per tab. A run that needs their memory gets it.
 - "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
 - **`AgentView` is the only thing the `mcp` crate receives.** `identify` says whose token this is, and every call of a tool is one `Call` through one function, so there is no way around a step: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 

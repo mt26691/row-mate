@@ -167,4 +167,5 @@ const states = sheet('google-states', 'Google Cloud, one by one', 'Google Cloud,
     no('GCP-6', 'gcloud is silent', 'gcloud gave no answer for 60 s', 'Tandem ended it. If it happens again, run the same command in your terminal to see what it waits for.', btn('Try again', { c: 'main' }) + btn('Copy gcloud command'))),
 );
 
+export { plist, field, pathRows, cmd, code };
 export const screens = [google, again, states];
