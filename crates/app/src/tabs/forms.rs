@@ -6,7 +6,7 @@
 use super::{Place, Tabs};
 use crate::sources::{FormEvent, Found, SourceForm};
 use gpui_kit::{App, AppContext, Context, Entity, Subscription, Window};
-use tandem_core::{Side, Source, SourceId};
+use tandem_core::{GroupName, Side, Source, SourceId};
 use tandem_runtime::FoundSource;
 
 /// Counts from 1, and no number comes again.
@@ -69,6 +69,23 @@ impl Tabs {
             if here.contains(&open.id) {
                 open.on_top = place == Place::Form(open.id);
             }
+        }
+    }
+
+    /// Goes to the form for a new source, which begins in this group.
+    pub fn add_to(
+        &mut self,
+        group: Option<GroupName>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add(None, window, cx);
+        if let Some(form) = self
+            .form_on_top(self.side(cx), cx)
+            .and_then(|id| self.form(id))
+        {
+            let form = form.clone();
+            form.update(cx, |form, cx| form.suggest_group(group, window, cx));
         }
     }
 

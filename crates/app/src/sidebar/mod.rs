@@ -148,7 +148,9 @@ impl Render for Sidebar {
                         parts::icon_button("sidebar-add", IconName::Plus, text::ADD)
                             .track_focus(&self.add)
                             .on_click(cx.listener(|side, _, window, cx| {
-                                side.tabs.update(cx, |tabs, cx| tabs.add(None, window, cx));
+                                let group = side.tree.read(cx).group_of_selected();
+                                side.tabs
+                                    .update(cx, |tabs, cx| tabs.add_to(group, window, cx));
                             })),
                     ),
             )

@@ -150,6 +150,11 @@ impl Tree {
             .or_else(|| self.place.row_at(&self.rows, y))
     }
 
+    /// The group that the selected row is or belongs to, if there is one.
+    pub fn group_of_selected(&self) -> Option<GroupName> {
+        self.group_of(self.selected?)?
+    }
+
     /// `None` for a row that belongs to no source and no group.
     fn group_of(&self, at: usize) -> Option<Into> {
         let mut next = Some(at);
