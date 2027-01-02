@@ -6,6 +6,7 @@
 - With the clock paused, `Instant::now()` stands still until every task waits. Tests that need a real server must not pause it. (tested)
 
 - The paused clock also stands still while a thread of `spawn_blocking` is busy. A test that holds one with a lock and sleeps waits for ever. (tested)
+- `tokio::time::advance` does not wait for such a thread. A test that moves the clock past a limit while a thread writes sees the limit pass, on a busy machine only. Move it in small steps, with some real time between them. (tested at load 27: `work_that_hangs_takes_no_more_than_two_threads`)
 - `select!` keeps what a branch returns until its handler is done. If that borrows a field, such as the `Permit` of `Sender::reserve`, no other handler can change `self`. (compiler)
 
 ## Panics in Rust 1.100.1

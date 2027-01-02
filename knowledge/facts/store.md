@@ -35,13 +35,15 @@ Checked on 2027-01-01 on Linux with `rusqlite` 0.44.0 and its bundled SQLite 3.5
 
 Reading 200 tabs and one of 5 MB at the start takes 19 ms. After a start or an error the first save compares with the file, which takes 20 ms more and writes nothing that is the same.
 
-**The log of agents,** in a debug build, also on a busy machine: (measured, `store/src/tests/speed.rs`)
+**The log of agents,** in a debug build on a machine with a load of 27: (measured, `store/src/tests/speed.rs`)
 
-| Calls in the log | File | Opening it | Recording one | The last 50 | Those of today |
+| Calls in the log | File | Opening it | Recording one and its answer | The last 50 | Those of today |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 0 MB | 0.4 ms | 0.35 ms, at most 10 | 0.1 ms | 0.2 ms |
-| 100,000 | 21 MB | 84 ms | 0.35 ms, at most 25 | 0.7 ms | 0.2 ms |
-| 1,000,000 | 220 MB | 0.7 s | 0.35 ms, at most 25 | 4.7 ms | 0.2 ms |
+| 1 | 0 MB | 0.5 ms | 0.7 ms, at most 9 | 0.3 ms | 0.1 ms |
+| 100,000 | 25 MB | 93 ms | 0.9 ms, at most 13 | 1.2 ms | 0.4 ms |
+| 1,000,000 | 255 MB | 0.7 s | 0.5 ms, at most 11 | 0.8 ms | 0.2 ms |
+
+A text of 2,000 bytes in a call takes a whole page, so 4.2 KB. (measured with the same tables in Python's SQLite)
 
 Opening grows because `quick_check` reads the log too. A policy with 20,000 masked columns takes 0.2 s to save the first time and 0.15 s to read at the start.
 
