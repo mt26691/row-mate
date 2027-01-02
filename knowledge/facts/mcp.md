@@ -10,6 +10,9 @@ Checked on 2027-01-01 against specification 2026-07-28 and `rmcp` 3.17.1. (sourc
 - `rmcp` accepts only loopback `Host` values by default. **Origin checking is off by default.** Call `enforce_origin_validation()`.
 - Inside a tool, `ctx.extensions.get::<http::request::Parts>()` gives the HTTP request, which is how a tool learns which token was used.
 - Setup command for Claude Code: `claude mcp add --transport http <name> <url> --header "Authorization: Bearer …"`. (tested, `claude mcp add --help`)
+- **`claude mcp add` refuses a name that is there already,** with "MCP server tandem already exists in local config" and exit code 1. `claude mcp remove <name>` takes it away first. (tested with `claude` 2.1.358 and a home folder of its own)
+- It holds for the folder in which it is run, scope `local`, unless `--scope user` says otherwise. So people run it where they work. (tested)
+- `--header` and `-e` take everything behind them, so the name and the address come before them. (tested)
 
 ## Claude Code sub-agents
 

@@ -47,6 +47,17 @@ pub struct Wiring {
     pub gate: Box<dyn PolicyGate>,
     /// Under which account the keychain has the password of a source. For the screen alone, and never for a log.
     pub account: Account,
+    /// `None` while agents have no way to call. Then nothing in the window offers to connect one.
+    pub for_agents: Option<ForAgents>,
+}
+
+/// How a client on this computer reaches us.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForAgents {
+    /// On `127.0.0.1`.
+    pub port: u16,
+    /// What a client starts that cannot call an address. `None` if there is nothing.
+    pub program: Option<PathBuf>,
 }
 
 type Account = Box<dyn Fn(SourceId) -> String + Send>;
@@ -87,6 +98,7 @@ pub struct Desk {
     ids: Ids,
     gate: Box<dyn PolicyGate>,
     account: Account,
+    for_agents: Option<ForAgents>,
     /// What the disk has of the tabs until something is saved: only what could be read from it.
     read: Arc<StoredWorkspace>,
     sources: SourcesOnDisk,
@@ -105,6 +117,7 @@ impl Desk {
             ids,
             gate,
             account,
+            for_agents,
         } = wiring;
         let read = Arc::new(stored.workspace.clone());
         let workspace = Workspace::new(stored);
@@ -116,6 +129,7 @@ impl Desk {
             ids,
             gate,
             account,
+            for_agents,
             read,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
@@ -237,13 +251,13 @@ impl Desk {
         (self.account)(source)
     }
 
-    /// As if the runtime had said it.
-    #[cfg(test)]
-    pub(crate) fn hear(
-        &mut self,
-        command: Command,
-        cx: &mut Context<Self>,
-    ) -> Result<Reply, Rejection> {
+    pub fn for_agents(&self) -> Option<&ForAgents> {
+        self.for_agents.as_ref()
+    }
+
+    /// As if the runtime had said it. For tests, and for `examples/look`, which plays what nobody reports yet.
+    #[cfg(any(test, feature = "driver"))]
+    pub fn hear(&mut self, command: Command, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
         self.apply(self.ids.envelope(Actor::System, command), cx)
     }
 

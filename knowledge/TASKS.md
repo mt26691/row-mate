@@ -835,9 +835,18 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `cli` · AGT-1 · after T306
 - **Done when:** messages pass in both directions. With the app closed, each call returns `source_unavailable` with "Open Tandem, then try again". After a change of port it still finds the app.
 
-**T309 · An agent is connected** · `todo` · **UI**
+**T309 · An agent is connected** · `review` · **UI**
 `app`, module `agents` · AGT-1 · after T301
 - **Done when:** the full token can be copied only once. The first call changes the screen. Two minutes without one list what to check. The screen says that tab text is not masked, and whether checks leave statements in the server's log.
+- **The token is made when the button is pressed,** not when the page opens, because a page that somebody only looks at must not leave a client behind. So the page shows no last four digits before the copy, unlike the mockup. Afterwards it is in the clipboard and nowhere else. Closing the page asks nothing: before the copy nothing is left, and after it the page says that a lost token needs a new one.
+- **A copy cannot be marked as secret** for clipboard managers, see `facts/gpui-kit.md`.
+- **Differs from the mockup:** "hidden" stands where the token was. Times are relative, as everywhere. The command has to be run in the folder where Claude Code works, and a new token begins with `claude mcp remove tandem`, because `claude` refuses a name twice, see `facts/mcp.md`. "Names and comments in the schema are sent as they are" is left out, because T302 masks in them too. The title bar says "no call since Tandem started" for an agent of an earlier session, because calls are not stored.
+- **Not tested with a real client.** Nothing opens the port before T318, so the app shows none of this: no entry in the title bar while `Wiring.for_agents` is `None` and no agent is known. `examples/look` with `listens` and `calls` plays the first call and says so.
+- **The server's log is answered for every source at once:** statements stay there unless the role may set `log_min_messages`, with the `GRANT` for each role. Whether it may is known in `connector-postgres` only, `Before.to_log` of T303. To say it for one source, `SourceReport` needs a field for it. That is a shared type, so it is not done.
+- **For T308:** put the path of the program into `ForAgents.program`. Without it, "JSON with a program" is not offered.
+- **For T310:** `Tabs::ask_to_let_in` is the question for production, and it can be asked from the menu too. Then add to the page that a source can be switched in its menu later.
+- **For T318:** fill `Wiring.for_agents` with the port. If the server starts behind the window, `Desk` needs a way to change it that emits `AgentsChanged`. Renaming, revoking, pausing, the list of agents and another port are not on this page.
+- **For T312:** the first call of a real `claude`, and the page on macOS.
 
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301

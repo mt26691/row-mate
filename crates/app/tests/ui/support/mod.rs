@@ -25,14 +25,14 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tandem_app::{
-    desk::{Desk, NoWiring, Wiring},
+    desk::{Desk, ForAgents, NoWiring, Wiring},
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    ClosedTab, Command, Environment, GroupName, Layout, NoRun, PasswordState, PostgresConfig,
-    Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, StoreError,
-    Stored, StoredAgents, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
-    UnreadableSource, WindowPlace,
+    Client, ClientId, ClosedTab, Command, Environment, GroupName, Layout, NoRun, PasswordState,
+    PostgresConfig, Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig,
+    SourceId, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, Tab, TabId,
+    TlsMode, TokenHash, Unreadable, UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::{FakeConnector, policy::Gate};
@@ -45,7 +45,8 @@ pub struct Given {
     unreadable: Vec<UnreadableSource>,
     stored: StoredWorkspace,
     set_aside: Option<SetAside>,
-    agents_are_readable: bool,
+    agents: Result<StoredAgents, StoreError>,
+    for_agents: Option<ForAgents>,
 }
 
 impl Given {
@@ -57,13 +58,43 @@ impl Given {
             unreadable: Vec::new(),
             stored: StoredWorkspace::default(),
             set_aside: None,
-            agents_are_readable: true,
+            agents: Ok(StoredAgents::default()),
+            for_agents: None,
         }
     }
 
     /// The file says something about agents that this version does not understand.
     pub fn agents_not_readable(mut self) -> Self {
-        self.agents_are_readable = false;
+        self.agents = Err(StoreError::NotReadable);
+        self
+    }
+
+    /// These were connected an hour before the start, one after the other.
+    pub fn agents(mut self, names: &[&str]) -> Self {
+        let an_hour_ago = SystemTime::now() - Duration::from_secs(3600);
+        let clients = names.iter().zip(1_u8..).map(|(name, number)| {
+            let id = ClientId::new(number.into());
+            let client = Client {
+                id,
+                name: (*name).into(),
+                token: TokenHash::new([number; 32]),
+                token_since: an_hour_ago.into(),
+            };
+            (id, Arc::new(client))
+        });
+        self.agents = Ok(StoredAgents {
+            clients: clients.collect(),
+            ..StoredAgents::default()
+        });
+        self
+    }
+
+    /// Agents can call, and there is a program for those that cannot call an address.
+    pub fn listens(mut self, port: u16) -> Self {
+        self.for_agents = Some(ForAgents {
+            port,
+            program: Some("/opt/tandem/bin/tandem".into()),
+        });
         self
     }
 
@@ -199,10 +230,7 @@ impl Given {
                 },
                 workspace: self.stored.clone(),
                 set_aside: self.set_aside.clone(),
-                agents: match self.agents_are_readable {
-                    true => Ok(StoredAgents::default()),
-                    false => Err(StoreError::NotReadable),
-                },
+                agents: self.agents.clone(),
                 ..Stored::default()
             },
             runtime,
@@ -210,6 +238,7 @@ impl Given {
             ids,
             gate: Box::new(Gate),
             account: Box::new(|source| format!("3f00c9/{source}")),
+            for_agents: self.for_agents.clone(),
         };
         (wiring, tokio)
     }
