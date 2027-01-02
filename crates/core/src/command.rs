@@ -107,7 +107,7 @@ pub enum Command {
     /// [`Removal`]: crate::Removal
     RemoveSource {
         source: SourceId,
-        /// Remove it even if the keychain does not let go of the password. Only for a human who has seen it refuse:
+        /// Do not ask the keychain, and leave the password where it is. Only for a human who has seen it refuse:
         /// without this, a keychain that is broken for good would keep the source for ever.
         leave_password: bool,
     },
@@ -325,7 +325,8 @@ pub enum Effect {
     },
     /// Take the password out of the keychain, then the source off the disk, then forget everything that is held for
     /// it: its password, its catalog and the session for that. Answer with [`SourceChange::Removed`]. If the first step
-    /// fails, leave the rest, unless `leave_password` says otherwise.
+    /// fails, leave the rest. With `leave_password` there is no first step: do not ask the keychain, and say
+    /// [`SourceChange::PasswordLeftBehind`] before the answer.
     RemoveSource {
         source: SourceId,
         leave_password: bool,

@@ -350,9 +350,9 @@ fn a_password_that_stays_is_named_until_somebody_hides_it(cx: &mut TestAppContex
     assert!(!is_anywhere(PASSWORD, &opened, cx));
 }
 
-/// The one from the keychain may still be there after a refusal, and then the keychain lets go of it.
+/// The system would put its question once more to somebody who has just said no to it.
 #[gpui_kit::test]
-fn nothing_is_said_of_a_password_that_went_after_all(cx: &mut TestAppContext) {
+fn who_leaves_the_password_is_not_asked_for_it_again(cx: &mut TestAppContext) {
     let opened = given().open(cx);
     opened.store.lock_keychain(true);
     ask(&opened, cx);
@@ -360,8 +360,8 @@ fn nothing_is_said_of_a_password_that_went_after_all(cx: &mut TestAppContext) {
     opened.store.lock_keychain(false);
     press(ALL_THE_SAME, &opened, cx);
     assert!(!is_there(&opened, cx));
-    assert!(!opened.store.has_any_password(SOURCE));
-    assert!(!there(&opened, LINE, cx));
+    assert!(opened.store.has_password(SOURCE, PASSWORD));
+    assert!(there(&opened, LINE, cx), "it says what is left");
 }
 
 /// A Linux without a keychain refuses always, and nobody has ever put a password there.
