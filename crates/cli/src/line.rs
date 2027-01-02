@@ -1,8 +1,8 @@
 use std::mem;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
-/// The port refuses what is larger than 256 KiB and says so. Up to here a request is read as a whole, so that what it
-/// says can go back with the id. Nobody wants to hold more than this in memory.†
+/// The app takes much less. Up to here a request is read as a whole, one at a time, so that its refusal has the id. An
+/// answer may be as large.†
 pub const MOST: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]

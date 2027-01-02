@@ -11,7 +11,7 @@ use tokio::{io::AsyncReadExt, sync::Notify, time::sleep};
 use crate::support::{App, Client, Folder, call, request, soon};
 
 /// An app that never answers a tool, and that says when somebody has stopped waiting for it.
-async fn that_waits(folder: &Folder) -> (App, Arc<Notify>) {
+pub async fn that_waits(folder: &Folder) -> (App, Arc<Notify>) {
     let gone = Arc::new(Notify::new());
     let tell = gone.clone();
     let app = App::open(folder, move |heard, mut client| {
@@ -48,6 +48,23 @@ async fn a_request_that_is_cancelled_is_not_waited_for() {
     soon(gone.notified()).await;
     assert_eq!(client.asks(request(2, "ping")).await["id"], 2);
     client.says(cancel(json!(1))).await;
+    soon(gone.notified()).await;
+
+    // Of one id there can be several ways to write it, and another number can look like it to a program that counts.
+    client
+        .types(br#"{"id":"\u0062","method":"tools/call"}"#)
+        .await;
+    client
+        .types(br#"{"id":12345678901234567890123,"method":"tools/call"}"#)
+        .await;
+    app.has_heard(5).await;
+    client
+        .types(br#"{"method":"notifications/cancelled","params":{"requestId":"b"}}"#)
+        .await;
+    soon(gone.notified()).await;
+    client.types(br#"{"method":"notifications/cancelled","params":{"requestId":12345678901234567890124}}"#).await;
+    assert_eq!(client.asks(request(3, "ping")).await["id"], 3);
+    client.types(br#"{"method":"notifications/cancelled","params":{"requestId":12345678901234567890123}}"#).await;
     soon(gone.notified()).await;
 }
 

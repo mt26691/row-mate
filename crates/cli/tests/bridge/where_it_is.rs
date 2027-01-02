@@ -1,6 +1,13 @@
 //! How it finds the app: closed, open, on another port, and not there any more.
 
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::json;
 use tokio::{
@@ -10,7 +17,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::support::{App, Client, Folder, call, refusal, request, soon};
+use crate::support::{App, Client, Folder, Heard, call, opening, refusal, reply, request, soon};
 
 const CLOSED: [&str; 2] = ["Tandem is not open.", "Open Tandem, then try again."];
 
@@ -62,8 +69,83 @@ async fn a_client_that_was_there_first_gets_its_tools_when_tandem_opens() {
     assert!(news.get("id").is_none());
     let list = client.asks(request(2, "tools/list")).await;
     assert_eq!(list["result"]["is"], "tools/list");
-    let heard = app.heard();
-    assert!(heard[0].has("mcp-protocol-version: 2025-06-18"));
+    let asked = app.heard().pop().unwrap();
+    assert!(asked.has("mcp-protocol-version: 2025-06-18"));
+}
+
+/// It is open and cannot answer the greeting. If the news came then, the client would ask once more for nothing.
+#[tokio::test]
+async fn a_client_gets_its_tools_when_the_port_has_recovered_and_not_before() {
+    let busy = r#"{"jsonrpc":"2.0","error":{"code":-32001,"message":"no","data":{"code":"source_unavailable","message":"no","hint":"no","retry":"after_change"}}}"#;
+    tokio::join!(
+        recovers_from(503, busy),
+        recovers_from(429, "Too many requests of this agent."),
+        recovers_from(403, ""),
+        recovers_from(500, ""),
+        recovers_from(200, ""),
+    );
+}
+
+async fn recovers_from(status: u16, words: &'static str) {
+    let folder = Folder::new();
+    let is_well = Arc::new(AtomicBool::new(false));
+    let well = is_well.clone();
+    let app = App::open(&folder, move |heard, mut client| {
+        let is_well = well.load(Ordering::SeqCst);
+        async move {
+            let (status, answer) = if is_well {
+                let result = json!({"protocolVersion": "2025-11-25"});
+                let answer = json!({"id": heard.json()["id"], "result": result});
+                (200, answer.to_string())
+            } else {
+                (status, words.to_owned())
+            };
+            let kind = if answer.starts_with('{') {
+                "application/json"
+            } else {
+                ""
+            };
+            reply(&mut client, status, kind, &answer).await;
+        }
+    })
+    .await;
+    let mut client = Client::start(&folder);
+    let greeting = client.greets("2025-11-25").await;
+    assert_eq!(
+        greeting["result"]["serverInfo"]["name"], "Tandem",
+        "{status}"
+    );
+    let list = client.asks(request(1, "tools/list")).await;
+    assert!(list["error"].is_object(), "{status}: {list}");
+    // The greeting, its end, the question for the tools, and one more greeting that did not work.
+    app.has_heard(4).await;
+    is_well.store(true, Ordering::SeqCst);
+    let news = client.hears().await;
+    assert_eq!(
+        news["method"], "notifications/tools/list_changed",
+        "{status}"
+    );
+    assert_eq!(app.heard().last().unwrap().json()["method"], "initialize");
+    let list = client.asks(request(2, "tools/list")).await;
+    assert!(list["result"].is_object(), "{status}: {list}");
+}
+
+/// Each greeting with a token that Tandem does not know is counted, and the human sees a notice.
+#[tokio::test]
+async fn a_token_that_was_revoked_meanwhile_is_not_shown_again_and_again() {
+    let folder = Folder::new();
+    let mut client = Client::start(&folder);
+    client.greets("2025-11-25").await;
+    let app = App::open(&folder, |_, mut client| async move {
+        let error = r#"{"jsonrpc":"2.0","error":{"code":-32001,"message":"no","data":{"code":"not_allowed","message":"no","hint":"no","retry":"no"}}}"#;
+        reply(&mut client, 401, "application/json", error).await;
+    })
+    .await;
+    app.has_heard(1).await;
+    // It looks every two seconds.
+    sleep(Duration::from_millis(2500)).await;
+    let greets = |heard: &Heard| heard.json()["method"] == "initialize";
+    assert_eq!(app.heard().into_iter().filter(greets).count(), 1);
 }
 
 #[tokio::test]
@@ -128,7 +210,7 @@ async fn who_takes_the_port_in_the_last_moment_gets_nothing() {
     let mut client = Client::start(&folder);
     let stranger = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = stranger.local_addr().unwrap().port();
-    app.says_once(&format!("{port}\n"));
+    app.says_once(&opening(port));
     client.says(call(1, "a")).await;
     let (mut came, _) = soon(stranger.accept()).await.unwrap();
     let mut heard = vec![];
@@ -137,7 +219,7 @@ async fn who_takes_the_port_in_the_last_moment_gets_nothing() {
     assert_eq!(client.hears().await["result"]["is"], "tools/call");
     assert_eq!(app.heard().len(), 1);
 
-    app.says(&format!("{port}\n"));
+    app.says(&opening(port));
     app.says_once("none\n");
     drop(stranger);
     let refused = refusal(&client.asks(call(2, "a")).await);
@@ -147,6 +229,29 @@ async fn who_takes_the_port_in_the_last_moment_gets_nothing() {
     );
     let refused = refusal(&client.asks(call(3, "a")).await);
     assert_eq!(refused["message"], "Tandem does not answer.");
+}
+
+/// Tandem has closed the port after it was asked. Somebody took the connection and went, and Tandem has the same port
+/// again. Without the mark both answers would be the same.
+#[tokio::test]
+async fn who_had_the_port_between_two_openings_gets_nothing() {
+    let folder = Folder::new();
+    let app = App::that_answers(&folder).await;
+    let mut client = Client::start(&folder);
+    let stranger = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = stranger.local_addr().unwrap().port();
+    app.says_once(&opening(port));
+    app.says(&opening(port));
+    client.says(call(1, "a")).await;
+    let (mut came, _) = soon(stranger.accept()).await.unwrap();
+    // From now on it is the port of Tandem, and whoever comes next is right there.
+    let mut heard = vec![];
+    soon(came.read_to_end(&mut heard)).await.unwrap();
+    assert_eq!(heard, b"");
+    let (mut came, _) = soon(stranger.accept()).await.unwrap();
+    let mut first = [0; 9];
+    soon(came.read_exact(&mut first)).await.unwrap();
+    assert_eq!(&first, b"POST /mcp");
 }
 
 /// Off, not needed, or taken by another program. Whatever is no answer comes from a Tandem that is just ending, or that
@@ -162,12 +267,15 @@ async fn without_a_port_it_says_that_tandem_takes_no_calls() {
         ("none\n", none),
         ("", silent),
         ("none", silent),
-        ("0\n", silent),
-        ("70000\n", silent),
-        ("-1\n", silent),
-        ("7433", silent),
-        ("7433\n7434\n", silent),
+        ("0 a1\n", silent),
+        ("70000 a1\n", silent),
+        ("-1 a1\n", silent),
+        ("7433 a1", silent),
+        ("7433 a1\n7434 a2\n", silent),
         ("7433 \n", silent),
+        ("7433 a1 a2\n", silent),
+        // Without a mark nobody knows whether the port was closed meanwhile.
+        ("7433\n", silent),
     ];
     for (says, message) in all {
         app.says(says);

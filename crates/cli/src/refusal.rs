@@ -36,6 +36,20 @@ impl Refusal {
         "This client has no token for Tandem.",
         "Tell the human to copy the configuration from Tandem again. It sets TANDEM_TOKEN.",
     );
+    /// The same words as at the port.
+    pub const TOO_LARGE: Self = Self::for_good(
+        "The request is larger than 256 KiB.",
+        "Ask for less, or send less at once.",
+    );
+    pub const ANSWER_TOO_LARGE: Self = Self::for_good(
+        "The answer is larger than 4 MiB.",
+        "Tandem may have done what you asked for. Look before you ask again, and ask for less.",
+    );
+    /// Of a request, its head names the tool and has the token, and nothing else in it can be long.
+    const HEAD_TOO_LARGE: Self = Self::for_good(
+        "The name of what you ask for is too long, or the token of this client is.",
+        "Use a name that Tandem lists. If that does not help, tell the human to copy the configuration again.",
+    );
     pub const TOO_MANY: Self = Self::new(
         "rate_limited",
         "Too many requests of this agent wait for their answers.",
@@ -68,8 +82,9 @@ impl Refusal {
     /// For an answer that is no message. The port says some things before it has read one, in plain words.
     pub fn by_status(status: u16, words: Option<&str>) -> Self {
         let refusal = match status {
-            413 => Self::for_good("", "Ask for less, or send less at once."),
+            413 => Self::TOO_LARGE,
             429 => Self::TOO_MANY,
+            431 => return Self::HEAD_TOO_LARGE,
             _ => Self::for_now("", "Try again. If that does not help, tell the human."),
         };
         let message = match words {
@@ -80,6 +95,11 @@ impl Refusal {
             message: message.into(),
             ..refusal
         }
+    }
+
+    /// Then Tandem is there, and has enough to do for this agent.
+    pub fn is_too_many(&self) -> bool {
+        self.code == Self::TOO_MANY.code
     }
 
     /// Whether a client that stays can get an answer later without being configured again.

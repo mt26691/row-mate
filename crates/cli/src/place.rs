@@ -23,15 +23,23 @@ use crate::refusal::Refusal;
 /// every version, because one of the two programs can be older.
 const SOCKET: &str = "tandem.sock";
 const PORT: &[u8; 5] = b"port\n";
-/// Instead of a number.
+/// Instead of an opening.
 const NONE: &str = "none\n";
 
 /// More than the longest answer has.
-const MOST: u64 = 16;
+const MOST: u64 = 64;
 
 /// An app that works answers within a few milliseconds. It lets go of somebody who connects and says nothing after one
 /// second, so it can take a little longer if there are many of them.†
 pub const PATIENCE: Duration = Duration::from_secs(3);
+
+/// A port that is open for agents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opening {
+    pub port: NonZeroU16,
+    /// Another one each time that Tandem opens a port, also if it is the same port, and also after a restart.
+    mark: String,
+}
 
 /// `None` only if there is no `HOME`. Then the app has no folder either.
 #[derive(Debug)]
@@ -44,13 +52,13 @@ impl Place {
         Self(folder.and_then(|folder| absolute(folder).ok()))
     }
 
-    /// On which port agents can call at this moment.
-    pub async fn port(&self) -> Result<NonZeroU16, Refusal> {
+    /// Where agents can call at this moment.
+    pub async fn opening(&self) -> Result<Opening, Refusal> {
         let folder = self.0.as_ref().ok_or(Refusal::CLOSED)?;
         match timeout(PATIENCE, ask(folder)).await {
             Ok(Ok(answer)) if answer == NONE => Err(Refusal::TAKES_NO_CALLS),
             // It is just ending, or it is older than this word.
-            Ok(Ok(answer)) => number(&answer).ok_or(Refusal::SILENT),
+            Ok(Ok(answer)) => Opening::read(&answer).ok_or(Refusal::SILENT),
             Ok(Err(error)) => Err(match error.kind() {
                 ErrorKind::NotFound | ErrorKind::ConnectionRefused => Refusal::CLOSED,
                 ErrorKind::PermissionDenied => Refusal::KEPT_OUT,
@@ -75,9 +83,18 @@ async fn ask(folder: &Path) -> io::Result<String> {
     Ok(answer)
 }
 
-/// Only with the end of the line, or some of it may be missing.
-fn number(answer: &str) -> Option<NonZeroU16> {
-    answer.strip_suffix('\n')?.parse().ok()
+impl Opening {
+    /// Such as `7433 0f3a9c52d4e1b687`. Only with the end of the line, or some of it may be missing.
+    fn read(answer: &str) -> Option<Self> {
+        let (port, mark) = answer.strip_suffix('\n')?.split_once(' ')?;
+        let is_mark = mark
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase());
+        (is_mark && !mark.is_empty()).then_some(Self {
+            port: port.parse().ok()?,
+            mark: mark.to_owned(),
+        })
+    }
 }
 
 /// The system says who is at the other end, and nobody can choose that.

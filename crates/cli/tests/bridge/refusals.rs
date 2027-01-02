@@ -46,6 +46,7 @@ async fn a_refusal_in_plain_words_gets_the_id_of_its_request() {
             3 => (408, "text/plain", "The request took too long to arrive."),
             4 => (403, "", ""),
             5 => (404, "text/html", "<html>another program</html>"),
+            7 => (431, "", ""),
             _ => (200, "", "hello"),
         };
         reply(&mut client, status, kind, words).await;
@@ -71,6 +72,39 @@ async fn a_refusal_in_plain_words_gets_the_id_of_its_request() {
     assert_eq!(other["message"], "Tandem answered with status 404.");
     let other = hears(6).await;
     assert_eq!(other["message"], "Tandem answered with status 200.");
+    let name = hears(7).await;
+    assert_eq!(
+        name["message"],
+        "The name of what you ask for is too long, or the token of this client is."
+    );
+    assert_eq!(name["retry"], "no");
+}
+
+/// As one answer, and as the event of a stream.
+#[tokio::test]
+async fn an_answer_that_is_too_large_is_not_called_lost() {
+    let folder = Folder::new();
+    let _app = App::open(&folder, |heard, mut client| async move {
+        let text = "a".repeat(5 * 1024 * 1024);
+        let id = &heard.json()["id"];
+        let answer = json!({"id": id, "result": {"text": text}});
+        match id.as_u64() {
+            Some(1) => reply(&mut client, 200, "application/json", &answer.to_string()).await,
+            _ => {
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+                let _ = client
+                    .write_all(format!("{head}data: {answer}").as_bytes())
+                    .await;
+            }
+        }
+    })
+    .await;
+    let mut client = Client::start(&folder);
+    for id in 1..3 {
+        let refusal = refusal(&client.asks(call(id, "a")).await);
+        assert_eq!(refusal["message"], "The answer is larger than 4 MiB.");
+        assert_eq!(refusal["code"], "not_allowed");
+    }
 }
 
 /// `rmcp` leaves the id out if it could not read the request, but the client waits for an answer with it.
@@ -86,6 +120,31 @@ async fn an_error_without_an_id_gets_the_one_of_its_request() {
     let answer = client.asks(call("a", "b")).await;
     let error = json!({"code": -32600, "message": "no"});
     assert_eq!(answer, json!({"jsonrpc": "2.0", "id": "a", "error": error}));
+}
+
+/// The client looks for the id that it has written. A program that counts with it makes `1.2345678901234568e22` of it.
+#[tokio::test]
+async fn an_id_comes_back_as_it_was_written() {
+    let folder = Folder::new();
+    let mut client = Client::start(&folder);
+    let ids = ["12345678901234567890123", "1.50", "-0", "\"a\\u00fc\\/\""];
+    let mut answers = async |method: &str| {
+        for id in ids {
+            let asked = format!(r#"{{"jsonrpc":"2.0","id": {id} ,"method":"{method}"}}"#);
+            client.types(asked.as_bytes()).await;
+            let answer = client.hears_text().await.unwrap();
+            assert!(answer.contains(&format!(r#""id":{id},"#)), "{answer}");
+        }
+    };
+    for method in ["initialize", "tools/call", "tools/list"] {
+        answers(method).await;
+    }
+    let _app = App::open(&folder, |_, mut client| async move {
+        let error = r#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"no"}}"#;
+        reply(&mut client, 400, "application/json", error).await;
+    })
+    .await;
+    answers("tools/list").await;
 }
 
 /// The app may have done what it was asked for.

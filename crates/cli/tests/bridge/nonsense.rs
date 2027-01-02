@@ -1,6 +1,9 @@
 //! A client that sends what is no message, or too much.
 
-use std::future::pending;
+use std::{
+    future::pending,
+    time::{Duration, Instant},
+};
 
 use serde_json::json;
 
@@ -11,7 +14,7 @@ async fn what_is_no_message_is_answered_and_goes_no_further() {
     let folder = Folder::new();
     let app = App::that_answers(&folder).await;
     let mut client = Client::start(&folder);
-    let nonsense: [&[u8]; 9] = [
+    let nonsense: [&[u8]; 11] = [
         b"hello",
         b"{\"id\":1,\"method\":\"ping\"",
         b"[{\"id\":1,\"method\":\"ping\"}]",
@@ -20,6 +23,9 @@ async fn what_is_no_message_is_answered_and_goes_no_further() {
         b"{}",
         b"{\"id\":1,\"method\":\"\xff\"}",
         b"{\"id\":{},\"method\":\"ping\"}",
+        b"{\"id\":true,\"method\":\"ping\"}",
+        // The port says the same. Without an answer, the client would wait.
+        b"{\"id\":null,\"method\":\"ping\"}",
         b"{\"id\":1,\"method\":\"ping\"} {\"id\":2,\"method\":\"ping\"}",
     ];
     for line in nonsense {
@@ -91,16 +97,37 @@ async fn a_line_without_an_end_fills_no_memory() {
     assert_eq!(client.asks(request(1, "ping")).await["id"], 1);
 }
 
-/// The app has a limit of its own and says it. This one is for what nobody should hold in memory.
+/// The app takes 256 KiB. What is larger would only fill the memory until it has said so.
 #[tokio::test]
-async fn a_large_request_is_for_the_app_to_refuse() {
+async fn a_request_that_the_app_would_not_take_is_refused_here() {
     let folder = Folder::new();
     let app = App::that_answers(&folder).await;
     let mut client = Client::start(&folder);
-    let mut asked = call(1, "tab_write");
-    asked["params"]["arguments"]["text"] = "a".repeat(1024 * 1024).into();
-    assert_eq!(client.asks(asked.clone()).await["id"], 1);
-    assert_eq!(app.heard()[0].json(), asked);
+    let of = |id: u32, size: usize| {
+        let mut asked = call(id, "tab_write");
+        let rest = size - asked.to_string().len();
+        asked["params"]["arguments"]["a"] = "a".repeat(rest - r#""a":"""#.len()).into();
+        assert_eq!(asked.to_string().len(), size);
+        asked
+    };
+    let most = of(1, 256 * 1024);
+    assert_eq!(client.asks(most.clone()).await["id"], 1);
+    assert_eq!(app.heard()[0].json(), most);
+    client.says(of(2, 256 * 1024 + 1)).await;
+    for id in 3..15 {
+        client.says(of(id, 4 * 1024 * 1024)).await;
+    }
+    for id in 2..15 {
+        let answer = client.hears().await;
+        assert_eq!(answer["id"], id);
+        let refusal = refusal(&answer);
+        assert_eq!(refusal["message"], "The request is larger than 256 KiB.");
+        assert_eq!(refusal["retry"], "no");
+    }
+    assert_eq!(app.heard().len(), 1);
+    if let Some(most) = client.most_memory() {
+        assert!(most < 40 * 1024 * 1024, "{most} bytes");
+    }
 }
 
 /// As many as one client can have at the port, and some more.
@@ -122,5 +149,57 @@ async fn too_many_at_once_are_refused_and_do_not_pile_up() {
     let refusal = refusal(&answer);
     assert_eq!(refusal["code"], "rate_limited");
     assert_eq!(refusal["retry"], "now");
+    // It asks whether somebody is there, and a client may end everything if nobody says so.
+    let answer = client.asks(request(65, "ping")).await;
+    assert_eq!(answer, json!({"jsonrpc": "2.0", "id": 65, "result": {}}));
     assert_eq!(app.heard().len(), 64);
+}
+
+/// Its output is full, and nothing that it says gets out any more.
+#[tokio::test]
+async fn a_client_that_does_not_read_can_still_cancel_and_end() {
+    let folder = Folder::new();
+    let (app, gone) = crate::closing::that_waits(&folder).await;
+    let mut client = Client::start(&folder);
+    client.says(call("long", "result_wait")).await;
+    app.has_heard(1).await;
+    let large = vec![b'a'; 4 * 1024 * 1024 + 1];
+    for _ in 0..3000 {
+        client.types(b"nonsense").await;
+    }
+    client.types(&large).await;
+    for id in 0..100 {
+        client.says(call(id, "result_wait")).await;
+    }
+    client
+        .says(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "long"}}))
+        .await;
+    crate::support::soon(gone.notified()).await;
+    let since = Instant::now();
+    client.stops_speaking();
+    client.ends().await;
+    // It gives itself one second. Here the machine may be busy.
+    assert!(since.elapsed() < Duration::from_secs(10));
+}
+
+/// It writes a lot at once and reads after that.
+#[tokio::test]
+async fn a_client_that_reads_late_gets_every_answer() {
+    let folder = Folder::new();
+    let app = App::that_answers(&folder).await;
+    let mut client = Client::start(&folder);
+    for id in 0..1000 {
+        client.says(request(id, "ping")).await;
+        client.types(b"nonsense").await;
+    }
+    let (mut answers, mut nonsense) = (vec![], 0);
+    while answers.len() + nonsense < 2000 {
+        match client.hears().await["id"].as_u64() {
+            Some(id) => answers.push(id),
+            None => nonsense += 1,
+        }
+    }
+    answers.sort_unstable();
+    assert!(answers.into_iter().eq(0..1000));
+    assert!(app.heard().len() >= 64);
 }

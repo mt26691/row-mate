@@ -1,7 +1,9 @@
 //! What a message says about itself. Everything else in it goes through without being looked at.
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json, value::RawValue};
 
 use crate::refusal::Refusal;
 
@@ -13,11 +15,31 @@ const REFUSED: i32 = -32001;
 const NOT_JSON: i32 = -32700;
 const NO_REQUEST: i32 = -32600;
 
+/// As the client has written it. A number can have more digits than a program counts with, and the client looks for the one
+/// that it knows.
+#[derive(Clone, Debug)]
+pub struct Id(Box<RawValue>);
+
+impl Id {
+    fn new(written: Box<RawValue>) -> Option<Self> {
+        let first = written.get().as_bytes().first();
+        let is_one = first.is_some_and(|first| matches!(first, b'"' | b'-' | b'0'..=b'9'));
+        is_one.then_some(Self(written))
+    }
+
+    /// The same for the same id. A text can be written in several ways.
+    pub fn key(&self) -> String {
+        let written = self.0.get();
+        let text = serde_json::from_str::<String>(written);
+        text.map_or_else(|_| written.to_owned(), |text| json!(text).to_string())
+    }
+}
+
 /// Something that the client wants from the app.
 #[derive(Clone, Debug)]
 pub struct Message {
     /// `None` for a notification, to which nobody waits for an answer.
-    pub id: Option<Value>,
+    pub id: Option<Id>,
     pub method: String,
     inside: Inside,
 }
@@ -28,7 +50,7 @@ pub struct Message {
 struct Inside {
     name: Value,
     uri: Value,
-    request_id: Value,
+    request_id: Option<Box<RawValue>>,
     protocol_version: Value,
     #[serde(rename = "_meta")]
     meta: Meta,
@@ -49,14 +71,20 @@ pub enum Said {
     /// An empty line, or an answer. The app asks the client nothing, so nobody waits for one.
     Nothing,
     /// With what to say to it.
-    Nonsense(Value),
+    Nonsense(Vec<u8>),
+}
+
+/// Also if it is `null`, which is something else than no id.
+fn there<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Box<RawValue>>, D::Error> {
+    Deserialize::deserialize(value).map(Some)
 }
 
 impl Message {
     pub fn read(line: &[u8]) -> Said {
         #[derive(Deserialize)]
         struct Outside {
-            id: Option<Value>,
+            #[serde(default, deserialize_with = "there")]
+            id: Option<Box<RawValue>>,
             method: Option<Value>,
         }
         #[derive(Deserialize)]
@@ -79,9 +107,10 @@ impl Message {
             }
             Err(_) => return wrong(NOT_JSON, "This line is no JSON."),
         };
-        if !matches!(id, None | Some(Value::Number(_) | Value::String(_))) {
-            return wrong(NO_REQUEST, "An id is a number or a text.");
-        }
+        let id = match id.map(Id::new) {
+            Some(None) => return wrong(NO_REQUEST, "An id is a number or a text."),
+            id => id.flatten(),
+        };
         match (id, method) {
             (id, Some(Value::String(method))) => {
                 let inside = serde_json::from_slice(line).map(|WithInside { params }| params);
@@ -101,7 +130,7 @@ impl Message {
     }
 
     /// For a line that was too large to look for its id.
-    pub fn too_large() -> Value {
+    pub fn too_large() -> Vec<u8> {
         let words = "The message is larger than 4 MiB, so nothing of it was read.";
         error(None, NO_REQUEST, words, None)
     }
@@ -114,9 +143,14 @@ impl Message {
         self.method == "notifications/initialized"
     }
 
-    /// The id of the request for which the client does not wait any more.
-    pub fn cancels(&self) -> Option<&Value> {
-        (self.method == "notifications/cancelled").then_some(&self.inside.request_id)
+    pub fn is_a_cancelling(&self) -> bool {
+        self.method == "notifications/cancelled"
+    }
+
+    /// The [key](Id::key) of the request for which the client does not wait any more.
+    pub fn cancels(&self) -> Option<String> {
+        let id = self.inside.request_id.clone().and_then(Id::new)?;
+        Some(id.key())
     }
 
     /// Since 2026-07-28 each request says which version it is in.
@@ -136,7 +170,7 @@ impl Message {
     /// The answer to a greeting while the app cannot give one. A client that gets none gives the server up, and the human
     /// would have to start it again after opening Tandem. It promises what this program can keep: to say when there are
     /// tools.
-    pub fn greeting(&self) -> (Value, &'static str) {
+    pub fn greeting(&self) -> (Vec<u8>, &'static str) {
         let asked = self.inside.protocol_version.as_str();
         let known = WITH_A_HANDSHAKE.into_iter().find(|one| Some(*one) == asked);
         let version = known.unwrap_or(WITH_A_HANDSHAKE[3]);
@@ -145,10 +179,14 @@ impl Message {
             "capabilities": {"tools": {"listChanged": true}},
             "serverInfo": {"name": "Tandem", "version": env!("CARGO_PKG_VERSION")},
         });
-        (self.result(result), version)
+        (answer(self.id.as_ref(), "result", &result), version)
     }
 
-    pub fn refused(&self, refusal: &Refusal) -> Value {
+    pub fn refused(&self, refusal: &Refusal) -> Vec<u8> {
+        // It only asks whether somebody is there, and a client can end everything if nobody is.
+        if self.method == "ping" && refusal.is_too_many() {
+            return self.result(json!({}));
+        }
         if self.method != "tools/call" {
             let words = refusal.for_the_human();
             return error(self.id.as_ref(), REFUSED, &words, Some(refusal));
@@ -156,28 +194,31 @@ impl Message {
         // An agent reads what its tool returns. Of an error of the protocol many clients show it the message only. There
         // is no structured content, because some clients compare that with what the tool promises for a success.
         let text = json!(refusal).to_string();
-        let mut result = json!({"content": [{"type": "text", "text": text}], "isError": true});
+        self.result(json!({"content": [{"type": "text", "text": text}], "isError": true}))
+    }
+
+    fn result(&self, mut result: Value) -> Vec<u8> {
         if self.version().is_some() {
             result["resultType"] = "complete".into();
         }
-        self.result(result)
-    }
-
-    fn result(&self, result: Value) -> Value {
-        json!({"jsonrpc": "2.0", "id": self.id, "result": result})
+        answer(self.id.as_ref(), "result", &result)
     }
 }
 
 /// Without an id if there is none, as the port does it.
-fn error(id: Option<&Value>, code: i32, message: &str, data: Option<&Refusal>) -> Value {
-    let mut error = json!({"jsonrpc": "2.0", "error": {"code": code, "message": message}});
-    if let Some(id) = id {
-        error["id"] = id.clone();
-    }
+fn error(id: Option<&Id>, code: i32, message: &str, data: Option<&Refusal>) -> Vec<u8> {
+    let mut error = json!({"code": code, "message": message});
     if let Some(data) = data {
-        error["error"]["data"] = json!(data);
+        error["data"] = json!(data);
     }
-    error
+    answer(id, "error", &error)
+}
+
+/// Put together as text, because a [`Value`] would count with the id.
+fn answer(id: Option<&Id>, what: &str, is: &Value) -> Vec<u8> {
+    let id = id.map(|Id(written)| format!(r#""id":{written},"#));
+    let id = id.unwrap_or_default();
+    format!(r#"{{"jsonrpc":"2.0",{id}"{what}":{is}}}"#).into_bytes()
 }
 
 /// What the app has sent.
@@ -253,12 +294,13 @@ impl Heard {
     }
 
     fn with_the_id(bytes: &[u8], asked: &Message) -> Self {
-        match serde_json::from_slice::<Value>(bytes) {
-            Ok(mut answer) => {
-                answer["id"] = json!(asked.id);
-                Self::Answer(answer.to_string().into_bytes(), None)
-            }
-            Err(_) => Self::Nothing,
+        let Ok(mut answer) = serde_json::from_slice::<BTreeMap<String, Box<RawValue>>>(bytes)
+        else {
+            return Self::Nothing;
+        };
+        if let Some(Id(id)) = &asked.id {
+            answer.insert("id".to_owned(), id.clone());
         }
+        serde_json::to_vec(&answer).map_or(Self::Nothing, |answer| Self::Answer(answer, None))
     }
 }

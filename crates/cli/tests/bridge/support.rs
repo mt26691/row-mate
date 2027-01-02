@@ -172,7 +172,10 @@ impl App {
             let Some(id) = asked.get("id") else {
                 return reply(&mut client, 202, "", "").await;
             };
-            let result = json!({"is": asked["method"]});
+            let mut result = json!({"is": asked["method"]});
+            if asked["method"] == "initialize" {
+                result["protocolVersion"] = asked["params"]["protocolVersion"].clone();
+            }
             let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
             reply(&mut client, 200, "application/json", &answer.to_string()).await;
         })
@@ -183,7 +186,7 @@ impl App {
     pub async fn takes_another_port(&mut self) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         self.port = listener.local_addr().unwrap().port();
-        self.says(&format!("{}\n", self.port));
+        self.says(&opening(self.port));
         let (heard, does) = (self.heard.clone(), self.does.clone());
         self.calls = JoinSet::new();
         self.calls.spawn(async move {
@@ -233,6 +236,12 @@ impl App {
         })
         .await;
     }
+}
+
+/// What the app says of a port, never twice the same.
+pub fn opening(port: u16) -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    format!("{port} {:016x}\n", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// `kind` can be empty, because the port does not say it of everything.

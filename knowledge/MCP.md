@@ -12,14 +12,16 @@ Status: proposal, reviewed independently on 2027-01-01. Requirements are in `BRI
 
 A small separate program that copies messages between standard input and the app's HTTP port.
 
-- It finds the app through a file in the user's data folder with port and process id, readable only by the user.
+- It asks the running app for its port before each call, over the socket `tandem.sock` in the user's data folder. To the word `port` the app says `7433 0f3a9c52d4e1b687`, or `none`. The second part is another one each time that a port opens, also after a restart: with it the bridge knows that nobody else had the port between its two questions (`SECURITY.md`). The app's side is T318. There is no file with a port, because one that a crash leaves behind leads to whoever has that port now.
 - Its token comes from `TANDEM_TOKEN`, which the setup screen writes into the client's configuration.
 - If the app is not running, every call returns `source_unavailable` with "Open Tandem, then try again".
 - **How a tool says no:** in its result, with `isError` and the JSON of "Errors" as text. Many clients show an agent only the message of an error of the protocol. There is no structured content, because some clients compare it with what the tool promises for a success. Every other request gets an error of JSON-RPC with the number that the port uses, and its message is a sentence for the human.
-- **A client may be there before Tandem.** While the app is closed, the bridge answers `initialize` itself, and nothing else: a client without that answer gives the server up until somebody starts it again. When Tandem opens, the bridge sends `notifications/tools/list_changed`, and the client gets its tools. A client that knows no `initialize` has to connect again.
+- **A client may be there before Tandem.** While the app is closed, the bridge answers `initialize` itself, and nothing else: a client without that answer gives the server up until somebody starts it again. It does the same while the port is open and cannot answer, such as with 429 or 503. Then it greets the app every 2 s† with what the client said, and only when that works it sends `notifications/tools/list_changed`, and the client gets its tools. An open port alone is too early, and the news comes once. A client that knows no `initialize` has to connect again.
 - **Cancelling closes the connection** to the app, which is what the port understands. The client gets no answer to that request any more.
 - **Nothing is sent twice.** If a connection ends before the answer, the hint says that Tandem may have done it.
-- **The limits are those of the port,** and the agent reads what the port says. A line of more than 4 MiB† is thrown away without being read, so its answer has no id.
+- **The limits are those of the port,** and the agent reads what the port says. Two of them hold in the bridge too, so that nothing piles up there: a request above 256 KiB is refused at once, with its id, and so is a request while 64† others wait. A `ping` gets its answer also then, because it only asks whether somebody is there. A line of more than 4 MiB† is thrown away without being read, so its refusal has no id. An answer above 4 MiB is refused, and the hint says that Tandem may have done it.
+- **A client that does not read holds up nothing.** It can still cancel, and the bridge still ends within a second. Of the bridge's own refusals it loses what is beyond 1 MiB† unread.
+- **An id comes back as it was written,** also a number with more digits than a program counts with.
 - It starts nothing, writes no log, and takes no argument but `mcp`. When the client closes its end, it waits up to 1 s† for answers and ends.
 - macOS file systems usually ignore case, so `Tandem` and `tandem` cannot share a folder in the app bundle. The bridge goes to `Contents/Resources/bin/tandem`.
 

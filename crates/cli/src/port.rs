@@ -18,7 +18,7 @@ use tokio::{net::TcpStream, time::timeout};
 
 use crate::{
     message::Message,
-    place::{PATIENCE, Place},
+    place::{Opening, PATIENCE, Place},
     refusal::Refusal,
 };
 
@@ -39,11 +39,6 @@ impl Port {
         }
     }
 
-    /// Returns when agents can call.
-    pub async fn is_open(&self) -> bool {
-        self.place.port().await.is_ok()
-    }
-
     /// Sends one message, and `read` gets what comes back. If this is dropped, the connection is closed, and so the app
     /// hears that nobody waits any more.
     pub async fn call<T>(
@@ -54,12 +49,12 @@ impl Port {
         read: impl AsyncFnOnce(Response<Incoming>) -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
         let token = self.token.clone().ok_or(Refusal::NO_TOKEN)?;
-        let (port, stream) = self.connect().await?;
+        let (opening, stream) = self.connect().await?;
         // The system would hold the end of a request back to send more at once.
         let _ = stream.set_nodelay(true);
         let lost = |_| Refusal::LOST;
         let (mut app, connection) = http1::handshake(TokioIo::new(stream)).await.map_err(lost)?;
-        let request = request(port, token, message, version, line).ok_or(Refusal::LOST)?;
+        let request = request(opening.port, token, message, version, line).ok_or(Refusal::LOST)?;
         tokio::select! {
             answer = async { read(app.send_request(request).await.map_err(lost)?).await } => answer,
             // It can be over before all that came is read.
@@ -67,17 +62,17 @@ impl Port {
         }
     }
 
-    /// The port is asked for once more before anything is sent. Tandem says that it has none before it closes one, so if
-    /// it says the same again, nobody else can have taken this connection in between.
-    async fn connect(&self) -> Result<(NonZeroU16, TcpStream), Refusal> {
-        let mut port = self.place.port().await?;
+    /// The port is asked for once more before anything is sent. Tandem says that it has none before it closes one. So if it
+    /// names the same opening again, the port was open all the time, and nobody else can have taken this connection.
+    async fn connect(&self) -> Result<(Opening, TcpStream), Refusal> {
+        let mut opening = self.place.opening().await?;
         for _ in 0..MOVES {
-            let connect = TcpStream::connect((Ipv4Addr::LOCALHOST, port.get()));
+            let connect = TcpStream::connect((Ipv4Addr::LOCALHOST, opening.port.get()));
             let stream = timeout(PATIENCE, connect).await;
-            let now = self.place.port().await?;
+            let now = self.place.opening().await?;
             match stream {
-                Ok(Ok(stream)) if now == port => return Ok((port, stream)),
-                _ => port = now,
+                Ok(Ok(stream)) if now == opening => return Ok((opening, stream)),
+                _ => opening = now,
             }
         }
         Err(Refusal::SILENT)
