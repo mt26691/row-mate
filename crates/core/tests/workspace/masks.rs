@@ -258,6 +258,21 @@ fn a_mask_is_found_by_its_name_also_if_an_unmasked_column_had_the_number() {
     assert!(!masks.is_shown(&restored));
 }
 
+/// The one rule is found by its number and the other by its name.
+#[test]
+fn of_two_reasons_the_one_of_the_human_counts() {
+    let had = MaskRule::HadName {
+        name: "email".into(),
+        until: Some(now()),
+    };
+    let masks = masks([
+        (column(1, 3, "contact"), had),
+        (column(1, 5, "note"), by_hand()),
+    ]);
+    let why = masks.reason(&column(1, 3, "note"));
+    assert_eq!(why, Some(MaskReason::ByHand { since: now() }));
+}
+
 /// Otherwise the mask would end with the word.
 #[test]
 fn what_the_human_has_masked_stays_theirs_whatever_word_gets_into_the_name() {

@@ -38,7 +38,8 @@ impl Workspace {
     }
 
     /// What the next start would open again, because it could not be saved. Agents are stopped for as long as there is
-    /// something, and whoever quits now has to be told. What opens most comes first. Empty while saving works: then it takes a moment at most.
+    /// something, and whoever quits now has to be told. What opens most comes first. Empty while saving works: then it
+    /// takes a moment at most.
     pub fn comes_back(&self) -> Vec<ComesBack> {
         let mut all = Vec::new();
         if let (Ok(now), StorageState::NotSaved(_)) = (&self.agents, self.agent_storage) {

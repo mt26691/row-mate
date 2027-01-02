@@ -120,6 +120,11 @@ async fn while_agents_are_paused_they_hear_that_and_nothing_else() {
     app.press(Command::PauseAgents { pause: true });
     assert_eq!(view.identify(&token), Ok(client));
     refused(&view, client, Reason::Paused).await;
+    // That agents are paused is nothing for somebody who is none.
+    let (stranger, _) = new_token().unwrap();
+    let unknown = Reason::UnknownClient;
+    assert_eq!(view.identify(&stranger), Err(unknown.clone().into()));
+    refused(&view, ClientId::new(77), unknown).await;
     app.press(Command::PauseAgents { pause: false });
     refused(&view, client, Reason::NotBuilt).await;
 }
