@@ -675,6 +675,8 @@ impl Bar {
             .when_some(tab, |drawn, tab| {
                 let tabs = self.tabs.clone();
                 let ghost = (name, item.icon, width);
+                let menu = tabs.upgrade().map(|tabs| tabs.read(cx).menu.is_some());
+                let has_menu = menu.unwrap_or_default();
                 drawn
                     .on_mouse_down(
                         MouseButton::Right,
@@ -683,7 +685,10 @@ impl Bar {
                             cx.emit(BarEvent::Menu(tab, event.position));
                         }),
                     )
-                    .tooltip(move |window, cx| tip(&tabs, tab, window, cx))
+                    // It would lie over the menu, which opens where the mouse is.
+                    .when(!has_menu, |drawn| {
+                        drawn.tooltip(move |window, cx| tip(&tabs, tab, window, cx))
+                    })
                     .on_drag(Dragged(tab), move |_, offset, _, cx| {
                         let (name, icon, width) = ghost.clone();
                         cx.new(|_| Ghost {

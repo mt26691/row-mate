@@ -40,6 +40,23 @@ fn a_human_reads_what_is_written() {
     assert_eq!(PostgresLanguage.build(&here), "SELECT * FROM \"order\";");
 }
 
+#[test]
+fn a_name_alone_is_written_as_in_a_statement() {
+    let name = |schema: Option<&str>, name: &str| {
+        PostgresLanguage.name(&RelationRef {
+            number: None,
+            schema: schema.map(Into::into),
+            name: name.into(),
+        })
+    };
+    assert_eq!(name(Some("public"), "orders"), "public.orders");
+    assert_eq!(
+        name(Some("Sales"), "Order \"Items\""),
+        "\"Sales\".\"Order \"\"Items\"\"\""
+    );
+    assert_eq!(name(None, "user"), "\"user\"");
+}
+
 /// The list of words is a copy, and every version of the server has its own.
 #[tokio::test]
 async fn the_words_are_those_of_the_servers() {

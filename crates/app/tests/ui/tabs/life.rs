@@ -249,6 +249,19 @@ fn a_tab_that_is_dropped_somewhere_else_stays(cx: &mut TestAppContext) {
     assert!(!there(&opened, "tab-drop", cx));
 }
 
+/// Most people press the button before the tooltip has come.
+#[gpui_kit::test]
+fn a_tooltip_does_not_lie_over_the_menu(cx: &mut TestAppContext) {
+    let opened = three().open(cx);
+    opened.look(cx, |window, cx| window.hover(tab(1), cx));
+    press_button(&opened, tab(1), MouseButton::Right, cx);
+    opened.pass(cx, Duration::from_secs(1));
+    opened.look(cx, |window, _| {
+        assert!(!window.find_all_by_role(Role::MenuItem).is_empty());
+    });
+    assert_eq!(says(&opened, "tab-tip", cx), None);
+}
+
 #[gpui_kit::test]
 fn the_menu_of_a_tab_has_what_can_be_done_with_it(cx: &mut TestAppContext) {
     let opened = three()

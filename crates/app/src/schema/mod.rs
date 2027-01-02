@@ -22,7 +22,7 @@ mod key;
 mod message;
 mod place;
 pub(crate) mod rows;
-pub(crate) mod says;
+mod says;
 #[cfg(test)]
 mod tests;
 mod typing;

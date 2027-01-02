@@ -4,10 +4,7 @@
 //! server, which is in any language.
 
 use super::foreign;
-use crate::{
-    schema::says::written,
-    strings::{errors as text, form::Words},
-};
+use crate::strings::{errors as text, form::Words};
 use std::slice::from_ref;
 use tandem_core::{DatabaseError, RelationRef, Run, RunEnd, RunError, RunState, Source, Timestamp};
 use tandem_runtime::{CatalogView, Known, Missing, Reading, Runtime};
@@ -53,7 +50,7 @@ pub(super) fn look(run: &Run, source: &Source, runtime: &Runtime) -> Looked {
                 schema: Some(schema.into()),
                 name: name.into(),
             };
-            written(&name, &*runtime.language(&source.config))
+            runtime.language(&source.config).name(&name)
         };
         said(kind, run, &view, missing, write)
     });
