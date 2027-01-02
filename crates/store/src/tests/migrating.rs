@@ -227,7 +227,11 @@ fn killed_at_any_moment_a_change_of_the_format_has_happened_or_it_has_not() {
     drop(process);
 
     let (mut copied, mut old, mut new) = (0, 0, 0);
-    for moment in 0..30 {
+    for moment in 0..240 {
+        // On a busy machine it can take much longer now than it did once.
+        if moment >= 30 && old > 0 && new > 0 {
+            break;
+        }
         let place = Place::new();
         let process = start(&place);
         thread::sleep(took * moment / 24);

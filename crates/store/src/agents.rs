@@ -54,9 +54,10 @@ impl AgentStore for Store {
             };
             Ok((there, forgets))
         })?;
-        if forgets {
-            self.database.empty_journal()?;
-        }
+        let mut saved = match forgets {
+            true => self.database.empty_journal(),
+            false => Ok(()),
+        };
         let gone = there.keys().filter(|id| !now.policies.contains_key(id));
         let gone = gone.map(|id| (*id, None));
         let changed = now.policies.iter().filter(|(id, policy)| {
@@ -65,10 +66,11 @@ impl AgentStore for Store {
         });
         let changed = changed.map(|(id, policy)| (*id, Some(&**policy)));
         // One that is refused is no reason to leave another source open.
-        gone.chain(changed).fold(Ok(()), |saved, (id, policy)| {
+        for (id, policy) in gone.chain(changed) {
             let this = self.database.write(|data| save_policy(data, id, policy));
-            saved.and(this)
-        })
+            saved = saved.and(this);
+        }
+        saved
     }
 }
 
