@@ -19,9 +19,9 @@ flowchart TD
   policy["policy: gate, masking rules"]
   capi["connector-api: Connector trait"]
   pg["connector-postgres"]
-  bq["connector-bigquery (new)"]
+  bq["connector-bigquery"]
   gc["connector-gcloud"]
-  google["google (new): starts gcloud and bq, finds databases"]
+  google["google: starts gcloud and bq, finds databases"]
   core["core: Workspace, commands, events"]
   testkit["testkit"]
   desktop --> app & mcp & runtime & store & policy & pg & bq & gc & google
@@ -366,8 +366,14 @@ pub struct InstanceLink {                     // PostgresConfig::instance: Optio
     pub name: InstanceName,                   // AlloyDb { project, region, cluster, instance } or CloudSql { project, region, instance }
     pub id: Option<String>,                   // None is never the same instance as another
     pub way: Way,                             // Private, Public, ByHand
-    pub certificate: Option<GoogleCertificate>,   // the authority as text, and the DNS name if others share that authority
+    pub certificate: Option<GoogleCertificate>,   // Own { authority } or Shared { authority, dns_name }, so neither can be taken for the other
 }
+pub struct FoundInstances {                   // what one service says about one project
+    pub instances: Vec<FoundInstance>,        // what it is, its two addresses, its certificate, whom it lets in, `needs_proxy()`
+    pub silent: SilentRegions,                // Named(regions), or NeverSaid for Cloud SQL
+    pub not_postgres: NotPostgres,            // how many of MySQL and SQL Server
+}
+pub enum Presence { There, NotFound }         // only NotFound means gone; "could not be checked" is a CloudRefusal
 pub struct BigQueryConfig {                   // no password, and agents are always Off
     pub account: String, pub project: String, pub shown: Vec<String>, pub dataset: Option<String>,
     pub limits: CostLimits,                   // ask above, refuse above, price per TiB if the human typed one
@@ -396,12 +402,13 @@ pub trait Cloud {                             // `google` implements it, `runtim
     async fn accounts(&self) -> Result<Vec<CloudAccount>, CloudRefusal>;
     async fn projects(&self, account: &str) -> Result<Vec<CloudProject>, CloudRefusal>;
     async fn instances(&self, of: &CloudPlace, service: CloudService) -> Result<FoundInstances, CloudRefusal>;
-    async fn is_there(&self, account: &str, name: &InstanceName) -> Result<bool, CloudRefusal>;
+    async fn is_there(&self, account: &str, name: &InstanceName) -> Result<Presence, CloudRefusal>;
 }
 ```
 
 - **`Capabilities`** says what `app` shows: new are `password`, `estimate` and `rows_later`. `cancel` becomes `Option<Duration>`, the time that a server has to answer one: 5 seconds for PostgreSQL, 30 for BigQuery. `databases`, `estimate` and `read` have a default body that reports a fault of ours: nobody calls the last two without their capability, and the first only for an instance that Google named.
 - **A cancel is recognised by its cause,** `DatabaseCause::Cancelled`, and no longer by the code `57014`.
+- **What an instance is and what Google said about it is in `core`,** not only the link of a source, because `core` remembers a look and compares two of them. `connector-api` hands it on and adds the calls. Whether it is the same instance is asked with `InstanceLink::is_same_instance`, never with `==`: two unknown ids are equal and say nothing.
 - **`CloudRefusal`** is in `core`, one case for each text of GCP-6, and is also a cause of `ConnectError`. So an expired login reads the same in a list, in a test and in a run. `ConnectCause::NoAnswer` is new too: today silence is among the others.
 - **The password** of a source without one is `PasswordState::NotNeeded`. The runtime then asks neither the keychain nor the human.
 - **Two configs lead to the same place** if they differ only in `CostLimits`. Sessions, catalog and estimates compare the place, or a new price would throw the catalog away.
@@ -465,13 +472,6 @@ What was seen in a project is kept as a **look**: account, time, and name, id, k
 ### BigQuery connector
 
 See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The connector keeps the shells, one for each pair of account and paying project, so a `Session` is only a handle and opens at once. `connect` starts the shell in the background. Its module `raw` reads the answers of the API, `values` makes rows of them, `jobs` checks, starts, watches and cancels, `catalog` and `language` are what they are in `connector-postgres`.
-
-**Rules for `google` and `connector-bigquery`,** until `CRATES.md` has them:
-
-- No shell string, no token, no change of the configuration, and nothing that switches on an API. `--quiet` and `--bigqueryrc=/dev/null` are in every call.
-- A statement goes in through the input of the process. A limit of 0 is never passed on, because `bq` drops it in silence.
-- No job without an id that is on the disk, and no second job for one run.
-- Tests use the fakes of `testkit`. Nothing here ever speaks to Google's real servers.
 
 ### Logs
 
