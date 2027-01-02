@@ -6,7 +6,7 @@
 //! | the tree or a search | [`FakeConnector::set_catalog`] with [`table`] and [`schema_list`] |
 //! | what Google says | [`FakeCloud`] with [`alloy_db`] and [`cloud_sql`] |
 //! | what calls `gcloud` | [`FakeGoogle`], a program that plays it and writes down each call |
-//! | the workspace | [`Headless`] |
+//! | the workspace, and what agents see of it | [`Headless`], [`FixedVerdict`] for another gate than the real one |
 //! | a connector | [`contract`], [`Collector`] for the rows |
 //! | SQL on real servers | [`on_each_version`], [`Database`] |
 //! | a connection that fails | [`DifficultServer`] |
@@ -27,6 +27,7 @@ mod google;
 mod headless;
 mod script;
 mod servers;
+mod verdict;
 mod watch;
 
 pub use collector::{AtLimit, Collector};
@@ -41,9 +42,11 @@ pub use google::{FakeGoogle, GoogleCall, GoogleCase, GoogleInput};
 pub use headless::Headless;
 pub use script::{Script, column, connect_error, database_error, records, script};
 pub use servers::Login;
+pub use verdict::FixedVerdict;
 pub use watch::Watch;
 
 // For crates that must not depend on them themselves, such as `app`.
 pub use arrow;
 pub use tandem_connector_api as connector_api;
 pub use tandem_core as core;
+pub use tandem_policy as policy;

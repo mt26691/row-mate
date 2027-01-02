@@ -30,11 +30,12 @@ use tandem_app::{
 };
 use tandem_core::{
     ClosedTab, Command, Environment, GroupName, Layout, NoRun, PasswordState, PostgresConfig,
-    Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored,
-    StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable, UnreadableSource, WindowPlace,
+    Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, StoreError,
+    Stored, StoredAgents, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
+    UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
-use tandem_testkit::FakeConnector;
+use tandem_testkit::{FakeConnector, policy::Gate};
 
 /// What is there before the window opens.
 pub struct Given {
@@ -44,6 +45,7 @@ pub struct Given {
     unreadable: Vec<UnreadableSource>,
     stored: StoredWorkspace,
     set_aside: Option<SetAside>,
+    agents_are_readable: bool,
 }
 
 impl Given {
@@ -55,7 +57,15 @@ impl Given {
             unreadable: Vec::new(),
             stored: StoredWorkspace::default(),
             set_aside: None,
+            agents_are_readable: true,
         }
+    }
+
+    /// The file says something about agents that this version does not understand.
+    pub fn agents_not_readable(mut self) -> Self {
+        self.agents_are_readable = false;
+        self.store.damage_agents();
+        self
     }
 
     /// A stored source. The first one has the id 1, the next one 2.
@@ -162,6 +172,7 @@ impl Given {
             revision: Revision::FIRST,
             run: Some(RunId::new(1_000 + number)),
             no_run: NoRun::Never,
+            opened_by: None,
         };
         tab.into()
     }
@@ -189,10 +200,16 @@ impl Given {
                 },
                 workspace: self.stored.clone(),
                 set_aside: self.set_aside.clone(),
+                agents: match self.agents_are_readable {
+                    true => Ok(StoredAgents::default()),
+                    false => Err(StoreError::NotReadable),
+                },
+                ..Stored::default()
             },
             runtime,
             answers,
             ids,
+            gate: Box::new(Gate),
             account: Box::new(|source| format!("3f00c9/{source}")),
         };
         (wiring, tokio)

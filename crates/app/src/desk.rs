@@ -24,9 +24,8 @@ use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, W
 use on_disk::SourcesOnDisk;
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Effect, Envelope, Event, Layout, PasswordState, Rejection, Removal,
-    Reply, Side, SourceChange, SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId,
-    Workspace,
+    Actor, Applied, Command, Effect, Envelope, Event, Layout, PasswordState, PolicyGate, Rejection,
+    Removal, Reply, Side, SourceChange, SourceId, Stored, StoredWorkspace, Tab, TabId, Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -43,6 +42,8 @@ pub struct Wiring {
     pub answers: Answers,
     /// The same that the runtime uses.
     pub ids: Ids,
+    /// What `policy` says about agents, which this crate does not know.
+    pub gate: Box<dyn PolicyGate>,
     /// Under which account the keychain has the password of a source. For the screen alone, and never for a log.
     pub account: Account,
 }
@@ -83,6 +84,7 @@ pub struct Desk {
     workspace: Workspace,
     runtime: Runtime,
     ids: Ids,
+    gate: Box<dyn PolicyGate>,
     account: Account,
     /// What the disk has of the tabs until something is saved: only what could be read from it.
     read: Arc<StoredWorkspace>,
@@ -102,15 +104,18 @@ impl Desk {
             runtime,
             answers,
             ids,
+            gate,
             account,
         } = wiring;
         let read = Arc::new(stored.workspace.clone());
         let workspace = Workspace::new(stored);
+        runtime.publish(workspace.snapshot());
         cx.new(|cx| Self {
             sources: SourcesOnDisk::new(&workspace),
             workspace,
             runtime,
             ids,
+            gate,
             account,
             read,
             passwords: Vec::new(),
@@ -193,6 +198,14 @@ impl Desk {
         unsaved
     }
 
+    /// Those whose removal has not ended. Until then the next start would have them again.
+    pub fn sources_that_go(&self) -> Vec<SourceId> {
+        let unreadable = self.workspace.unreadable_sources().iter();
+        let all = self.workspace.sources().map(|one| one.id);
+        let all = all.chain(unreadable.map(|one| one.id));
+        all.filter(|source| self.goes(*source)).collect()
+    }
+
     fn goes(&self, source: SourceId) -> bool {
         self.workspace.removal(source) == Some(Removal::UnderWay)
     }
@@ -211,31 +224,18 @@ impl Desk {
         saving.any(|one| !self.goes(one)) || waiting.any(|one| !self.goes(one))
     }
 
-    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form. Without a
-    /// command, because nothing changes, and because none of them saves a group again that stays as it is.
+    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form.
     ///
     /// Also what is no reason to ask anybody: where the password is. The next start would ask for one that it has.
-    pub fn save_sources_again(&mut self) {
-        let unsaved = self.unsaved_sources();
-        let is_idle = |source: SourceId| !self.sources.is_at_work_on(source) && !self.goes(source);
-        let readable = self.workspace.sources();
-        let readable = readable.filter(|one| {
-            let lacks_something = unsaved.contains(&one.id) || !self.workspace.is_saved(one.id);
-            lacks_something && is_idle(one.id)
-        });
-        let mut effects: Vec<_> = readable.cloned().map(Effect::SaveSource).collect();
-        let unreadable = self.workspace.unreadable_sources().iter();
-        let unreadable: Vec<_> = unreadable
-            .filter(|one| unsaved.contains(&one.id) && is_idle(one.id))
-            .cloned()
-            .collect();
-        if !unreadable.is_empty() {
-            effects.push(Effect::SaveSources(StoredSources {
-                readable: Vec::new(),
-                unreadable,
-            }));
+    pub fn save_sources_again(&mut self, cx: &mut Context<Self>) {
+        let mut again = self.unsaved_sources();
+        let others = self.workspace.sources().map(|one| one.id);
+        again.extend(others.filter(|one| !self.workspace.is_saved(*one) && !self.goes(*one)));
+        again.retain(|source| !self.sources.is_at_work_on(*source));
+        if !again.is_empty() {
+            // Nobody refuses that.
+            let _ = self.send(Command::SaveSourcesAgain { sources: again }, cx);
         }
-        self.carry_out(effects);
     }
 
     /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
@@ -264,8 +264,9 @@ impl Desk {
             reply,
             events,
             effects,
-        } = self.workspace.apply(envelope)?;
+        } = self.workspace.apply(envelope, &*self.gate)?;
         self.carry_out(effects);
+        self.runtime.publish(self.workspace.snapshot());
         for event in events {
             cx.emit(event);
         }
@@ -320,6 +321,11 @@ impl Desk {
                 if *state == PasswordState::Saving {
                     self.passwords.retain(|waiting| *waiting != source);
                 }
+                cx.emit(Event::StorageChanged);
+                false
+            }
+            // Whoever wants to quit waits for it.
+            SourceChange::Removed(_) => {
                 cx.emit(Event::StorageChanged);
                 false
             }

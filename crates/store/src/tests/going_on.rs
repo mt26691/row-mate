@@ -8,11 +8,14 @@ use std::process::{self, Command};
 use std::time::{Duration, SystemTime};
 
 use tandem_core::{
-    GroupName, Source, SourceStore, StoreError, Stored, StoredWorkspace, Tab, WorkspaceId,
+    AgentStore, AuditEntry, AuditLog, ClientId, Decision, GroupName, Reason, Request, Source,
+    SourceStore, StoreError, Stored, StoredAgents, StoredWorkspace, Tab, UnknownPart, WorkspaceId,
     WorkspaceStore,
 };
 
+use super::audit::call;
 use super::passwords::{has, log_everything};
+use super::saved_agents::{agents, client, policy};
 use super::saved_workspaces::{tab, workspace};
 use super::speed::{text, written};
 use super::trouble::{damaged, damages};
@@ -48,6 +51,7 @@ fn a_damaged_file_is_set_aside_and_the_app_starts_empty() {
                 sources,
                 workspace,
                 set_aside,
+                ..
             } = store.stored().unwrap();
             assert_eq!(sources, Vec::new().into(), "{name}");
             assert_eq!(workspace, StoredWorkspace::empty(ID), "{name}");
@@ -186,7 +190,8 @@ fn saves_tabs_and_ends() {
     }
 }
 
-/// What is stored can be read, what is new is refused, and both change when `open_up` has run.
+/// What is stored can be read, what is new is refused, and both change when `open_up` has run. For agents that is all
+/// they need: they stop when their calls cannot be recorded, and go on without a restart.
 fn goes_on_reading(data: &Path, open_up: impl FnOnce()) {
     let store = leniently(data).unwrap();
     let old = workspace([tab(2, "before")]);
@@ -198,7 +203,17 @@ fn goes_on_reading(data: &Path, open_up: impl FnOnce()) {
     };
     check();
     let typed = workspace([tab(2, "typed"), tab(3, "typed")]);
+    let (one, nobody) = (ClientId::new(5), StoredAgents::default());
+    let connected = agents([client(5, "one")], [(1, policy(1))]);
     for _ in 0..2 {
+        assert_eq!(store.record(&call(one, 1)), Err(StoreError::NotWritable));
+        assert_eq!(store.last_calls(one, 9), Ok(vec![]));
+        // The first one asks only whether it would work.
+        for now in [&nobody, &connected] {
+            let saved = store.save_agents(now, Some(&nobody));
+            assert_eq!(saved, Err(StoreError::NotWritable));
+        }
+        assert_eq!(store.agents(), Ok(nobody.clone()));
         // The first one is how the runtime asks at the start.
         for now in [&old, &typed] {
             let saved = store.save_workspace(now, Some(&old));
@@ -212,12 +227,16 @@ fn goes_on_reading(data: &Path, open_up: impl FnOnce()) {
     open_up();
     store.save_workspace(&typed, Some(&old)).unwrap();
     store.save_source(&source(9)).unwrap();
+    store.record(&call(one, 1)).unwrap();
+    store.save_agents(&connected, Some(&nobody)).unwrap();
     // Now it holds the lock like any other.
     assert_eq!(Store::open(data).err(), Some(OpenError::InUse));
     drop(store);
     let stored = Store::open(data).unwrap().stored().unwrap();
     assert_eq!(stored.workspace, typed);
     assert_eq!(stored.sources.readable.len(), 2);
+    assert_eq!(stored.agents, Ok(connected));
+    assert_eq!(stored.last_calls.len(), 1);
 }
 
 /// As somebody who may not write everywhere, because an administrator may.
@@ -393,6 +412,7 @@ fn has_all_kinds_of_trouble() {
 
     let store = leniently(&data).unwrap();
     save(&store, None).unwrap();
+    has_trouble_with_agents(&store);
     let wrong = workspace([tab(1, MARKER), tab(2, "x"), tab(3, MARKER)]);
     let more = workspace([tab(1, "x"), tab(3, &MARKER.repeat(100_000))]);
     assert!(store.save_workspace(&more, Some(&wrong)).is_err());
@@ -418,6 +438,62 @@ fn has_all_kinds_of_trouble() {
     save(&store, None).unwrap();
 }
 
+fn has_trouble_with_agents(store: &Store) {
+    let marked = || MARKER.into();
+    let now = agents([client(5, MARKER)], [(1, policy(1))]);
+    store.save_agents(&now, None).unwrap();
+    let asked = [
+        Request::SchemaSearch { text: marked() },
+        Request::SchemaDescribe {
+            names: vec![marked()],
+        },
+    ];
+    let unknown = UnknownPart::Setting(Some(MARKER.to_owned()));
+    let entry = |asked| AuditEntry {
+        name: marked(),
+        asked,
+        decision: Decision::Refused(Reason::NotKnown([unknown.clone()].into())),
+        ..call(ClientId::new(5), 1)
+    };
+    let [first, second] = asked.map(entry);
+    store.record(&first).unwrap();
+    let write = |sql: &str| {
+        let written = store.database.write(|data| data.execute_batch(sql));
+        written.unwrap();
+    };
+    // The words of SQLite's own error, which could have been those of a value.
+    let refuse = |table: &str| {
+        let refuse = format!("BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, '{MARKER}'); END");
+        write(&format!("CREATE TRIGGER no_{table} {refuse}"));
+    };
+    for table in ["agent_call", "client", "policy"] {
+        refuse(table);
+    }
+    assert!(store.record(&second).is_err());
+    let statement = AuditEntry {
+        statement: Some(marked()),
+        ..second
+    };
+    assert!(store.record(&statement).is_err());
+    let another = agents([client(6, MARKER)], [(1, policy(2))]);
+    assert!(store.save_agents(&another, Some(&now)).is_err());
+    let another = agents([client(5, MARKER)], [(1, policy(2))]);
+    assert!(store.save_agents(&another, Some(&now)).is_err());
+    for table in ["agent_call", "client", "policy"] {
+        write(&format!("DROP TRIGGER no_{table}"));
+    }
+
+    write(&format!("UPDATE policy SET mode = '{MARKER}'"));
+    assert_eq!(store.agents(), Err(StoreError::NotReadable));
+    write(&format!(
+        "INSERT INTO agent_call (at, client, name, asked, decision, took)
+        VALUES (2, 5, '{MARKER}', '\"{MARKER}\"', '', 0)"
+    ));
+    let read = store.last_calls(ClientId::new(5), 9);
+    assert_eq!(read, Err(StoreError::NotReadable));
+    println!("{first:?} {now:?}");
+}
+
 #[test]
 fn nothing_that_a_human_wrote_gets_into_the_log() {
     let place = Place::new();
@@ -432,6 +508,9 @@ fn nothing_that_a_human_wrote_gets_into_the_log() {
         "set aside",
         "kept a copy",
         "cannot read a source",
+        "cannot read the rules for a source",
+        "cannot read a call",
+        "no place for a statement",
     ] {
         assert_eq!(has(&files, expected), ["tandem.log"], "{expected}");
     }

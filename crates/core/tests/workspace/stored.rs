@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tandem_core::*;
 
-use crate::desk::{Desk, edit, edit_tab, open_tab, source, tally};
+use crate::desk::{Desk, edit, edit_tab, nobody_asks, open_tab, source, tally};
 
 fn tab(id: u64) -> Tab {
     Tab {
@@ -17,6 +17,7 @@ fn tab(id: u64) -> Tab {
         revision: Revision::new(12),
         run: None,
         no_run: NoRun::Never,
+        opened_by: None,
     }
 }
 
@@ -36,7 +37,7 @@ fn workspace(tabs: Vec<Tab>, layout: Layout) -> Workspace {
             layout,
             ..StoredWorkspace::default()
         },
-        set_aside: None,
+        ..Stored::default()
     })
 }
 
@@ -63,7 +64,7 @@ fn everything_is_there_again_and_no_id_is_given_twice() {
             },
             ..StoredWorkspace::default()
         },
-        set_aside: None,
+        ..Stored::default()
     };
     let mut desk = Desk::with(stored.clone());
     assert_eq!(desk.id(), WorkspaceId::FIRST);
@@ -220,12 +221,12 @@ fn what_did_not_change_is_still_the_one_that_was_read() {
             tabs: stored.clone(),
             ..StoredWorkspace::default()
         },
-        set_aside: None,
+        ..Stored::default()
     });
     let now = Timestamp::from_micros(0);
     let typed = edit_tab(stored[0].id, stored[0].revision, vec![edit(0, 0, "x")]);
     let envelope = Envelope::new(CommandId::new(9), Actor::Human, now, typed);
-    let applied = workspace.apply(envelope).unwrap();
+    let applied = workspace.apply(envelope, &nobody_asks()).unwrap();
     let [Effect::SaveWorkspace(saved)] = &applied.effects[..] else {
         panic!("{applied:?}")
     };

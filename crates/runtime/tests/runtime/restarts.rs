@@ -9,10 +9,12 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use tandem_core::{
-    Command, Environment, GroupName, KeepPassword, PasswordAnswer, PasswordChange, PasswordState,
-    Removal, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
-    StoredWorkspace, WorkspaceId, WorkspaceStore,
+    AgentStore, AuditEntry, AuditLog, ClientId, Command, Environment, GroupName, KeepPassword,
+    PasswordAnswer, PasswordChange, PasswordState, Removal, Secret, Source, SourceConfig, SourceId,
+    SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace, Timestamp, WorkspaceId,
+    WorkspaceStore,
 };
+use tandem_policy::Gate;
 use tandem_testkit::script;
 use tokio::runtime::Handle;
 
@@ -114,6 +116,36 @@ impl SourceStore for Life {
     fn remove_source(&self, source: SourceId) -> Result<(), StoreError> {
         self.disk()?;
         self.store.remove_source(source)
+    }
+}
+
+impl AgentStore for Life {
+    fn agents(&self) -> Result<StoredAgents, StoreError> {
+        self.store.agents()
+    }
+
+    fn save_agents(
+        &self,
+        now: &StoredAgents,
+        before: Option<&StoredAgents>,
+    ) -> Result<(), StoreError> {
+        self.disk()?;
+        self.store.save_agents(now, before)
+    }
+}
+
+/// No agent calls in these tests.
+impl AuditLog for Life {
+    fn record(&self, _: &AuditEntry) -> Result<(), StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
+    fn last_calls(&self, _: ClientId, _: usize) -> Result<Vec<AuditEntry>, StoreError> {
+        Err(StoreError::NotBuilt)
+    }
+
+    fn calls_since(&self, _: ClientId, _: Timestamp) -> Result<u64, StoreError> {
+        Err(StoreError::NotBuilt)
     }
 }
 
@@ -469,7 +501,7 @@ impl World {
     /// Something that is too late changes nothing.
     fn press(&mut self, command: Command) {
         let envelope = self.app.ids.envelope(tandem_core::Actor::Human, command);
-        if let Ok(applied) = self.app.workspace.apply(envelope) {
+        if let Ok(applied) = self.app.workspace.apply(envelope, &Gate) {
             self.app
                 .runtime
                 .as_mut()

@@ -272,8 +272,8 @@ fn is_operator(c: char) -> bool {
 mod tests {
     use super::*;
     use tandem_core::{
-        Actor, DatabaseError, Extent, Revision, RunLimits, RunTarget, SourceId, TabId, TabText,
-        Tally, TextEdit, Timestamp,
+        Actor, DatabaseError, Extent, ResultCheck, Revision, RunLimits, RunTarget, SourceId, TabId,
+        TabText, Tally, TextEdit, Timestamp,
     };
     use tandem_testkit::database_error;
 
@@ -329,6 +329,7 @@ mod tests {
             state,
             tally: Tally::default(),
             evicted: false,
+            check: ResultCheck::NotWanted,
             created_at: Timestamp::from_micros(0),
             started_at: None,
             finished_at: None,

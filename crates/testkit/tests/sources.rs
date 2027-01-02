@@ -15,6 +15,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "cargo test-one tandem-connector-postgres how_long_5 -- --ignored --nocapture",
     ),
     (
+        "core/tests/workspace/masks.rs",
+        "a_list_with_thousands_of_masked_columns_does_not_stop_the_window",
+        "cargo test --release -p tandem-core thousands -- --nocapture",
+    ),
+    (
         "core/tests/workspace/typing.rs",
         "typing_into_50_000_lines_takes_under_a_millisecond",
         "cargo test --release -p tandem-core typing",
@@ -23,6 +28,11 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "google/tests/google/real.rs",
         "the_real_gcloud_leads_to_the_same_answers",
         "cargo test-one tandem-google --test google -- --ignored --nocapture",
+    ),
+    (
+        "policy/tests/values/time.rs",
+        "a_megabyte_takes_no_time_that_anybody_notices",
+        "cargo test --release -p tandem-policy megabyte -- --nocapture",
     ),
     (
         "runtime/tests/runtime/speed.rs",
@@ -37,6 +47,16 @@ const BY_HAND: &[(&str, &str, &str)] = &[
     (
         "store/src/tests/speed.rs",
         "speed_of_saving",
+        "cargo test --release -p tandem-store speed -- --ignored --nocapture",
+    ),
+    (
+        "store/src/tests/speed.rs",
+        "speed_of_the_log_of_agents",
+        "cargo test --release -p tandem-store speed -- --ignored --nocapture",
+    ),
+    (
+        "store/src/tests/speed.rs",
+        "speed_of_saving_what_agents_may_do",
         "cargo test --release -p tandem-store speed -- --ignored --nocapture",
     ),
     (

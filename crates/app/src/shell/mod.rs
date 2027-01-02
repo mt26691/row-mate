@@ -6,8 +6,10 @@
 //! | `place` | where the window opens, and where it was |
 //! | `storage` | the line that says that nothing is being saved |
 //! | `leaving` | the questions before quitting |
+//! | `agents` | what the disk does not have of the decisions about agents, in words |
 //! | `opening` | what stands in the window until the data is there, and if it never comes |
 
+mod agents;
 pub mod fit;
 mod leaving;
 mod opening;

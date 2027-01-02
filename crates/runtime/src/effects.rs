@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tandem_core::{
-    CancelReason, Effect, RunId, Secret, Source, SourceConfig, SourceId, StorageState, StoreError,
-    TabId,
+    CancelReason, Command, Effect, ResultCheck, Run, RunError, RunId, Secret, Source, SourceChange,
+    SourceConfig, SourceId, StorageState, StoreError, StoredAgents, StoredWorkspace, TabId,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
@@ -20,7 +20,7 @@ use crate::news::News;
 use crate::passwords::Passwords;
 use crate::results::{Memory, Rows, Store, report};
 use crate::run::{Job, Order};
-use crate::runtime::DataStore;
+use crate::runtime::{DataStore, no_answer};
 use crate::saving::{Ask, OnDisk, Saving};
 use crate::sessions::Seat;
 
@@ -29,6 +29,7 @@ pub(crate) enum Work {
     Effect(Effect, Option<Arc<Rows>>),
     SaveAgain(oneshot::Sender<StorageState>),
     StoreRefusedPassword(SourceId, oneshot::Sender<bool>),
+    SaveAgentsAgain(oneshot::Sender<StorageState>),
     /// A part of the catalog of a source.
     Read(Wish),
     /// For a test of a source that is being changed. In the order of the effects, because it must not bring back one that
@@ -45,9 +46,10 @@ pub(crate) struct Effects {
     connectors: Arc<Connectors>,
     passwords: Passwords,
     disk: Disk,
-    workspaces: UnboundedSender<Ask>,
-    /// They write sources and tabs and tell what happened, and end when nobody can send them any more.
-    helpers: [JoinHandle<()>; 5],
+    workspaces: UnboundedSender<Ask<StoredWorkspace>>,
+    agents: UnboundedSender<Ask<StoredAgents>>,
+    /// They write what has changed and tell what happened, and end when nobody can send them any more.
+    helpers: [JoinHandle<()>; 6],
     catalogs: Catalogs,
     /// One for each source whose catalog somebody has opened.
     readers: JoinSet<()>,
@@ -68,11 +70,15 @@ impl Effects {
         store: Arc<dyn DataStore>,
         memory: Arc<Memory>,
         catalogs: Catalogs,
-        on_disk: watch::Sender<OnDisk>,
+        on_disk: watch::Sender<OnDisk<StoredWorkspace>>,
     ) -> Self {
         let (workspaces, asked) = mpsc::unbounded_channel();
-        let saving = Saving::new(store.clone(), on_disk);
+        let saving = Saving::new(store.clone(), Some(on_disk));
         let save_workspaces = tokio::spawn(saving.work(asked, reply.clone()));
+        let (agents, asked) = mpsc::unbounded_channel();
+        // The workspace itself knows what the disk has of these.
+        let saving = Saving::new(store.clone(), None);
+        let save_agents = tokio::spawn(saving.work(asked, reply.clone()));
         let (disk, save_sources) = Disk::new(store.clone(), reply.clone());
         let (news, tell_news) = News::new(reply.clone());
         let (evicted, heard) = mpsc::unbounded_channel();
@@ -84,9 +90,11 @@ impl Effects {
             passwords: Passwords::new(store, disk.clone(), news.clone(), catalogs.clone()),
             disk,
             workspaces,
+            agents,
             helpers: [
                 save_sources,
                 save_workspaces,
+                save_agents,
                 tell_news,
                 report_evictions,
                 report_catalogs,
@@ -119,6 +127,9 @@ impl Effects {
                     Some(Work::StoreRefusedPassword(source, answer)) => {
                         self.passwords.store_refused(source, answer);
                     }
+                    Some(Work::SaveAgentsAgain(answer)) => {
+                        let _ = self.agents.send(Ask::TryAgain(answer));
+                    }
                     Some(Work::Read(wish)) => self.read(wish),
                     Some(Work::FindPassword { of, to, answer }) => {
                         self.passwords.find(&of, &to, answer);
@@ -146,6 +157,17 @@ impl Effects {
             }
             Effect::SaveSources(sources) => self.disk.save_all(sources),
             Effect::SaveWorkspace(now) => drop(self.workspaces.send(Ask::Save(now))),
+            Effect::SaveAgents(now) => drop(self.agents.send(Ask::Save(now))),
+            // T314 finds them.
+            Effect::FindMasked { source, order } => {
+                let not_yet = "This version cannot find the masked columns of a source yet.";
+                let change = SourceChange::MaskedColumns {
+                    order: order.number,
+                    found: Err(RunError::Connect(no_answer(not_yet))),
+                };
+                self.news.about(source.id, change);
+            }
+            Effect::CheckResult { run, .. } => self.cannot_check(&run),
             Effect::SavePassword { source, password } => {
                 self.passwords.save(source, password);
                 self.catalogs.hang_up(source);
@@ -168,6 +190,7 @@ impl Effects {
                 self.passwords.remove_source(source, leave_password);
             }
             Effect::StartRun { run, source } => {
+                self.cannot_check(&run);
                 let (id, Some(rows)) = (run.id, rows) else {
                     return tracing::error!(run = %run.id, "a run came without a place for its rows");
                 };
@@ -203,6 +226,17 @@ impl Effects {
         }
     }
 
+    /// T315 checks it. Until then agents hear that nobody could, and get nothing of the result.
+    fn cannot_check(&self, run: &Run) {
+        if let ResultCheck::UnderWay(order) = &run.check {
+            self.news.tell(Command::ResultChecked {
+                run: run.id,
+                order: order.number,
+                facts: None,
+            });
+        }
+    }
+
     fn read(&mut self, wish: Wish) {
         if let Some((of, waiting)) = wish.reader {
             let reader = Reader {
@@ -233,7 +267,7 @@ impl Effects {
 
     async fn close(mut self) {
         // First, because a server that does not answer can use up all the time that the end of the program has.
-        drop(self.workspaces);
+        drop((self.workspaces, self.agents));
         self.catalogs.close();
         for orders in self.runs.values() {
             let _ = orders.send(Order::Cancel(CancelReason::TabClosed));

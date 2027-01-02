@@ -21,8 +21,9 @@ Checked on 2027-01-01 on Linux with `rusqlite` 0.44.0 and its bundled SQLite 3.5
 - `rusqlite` refuses a `u64` above `i64::MAX`, and its errors for a file that cannot be opened contain the path. (source)
 - `quick_check` takes 0.1 s for 100 MB from the cache, in a debug build. It is the only thing that finds a broken page in a table nobody reads. (tested)
 - `serde` cannot write a `PathBuf` that is not UTF-8. (tested)
+- **What is deleted stays in the file** until its page is used again, and in the journal until it is written over. `PRAGMA secure_delete = ON` and, after the commit, `PRAGMA wal_checkpoint(TRUNCATE)` take it out of both. Without either of them, the hash of a token that was revoked is still found. (tested with `cat`, `store/src/tests/saved_agents.rs`)
 
-**To make a disk fail for root,** whom file modes do not stop: `unshare --map-root-user --mount` gives a process a space of its own, in which it may mount a tmpfs of 256 KB, or a folder read-only with `mount --bind` and `remount,ro,bind`. Remounting it writable works while the store is open, and read-only does not (`EBUSY`). For a process that runs, `prlimit --pid … --fsize=N:unlimited` with `SIGXFSZ` ignored. All of it needs no root, unless the system forbids user namespaces. (tested)
+**To make a disk fail for root,** whom file modes do not stop: `unshare --map-root-user --mount` gives a process a space of its own, in which it may mount a tmpfs of 256 KB, or a folder read-only with `mount --bind` and `remount,ro,bind`. Remounting it writable works while the store is open, and read-only does not (`EBUSY`). For a process that runs, `prlimit --pid … --fsize=N:unlimited` with `SIGXFSZ` ignored. In the first second of our app that kills it with `SIGBUS` about every second time, probably because the limit also holds for the shared memory that the window is drawn into; a full disk does not do that. All of it needs no root, unless the system forbids user namespaces. (tested)
 
 **Saving costs,** in a release build on a virtual disk with ext4. It is mounted with `nobarrier`, so `fsync` is cheaper here than on a real machine, where each save waits for the disk a few milliseconds more. Other work kept the four cores busy. (measured, `store/src/tests/speed.rs`)
 
@@ -33,6 +34,16 @@ Checked on 2027-01-01 on Linux with `rusqlite` 0.44.0 and its bundled SQLite 3.5
 | a small tab beside one of 5 MB | 0.1 ms | 3 ms | 8 KB |
 
 Reading 200 tabs and one of 5 MB at the start takes 19 ms. After a start or an error the first save compares with the file, which takes 20 ms more and writes nothing that is the same.
+
+**The log of agents,** in a debug build, also on a busy machine: (measured, `store/src/tests/speed.rs`)
+
+| Calls in the log | File | Opening it | Recording one | The last 50 | Those of today |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0 MB | 0.4 ms | 0.35 ms, at most 10 | 0.1 ms | 0.2 ms |
+| 100,000 | 21 MB | 84 ms | 0.35 ms, at most 25 | 0.7 ms | 0.2 ms |
+| 1,000,000 | 220 MB | 0.7 s | 0.35 ms, at most 25 | 4.7 ms | 0.2 ms |
+
+Opening grows because `quick_check` reads the log too. A policy with 20,000 masked columns takes 0.2 s to save the first time and 0.15 s to read at the start.
 
 ## Keychain
 

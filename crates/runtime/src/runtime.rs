@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tandem_connector_api::{
@@ -6,13 +6,15 @@ use tandem_connector_api::{
     StatementSpan,
 };
 use tandem_core::{
-    Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceId, SourceStore,
-    StorageState, StoreError, StoredWorkspace, TabText, WorkspaceStore,
+    Actor, AgentStore, AuditEntry, AuditLog, ClientId, ConnectCause, ConnectError, Effect, Secret,
+    Snapshot, Source, SourceConfig, SourceId, SourceStore, StorageState, StoreError,
+    StoredWorkspace, TabText, Timestamp, WorkspaceStore,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
+use crate::agent::{AgentView, Shared};
 use crate::catalog::Catalogs;
 use crate::connectors::{Connectors, Kind};
 use crate::effects::{Effects, Work};
@@ -25,10 +27,10 @@ use crate::{Answers, HumanResults, Ids, Pending, answers};
 /// are shorter and say more.
 const FORM_PATIENCE: Duration = Duration::from_secs(60);
 
-/// Keeps all that outlives the program. Whoever keeps both parts of it is one.
-pub trait DataStore: SourceStore + WorkspaceStore {}
+/// Keeps all that outlives the program. Whoever keeps every part of it is one.
+pub trait DataStore: SourceStore + WorkspaceStore + AgentStore + AuditLog {}
 
-impl<T: SourceStore + WorkspaceStore> DataStore for T {}
+impl<T: SourceStore + WorkspaceStore + AgentStore + AuditLog> DataStore for T {}
 
 /// What the runtime works with. `desktop` puts it together, and a test does with stand-ins.
 pub struct Parts {
@@ -48,7 +50,11 @@ pub struct Runtime {
     work: mpsc::UnboundedSender<Work>,
     results: HumanResults,
     catalogs: Catalogs,
-    on_disk: watch::Receiver<OnDisk>,
+    shared: watch::Sender<Shared>,
+    /// For what somebody wants to read once. Everything that is written goes through the effects, and they hold the store
+    /// until the end. If this did too, it would stay locked after that.
+    store: Weak<dyn DataStore>,
+    on_disk: watch::Receiver<OnDisk<StoredWorkspace>>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -73,6 +79,7 @@ impl Runtime {
         let (memory, garbage) = Memory::new(MEMORY_CAP);
         on.spawn(sweep(garbage));
         let (all, store, end) = (connectors.clone(), parts.store, closer.clone());
+        let to_read = Arc::downgrade(&store);
         let results = HumanResults::new(memory.clone());
         let catalogs = Catalogs::new(on, work.clone());
         let for_effects = catalogs.clone();
@@ -88,6 +95,8 @@ impl Runtime {
             work,
             results,
             catalogs,
+            shared: watch::Sender::new(None),
+            store: to_read,
             on_disk,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
@@ -128,9 +137,19 @@ impl Runtime {
     /// seconds after each error. Says what came of it, which also arrives as
     /// [`StorageChanged`](tandem_core::Command::StorageChanged) if it is news. Dropping the answer stops nothing.
     pub fn save_again(&self) -> Pending<StorageState> {
+        self.ask_disk(Work::SaveAgain)
+    }
+
+    /// The same for what the human has decided about agents, which arrives as
+    /// [`AgentStorageChanged`](tandem_core::Command::AgentStorageChanged).
+    pub fn save_agents_again(&self) -> Pending<StorageState> {
+        self.ask_disk(Work::SaveAgentsAgain)
+    }
+
+    fn ask_disk(&self, work: fn(oneshot::Sender<StorageState>) -> Work) -> Pending<StorageState> {
         let broken = || StorageState::NotSaved(StoreError::NotWritable);
         let (answer, answered) = oneshot::channel();
-        let _ = self.work.send(Work::SaveAgain(answer));
+        let _ = self.work.send(work(answer));
         Pending::start(&self.on, broken, async move {
             answered.await.unwrap_or_else(|_| broken())
         })
@@ -155,6 +174,50 @@ impl Runtime {
     /// cannot save it. `None` if nothing was saved since the start: then the disk has what was read from it.
     pub fn saved_tabs(&self) -> Option<Arc<StoredWorkspace>> {
         self.on_disk.borrow().clone()
+    }
+
+    /// What this agent has called last, the newest first and no more than `most`. After the end, nothing can be read.
+    pub fn last_calls(
+        &self,
+        client: ClientId,
+        most: usize,
+    ) -> Pending<Result<Vec<AuditEntry>, StoreError>> {
+        self.ask_store(move |store| store.last_calls(client, most))
+    }
+
+    pub fn calls_since(
+        &self,
+        client: ClientId,
+        since: Timestamp,
+    ) -> Pending<Result<u64, StoreError>> {
+        self.ask_store(move |store| store.calls_since(client, since))
+    }
+
+    fn ask_store<T: Send + 'static>(
+        &self,
+        question: impl FnOnce(&dyn DataStore) -> Result<T, StoreError> + Send + 'static,
+    ) -> Pending<Result<T, StoreError>> {
+        let store = self.store.upgrade();
+        let broken = || Err(StoreError::NotReadable);
+        Pending::start(&self.on, broken, async move {
+            let Some(store) = store else {
+                return broken();
+            };
+            let answer = blocking(move || question(&*store)).await;
+            answer.unwrap_or_else(|Broke| broken())
+        })
+    }
+
+    /// Lets agents see the workspace as it is now. Call it after every command that was applied, with
+    /// [`Workspace::snapshot`](tandem_core::Workspace::snapshot), and once at the start. Before that, every agent is
+    /// refused.
+    pub fn publish(&self, snapshot: Snapshot) {
+        self.shared.send_replace(Some(Arc::new(snapshot)));
+    }
+
+    /// For whoever answers agents. It gets nothing else.
+    pub fn agent_view(&self) -> AgentView {
+        AgentView::new(&self.shared)
     }
 
     /// What the sources contain.
@@ -280,6 +343,8 @@ impl Runtime {
 
 impl Drop for Runtime {
     fn drop(&mut self) {
+        // Nobody would keep this up to date any more.
+        self.shared.send_replace(None);
         self.closer.closing.send_replace(true);
     }
 }

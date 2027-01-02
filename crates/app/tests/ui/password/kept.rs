@@ -60,7 +60,9 @@ fn remove(source: SourceId, leave_password: bool) -> Command {
 
 /// What "Try saving again" does for the sources.
 fn save_again(opened: &Opened, cx: &mut TestAppContext) {
-    opened.desk.update(cx, |desk, _| desk.save_sources_again());
+    opened
+        .desk
+        .update(cx, |desk, cx| desk.save_sources_again(cx));
 }
 
 fn state(opened: &Opened, source: SourceId, cx: &mut TestAppContext) -> Option<PasswordState> {

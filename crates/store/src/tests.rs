@@ -1,11 +1,13 @@
 //! What the rest of the app can rely on. Everything here happens in folders of its own, and with a keychain that only
 //! exists in memory. The one of the system is never touched.
 
+mod audit;
 mod data_folder;
 mod going_on;
 mod logins;
 mod migrating;
 mod passwords;
+mod saved_agents;
 mod saved_sources;
 mod saved_workspaces;
 mod speed;

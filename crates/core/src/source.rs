@@ -42,6 +42,12 @@ impl SourceConfig {
         let (Self::Postgres(one), Self::Postgres(other)) = (self, other);
         (&one.host, one.port, &one.role) == (&other.host, other.port, &other.role)
     }
+
+    /// Whether both lead to the same tables, as far as an address can tell. Another role may see fewer of them.
+    pub fn is_same_database(&self, other: &Self) -> bool {
+        let (Self::Postgres(one), Self::Postgres(other)) = (self, other);
+        (&one.host, one.port, &one.database) == (&other.host, other.port, &other.database)
+    }
 }
 
 /// Empty text is a field that the human still has to fill in. `Debug` leaves out everything that names a server.

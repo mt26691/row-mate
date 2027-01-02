@@ -776,15 +776,40 @@ report, then facts · GCP-1 to GCP-5, and the risks of B1 · the commands at any
 
 Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 → T312`
 
-**T301 · Types for clients, modes and masking** · `todo`
+**T301 · Types for clients, modes and masking** · `review`
 `core`, `policy`, `runtime` · all of S3 · after S2
 - **`core`:** `Client`, `AgentMode`, `SourcePolicy`, `PolicyGate`, `Verdict`, `MaskPlan`, `Snapshot`, `VisibleRows`, `AuditEntry` and the trait `AuditLog`; the commands `SetAgentMode`, `PauseAgents`, `SelectionChanged`, `ViewportChanged`, `ResultChecked`, `ClientSeen`, `ClientRevoked`.
-- **`policy`:** `MaskRule`, `MaskReason`, `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
+- **`policy`:** `AgentValue`. **`runtime`:** the signatures of `AgentView`, `AgentError`.
 - **Done when, in addition:** a full value does not fit by type where an `AgentValue` is expected.
+- **Differs from the plan:** `MaskRule` and `MaskReason` are in `core`, because `store` knows nothing else. `Concern`, `Code` and `Reason` were planned for T501 and are there now. `ClientRevoked` comes from the human. New commands, because nothing else could do it: `AddClient`, `ChangeClient`, `SetSharing`, `SetMasks`, `FindMasked`, `CheckResult`, `AgentStorageChanged`, `AgentsSaved`, `StartAgentsOver`. `AgentView` has one function for all tools, so a step cannot be left out for one of them.
+- **Closed until it is built:** `AgentView::call` refuses every call. The tests that say so go with the task that builds the thing.
+- **For T304:** `AgentView::call` has the first two steps. Recording comes before answering, also if whoever asked has gone. Look at the snapshot again after recording and before answering: an agent can be revoked and a mode lowered while the disk works. `Answer` and the text of an `AgentError` take our own words, ids, `Count`, `Flag` and `AgentValue`. No `String`, number or `bool` fits, because a value of a row can be each of them. So the names of sources, tables and columns and the text of a tab go through `policy` too. `Snapshot::tab` and `Snapshot::run` want to know who asks, and say why there is nothing. `Saving` already tells `AgentStorageChanged` for the rules, so an audit log that fails needs the same place, or "works" of one hides the trouble of the other. Nobody reports `ClientSeen` yet: collect it, and callers with a wrong token, and send it once a second at most, because 256 places lead to the interface. It says which token came and when, not when it was reported. Ids leave as text such as `tab_7`: they are larger than what JSON numbers can hold in many clients. `Catalogs::search` does not find columns, and the brief wants them.
+- **For T306:** `AgentView::identify` for every request. Its error `source_unavailable` is no wrong token and must not count as one. `AgentError` is the JSON of the protocol, and `Answer::as_json` is sent as it is.
+- **For T304 and T317:** if another number has to leave, such as an estimate of the rows, the place to go on from or the length of a value that was cut, give `Count` a function that takes what it is counted from, and not the number.
+- **For T309 and T310:** beside the setting that hides tabs and results, say that an agent goes on reading the tabs that it has opened, also what the human types into them.
+- **For T309:** `tandem_runtime::new_token` makes the token and its hash, and `AddClient` takes the hash. `Workspace::has_called` says whether the first call with this token has come. Calls are in `Runtime::last_calls` and `calls_since`.
+- **For T310:** `SetAgentMode` answers `AsksFirst` for production until `for_production` is set. The next list may change what is masked, so `MaskList::going_with` names the copies that open together with an original. `SourcePolicy::tables` says which tables are new. `SelectionChanged` and `ViewportChanged` count rows as they were loaded and not as they are sorted.
+- **For T313:** its `Masks` cuts names at underscores only and cannot unmask. `connector-api` hands on `Masks` and `NameRule` of `core`, for columns and for keys in JSON.
+- **For T314:** it also needs `connector-api`, `testkit` and `runtime`, because `Session` has no method for it. It carries out `Effect::FindMasked`, which `effects.rs` answers with an error today. After a catalog was read again, the runtime sends `FindMasked` itself; the list before stays valid until then. After a restart nobody sends it for a source that is in Draft, so agents would hear `source_unavailable` until somebody opens its catalog. `FoundColumns::new` prepares the answer and takes most of the time, so call it off the thread of the interface. In a tree of partitions, the reason belongs to the root.
+- **For T315:** it also needs `connector-api` and `testkit`. It carries out `Effect::CheckResult`, and the first check inside `StartRun`; `cannot_check` in `effects.rs` stands for both. `CheckResult` can come while the run is still going on.
+- **For T317:** the rows are in `HumanResults`, which stays on the thread of the interface. `AgentView` needs a way of its own to them.
+- **For T318:** rules that could not be read are read again only by a restart. `StartAgentsOver` begins without them, for a human who has seen what that means; it is refused while there is something to lose. `Workspace::strangers` counts wrong tokens, and `in_the_minute_before` says whether ten came in a minute. `Workspace::comes_back` says what the human has closed and the disk has not taken, also while it is being saved. The line about our storage and the question before quitting show it already.
+- **Quitting asks about it too,** since S2 is here: `Leaving` of T215 counts what the disk does not have of a client, a mode or a rule like a text, waits 0.3 s for the disk, tries again every 5 s and lets nothing go without it. `Workspace::comes_back` names what would be open again, `Workspace::is_forgotten` the rest: a new agent, another name, agents that may go on, rules that allow more. Both compare with what the disk can have and with what the next start does by itself, so what somebody took back is not named: `AgentsNotSaved` says what is there after an error, and `SaveSourcesAgain` goes through the workspace, because a saved source can change what the rules are about. `Runtime::save_agents_again` asks the disk; `save_again` is about the tabs alone, because each answer is the state of one of them. What a search has found out by itself is no decision and keeps nobody.
+- **For T401:** pausing, revoking and lowering a mode do not stop runs yet, because agents have none before S5.
+- **Cost of `Snapshot`:** 0.5 ms in a debug build for 60 tabs, one with 1 MB of text, and 1,000 older runs. Without an agent, nothing is copied.
+- **Cost of the masked columns,** optimised: applying a new list takes 0.02 ms for 2,000 columns and 0.2 ms for 20,000. Preparing it takes 1.3 ms and 96 ms on another thread. Masking one more by hand takes 0.2 ms and 2.8 ms on the thread of the interface. Since then, each new list is also compared with what may be on the disk: 0.1 ms and 0.7 ms more in a debug build.
 
-**T302 · Values are masked by rule, by origin and by content** · `todo`
+**T302 · Values are masked by rule, by origin and by content** · `review`
 `policy` · SAFE-1 · after T301
 - **Done when:** a table of cases covers names, rules by hand, unmasking, "made from a masked column", "not known", and JWTs, keys, card numbers and emails in text. In JSON, and in text that reads as a JSON object or array, a key that follows the name rules is masked at any depth and the rest stays readable. JSON that cannot be read, or that sits inside an array or a record, is masked as a whole. Nothing switches the content checks off.
+- **Differs from the plan:** in a column of text, JSON that cannot be read is masked as a whole only if a masked key is in it. With the plan's rule `{1,2,3}`, `(1,"a b")` and `{see below}` would read `[masked]`, and people would unmask without reading. In a column that the server calls JSON the plan's rule holds. `NULL` in a masked column is a mask too, so `for_agent` gives `None` only where the agent may know that there is nothing. `Output::Unknown` is always masked.
+- **For T304 and T307:** `AgentValue::of_tab` is for the text of a tab, which leaves as it was typed. Everything else that is no cell goes through `text_for_agent`: names, comments, titles, messages of the server, parameter values. Only `AgentValue::cut_to` cuts, and so always after masking.
+- **For T313:** the keys in JSON follow the `NameRule` of the source. `for_agent` takes it, so the connector and the way out must get the same one.
+- **For T315:** `policy` masks each `Output::Unknown`. For a source that masks nothing, say `Clean`. `Output::Json` is for what the server calls JSON, also in an array or a record, and for text that the statement casts. Other text can stay `Clean`: JSON in it is found anyway.
+- **For T317:** mask off the thread of the interface, row by row, and stop when the answer is full.
+- **For T313 and T314:** a column of booleans is never masked because of its name, and only the connector knows the type. Ask `Masks::reason_of_boolean` instead of `Masks::reason`, and `NameRule::word_in` not at all, also for a field of a composite type.
+- **For T310:** the words beside the switch must not promise that every column with `token` in its name is masked: `input_tokens` is open.
+- **Cost,** optimised: a megabyte of log lines, JSON or pictures in base64 takes 0.11 to 0.16 s, and the worst that we could make up 1.3 s (`ﷺ`, which stands for 18 letters). Time grows with the length for each of about 110 hostile patterns, also inside JSON and as bytes.
 
 **T303 · The server's statement tree is fetched and read strictly** · `todo`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
@@ -800,13 +825,29 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `runtime`, module `agent` · AGT-4, SAFE-2 · after T305
 - **Done when:** client, pause, mode, masking, size and audit run in the order of `SECURITY.md`. With Off, neither name nor id of the source appears. Without a writable audit log every call is refused. Answers stay under 16 KB and say what is missing. A call never waits for the UI thread.
 
-**T305 · Clients, audit entries and masking rules are stored** · `todo`
+**T305 · Clients, audit entries and masking rules are stored** · `review`
 `store` · AGT-1, AGT-2, SAFE-1, SAFE-3 · after T301
 - **Done when:** only a hash of a token is in the file. A revoked client is unknown at once. An audit entry that cannot be written is an error, not a warning. No row value is in the audit table.
+- **Differs from the plan:** an entry with a statement is refused with `NotBuilt`, because `SECURITY.md` allowed literals, and they are values that no mask has seen. Nobody writes one before S5, and T508 builds what was decided since.
+- **Migration 4.** If T2008 comes first, this one takes the next number.
+- **For T304:** `record` gives back when the call is on the disk. It shares one lock with everything that the human saves; one call takes 0.4 ms of it here, and some more on a disk that really waits. An `AuditEntry` may hold names and numbers only, also in `SchemaSearch`.
+- **For T318:** the port of the server and whether it is on get columns in the table `agents`. A damaged file takes the clients along, and the page that says so names sources and tabs only.
+- **For T508:** what of a statement is written is decided, see "Audit" in `SECURITY.md`. `class` is stored already.
+- **For T514 and words of the human's own in S5:** `SourcePolicy` with another `NameRule` than the standard one is refused, because there is no column for it. Left out without a word, more would be open after a restart.
+- **For T1006 and T1010:** two triggers keep entries from being changed and deleted. Deleting up to a date needs a migration that takes one of them away. There is an index by agent and time, and none by source or decision.
 
-**T306 · The port accepts only known clients** · `todo`
+**T306 · The port accepts only known clients** · `review`
 `mcp`, module `http` · AGT-3, AGT-2 · after T301
 - **Done when:** a foreign `Host` or any `Origin` is refused before the token is looked at. Ten wrong tokens a minute do not slow a valid one. A real `rmcp` client gets an answer with 2026-07-28 and with 2025-11-25.
+- **Tried with Claude Code 2.1.358 too:** it connects, and shows our message for a token that we do not know. See `facts/mcp.md`.
+- **Everybody has 5 s† to show a token that we know, and a known client 5 s† for a body of 256 KiB† at most.** 64 connections† are open at once, 48† of agents and 16† of one agent. `http/guests.rs` says who goes when one more comes, and `SECURITY.md` what that prevents.
+- **The port has a thread of its own,** because `rmcp` reads the JSON of a request inside of `handle` and has no way to do it elsewhere. Before, one call of 4 MiB took 270 MB, and a task of somebody else waited up to 1.6 s (debug build, found in the review).
+- **For S4:** a text that an agent writes into a tab can need more than 256 KiB. Raise `MOST_BODY` for that, and measure what the JSON takes.
+- **The list of tools is empty,** because none is built. T307 puts them into `mcp/src/tools.rs`. Each finds its `ClientId` in `Parts::extensions` of the request. The token is taken out of the head before, because `rmcp` hands all of it on.
+- **For T307:** a panic in a tool is an error for the client, and no test looks at what it prints yet, because nothing can panic before there is a tool. `nothing_leaks.rs` in `mcp` is the place.
+- **For T308:** the client of `rmcp` obeys `HTTP_PROXY`, also for this machine, so the bridge has to switch that off.
+- **For T309:** the command says `127.0.0.1` and not `localhost`, which can also mean `[::1]`, where another program may listen.
+- **For T318:** `Server::start` takes the `AgentView` and the port, and does not wait. `StartError` says `PortTaken`, `NotAllowed` or another reason. Dropping the server closes every connection, and `stop` returns when the port is free. Nobody starts it yet: `desktop` does that in T318.
 
 **T307 · The agent reads context, schema, tabs and results** · `todo`
 `mcp`, module `tools` · AGT-12, SAFE-2 · after T306, T317
@@ -823,6 +864,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 **T310 · The source menu sets the mode and the masked columns** · `todo` · **UI**
 `app`, module `sources` · AGT-4, SAFE-1, AGT-12 · after T301
 - **Done when:** each masked column shows its reason, copies included. Unmasking asks first. The grid header says "masked for agent", and the human still sees the value. `Workspace` knows the visible rows and the selected cells. Every source starts at Off, Draft on production asks first, and relabelling to production sets Off again. Unmasking an original takes its copies with it, but not one that has a reason of its own or is also made from another masked column. One word above the rows says what agents get of this result, and its card says why.
+- **Careful:** unmasking a column never shows an email, and no token, key or card number either, because every value is looked into and nothing switches that off. So the question before unmasking must not promise it. What opens is the rest: an unmasked `email_verified` shows `true`, and an unmasked `email` still reads `[masked:email]`.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.
@@ -839,6 +881,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `connector-postgres`, module `facts` · SAFE-1 · after T313
 - **Done when:** the JSON cases of `proof/` pass. What may be done freely with a JSON value, and with the text behind a harmless key, is a list; anything else asks.
 - **Careful:** the key is in the tree only as the bytes of a constant. In `jsonb` constants, keys and values stand next to each other without a gap.
+- **Careful:** a key that is unmasked opens its value and nothing more. An email, a token, a key or a card number in it still leaves as a mask, because every value is looked into and nothing switches that off.
 
 **T317 · Rows, cells, errors and definitions leave masked** · `todo`
 `runtime`, module `agent` · AGT-12, SAFE-1 · after T302, T304, T315
@@ -1009,7 +1052,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 
 **T501 · Types for checks, limits and the agent's role** · `todo`
 `core`, `policy`, `connector-api` · all of S5 · after S4
-- **`core`:** `RunClassified`, `Concern`, `Code`, `Reason`, `AgentRunLimits`. **`policy`:** `AllowedCode` for functions, operators and foreign tables of one source.
+- **`core`:** `RunClassified`, more of `Concern` and `Reason`, `AgentRunLimits`. **`policy`:** `AllowedCode` for functions, operators and foreign tables of one source.
 - **`connector-api`:** `Session::classify` with `ClassifyError`, `AgentReadRequest`, `RoleScript`, `RoleReport`.
 
 **T503 · Every built-in function is reviewed** · `todo`
@@ -1037,6 +1080,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T508 · The agent runs, waits and cancels** · `todo`
 `mcp`, module `tools` · AGT-9 · after T507
 - **Done when:** `query_run` without `revision` is an error, and with an old one a `conflict`. A closed connection does not end the run. The same call within 5 s returns the same run. If the role may not read a column, the answer names the columns it may use.
+- **Also:** the audit log gets the statement with a placeholder for each literal and without comments, 4 KB at most, and only the class if not every literal can be found. See "Audit" in `SECURITY.md`.
 
 **T509 · Production is unmistakable** · `todo` · **UI**
 `app` module `sources`, `core` · SRC-4, AGT-4 · after T501

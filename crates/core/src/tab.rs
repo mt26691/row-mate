@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
-use crate::{Hidden, RunId, Side, SourceId, TabId, Timestamp};
+use crate::{ClientId, Hidden, RunId, Side, SourceId, TabId, Timestamp};
 
 /// The text of a tab. Cloning shares it, so a run and every revision can keep their own.
 pub type TabText = Hidden<Rope>;
@@ -37,6 +37,8 @@ pub struct Tab {
     pub run: Option<RunId>,
     /// Why there is no run, while there is none.
     pub no_run: NoRun,
+    /// The agent that opened it, or `None` for the human. It sees the tab also where the human shares nothing.
+    pub opened_by: Option<ClientId>,
 }
 
 /// What stands in the place of the rows of a tab that has no run. Results are never stored, and the human should not

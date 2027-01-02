@@ -209,6 +209,7 @@ fn a_run_starts_with_everything_it_needs() {
             state: RunState::Queued,
             tally: Tally::default(),
             evicted: false,
+            check: ResultCheck::NotWanted,
             created_at: desk.now,
             started_at: None,
             finished_at: None,

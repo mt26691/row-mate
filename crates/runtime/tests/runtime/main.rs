@@ -1,6 +1,7 @@
 //! The runtime as the interface sees it: effects go in, answers come out, and rows can be read.
 #![cfg(test)]
 
+mod agents;
 mod cancelling;
 mod catalog;
 mod closing;

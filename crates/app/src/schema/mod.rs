@@ -159,6 +159,7 @@ impl Tree {
                 | Event::TabChanged(_)
                 | Event::TabClosed(_)
                 | Event::TabEdited { .. }
+                | Event::AgentsChanged
                 | Event::StorageChanged => {}
                 Event::RunChanged { .. } => {
                     if !mem::replace(&mut tree.has_run, true) {

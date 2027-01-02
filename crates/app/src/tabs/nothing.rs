@@ -58,7 +58,8 @@ impl Nothing {
             | Event::RunChanged { .. }
             | Event::LayoutChanged
             | Event::CatalogChanged(_)
-            | Event::StorageChanged => {}
+            | Event::StorageChanged
+            | Event::AgentsChanged => {}
         });
         let clock = cx.spawn(async move |nothing, cx| {
             loop {
