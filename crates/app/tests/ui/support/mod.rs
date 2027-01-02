@@ -28,9 +28,9 @@ use tandem_app::{
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored, StoredSources,
-    StoredWorkspace, Tab, TabId, TlsMode, Unreadable, UnreadableSource, WindowPlace,
+    ClosedTab, Command, Environment, GroupName, Layout, NoRun, PasswordState, PostgresConfig,
+    Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored,
+    StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable, UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
@@ -71,6 +71,17 @@ impl Given {
             password: PasswordState::NotGiven,
             group: None,
         });
+        self
+    }
+
+    /// The source that was given last stands in this group.
+    pub fn in_group(mut self, group: &str) -> Self {
+        let group = Some(GroupName::new(group).unwrap());
+        let last = SourceId::new(self.next_source().number() - 1);
+        match self.unreadable.last_mut().filter(|one| one.id == last) {
+            Some(source) => source.group = group,
+            None => self.sources.last_mut().unwrap().group = group,
+        }
         self
     }
 

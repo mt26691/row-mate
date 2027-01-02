@@ -3,9 +3,10 @@
 use super::{Editor, newest_run};
 use crate::{
     errors::foreign,
+    groups,
     parts::{
         self,
-        menu::{OpenMenu, foot, line},
+        menu::{OpenMenu, foot, heading, line},
     },
     strings::{sources, tabs as text},
     theme::{self, tokens},
@@ -80,10 +81,19 @@ impl Editor {
         let goes = newest_run(workspace, self.tab).filter(|run| run.tally.rows > 0);
         let goes = goes.and_then(|run| workspace.source(run.source));
         let changing = text::changing(goes.map(|source| foreign::name(&source.name)).as_deref());
-        let all: Vec<_> = workspace.sources().cloned().collect();
+        let all = groups::in_order(workspace);
         let items: Vec<_> = all
-            .into_iter()
-            .map(|source| item(&source, source.id == now, cx))
+            .chunk_by(|one, other| groups::are_together(one, other))
+            .enumerate()
+            .flat_map(|(at, group)| {
+                let name = group[0].group.as_ref();
+                let name = name.map(|name| heading(foreign::name(name.as_str())));
+                let line = (at > 0).then(PopupMenuItem::separator);
+                let sources = group
+                    .iter()
+                    .map(|source| item(source, source.id == now, cx));
+                line.into_iter().chain(name).chain(sources)
+            })
             .collect();
         if items.is_empty() {
             return;

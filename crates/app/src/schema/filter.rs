@@ -273,19 +273,28 @@ impl Tree {
             return;
         };
         let had_focus = filter.field.focus_handle(cx).is_focused(window);
+        let mut goes_into = None;
         let goes_to = match (filter.moved, self.selected) {
             (true, Some(at)) => {
                 let way = rows::way_to(&self.rows, at);
                 let key = self.rows.get(at).map(Row::key);
+                let mut group = None;
                 for key in way {
-                    self.turned.set(&key, true);
+                    match &key {
+                        Key::Group(_) => group = Some(key),
+                        _ => self.turned.set(&key, true),
+                    }
                 }
+                goes_into = group;
                 key
             }
             _ => None,
         };
         let before = filter.before.clone();
         self.filter = None;
+        if let Some(Key::Group(group)) = goes_into {
+            self.change_folds(|folded| folded.retain(|one| one.key() != group), cx);
+        }
         self.rebuild(cx);
         // What was selected last may have been the sentence that nothing was found.
         let goes_to = goes_to.filter(|key| self.at(key).is_some()).or(before);

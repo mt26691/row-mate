@@ -32,6 +32,8 @@ pub(crate) enum Act {
     /// Opens it once more, which asks for the password.
     Connect(Arc<Source>),
     ClearFilter,
+    /// What was done to the groups last.
+    Undo,
     /// The statement that would give access.
     Copy(SharedString),
 }

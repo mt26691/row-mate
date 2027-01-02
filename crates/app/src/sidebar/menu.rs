@@ -2,10 +2,14 @@
 
 use super::mark::Mark;
 use crate::{
-    commands::{self, sources::REMOVE, tabs::NEW},
+    commands::{
+        self,
+        sources::{GROUP, REMOVE},
+        tabs::NEW,
+    },
     parts::menu::{OpenMenu, entry, line},
-    schema::Tree,
-    strings::sources as text,
+    schema::{Key, Tree},
+    strings::{groups, sources as text},
 };
 use gpui_kit::{
     Context, ParentElement, Pixels, Point, SharedString, Window,
@@ -68,6 +72,11 @@ impl Tree {
             side.tabs
                 .update(cx, |tabs, cx| tabs.copy(source, window, cx));
         });
+        let group = item(
+            groups::CHOOSE.into(),
+            Some(&GROUP),
+            |side, source, window, cx| side.choose_group(source, window, cx),
+        );
         let close = item(
             text::close_sessions(idle.len()).into(),
             None,
@@ -98,6 +107,7 @@ impl Tree {
                     .separator()
                     .item(edit)
                     .item(copy)
+                    .item(group)
                     .item(close.disabled(idle.is_empty()))
                     .separator()
                     .item(remove)
@@ -106,7 +116,7 @@ impl Tree {
             cx,
         );
         self.menu = Some(menu);
-        self.menu_of = Some(source);
+        self.menu_of = Some(Key::Source(source));
         cx.notify();
     }
 }

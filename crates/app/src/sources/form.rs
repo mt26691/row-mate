@@ -2,6 +2,7 @@
 //! what is special about a source that is there already is in `existing`.
 
 mod existing;
+mod group;
 mod view;
 
 use super::{
@@ -10,20 +11,21 @@ use super::{
     found::Found,
     rows::paste_password,
 };
-use crate::{desk::Desk, strings::form as text};
+use crate::{desk::Desk, groups, strings::form as text};
 use gpui_kit::{
     App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     PathPromptOptions, Subscription, Task, Window,
     component::input::{InputEvent, InputState},
 };
+use group::GroupField;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     time::Duration,
 };
 use tandem_core::{
-    Command, ConnectError, Environment, Event, GroupName, PasswordChange, PasswordState,
-    PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
+    Command, ConnectError, Environment, Event, PasswordChange, PasswordState, PostgresConfig,
+    Reply, Secret, SourceConfig, SourceId, TlsMode,
 };
 use tandem_runtime::{AddressError, FoundSource, SourceDraft, SourceReport};
 
@@ -67,8 +69,7 @@ pub struct SourceForm {
     was_saved: bool,
     /// Not added yet, and filled from another source.
     is_copy: bool,
-    /// Of the source that is copied.
-    group: Option<GroupName>,
+    group: GroupField,
     /// The human has been told that the password is for another login than the one in the form.
     elsewhere: bool,
     /// Saving forgets the password.
@@ -154,6 +155,7 @@ impl SourceForm {
                 };
                 if about {
                     form.keep_focus(window, cx);
+                    form.follow_group(window, cx);
                     cx.notify();
                 }
             }),
@@ -190,6 +192,7 @@ impl SourceForm {
                 },
             ));
         }
+        let group = GroupField::new(&desk, window, cx);
         Self {
             desk,
             found,
@@ -205,7 +208,7 @@ impl SourceForm {
             was_added: false,
             was_saved: false,
             is_copy: false,
-            group: None,
+            group,
             elsewhere: false,
             forgets: false,
             has_forgotten: false,
@@ -812,6 +815,9 @@ impl SourceForm {
         {
             return;
         }
+        let Ok(group) = self.written_group(window, cx) else {
+            return;
+        };
         let knew = self.elsewhere || self.password(cx).is_some();
         self.look_at_login(cx);
         if self.elsewhere && !knew {
@@ -843,12 +849,16 @@ impl SourceForm {
                 environment,
                 config,
                 password: self.password(cx),
-                group: self.group.clone(),
+                group: group.clone(),
             },
         };
         match self.desk.update(cx, |desk, cx| desk.send(command, cx)) {
             Ok(reply) => {
                 if let Reply::SourceAdded(id) = reply {
+                    if let Some(group) = &group {
+                        self.desk
+                            .update(cx, |desk, cx| groups::unfold(desk, group, cx));
+                    }
                     self.source = Some(id);
                     self.was_added = true;
                     self.buttons.open.focus(window, cx);
@@ -861,6 +871,9 @@ impl SourceForm {
                         // It is off now, and a disabled button hears no key.
                         self.buttons.test.focus(window, cx);
                     }
+                }
+                if let Some(source) = self.source {
+                    self.save_group(source, group, window, cx);
                 }
                 self.is_saved_as_it_is(environment, &saved, window, cx);
             }
@@ -887,7 +900,7 @@ impl SourceForm {
             self.set(field, "", window, cx);
         }
         self.is_all_chosen(environment, config);
-        (self.is_copy, self.group) = (false, None);
+        self.is_copy = false;
         (self.elsewhere, self.forgets) = (false, false);
         self.left.clear();
         self.problems.clear();
