@@ -232,6 +232,7 @@ async fn src_2_and_3_a_source_is_changed_asked_for_its_password_and_removed() {
     /// The role sees its own sessions.
     const SESSIONS: &str =
         "SELECT count(*) AS sessions FROM pg_stat_activity WHERE application_name = 'Tandem'";
+    const OTHER: &str = "role:menuitem label:\"orders-dev, Local\"";
     let server = DifficultServer::take().await;
     let (right, wrong) = (server.login(), server.wrong_password());
     let home = new_home();
@@ -276,10 +277,12 @@ async fn src_2_and_3_a_source_is_changed_asked_for_its_password_and_removed() {
     app.drive(&format!("type {}", secret(&right)));
     app.drive("key enter");
     app.wait_for_cell("33");
+    app.drive("key secondary-t");
+    app.write("SELECT 44 AS other");
 
     choose(&mut app, "Remove…");
     app.until_says("id:remove-question", "Remove shop-dev?");
-    app.until_says("id:remove-fact-0", "1 open tab: Keeps its text");
+    app.until_says("id:remove-fact-0", "2 open tabs: Keep their text");
     app.photograph("src-2-remove");
     app.drive("key escape");
     assert!(!app.is_there("id:remove-question"));
@@ -300,8 +303,25 @@ async fn src_2_and_3_a_source_is_changed_asked_for_its_password_and_removed() {
     app.signal("KILL");
     app.end();
     let mut app = App::start_in(&home, |_| {});
-    app.until("id:editor");
-    assert_eq!(text(&mut app), "SELECT 33 AS later");
-    assert!(app.is_there("id:sources-none"), "it does not come back");
-    app.until_says("id:run-state", "Source removed. Choose another.");
+    app.until("id:sources-none");
+
+    // Both of its tabs go on with another one.
+    let db = Database::on(18).await;
+    for (statement, cell) in [("SELECT 44 AS other", "44"), ("SELECT 33 AS later", "33")] {
+        app.until_says("id:run-state", "Source removed. Choose another.");
+        assert_eq!(text(&mut app), statement);
+        if app.is_there("id:sources-none") {
+            app.add_source("orders-dev", &address(&db.login()));
+            app.drive("click id:form-close");
+            app.until("id:editor");
+        }
+        app.drive("click id:editor-source");
+        app.until(OTHER);
+        app.drive(&format!("click {OTHER}"));
+        app.until_says("id:editor-source", "orders-dev");
+        app.drive("key secondary-enter");
+        app.wait_for_cell(cell);
+        app.photograph(&format!("src-2-goes-on-{cell}"));
+        app.drive("key ctrl-shift-tab");
+    }
 }
