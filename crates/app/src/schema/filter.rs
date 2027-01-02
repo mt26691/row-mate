@@ -12,7 +12,8 @@ use crate::{
     tabs::ago,
 };
 use gpui_kit::{
-    AppContext, Context, Entity, Focusable, SharedString, Subscription, Task, Window,
+    AnyWindowHandle, AppContext, Context, Entity, Focusable, SharedString, Subscription, Task,
+    Window,
     component::input::{InputEvent, InputState},
 };
 use std::time::Duration;
@@ -31,12 +32,22 @@ pub(super) struct Filter {
     before: Option<Key>,
     /// The person has gone to another row since the last letter.
     pub moved: bool,
+    /// What was typed last has no answer yet.
+    early: Option<Early>,
     /// The search that is under way. Dropping it ends it.
     search: Option<Task<()>>,
     /// Something was read while it was under way.
     once_more: bool,
     pause: Option<Task<()>>,
     _events: [Subscription; 2],
+}
+
+/// Keys that came before the answer. They mean its rows, and not those that are still there: whoever types a name and
+/// presses Enter at once would open another table.
+#[derive(Default)]
+pub(super) struct Early {
+    steps: Vec<isize>,
+    enters: Option<AnyWindowHandle>,
 }
 
 impl Filter {
@@ -103,6 +114,7 @@ impl Tree {
             turned: Turned::default(),
             before: self.selected_key(),
             moved: false,
+            early: None,
             search: None,
             once_more: false,
             pause: None,
@@ -129,6 +141,7 @@ impl Tree {
         // Dropped before the next one is asked for.
         filter.search = None;
         filter.once_more = false;
+        filter.early = filter.has_words().then(Early::default);
         if !filter.has_words() {
             filter.found = None;
             let before = filter.before.clone();
@@ -172,14 +185,46 @@ impl Tree {
         filter.found = Some(found);
         filter.search = None;
         let once_more = std::mem::take(&mut filter.once_more);
+        let early = filter.early.take().filter(|_| !filter.moved);
         self.rebuild(cx);
-        if typed {
+        if let Some(early) = early {
             self.select_first_hit(cx);
+            self.catch_up(early, cx);
+        }
+        if typed {
             self.say_found_later(cx);
         }
         if once_more {
             self.search(false, cx);
         }
+    }
+
+    /// Whether these keys have to wait.
+    pub(super) fn is_early(&mut self, add: impl FnOnce(&mut Early)) -> bool {
+        let filter = self.filter.as_mut();
+        // A row that somebody has gone to with the mouse is meant, whatever is found.
+        let early = filter.filter(|it| !it.moved);
+        early.and_then(|it| it.early.as_mut()).map(add).is_some()
+    }
+
+    fn catch_up(&mut self, early: Early, cx: &mut Context<Self>) {
+        for by in early.steps {
+            self.step(by, cx);
+        }
+        let Some(window) = early.enters else {
+            return;
+        };
+        let tree = cx.weak_entity();
+        cx.defer(move |cx| {
+            // Without the window or the tree nobody waits any more.
+            let _ = window.update(cx, |_, window, cx| {
+                tree.update(cx, |tree, cx| {
+                    if tree.has_focus(window, cx) {
+                        tree.enter(window, cx);
+                    }
+                })
+            });
+        });
     }
 
     fn select_first_hit(&mut self, cx: &mut Context<Self>) {
@@ -363,5 +408,18 @@ impl NotRead {
     fn button(self) -> Option<Button> {
         let words = text::read_too(&self.schemas);
         (!self.read.is_empty()).then(|| Button::new(words, Act::Read(self.read)))
+    }
+}
+
+impl Early {
+    pub fn step(&mut self, by: isize) {
+        // After Enter nobody goes on, and whoever presses it twice means it once.
+        if self.enters.is_none() {
+            self.steps.push(by);
+        }
+    }
+
+    pub fn enter(&mut self, window: &Window) {
+        self.enters = Some(window.window_handle());
     }
 }

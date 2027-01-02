@@ -1,6 +1,7 @@
 //! Typing finds the tables, views, functions and types of everything that was read.
 
 use super::*;
+use gpui_kit::{MouseButton, test::ClickOptions};
 
 const FIELD: &str = "schema-filter";
 
@@ -51,6 +52,64 @@ fn letters_in_the_tree_filter_it_and_enter_opens_the_first_hit(cx: &mut TestAppC
         ["SELECT * FROM public.orders"]
     );
     assert!(there(&opened, FIELD, cx), "the next one may be there too");
+}
+
+/// Until then the tree shows what the text before had found, and the wrong table would run.
+#[gpui_kit::test]
+fn keys_wait_for_what_the_last_letter_finds(cx: &mut TestAppContext) {
+    for (keys, statement) in [
+        ("enter", "SELECT * FROM public.orders"),
+        ("down enter", "SELECT * FROM public.open_orders"),
+    ] {
+        let opened = all_read(cx);
+        click(&opened, "1/public/table/payments", cx);
+        opened.without_runtime(cx, |cx, opened| {
+            typed(opened, "ord", cx);
+            opened.press(keys, cx);
+        });
+        assert!(opened.connector.statements().is_empty(), "{keys}");
+        opened.pass(cx, TOLD);
+        assert_eq!(opened.connector.statements(), [statement], "{keys}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_mouse_means_the_row_that_it_is_on_also_while_it_searches(cx: &mut TestAppContext) {
+    let opened = all_read(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        typed(opened, "ord", cx);
+        opened.look(cx, |window, cx| {
+            let right = ClickOptions::new().with_button(MouseButton::Right);
+            window.click_with_options("1/public/table/payments", right, cx);
+        });
+        tabs::choose(opened, "Open its rows", cx);
+    });
+    opened.pass(cx, TOLD);
+    assert_eq!(
+        opened.connector.statements(),
+        ["SELECT * FROM public.payments"]
+    );
+}
+
+/// Whoever has changed his mind meanwhile gets nothing any more.
+#[gpui_kit::test]
+fn nothing_opens_after_escape_or_another_letter(cx: &mut TestAppContext) {
+    let opened = all_read(cx);
+    click(&opened, "1/public/table/payments", cx);
+    opened.without_runtime(cx, |cx, opened| {
+        typed(opened, "ord", cx);
+        opened.press("enter escape", cx);
+    });
+    opened.pass(cx, TOLD);
+    opened.without_runtime(cx, |cx, opened| {
+        typed(opened, "ord", cx);
+        opened.press("enter", cx);
+        opened.look(cx, |window, cx| window.input("e", cx));
+    });
+    opened.pass(cx, TOLD);
+    assert!(opened.connector.statements().is_empty());
+    let orders = "orders, table, about 8.4 million rows";
+    assert_eq!(selected(&opened, cx).as_deref(), Some(orders));
 }
 
 #[gpui_kit::test]

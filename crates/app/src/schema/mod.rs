@@ -469,10 +469,16 @@ impl Tree {
         };
         if field.focus_handle(cx).is_focused(window) && !self.rows.is_empty() {
             cx.stop_propagation();
-            self.by_key = true;
-            let to = self.selected.map_or(0, |at| at.saturating_add_signed(by));
-            self.go(to, cx);
+            if !self.is_early(|early| early.step(by)) {
+                self.step(by, cx);
+            }
         }
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.by_key = true;
+        let to = self.selected.map_or(0, |at| at.saturating_add_signed(by));
+        self.go(to, cx);
     }
 
     /// Rows that are seen at once, without one that stays.
@@ -495,6 +501,9 @@ impl Tree {
 
     /// What Enter does on the selected row.
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_early(|early| early.enter(window)) {
+            return;
+        }
         if let Some(at) = self.selected {
             self.open(at, window, cx);
         }

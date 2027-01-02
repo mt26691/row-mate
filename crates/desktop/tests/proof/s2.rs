@@ -257,8 +257,8 @@ async fn sch_1_and_edit_6_unikey_finds_a_name_from_its_first_letter_on() {
         app.drive("key secondary-1");
         app.drive("key escape");
         app.take_keyboard();
+        // Enter comes right behind the last letter, as from somebody who knows the name.
         press_letters(hamlet);
-        app.until("label:\"Ấp, table\"");
         app.press("Return");
         app.wait_for_cell("2");
     }
