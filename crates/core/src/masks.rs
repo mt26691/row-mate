@@ -8,29 +8,37 @@ use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ColumnRef, RelationRef, RunError, Timestamp};
+use crate::{ColumnRef, RelationRef, RunError, Timestamp, read_as};
 
 /// Words that make a name sensitive. One of them has to be a whole word of it, however the words are put together:
 /// `work_email`, `workEmail`, `phone2` and `Phone (home)` are meant, and `emailing` is not. Two words that follow each other
-/// count as one too, for `api_key` and `e_mail`. Keys in JSON follow the same rule.
+/// count as one too, for `api_key` and `e_mail`. Accents make no difference, nor do letters that only
+/// [look like](read_as) the usual ones: `Mật khẩu` is `mat khau`. Keys in JSON follow the same rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameRule(Arc<[String]>);
 
 impl NameRule {
-    /// What every source starts with. Until S5 nobody can change it.
-    const WORDS: [&str; 24] = [
+    /// What every source starts with. Until S5 nobody can change it. Names of people and addresses are left out on
+    /// purpose, see `SECURITY.md`.
+    const WORDS: [&str; 34] = [
         "apikey",
         "birthdate",
         "birthday",
+        "cardnumber",
+        "cccd",
+        "cmnd",
         "credential",
         "credentials",
         "cvc",
         "cvv",
+        "dienthoai",
         "dob",
         "email",
         "emails",
         "iban",
         "jwt",
+        "matkhau",
+        "medicare",
         "mobile",
         "otp",
         "passport",
@@ -39,9 +47,13 @@ impl NameRule {
         "passwords",
         "phone",
         "phones",
+        "pin",
+        "sdt",
         "secret",
         "secrets",
         "ssn",
+        "taxid",
+        "tfn",
         "token",
     ];
 
@@ -54,6 +66,11 @@ impl NameRule {
 
     /// The word that makes this name a sensitive one.
     pub fn word_in(&self, name: &str) -> Option<&str> {
+        let mut plain = String::with_capacity(name.len());
+        for character in name.chars() {
+            read_as(character, |character| plain.push(character));
+        }
+        let name = &plain;
         // A word of the list can have a digit in it, or be written as `eMail`.
         let mut parts: Vec<_> = name.split('_').map(str::to_lowercase).collect();
         let words = words_of(name);

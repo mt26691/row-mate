@@ -95,6 +95,57 @@ fn the_list_that_everyone_starts_with_has_the_words_that_we_promise() {
     for name in ["id", "created_at", "total", "status", "note"] {
         assert_eq!(rule.word_in(name), None, "{name}");
     }
+    for (name, word) in [
+        ("card_number", "cardnumber"),
+        ("cardNumber", "cardnumber"),
+        ("PIN", "pin"),
+        ("pinCode", "pin"),
+        ("tax_id", "taxid"),
+        ("employee_tfn", "tfn"),
+        ("medicare_no", "medicare"),
+        ("so_cccd", "cccd"),
+        ("cmnd", "cmnd"),
+        ("sdt_2", "sdt"),
+        ("so_dien_thoai", "dienthoai"),
+        ("mat_khau", "matkhau"),
+    ] {
+        assert_eq!(rule.word_in(name), Some(word), "{name}");
+    }
+    for name in [
+        "shipping_cost",
+        "is_pinned",
+        "spin",
+        "tax",
+        "card_type",
+        "address",
+        "full_name",
+        "dien_tich",
+        "mat_hang",
+    ] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_name_counts_as_it_reads() {
+    let rule = NameRule::default();
+    for (name, word) in [
+        ("Số điện thoại", "dienthoai"),
+        ("Mật khẩu", "matkhau"),
+        // The same with the accents as characters of their own.
+        ("Ma\u{323}\u{302}t kha\u{302}\u{309}u", "matkhau"),
+        ("ĐIỆN_THOẠI", "dienthoai"),
+        ("ｅｍａｉｌ", "email"),
+        ("em\u{200b}ail", "email"),
+        // Cyrillic letters.
+        ("\u{435}m\u{430}il", "email"),
+        ("\u{440}h\u{43e}ne", "phone"),
+    ] {
+        assert_eq!(rule.word_in(name), Some(word), "{name}");
+    }
+    for name in ["адрес", "所在地", "số lượng", "\u{200b}", "пин"] {
+        assert_eq!(rule.word_in(name), None, "{name}");
+    }
 }
 
 // ------------------------------------------------------------ one column
