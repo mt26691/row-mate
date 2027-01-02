@@ -917,6 +917,12 @@ Screens: `bigquery`, `bigquery-form`, `bigquery-states`. A run is in architectur
 `connector-bigquery`, module `values`, with the reader for the log line · BQ-8 · after T2001
 - **Done when:** a table with every type gives the values of the API's answer, a `TIMESTAMP` inside a `STRUCT` and two columns of one name included. Reading the Python text for bytes gives the same as Python for 10,000 random ones, and nothing random makes it panic. From `json`, each column that has lost something says what.
 - **Careful:** a `TIMESTAMP` comes as a number in text. Cut it as text, never through a float.
+- **Open after the last review** (`6ac2cca` on `s21/T2102`), to be repaired when B1 goes on. Nothing uses the crate before.
+  - **High: whoever lacks one role on the paying project gets no answer at all.** After a 403 that names `roles/serviceusage.serviceUsageConsumer`, `bq` asks again by itself without the header `x-goog-user-project` (`clients/bigquery_http.py:80-103`) and succeeds. The reader drops that answer, and a started job runs and is billed. It has to take exactly the two lines that `bq` writes in between, and the one answer after them. The same after a `rateLimitExceeded` that succeeds at the second try.
+  - **Medium: a renewed token loses the answer** if `gcloud` writes a line on standard error (`gcloud_credential_loader.py:86`). That text is free, so the answer is "not known", and the question is asked again.
+  - **Medium, for T2105 and T2108: over without an answer is never "the request failed" but "not known".** A question is asked again once, a start is looked up by its id.
+  - **Low:** the errors of far years are up to 44 and 16 microseconds if BigQuery makes its float in two steps. The head of `log.rs` lacks the exception that `facts/bigquery.md` names. Two rules have no test: `status.errors` without `errorResult`, and "Sleeping" before an answer. The fake prints an open end of a `RANGE` as out of range, the real `bq` prints `NULL`.
+  - **For T2105:** the prompt with the word comes twice, and the second one counts. The word becomes `defaultDataset`, so no statement goes through the shell. Both pipes are read at the same time.
 
 **T2104 · GoogleSQL is split, coloured and quoted** · `todo`
 `connector-bigquery`, module `language` · BQ-9, BQ-5 · after T2001
