@@ -40,11 +40,12 @@ fn with_function(name: &str, schema: Schema) -> Schema {
 
 /// `public` and `billing` are read, and then `text` fails at `at` with this code.
 fn fails(text: &str, at: Option<&str>, code: &str, cx: &mut TestAppContext) -> Opened {
-    fails_beside([], text, at, code, cx)
+    fails_beside(&["public"], [], text, at, code, cx)
 }
 
 /// These schemas are read too. Those of PostgreSQL stand in their own row.
 fn fails_beside<const MORE: usize>(
+    path: &[&str],
     more: [Schema; MORE],
     text: &str,
     at: Option<&str>,
@@ -59,6 +60,7 @@ fn fails_beside<const MORE: usize>(
     for schema in &mut list.schemas {
         schema.is_system = ["information_schema", "pg_catalog"].contains(&&*schema.name);
     }
+    list.path = path.iter().map(|one| (*one).to_owned()).collect();
     let has_system = list.schemas.iter().any(|schema| schema.is_system);
     let names = all.iter().map(|schema| format!("1/{}", schema.name));
     let source = ["1".to_owned()].into_iter();
@@ -202,8 +204,27 @@ fn nothing_is_said_about_what_we_do_not_know(cx: &mut TestAppContext) {
 fn the_functions_of_the_server_need_no_schema_in_front(cx: &mut TestAppContext) {
     let catalog = with_function("lower", schema("pg_catalog", &["pg_class"]));
     let text = "SELECT lower(1)";
-    let opened = fails_beside([catalog], text, Some("lower"), "42883", cx);
+    let opened = fails_beside(&["public"], [catalog], text, Some("lower"), "42883", cx);
     assert_eq!(found(&opened, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_path_through_the_server_itself_is_not_gone_again(cx: &mut TestAppContext) {
+    let catalog = schema("pg_catalog", &["pg_class"]);
+    let (path, text) = (["pg_catalog", "public"], "SELECT * FROM order_notes");
+    let opened = fails_beside(&path, [catalog], text, Some("order_n"), "42P01", cx);
+    assert_eq!(
+        found(&opened, cx).as_deref(),
+        Some(
+            "Tandem has read the schema again. public does not have an order_notes now. \
+             The name may belong to another schema or source."
+        )
+    );
+    let public = CatalogScope::Schema("public".into());
+    assert_eq!(
+        opened.connector.catalogs()[4..],
+        [CatalogScope::Schemas, public]
+    );
 }
 
 /// `columns`, `tables` and `domains` are names that people use too.
@@ -211,7 +232,7 @@ fn the_functions_of_the_server_need_no_schema_in_front(cx: &mut TestAppContext) 
 fn a_table_of_a_person_is_offered_before_one_of_postgresql(cx: &mut TestAppContext) {
     let all = ["information_schema", "shop"].map(|name| schema(name, &["columns"]));
     let text = "SELECT * FROM columns";
-    let opened = fails_beside(all, text, Some("columns"), "42P01", cx);
+    let opened = fails_beside(&["public"], all, text, Some("columns"), "42P01", cx);
     assert_eq!(
         found(&opened, cx).as_deref(),
         Some(

@@ -30,11 +30,12 @@ pub use language::{
 pub use rows::{ColumnKind, ColumnMeta, Flow, RowBatch, RowSink};
 
 pub use tandem_core::{
-    Admission, Answer, Authority, CloudRefusal, CloudService, CodeRef, ColumnRef, ConnectCause,
-    ConnectError, DatabaseCause, DatabaseError, Extent, FoundCertificate, FoundInstance,
-    FoundInstances, GoogleCertificate, Hidden, InstanceKind, InstanceLink, InstanceName,
-    InstanceState, MaskedUse, NotPostgres, Origin, Origins, Output, Outputs, ParameterUse,
-    PostgresConfig, Presence, Refusal, RelationRef, RunError, RunLimits, Searched, Secret,
-    SideEffect, SilentRegions, SourceConfig, StatementClass, StatementFacts, TextRange, Timestamp,
-    TlsMode, TransactionStep, UnknownPart, UsedFor, Way, WhyProxy,
+    Admission, Answer, Authority, CloudRefusal, CloudService, CodeRef, ColumnRef, ColumnRule,
+    ConnectCause, ConnectError, CopiedBy, DatabaseCause, DatabaseError, Extent, FoundCertificate,
+    FoundInstance, FoundInstances, GoogleCertificate, Hidden, InstanceKind, InstanceLink,
+    InstanceName, InstanceState, MaskList, MaskReason, MaskRule, MaskedColumn, MaskedUse, Masks,
+    NameRule, NotPostgres, Origin, Origins, Output, Outputs, ParameterUse, PostgresConfig,
+    Presence, Refusal, RelationRef, RunError, RunLimits, Searched, Secret, SideEffect,
+    SilentRegions, SourceConfig, StatementClass, StatementFacts, TextRange, Timestamp, TlsMode,
+    TransactionStep, UnknownPart, UsedFor, Way, WhyProxy,
 };

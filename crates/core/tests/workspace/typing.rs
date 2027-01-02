@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use tandem_core::*;
 
-use crate::desk::{edit, edit_tab, open_tab, source};
+use crate::desk::{edit, edit_tab, nobody_asks, open_tab, source};
 
 const LINES: usize = 50_000;
 const EDITS: usize = 10_000;
@@ -59,7 +59,7 @@ fn times(text: &str, at_random: bool) -> Vec<Duration> {
             id += 1;
             let envelope = Envelope::new(CommandId::new(id), Actor::Human, now, command);
             let start = Instant::now();
-            let applied = workspace.apply(envelope);
+            let applied = workspace.apply(envelope, &nobody_asks());
             (start.elapsed(), applied.unwrap())
         };
         send(&mut workspace, open_tab(text));

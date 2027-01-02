@@ -119,6 +119,7 @@ mod tests {
             revision: Revision::FIRST,
             run: None,
             no_run: NoRun::Never,
+            opened_by: None,
         });
         let tabs: Vec<_> = tabs.map(Into::into).collect();
         let workspace = Workspace::new(Stored {
@@ -131,7 +132,7 @@ mod tests {
                 tabs,
                 ..StoredWorkspace::default()
             },
-            set_aside: None,
+            ..Stored::default()
         });
         let names = of_open(&workspace);
         let tabs = workspace.tabs().iter();

@@ -17,11 +17,11 @@ use std::time::Duration;
 use odd::{Odd, Way};
 use support::{App, FakeStore, MARKER, Mood};
 use tandem_core::{
-    ClosedTab, Command, ConnectCause, ConnectError, DatabaseError, Effect, Environment, GroupName,
-    KeepPassword, PasswordAnswer, PasswordChange, PasswordState, PostgresConfig, Secret, Source,
-    SourceConfig, SourceId, StoredWorkspace, Tab, Timestamp, TlsMode,
+    AgentMode, ClosedTab, Command, ConnectCause, ConnectError, DatabaseError, Effect, Environment,
+    GroupName, KeepPassword, PasswordAnswer, PasswordChange, PasswordState, PostgresConfig, Secret,
+    Source, SourceConfig, SourceId, StoredWorkspace, Tab, TabId, Timestamp, TlsMode,
 };
-use tandem_runtime::{CatalogScope, Reading};
+use tandem_runtime::{Call, CatalogScope, Reading, new_token};
 use tandem_testkit::connector_api::Schema;
 use tandem_testkit::{
     FakeConnector, Script, connect_error, database_error, schema_list, script, table,
@@ -181,6 +181,7 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
     });
     let tabs = Effect::SaveWorkspace(tabs(&app).into());
     let several = Effect::SaveSources(vec![source()].into());
+    use_agents(&mut app, tab).await;
     let runtime = app.runtime.as_mut().unwrap();
     runtime.carry_out(vec![tabs, several]);
     let _ = runtime.save_again().await;
@@ -192,6 +193,41 @@ async fn use_everything(fake: &FakeConnector, way: Option<Way>, mood: Mood) {
     let _ = runtime.test_source(to, Some(password())).await;
     runtime.closer().close().await;
     while app.hear().await.is_some() {}
+}
+
+/// Connects one, lets it see the source and the result of a run, and lets it ask for everything.
+async fn use_agents(app: &mut App, tab: TabId) {
+    let (token, hash) = new_token().unwrap();
+    app.press(Command::AddClient {
+        name: MARKER.into(),
+        token: hash,
+    });
+    app.press(Command::SetAgentMode {
+        source: source().id,
+        mode: AgentMode::Draft,
+        for_production: false,
+    });
+    let run = app.run(tab);
+    let view = app.runtime().agent_view();
+    let client = view.identify(&token).unwrap();
+    for call in [
+        Call::SchemaSearch {
+            source: source().id,
+            text: MARKER.into(),
+        },
+        Call::ResultRead {
+            run,
+            offset: 0,
+            rows: None,
+            columns: vec![MARKER.into()],
+        },
+    ] {
+        tracing::trace!(?token, ?hash, ?call, "what a careless log would hold");
+        let answer = view.call(client, call).await;
+        tracing::trace!(?answer, "and what came of it");
+    }
+    let bytes = format!("{:?}", hash.bytes());
+    assert!(!format!("{:?} {hash:?}", app.workspace).contains(&bytes));
 }
 
 fn change(host: &str, password: PasswordChange) -> Command {
@@ -313,6 +349,8 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
         "sources were not saved",
         "the tabs were not saved",
         "the last changes of the tabs were not saved",
+        "the rules for agents were not saved",
+        "what a careless log would hold",
         "the keychain did not do what it was asked for",
         "is given up",
         "read a part of the catalog",
@@ -321,6 +359,7 @@ async fn nothing_leaks_into_the_log_or_a_panic() {
     ] {
         assert!(seen.contains(expected), "the log does not say {expected:?}");
     }
-    let bad: Vec<&str> = seen.lines().filter(|line| line.contains(MARKER)).collect();
+    let is_bad = |line: &&str| line.contains(MARKER) || line.contains("tdm_");
+    let bad: Vec<&str> = seen.lines().filter(is_bad).collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }

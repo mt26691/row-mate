@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::thread;
 
 use tandem_core::{
-    ClosedTab, Fills, GroupName, Layout, NoRun, Panel, Revision, RunId, Side, SourceId,
+    ClientId, ClosedTab, Fills, GroupName, Layout, NoRun, Panel, Revision, RunId, Side, SourceId,
     SourceStore, StoreError, StoredWorkspace, Tab, TabId, Timestamp, WindowPlace, Within,
     WorkspaceId, WorkspaceStore,
 };
@@ -23,6 +23,7 @@ pub fn tab(number: u64, text: &str) -> Tab {
         revision: Revision::FIRST,
         run: None,
         no_run: NoRun::Never,
+        opened_by: None,
     }
 }
 
@@ -76,6 +77,7 @@ fn full() -> StoredWorkspace {
         revision: Revision::new(u64::MAX),
         run: Some(RunId::new(1 << 63)),
         no_run: NoRun::OtherSource,
+        opened_by: Some(ClientId::new(u64::MAX)),
         ..tab(u64::MAX, odd)
     };
     let restarted = Tab {
@@ -124,10 +126,10 @@ fn each_workspace_has_its_own_tabs() {
 }
 
 /// Numbers that look like chance and are the same in every run.
-struct Dice(u64);
+pub struct Dice(pub u64);
 
 impl Dice {
-    fn below(&mut self, sides: usize) -> usize {
+    pub fn below(&mut self, sides: usize) -> usize {
         // The constants are those of MMIX.
         self.0 = self
             .0

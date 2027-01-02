@@ -1,4 +1,4 @@
-//! Sources, passwords and tabs in memory. `examples/look.rs` uses it too.
+//! Sources, passwords, tabs and what holds for agents in memory. `examples/look.rs` uses it too.
 
 use std::{
     sync::{
@@ -8,11 +8,12 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    GroupName, Secret, Source, SourceConfig, SourceId, SourceStore, StoreError, StoredSources,
-    StoredWorkspace, WorkspaceId, WorkspaceStore,
+    AgentStore, AuditEntry, AuditLog, ClientId, GroupName, Secret, Source, SourceConfig, SourceId,
+    SourceStore, StoreError, StoredAgents, StoredSources, StoredWorkspace, Timestamp, WorkspaceId,
+    WorkspaceStore,
 };
 
-/// Keeps sources, passwords and tabs as long as the test runs. Clones are the same store.
+/// Keeps what it gets as long as the test runs. Clones are the same store.
 #[derive(Clone, Default)]
 pub struct MemoryStore {
     kept: Arc<Mutex<Kept>>,
@@ -20,6 +21,8 @@ pub struct MemoryStore {
     /// How often it still works before it is full.
     room_for: Arc<Mutex<Option<usize>>>,
     keychain_is_locked: Arc<AtomicBool>,
+    /// Until something else is saved.
+    agents_are_damaged: Arc<AtomicBool>,
     takes: Arc<Mutex<Duration>>,
     pub sources_gate: Gate,
     pub tabs_gate: Gate,
@@ -27,6 +30,7 @@ pub struct MemoryStore {
     tab_saves: Arc<AtomicUsize>,
     /// Each password that the keychain ever took, one after the other.
     stored: Arc<Mutex<Vec<(SourceId, Secret)>>>,
+    pub agents_gate: Gate,
 }
 
 /// Before a part of the store that can hang.
@@ -67,10 +71,12 @@ struct Kept {
     /// With the login that each was given for. One that was there before the test is for whoever asks.
     passwords: Vec<(SourceId, Option<SourceConfig>, Secret)>,
     workspace: Option<StoredWorkspace>,
+    agents: StoredAgents,
+    calls: Vec<AuditEntry>,
 }
 
 impl MemoryStore {
-    /// Whether it refuses every source and all tabs from now on.
+    /// Whether it refuses everything but passwords from now on.
     pub fn fill_disk(&self, full: bool) {
         self.disk_is_full.store(full, Ordering::Relaxed);
         *self.room_for.lock().expect("nobody panics with it") = None;
@@ -93,6 +99,10 @@ impl MemoryStore {
             }
             None => true,
         }
+    }
+
+    pub fn damage_agents(&self) {
+        self.agents_are_damaged.store(true, Ordering::Relaxed);
     }
 
     /// Whether it takes, gives and deletes no password from now on.
@@ -160,6 +170,11 @@ impl MemoryStore {
     /// The tabs and the layout as they are on the disk now.
     pub fn saved(&self) -> Option<StoredWorkspace> {
         self.kept().workspace.clone()
+    }
+
+    /// What holds for agents as it is on the disk now.
+    pub fn agents_saved(&self) -> StoredAgents {
+        self.kept().agents.clone()
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
@@ -242,6 +257,7 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
+        self.keychain_gate.pass();
         let takes = *self.takes.lock().expect("nobody panics with it");
         if !takes.is_zero() {
             std::thread::sleep(takes);
@@ -279,5 +295,50 @@ impl WorkspaceStore for MemoryStore {
         }
         self.kept().workspace = Some(now.clone());
         Ok(())
+    }
+}
+
+impl AgentStore for MemoryStore {
+    fn agents(&self) -> Result<StoredAgents, StoreError> {
+        if self.agents_are_damaged.load(Ordering::Relaxed) {
+            return Err(StoreError::NotReadable);
+        }
+        Ok(self.kept().agents.clone())
+    }
+
+    fn save_agents(
+        &self,
+        now: &StoredAgents,
+        _before: Option<&StoredAgents>,
+    ) -> Result<(), StoreError> {
+        self.agents_gate.pass();
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::DiskFull);
+        }
+        self.kept().agents = now.clone();
+        self.agents_are_damaged.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl AuditLog for MemoryStore {
+    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+        if self.disk_is_full.load(Ordering::Relaxed) {
+            return Err(StoreError::DiskFull);
+        }
+        self.kept().calls.push(entry.clone());
+        Ok(())
+    }
+
+    fn last_calls(&self, client: ClientId, most: usize) -> Result<Vec<AuditEntry>, StoreError> {
+        let kept = self.kept();
+        let calls = kept.calls.iter().rev().filter(|call| call.client == client);
+        Ok(calls.take(most).cloned().collect())
+    }
+
+    fn calls_since(&self, client: ClientId, since: Timestamp) -> Result<u64, StoreError> {
+        let kept = self.kept();
+        let calls = kept.calls.iter().filter(|call| call.client == client);
+        Ok(calls.filter(|call| call.at >= since).count() as u64)
     }
 }

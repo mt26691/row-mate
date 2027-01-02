@@ -56,12 +56,12 @@ Every command carries an actor. The brief has two; a third is needed, because fi
 | --- | --- |
 | Human | everything except the System commands |
 | Agent | `OpenTab`, `EditTab`, `SetParameters`, `RunTab`, `CancelRun` for its own runs, `SetResultView`, `Annotate`, `Reveal` |
-| System | `RunClassified`, `RunProgress`, `RunFinished`, `ResultChecked`, `ResultEvicted`, `TxChanged`, `TimerFired`, `SourceChanged`, `SessionChanged`, `CatalogChanged`, `DelayMeasured`, `StorageChanged`, `ClientSeen`, `ClientRevoked` |
+| System | `RunClassified`, `RunProgress`, `RunFinished`, `ResultChecked`, `ResultEvicted`, `TxChanged`, `TimerFired`, `SourceChanged`, `SessionChanged`, `CatalogChanged`, `DelayMeasured`, `StorageChanged`, `AgentStorageChanged`, `ClientSeen` |
 
-Human only, on top of the brief's list: `SetAgentMode`, `SetFollow`, `SetComposing`, `SelectionChanged`, `ViewportChanged`, `HandOver`, `SetTabSource`, `SetTimeRange`, `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `EndSession`, `SetLayout`, `LoadMore`, `RunMany`, `UndoAgentEdit`, `RestoreVersion`, and everything about sources: `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `SetPassword`, `StorePassword`, `AnswerPassword`. Copying a source is `AddSource`.
+Human only, on top of the brief's list: everything about agents, which is `AddClient`, `ChangeClient`, `ClientRevoked`, `PauseAgents`, `SetAgentMode`, `SetSharing`, `SetMasks` and `CheckResult`; `SetFollow`, `SetComposing`, `SelectionChanged`, `ViewportChanged`, `HandOver`, `SetTabSource`, `SetTimeRange`, `RenameTab`, `MoveTab`, `DuplicateTab`, `CloseTab`, `ReopenTab`, `EndSession`, `SetLayout`, `LoadMore`, `RunMany`, `UndoAgentEdit`, `RestoreVersion`, and everything about sources: `ChangeSource`, `SetGroup`, `RenameGroup`, `RemoveSource`, `SetPassword`, `StorePassword`, `AnswerPassword`. Copying a source is `AddSource`. `FindMasked` comes from the human and from the System, which looks again after the catalog was read.
 
 ```rust
-pub enum Actor { Human, Agent { client: ClientId, label: String }, System }
+pub enum Actor { Human, Agent { client: ClientId, label: Hidden<String> }, System }
 
 pub struct Envelope {
     pub id: CommandId,
@@ -84,19 +84,22 @@ impl Workspace {
     pub fn apply(&mut self, env: Envelope, gate: &dyn PolicyGate) -> Result<Applied, Rejection>;
 }
 
-pub trait PolicyGate {
+pub trait PolicyGate: Send + Sync {
     fn check(&self, actor: &Actor, source: &SourcePolicy, facts: &StatementFacts) -> Verdict;
 }
 pub enum Verdict {
     Allow(MaskPlan),
     Ask { concerns: Vec<Concern>, masks: MaskPlan },
-    Deny(Code, Reason),
+    Deny(Reason),                              // Reason::code() is what the protocol calls it
 }
 ```
 
 Rules:
 
 - `core` checks who may send what. Nobody else repeats the check, and nobody can skip it.
+- **A command of an agent passes three questions before anything else:** may an agent send this at all, is it a client, and are agents neither paused nor stopped. A source that is off is then an unknown source.
+- **What is missing counts as no.** `Workspace::agent_mode` is the only answer to what an agent may do with a source. It is Off for a source that nobody has touched, that is being removed, that is marked as production without the human's word for exactly that, and for every source while the rules for agents could not be read. `SourcePolicy` has no `Default`.
+- Whatever changes what is stored about agents ends with one `SaveAgents`, in the same place as `SaveWorkspace`. Rules that could not be read are never saved over.
 - `RunTab` with an old revision is refused, for both actors. An agent gets `conflict`, a human "The text just changed. Press again."
 - **A revision must not come again for another text.** A crash can lose half a second of typing that an agent has already read, so the first change of a tab after a start jumps ahead by 1,000. One gap is left: a second crash before that change is saved.
 - **The revision counts text and parameter values together.** `SetParameters` raises it and follows the same rules as an edit (section 5), so an agent cannot replace a value the human is typing.
@@ -115,18 +118,19 @@ Rules:
 | Where | What runs there | Talks through |
 | --- | --- | --- |
 | UI thread | GPUI, `Workspace`, `apply` | direct calls |
-| tokio, 2 to 4 workers | MCP server, PostgreSQL, gcloud, timers | bounded channel of envelopes, 256 |
+| tokio, 2 to 4 workers | PostgreSQL, gcloud, timers | bounded channel of envelopes, 256 |
+| A thread of tokio of its own | the port for agents: HTTP and the JSON of each request | calls of `AgentView`, whose work runs on the workers |
 | Blocking pool | decoding to Arrow, sort and filter, parsing | tasks with cancellation |
 | One SQLite thread | all writes and history search | queue |
 | Processes of Google, each with a group of its own | `gcloud` and `bq`, started and ended by `google` alone (section 9) | pipes, read on tokio |
 
-After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged tabs are shared, not copied. Agent reads use the snapshot, through `AgentView` (section 10), and never wait for the UI thread. Rows go from the connector straight to the result store; the UI only receives progress, at most 30 times a second.
+After each `apply`, the UI thread publishes an immutable `Snapshot`. Unchanged tabs are shared, not copied: with 60 tabs, one of them with 1 MB of text, and 1,000 older runs, it costs 0.5 ms in a debug build, and nothing while no agent is connected. What agents may not know is not in it, such as a source that is off and its tabs. Neither are hosts, roles and passwords. Agent reads use the snapshot, through `AgentView` (section 10), and never wait for the UI thread. Rows go from the connector straight to the result store; the UI only receives progress, at most 30 times a second.
 
 A full envelope channel slows the agent, never the human. Human commands do not use it.
 
 **Starting.** First, whether there is a Tandem with this folder already: then that one comes forward, and this one ends without a window. Otherwise the window comes first and waits for nothing but this look: 2 ms, 0.3 s at most if the disk is slow, and 3 s only if another one is there and neither answers nor ends. Beside it, on a blocking thread: the folder, the store with its lock, everything that was stored, `Ids`, which counts this start, and then the runtime. The window fills when they are there, and after half a second it says what it waits for. If they cannot be used, it says why and what to do, offers no work and ends with 1: an empty list would look like lost sources. The log opens its file on a thread of its own. Nothing connects to a server or asks the keychain before the human wants something.
 
-**Before the end.** The key for quitting, the menu and the button of the window ask first whether the disk has every text and every name of a tab (`Desk::unsaved_tabs`, which compares with `Runtime::saved_tabs`) and everything that somebody typed into a source (`Desk::unsaved_sources`). If not, everything is saved at once, and then the window goes by itself. If that fails or takes longer than 0.3 s, the human is asked, and the app still ends by itself when saving works before the answer. Before that comes the question about forms of sources that nobody has saved, because nothing saves those by itself. The window goes only if the disk has all of it at that moment: a save that worked says nothing about what was typed after it began. Then a password that is on its way to the keychain gets another 0.3 s, and nobody is asked about it: once the window is gone, nobody writes down that the keychain has it. A signal and the end of the computer's session ask nobody.
+**Before the end.** The key for quitting, the menu and the button of the window ask first whether the disk has every text and every name of a tab (`Desk::unsaved_tabs`, which compares with `Runtime::saved_tabs`), everything that somebody typed into a source (`Desk::unsaved_sources`), and everything that was decided about agents (`Workspace::comes_back` for what would be open again, `Workspace::is_forgotten` for the rest), and whether a source is still being removed (`Desk::sources_that_go`), which would be there again. If not, everything is saved at once, and then the window goes by itself. If that fails or takes longer than 0.3 s, the human is asked, and the app still ends by itself when saving works before the answer. Before that comes the question about forms of sources that nobody has saved, because nothing saves those by itself. Saving again does not help a removal: the human can only wait for it, and if it fails meanwhile, they are told before the window goes. The window goes only if the disk has all of it at that moment: a save that worked says nothing about what was typed after it began. Nobody is asked about something that the disk never had or that the next start does by itself: after an error the runtime reads what is there (`AgentsNotSaved`), and the workspace compares with that, and with what the start makes of rules that are about another label or database. Then a password that is on its way to the keychain gets another 0.3 s, and nobody is asked about it: once the window is gone, nobody writes down that the keychain has it. A signal asks nobody, and neither do Quit in the Dock and logging out on a Mac, because GPUI has no way to hold them up.
 
 **Ending.** The last window, SIGTERM, SIGINT and SIGHUP take the same way: the windows close, then the runtime lets servers go and finishes what is being saved, for 2 s at most, then the log is written, for 0.5 s at most. Usually that is under 0.1 s. A second signal, or 5 s, ends the process at once. SIGHUP is left alone under `nohup`. A panic on the UI thread ends the app on the same way.
 
@@ -352,10 +356,10 @@ pub struct StatementFacts {                                     // lives in `cor
 - `Language::build` gives the same text for the same wish. So a tab whose text is still that of "open this table" was not changed, and comes forward instead of a second one.
 - Connectors depend on `connector-api` alone. It hands on the types of `core` that they need.
 - `app` may not know which connector it has. It calls `Language` through `runtime`, and shows or hides features by `Capabilities`.
-- `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` counts as masked wherever the source has a mask.
+- `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` is always masked: `policy` does not know whether the source masks anything. Where it masks nothing, whoever collects the facts can say `Clean`.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
-- The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.
+- The Google Cloud connector always reports `Read`. An entry is one value of JSON, so masking by key and by content works as for a column of JSON. What a run costs in requests is not known, before or after. Its `Language` is the log filter's.
 
 ### What Google's databases change in it
 
@@ -477,11 +481,16 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 
 ### Logs
 
-- Each read is one call through `google`, so cancel ends its children too.
-- The JSON array is parsed as it arrives. Entries appear after the first page.
-- The exit code decides success. `[]` with a failed exit is an error, not an empty result.
-- **Request budget.** Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project.
-- Paging and follow mode share one rule: ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page shares one timestamp, ask again with a higher limit at that timestamp.
+Built in L1. What is measured is in `facts/gcloud.md`.
+
+- **Each read is one call through `google`,** whose output is handed on as it arrives. So entries appear after the first page, and cancel ends the children too. Its limit is a time without output. gcloud is also silent while Google searches and finds nothing, so the run says it after 60 seconds and ends only after 10 minutes.
+- **The filter goes in through the input** and not as an argument, where every user of the computer could read it.
+- **The exit code decides success.** `[]` with a failed exit is an error, not an empty result. So is a whole array with one, and its entries stay.
+- **A range is fixed when a run starts.** `core` calculates it from the time of the command, the run keeps it, and `Statement` hands it to the connector. If the filter sets `timestamp`, no range is added.
+- **Older entries belong to the same run.** After 1,000 entries the connector answers `limit_reached` and waits, for a day if need be, without a process. "Load more" then starts the next call. So an open result has one range, and `core` needs no result made of several runs. `rows_later` stays false.
+- **Paging and following share one rule:** ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page brings nothing new, ask again with a higher limit at that timestamp.
+- **Request budget,** one for each project in `connector-gcloud`, over all its sources. Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. The run that met it is over and keeps its entries. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project. What is left is read from memory through `Connector::allowance`, and waiting is a `Stage` of the run.
+- **Columns that the human adds** are found in the entry by `runtime`. The connector sends the same columns for each run.
 
 ## 10. Results, and the agent's door
 
@@ -491,11 +500,13 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 - What counts is the memory that is taken and not the values in it, until the last view has let go of it.
 - Sorting and filtering produce a list of row numbers on the blocking pool. Data is never moved.
 - The interface reads results through `HumanResults`, which returns full values.
-- **Rows never seem to belong to another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. The rows of an earlier run stay until the newest one has its first answer from the server: rows, a result without any, or an error of its own. Until then the bar above them says that they are from an earlier run, and how long ago that was. A failed connection, a cancelled run and a refused one are no answer. `Workspace::rows_before` says which run it is, so there are at most two results per tab. A run that needs their memory gets it.
+- **Rows never seem to belong to another run.** `Grid::follow` in `app` takes the newest run and its rows in one go. The rows of an earlier run stay until the newest one has its first answer from the server: rows, a result without any, or an error of its own. Until then the bar above them says that they are from an earlier run, and how long ago that was. A failed connection, a cancelled run and a refused one are no answer, and neither is a log filter that Google refuses, because nothing was read. `Workspace::rows_before` says which run it is, so there are at most two results per tab. A run that needs their memory gets it.
 - "Load more" reads on while the run is paused. Afterwards the same statement runs again from the start with a higher limit, and only while it still stands in the text of the tab: nobody gets the rows of another statement than the one above them.
-- **`AgentView` is the only thing the `mcp` crate receives.** Every agent call goes through it: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
+- **`AgentView` is the only thing the `mcp` crate receives.** `identify` says whose token this is, and every call of a tool is one `Call` through one function, so there is no way around a step: reads of tabs, schema and results as well as commands. It checks the client, the pause, the source's mode, holds back results whose check is not done, applies the `MaskPlan` for that client, limits the size, writes the audit entry, and marks data as untrusted. Selected cells, visible rows, errors and parameter values in `workspace_context` take the same path as results.
 
-The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database.
+The masking engine itself is in `policy`, as plain functions over columns, so it can be tested without a database. Only `policy` can make an `AgentValue`, so a value in full does not fit where one is wanted. Which columns are masked is in `core` (`Masks`), because `store` and `runtime` need it too, and so is the rule for names (`NameRule`), which the connectors get from `connector-api`. A mask by hand goes by the numbers of table and column. It also holds for a column that gets the same name later, and "shown" holds only for the exact column that the human has looked at.
+
+**Whether a result may be shown to agents** is in its run: `NotWanted`, `UnderWay`, `Done` with a `MaskPlan`, or `Failed`. Each check has a number, and an answer to an older one is refused. When the masks change, every result of the source is checked again, and until then agents get nothing of it.
 
 ## 11. What is stored on disk
 
@@ -507,8 +518,11 @@ SQLite, in the user's data folder, readable only by the user: sources without se
 - **A layout may come from a damaged file.** Each number has its range in its type and becomes the nearest possible one. A folded group that no source has means nothing. Only the interface can say whether a position is still on a screen.
 - **The group of a source** is a name on it, and there is no list of groups. Case and the way an accent is typed make no other group. Nothing reads it for safety. Ungrouping, joining two and undoing both are one command and one transaction, and they include sources that this version cannot read.
 - **Sources stand in the order of their ids,** which is the order in which they were added: every start takes numbers above all that are stored, also if its count was lost.
-- **Tab text is saved 500 ms after the first change that is not saved yet,** so somebody who never stops typing is saved too. After an error the runtime tries again every 5 s, and at once when the human asks (`Runtime::save_again`). When the app ends, the last state is saved first, before anything waits for a server.
+- **Tab text is saved 500 ms after the first change that is not saved yet,** so somebody who never stops typing is saved too. After an error the runtime tries again every 5 s, and at once when the human asks (`Runtime::save_again`; `save_agents_again` for what was decided about agents). When the app ends, the last state is saved first, before anything waits for a server.
 - **The file is never lost to trouble.** Before an update changes the format, the old file stays as `tandem-version-N.db`. A damaged one is moved to `tandem-damaged-N.db` with its journal, and a new one begins. What only a newer version can read stays in its row until the human changes that very thing. The names are in `store/src/lib.rs`.
+- **What agents may do is read as a whole or not at all.** Everywhere else, what this version does not understand costs only itself. Here a mask that is missing looks like a column that is free, so one rule that cannot be read stops all agents until the human starts them over. An older version never gets that far, because it refuses a newer file: so **a new field or word in there always needs a migration,** also inside JSON.
+- **Who is connected and the pause are saved in one step, and the policy of each source in one of its own.** So a policy that is refused neither brings back an agent that was revoked nor leaves another source open. A policy goes with its source. What is deleted is overwritten (`secure_delete`), and the journal is emptied after a token has gone.
+- **The log of agents only grows.** A million calls take 220 MB, and the check at the start reads them too, which takes 0.7 s in a debug build.
 - **Two more tables for Google.** A row for each project that was looked at, with its look; and a row for each job of BigQuery: id, place, source, tab, revision, limit, bytes billed and times. No statement, no value and no error. Jobs older than two days go at the start, when BigQuery has forgotten their rows. The program that the human chose and the last projects stand with the looks.
 - After a crash, open reads are `lost`, a write without a known end is `outcome_unknown` (RUN-7), and waiting approvals are gone.
 - A note on a row needs to find that row again after a rerun. If the result comes from one table and includes its primary key, the note stores the key. Otherwise it belongs to that run only, and the app says so.

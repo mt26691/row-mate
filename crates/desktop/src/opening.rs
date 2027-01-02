@@ -7,6 +7,7 @@ use std::{
 };
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_connector_postgres::{PostgresConnector, sources::Places};
+use tandem_policy::Gate;
 use tandem_runtime::{Closer, Ids, Parts, Runtime};
 use tandem_store::{OpenError, Store};
 use tokio::runtime::Handle;
@@ -54,14 +55,10 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         tracing::warn!(kind = ?error.kind(), "this start cannot be counted");
         Ids::unsaved()
     });
-    let store = Arc::new(store);
-    let account = {
-        let store = store.clone();
-        move |source| store.account(source)
-    };
+    let account = store.accounts();
     let parts = Parts {
         postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
-        store,
+        store: Arc::new(store),
         ids: ids.clone(),
     };
     let (runtime, answers) = Runtime::start(on, parts);
@@ -80,6 +77,7 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         runtime,
         answers,
         ids,
+        gate: Box::new(Gate),
         account: Box::new(account),
     })
 }
@@ -105,6 +103,11 @@ mod tests {
     use crate::scratch::Folder;
     use std::fs;
     use tandem_runtime::Workers;
+    use tandem_testkit::core::{
+        AgentMode, AgentsState, Environment, NoRun, PasswordState, PostgresConfig, Revision, Side,
+        Source, SourceConfig, SourceId, SourceStore, StoredWorkspace, Tab, TabId, TlsMode,
+        Workspace, WorkspaceStore,
+    };
 
     const DAMAGED: [u8; 8192] = [b'x'; 8192];
 
@@ -158,6 +161,65 @@ mod tests {
         workers.finish(closer.get().unwrap());
     }
 
+    /// Nobody has decided anything about agents there, and that must not count as allowed.
+    #[test]
+    fn a_source_that_nobody_has_opened_to_agents_is_closed_to_them() {
+        let folder = Folder::new("closed");
+        let source = Source {
+            id: SourceId::new(1),
+            name: "orders-replica".into(),
+            environment: Environment::Local,
+            config: SourceConfig::Postgres(PostgresConfig {
+                host: "localhost".into(),
+                port: 5432,
+                database: "shop".into(),
+                role: "tester".into(),
+                schema: None,
+                tls: TlsMode::Off,
+                authority: None,
+            }),
+            password: PasswordState::NotGiven,
+            group: None,
+        };
+        let tab = Tab {
+            id: TabId::new(2),
+            source: source.id,
+            title: None,
+            from_text: None,
+            side: Side::Left,
+            text: "SELECT 1".into(),
+            revision: Revision::FIRST,
+            run: None,
+            no_run: NoRun::Never,
+            opened_by: None,
+        };
+        let workspace = StoredWorkspace {
+            tabs: vec![tab.into()],
+            ..StoredWorkspace::default()
+        };
+        let store = Store::open(&folder).unwrap();
+        store.save_source(&source).unwrap();
+        store.save_workspace(&workspace, None).unwrap();
+        drop(store);
+
+        let (wiring, closer, workers) = open(Some(&folder));
+        let wiring = wiring.expect("agents are no reason not to start");
+        let stored = wiring.stored.clone();
+        drop(wiring);
+        workers.finish(closer.get().unwrap());
+
+        let workspace = Workspace::new(stored);
+        assert_eq!(
+            workspace.source(source.id).map(|known| &**known),
+            Some(&source)
+        );
+        assert_eq!(workspace.tabs()[0].text.to_string(), "SELECT 1");
+        assert_eq!(workspace.agent_mode(source.id), AgentMode::Off);
+        assert_eq!(workspace.agents_state(), AgentsState::Allowed);
+        assert_eq!(workspace.clients().count(), 0);
+        assert!(workspace.snapshot().sources().is_empty());
+    }
+
     /// The store is fine here, and the count of the starts is not.
     #[test]
     fn a_start_that_cannot_be_counted_is_still_one() {
@@ -182,5 +244,18 @@ mod tests {
         workers.finish(closer.get().unwrap());
         let (next, ..) = open(Some(&folder));
         assert!(next.is_ok(), "{:?}", next.err());
+    }
+
+    /// Whatever of the window is still there then must not hold the store.
+    #[test]
+    fn when_the_runtime_has_ended_the_next_one_can_open_the_folder() {
+        let folder = Folder::new("window-left");
+        let (first, closer, workers) = open(Some(&folder));
+        let first = first.expect("a new folder can be opened");
+        workers.finish(closer.get().unwrap());
+        let (next, ..) = open(Some(&folder));
+        assert!(next.is_ok(), "{:?}", next.err());
+        let account = (first.account)(SourceId::new(7));
+        assert!(account.ends_with("/source_7"), "{account}");
     }
 }

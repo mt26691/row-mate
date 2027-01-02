@@ -4,10 +4,12 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::{
-    CancelReason, ClientId, CommandId, Environment, GroupName, Hidden, Layout, PasswordAnswer,
-    PasswordChange, PasswordQuestion, PasswordState, Revision, Run, RunEnd, RunId, RunLimits,
-    RunTarget, Secret, Side, Source, SourceConfig, SourceId, StorageState, StoreError,
-    StoredSources, StoredWorkspace, TabId, TabText, Tally, TextEdit, TextRange, Timestamp,
+    AgentMode, Caller, CancelReason, CheckOrder, ClientId, ColumnRef, CommandId, Environment,
+    FoundColumns, GroupName, Hidden, Layout, MaskWish, PasswordAnswer, PasswordChange,
+    PasswordQuestion, PasswordState, Reason, Revision, Run, RunEnd, RunError, RunId, RunLimits,
+    RunTarget, Secret, Selection, Side, Source, SourceConfig, SourceId, StatementFacts,
+    StorageState, StoreError, StoredAgents, StoredSources, StoredWorkspace, TabId, TabText, Tally,
+    TextEdit, TextRange, Timestamp, TokenHash, VisibleRows,
 };
 
 /// Who sends a command. `core` alone decides who may send what.
@@ -16,7 +18,8 @@ pub enum Actor {
     Human,
     Agent {
         client: ClientId,
-        label: String,
+        /// What the human calls it.
+        label: Hidden<String>,
     },
     /// Finished work and timers, because `apply` is the only way in for them too.
     System,
@@ -101,8 +104,13 @@ pub enum Command {
         from: GroupName,
         to: GroupName,
     },
+    /// What the disk has refused of these, now that somebody hopes that it works. They are saved as they are now.
+    SaveSourcesAgain {
+        sources: Vec<SourceId>,
+    },
     /// Also for a source that this version cannot read. Cancels what runs on it. Its tabs stay, with their text, and ask
-    /// for another source. The source itself goes when its password and its record are gone, see [`Removal`].
+    /// for another source. The source itself goes when its password and its record are gone, see [`Removal`]. Agents may do
+    /// nothing with it from now on, also if it stays after all.
     ///
     /// [`Removal`]: crate::Removal
     RemoveSource {
@@ -178,6 +186,71 @@ pub enum Command {
     /// what was touched, and send it in the same moment. Also brings another tab to the top.
     SetLayout(Layout),
 
+    /// Lets one more agent in. It may see what the modes of the sources allow. Whoever sends this has made the token, and
+    /// shows it once: nobody can read it again.
+    AddClient {
+        name: Hidden<String>,
+        token: TokenHash,
+    },
+    /// Another name, or a new token. With a new one the old one is worth nothing from this moment on.
+    ChangeClient {
+        client: ClientId,
+        name: Hidden<String>,
+        token: Option<TokenHash>,
+    },
+    /// Its next call is the one of a stranger. What it has done stays in the audit log.
+    ClientRevoked {
+        client: ClientId,
+    },
+    /// Agents hear that they are paused and nothing else, until the human resumes, also after a restart.
+    PauseAgents {
+        pause: bool,
+    },
+    /// When what agents may do [could not be read](crate::AgentsState::Stopped): nobody is connected, every source is off,
+    /// and every mask by hand is forgotten. Without this, agents would be stopped for good.
+    StartAgentsOver,
+    /// For all agents. Only the modes in [`AgentMode::OFFERED`]. Going back to off takes everything from them at once.
+    SetAgentMode {
+        source: SourceId,
+        mode: AgentMode,
+        /// The human was told that this is a production source, and wants it all the same. Without it no production
+        /// source gets a higher mode, and it makes no difference anywhere else.
+        for_production: bool,
+    },
+    /// Whether agents see the tabs and results of the human on this source.
+    SetSharing {
+        source: SourceId,
+        shares_work: bool,
+    },
+    /// Masks columns, or lets agents have their real values, in one step or not at all. Checks every result of the source
+    /// again that agents could see, and until then they see none of them.
+    SetMasks {
+        source: SourceId,
+        columns: Vec<(ColumnRef, MaskWish)>,
+        /// The numbers of new tables whose columns the human has looked at, see [`KnownTables`](crate::KnownTables).
+        seen: Vec<u32>,
+    },
+    /// Looks for the masked columns of the source again. The human can want that for a source that is off. The runtime
+    /// sends it when it has read the schemas again, and then it does nothing for such a source.
+    FindMasked {
+        source: SourceId,
+    },
+    /// Tries again what has failed.
+    CheckResult {
+        run: RunId,
+    },
+    /// The human has selected something else, or nothing any more. Changes nothing that anybody sees, so there is no
+    /// event.
+    SelectionChanged {
+        tab: TabId,
+        selection: Selection,
+    },
+    /// The rows on the screen are others now. `None` if none are. For the end of a movement, not for each step of it.
+    ViewportChanged {
+        tab: TabId,
+        visible: Option<VisibleRows>,
+    },
+
     // From here on System only.
     SourceChanged {
         source: SourceId,
@@ -205,8 +278,30 @@ pub enum Command {
     CatalogChanged {
         source: SourceId,
     },
+    /// What came of the check of a result. `None` if nothing did, for example because the connection is gone. An answer
+    /// that says that a statement is not known is an answer.
+    ResultChecked {
+        run: RunId,
+        /// [`CheckOrder::number`]
+        order: u64,
+        facts: Option<Box<StatementFacts>>,
+    },
+    /// Somebody called at the port for agents. Send it for the first call of an agent, and then once a second at most, with
+    /// what was true when the call came.
+    ClientSeen(Caller),
+    /// What came of [`Effect::SaveAgents`], each time that it worked: all of this is on the disk.
+    AgentsSaved(Arc<StoredAgents>),
+    /// What came of it each time that it did not work, if the disk could be read afterwards: what is `there` now. It was
+    /// saved in steps, so some of it can be.
+    AgentsNotSaved {
+        tried: Arc<StoredAgents>,
+        there: Arc<StoredAgents>,
+    },
     /// Saving stopped working, or works again.
     StorageChanged(StorageState),
+    /// The same for what agents may do and for the record of what they do. If one of the two cannot be saved, agents are
+    /// stopped.
+    AgentStorageChanged(StorageState),
 }
 
 /// What the runtime learned about a source.
@@ -227,6 +322,12 @@ pub enum SourceChange {
     /// What came of [`Effect::RemoveSource`]. After an error the source is still there. So is its password if it was the
     /// keychain that refused. If the disk did, the password is gone by then, and [`Self::Password`] has said so.
     Removed(Result<(), StoreError>),
+    /// What came of [`Effect::FindMasked`].
+    MaskedColumns {
+        /// [`CheckOrder::number`]
+        order: u64,
+        found: Result<FoundColumns, RunError>,
+    },
 }
 
 /// What the runtime tells about a run until it ends, in this order. `Rows` and `Paused` can repeat.
@@ -261,6 +362,7 @@ pub enum Reply {
     TabOpened { tab: TabId, revision: Revision },
     Edited { revision: Revision },
     RunStarted(RunId),
+    ClientAdded(ClientId),
 }
 
 /// Tells the screen what to look at again. The state itself is in the workspace.
@@ -287,6 +389,9 @@ pub enum Event {
     LayoutChanged,
     CatalogChanged(SourceId),
     StorageChanged,
+    /// Who is connected, when somebody called last, or whether agents get answers. What they may do with a source is
+    /// [`Self::SourceChanged`], and what they get of a result is [`Self::RunChanged`].
+    AgentsChanged,
 }
 
 /// Work for the runtime. What comes of it returns as a command of [`Actor::System`].
@@ -331,7 +436,8 @@ pub enum Effect {
         source: SourceId,
         leave_password: bool,
     },
-    /// Find the statement, connect if needed, run it.
+    /// Find the statement, connect if needed, run it. If [`Run::check`] is under way, fetch what the check needs along
+    /// with it, in the same session, and answer with [`Command::ResultChecked`]. The human does not wait for that.
     StartRun { run: Arc<Run>, source: Arc<Source> },
     /// Read on, up to the limit of the run once more.
     ContinueRun { run: RunId },
@@ -350,6 +456,20 @@ pub enum Effect {
     /// again. An error loses nothing as long as the app lives, see
     /// [`WorkspaceStore::save_workspace`](crate::WorkspaceStore::save_workspace).
     SaveWorkspace(Arc<StoredWorkspace>),
+    /// Save it now, without waiting for more: a token that was revoked must not be back after a crash. Each holds
+    /// everything, so an old one is not worth saving any more. It names no source that was not
+    /// [saved](SourceChange::Saved) before. Say [`Command::AgentsSaved`] when it is done, and
+    /// [`Command::AgentStorageChanged`] when that stops working and when it works again.
+    SaveAgents(Arc<StoredAgents>),
+    /// Look at all columns of the source with these masks, and answer with [`SourceChange::MaskedColumns`] either way. An
+    /// older order for the same source is not worth finishing.
+    FindMasked {
+        source: Arc<Source>,
+        order: CheckOrder,
+    },
+    /// Check the statement of a run that is there already. The order is in [`Run::check`]. Answer with
+    /// [`Command::ResultChecked`] either way, and an older order for the same run is not worth finishing.
+    CheckResult { run: Arc<Run>, source: Arc<Source> },
 }
 
 /// Why a command changed nothing.
@@ -367,7 +487,7 @@ pub enum Rejection {
     /// No source is in it.
     #[error("no such group")]
     UnknownGroup,
-    /// Two commands came with the same id, and the first one created something.
+    /// Two commands came with the same id, and the first one created something. Or two agents would have the same token.
     #[error("the id was used before")]
     IdTaken,
     /// Comes with what is there now, so that the sender need not ask again and get a third version.
@@ -379,7 +499,21 @@ pub enum Rejection {
     #[error("the tab is running something else")]
     AlreadyRunning(RunId),
     /// The run is over or no longer paused, the question for a password is answered or gone, no password is held that
-    /// could be stored, or the source is being removed.
+    /// could be stored, the source is being removed, or there is nothing to start over.
     #[error("too late for that")]
     TooLate,
+    #[error("no such agent")]
+    UnknownClient,
+    /// What agents may do could not be read, so nobody can change it, or what is stored would be lost.
+    #[error("what agents may do is not known")]
+    AgentsNotKnown,
+    /// This version does not have that mode yet.
+    #[error("this mode cannot be chosen yet")]
+    NotOffered,
+    /// It is a production source, and the human was not asked.
+    #[error("the human has to be asked first")]
+    AsksFirst,
+    /// For an agent. It hears nothing else about what it wanted.
+    #[error("the agent may not do that: {0:?}")]
+    Refused(Reason),
 }

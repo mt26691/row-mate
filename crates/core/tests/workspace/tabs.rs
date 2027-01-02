@@ -87,14 +87,15 @@ fn a_tab_opens_at_the_end_with_its_first_revision() {
 
 #[test]
 fn what_an_agent_opens_stays_behind_what_the_human_looks_at() {
-    let (mut desk, tabs) = desk_with(2);
+    let mut desk = Desk::with_agent();
+    let tabs = [desk.open("SELECT 1"), desk.open("SELECT 2")];
     let before = desk.top();
     let applied = desk.send(agent(), open_tab("SELECT 1")).unwrap();
     assert_eq!(desk.top(), before);
     assert!(!applied.events.contains(&Event::LayoutChanged));
     assert_eq!(desk.on(LEFT)[..2], tabs);
 
-    let mut empty = Desk::new();
+    let mut empty = Desk::with_agent();
     empty.send(agent(), open_tab("SELECT 1")).unwrap();
     let only = empty.tabs()[0].id;
     assert_eq!(

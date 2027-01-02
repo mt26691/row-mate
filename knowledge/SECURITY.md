@@ -103,11 +103,23 @@ A column is masked by its name, by hand, or because it holds a copy of a masked 
 | Filled by an approved write, and what is generated from it | The server's tree of that write, including `SET (a, b) = (SELECT …)` and `excluded` **[v]**. The card says so: "Copies customers.email into notes.body" **[v]** |
 | Keys in JSON | See below |
 
-The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it.
+**The rule for names.** A column is masked if one of these words† is in its name: `accesskey`, `apikey`, `birthdate`, `birthday`, `cardnumber`, `cccd`, `cellphone`, `cmnd`, `credential`, `cvc`, `cvv`, `dateofbirth`, `dienthoai`, `dob`, `email`, `iban`, `jwt`, `matkhau`, `medicare`, `mobile`, `nationalid`, `otp`, `passcode`, `passphrase`, `passport`, `passwd`, `password`, `phone`, `pin`, `privatekey`, `pwd`, `sdt`, `secret`, `ssn`, `taxid`, `telephone`, `tfn`, `token`, or the plural of one. The rule exists once, as `NameRule` in `core`, and keys in JSON follow it too.
+
+- **Where a word ends:** at an underscore, at any other sign, beside a digit and at a capital letter. Words that stand next to each other also count as one. So `work_email`, `workEmail`, `phone2`, `api_keys`, `date_of_birth`, `so_dien_thoai` and `e_mail` are masked. Case, accents and letters that only look like the usual ones make no difference: `EMAİL` and `Mật_khẩu` are masked.
+- **Names in one word:** PostgreSQL makes `phonenumber` of a `phoneNumber` without quotes. So a word is taken apart into words of the list and about 50 that often stand beside them, such as `number`, `address`, `user`, `access`, `hash`. It is masked if nothing is left over: `accesstoken`, `creditcardnumber` and `sodienthoai` are, and `phonetic`, `spinner` and `tokenizer` are not.
+- **Open, because the name says that it is only about the secret:** what ends in `verified`, `verified_at`, `changed_at`, `updated_at`, `expires_at`, `version`, `model` or `type`, such as `email_verified` and `password_changed_at`, and `tokens` beside `count`, `max`, `min`, `total`, `input`, `output`, `prompt`, `completion` or `cached`. In the singular only `token_count` is open. `verified_email` and `max_token` are masked. Only the last part of a name can say so, with all of its words in it: `usage.max_tokens` is open, `params[count][token]` is masked, and so is `password_type[old]`.
+- **A boolean is never masked because of its name,** neither a column nor a key in JSON. By hand it can be.
+- **Left out on purpose:** names of people and addresses. They would mask so much that people unmask without reading.
+- **Masked for nothing,** as far as we know: `access_key` where it points to a table of accesses, `is_private_key` where it is no boolean, `bus_pass_code`, and `pwd` where it is a folder.
+
+The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it. After a database was built again, when every table has a new number, it is found by its name and waits until then. Where the two disagree, more is masked and never less.
+
+**What was allowed holds for one database in one environment.** Both are stored with it. If the source has another host, port or database now, or another label, its mode is Off, and whatever was unmasked by hand is masked again. A mask by hand stays, because it only hides more. Going back to the old one does not bring the mode back.
 
 **JSON.** Its keys follow the name rules, at every depth.
 
-- **On the way out,** every JSON value, and every text that reads as a JSON object or array, has the values of masked keys replaced. That holds wherever it comes from. JSON inside another type, such as an array or a record, cannot be searched and is masked as a whole.
+- **On the way out,** the values of masked keys are replaced in every JSON object and array, wherever it comes from: in a column of JSON or of text, in the middle of a log line, and in a text inside other JSON. `null` is replaced too, and `true` and `false` are not. A key is looked into like a value, because it can be a whole address with a token in it.
+- **JSON that cannot be read** has no end that we could trust. In a column that the server calls JSON, or an array or record with JSON in it, the whole value is masked. In any other text that happens only if a masked key is in it. Otherwise `{1,2,3}` and `{see below}` would be masked as well, and people would unmask without reading.
 - **Shown freely:** the value, a harmless key (`meta->>'src'`), its elements, its length. The text behind a harmless key can itself hold `{"email": …}` **[v]**. So it may be shown, compared for equality, grouped, and cast to a number or a time. A text column that a statement casts to JSON is treated the same.
 - **Everything else asks:** a masked key, a key that is only known while the statement runs, `LIKE`, `<`, `ORDER BY`, `replace`, `jsonb_path_query`, `jsonb_each` and any other function.
 
@@ -123,27 +135,49 @@ The agent reads them too, and nobody approved them for it. So:
 
 ### Further rules
 
-- **Values.** JWTs, API keys and card numbers are masked wherever they appear in plain form, emails also inside log text.
+- **`NULL` in a masked column** is a mask as well. Who has no email is something about a person too, and `WHERE email IS NULL` asks for the same reason.
 - **Errors.** The agent gets the code, the position, and the names of table, column and constraint from the server's separate fields. The server's own message goes along only for a syntax or name error (class 42) that `Parse` reported, before anything ran; everywhere else we write our own sentence. A trigger can raise class 42 with a row in its text **[v]**. Messages carry data: `invalid input syntax for type integer: "vip@example.com"` **[v]**. The human sees the original.
 - **Definitions.** `schema_describe` replaces the literals in defaults, checks, index conditions and partition bounds that touch a masked column **[v]**.
 - **Parameter values.** In a statement that uses a masked column, every value is masked for the agent unless it is compared directly with an unmasked column.
 - **Logs.** A comparison with a masked field, such as `jsonPayload.email=~"^a"`, needs approval. A bare search word does not, although it can match a masked field. At most 20 requests a minute make guessing slow.
+
+### What gives itself away
+
+Every value is looked into, whatever its column is called. Nothing switches this off, so an unmasked `email` still reads `[masked:email]` where the value is an email.
+
+| Masked in any text | How it is known |
+| --- | --- |
+| Email | `name@host.country`, in any script |
+| Card number | Beginning and length of Visa, Mastercard, American Express, Discover, JCB, Diners Club, UnionPay, Maestro, Mir or Napas, and the check digit. In one piece or in the usual groups |
+| JWT | Its beginning, so the end may be missing |
+| Key | Its beginning: about 45 of them, among others of AWS, Google, GitHub, Slack, Stripe, OpenAI and our own. Private keys by their first line |
+| Password or token | Where it stands: in an address (`postgres://app:…@db`, `?token=…`), in the headers `Authorization`, `Cookie`, `X-Api-Key` and a few more, also as keys in JSON, behind `PASSWORD` in SQL as `'…'`, `E'…'`, `U&'…'` or `$$…$$`, and behind a name that follows the rule for names, as in `password=…` and `password: "…"`. If nobody can say where such a value ends, as with `secrets=['…', '…']`, everything behind it is masked. A bracket that closes ends it, if there is no quote and no other bracket in it: `password=[FILTERED] user=5` keeps its `user`. |
+| What was made of a password | `$2b$…`, `$argon2…`, `$6$…` and `SCRAM-SHA-256$…` |
+
+It is found as well if it is written with `%40` or `\u0040`, in letters that only look like the usual ones, in base64 on one line or on many, or as bytes (`\x…`), and if up to eight of these are inside each other. What is packed deeper is masked without a look.
+
+**Every way to read a text only adds to what is masked.** In `msg="mobile=no" password="…"` the quote behind `no` can end a text or begin one, `%40` can be an `@` or three signs, and what stands between `/*` and `*/` can be a comment or the secret itself. Nobody knows which is meant, so the text is read in each of these ways, and everything that any of them finds is masked. Where two of them disagree about the end of a value, the farther end counts. So a way to read that is added later can uncover nothing. Two things watch over it: the list of everything that was ever found and has to stay masked (`policy/tests/values/reviewed.rs`), and texts put together by chance. Only JSON that can be read to its end is read in one way, because its standard leaves no choice.
+
+- **Not found:** the secret key of AWS and other keys that look like nothing special, phone numbers and names of people in a text, `password: abc` in a sentence, in YAML, in XML or on a command line, `anna at example.com`, `{"key": "phone", "value": …}`, a Visa number with 13 or 19 digits, cards of other companies than the ones above, and anything encrypted, compressed or reversed. Also not: bytes in hex without `\x`, UTF-16, `&#64;`, base64 with something like `x-`, `id_` or `a/` directly in front of it, a secret that is split over two cells, the rest of a password without quotes behind an `&`, a `,` or a `;` in it, and the rest of one that a shell puts together from several quotes (`'it'\''s me'`).
+- **Masked for nothing:** one in ten of all numbers that begin like a card and are as long as one. Times, UUIDs, hashes and bar codes stay as they are. What stands between two ends of a value goes too: `msg="pin=ok" user="anna"` becomes `msg="pin=[masked:pin]anna"`. And a text that is packed so that each way to read it shows another text, over and over, is masked once 64 times its length were read.
 
 ### Known limits
 
 - Text in tabs goes to the agent as typed, including an email the human wrote into a condition. The setup screen says so.
 - Column names and row counts are never masked.
 - Copies we cannot see are not masked: made by triggers, functions, procedures, other programs, or before the app knew the source.
-- In JSON, a value under a harmless key is not masked, even if somebody stored an email there. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
+- In JSON, a value under a harmless key is shown if its content does not give it away. Who guesses the whole text behind a harmless key can learn that it is there. Mask the whole column if that matters.
 - JSON kept in a text column is searched for masked keys only on the way out, or once a statement casts it to JSON. `replace(payload_text, …)` can change the key first. Mask the column if that matters.
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
-- A token that was encoded or reversed is not recognised as one.
+- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped and a line names what could come back. Quitting waits for the disk and asks if it does not take it. If Tandem could not read what was there and the human starts over, all of that counts as what could come back.
+- **Not everything that ends Tandem can ask.** A signal, and on a Mac Quit in the menu of the Dock, logging out and shutting down: GPUI has no `applicationShouldTerminate`. Tandem then tries to save once more, for 2 s at most. If the disk refuses, an agent that was revoked can come back with the next start.
+- Somebody who drops an unmasked column and adds another one with the same name in its place, while no agent mode was on, gets one that Tandem takes for the old one.
 
 ### Sharing the human's results
 
-The agent can read what the human loads, masked, in every mode except Off. That is the point of a shared workspace, and the agent's role does not limit it. One setting per source, "Agents see only what I send them", turns it off.
+The agent can read what the human loads, masked, in every mode except Off. That is the point of a shared workspace, and the agent's role does not limit it. One setting per source, "Agents see only what I send them", turns it off. What stays is a tab that the agent has opened itself: it reads the whole text, also what the human has typed into it.
 
 ### The generated role script
 
@@ -161,20 +195,27 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 - The approval card ignores Enter and never takes focus.
 - Text from rows, logs, comments and errors is wrapped as untrusted and never used in tool descriptions, policy or button labels.
 - **Pausing** cancels agent work that is queued, being checked or running. Requests waiting for approval stay but cannot be run. A write waiting for commit stays with its countdown: it holds locks, and the human decides.
+- **A source that is being removed is Off for agents from that moment on,** and this is saved at once, beside the question to the keychain, which can take as long as the human takes to answer it. So a crash or a refusal leaves a source that agents do not see. If the disk does not take it, the line about the disk and the question before quitting name it. It stays Off if it stays, and only the human opens it again. Quitting waits for a removal and names it.
+- **Rules that cannot be read** stop all agents. The human can start them over: every source is Off then, no mask by hand is left, and every agent has to connect again.
 - Lowering a mode, revoking a client or closing the tab cancels what is no longer allowed, including waiting requests, and tells the agent why.
 
 ## The MCP port
 
 - Binds to `127.0.0.1` only. `Host` and `Origin` are checked first, before the token, in our own layer. Every `Origin` is refused; `rmcp` leaves that check off by default. No CORS headers.
-- Each client has a random 256-bit token. SQLite stores a hash. Comparison takes constant time. Revoking works at once.
-- Ten wrong tokens in a minute show a notice and slow down further wrong ones. A valid token is never blocked, so a web page cannot lock the agent out.
+- Each client has a random 256-bit token. SQLite stores a hash. Comparison takes constant time, so nothing looks for a token in SQL. Revoking works at once, and the hash is gone from the file and its journal as soon as that is saved.
+- Ten wrong tokens in a minute show a notice and slow down further wrong ones. A token that we know never waits for them, so a web page cannot lock the agent out.
+- **Nothing before the token costs or tells anything.** A foreign `Host` and any `Origin` get an empty 403, and no token an empty 401, whatever the path, the method and the size. Nobody has more than 5 s to show a token that we know, and a stranger only ever takes the place of another stranger.
+- **No agent can keep another one out, and no stranger can.** Of the 64 places for connections, agents have 48 at most and each of them 16. An agent that comes when all are taken gets the place of one that has more, first a place where nobody waits for an answer, and a request that is not there as a whole does not wait. Whoever has 16 requests waiting hears that it has too many. What programs without a token can do is to open connections so fast that the system itself makes others wait. Against up to eight threads that do nothing else, every answer came, the slowest after two seconds.
+- **What an agent sends is read on a thread of its own,** 256 KiB at most. So JSON that is made to take long holds up other agents and not the human.
+- **Whoever takes the port while Tandem is closed gets the tokens of the agents that call it.** Another program of the same person can do that, and it could read their configuration just as well. Another user of the same machine could not read it, and can take the port. What they get is the token of an agent, which opens what that agent may see and nothing else, and only while Tandem runs again. A taken port is shown, never passed over.
 - The token stands in clear text in the agent's own configuration. Whoever reads that file can call the port as that agent, and nothing more than that agent.
 
 ## Secrets and logs
 
-- Passwords and tokens live in the OS keychain. Types that hold them print as `[secret]`.
+- Passwords live in the OS keychain. The token of an agent is shown once and kept nowhere: the file has its SHA-256, and nobody can guess 256 random bits. Types that hold one of them print as `[secret]`.
 - **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and **the entry itself says for which login its password is.** Whoever reads it names the login that he wants it for, and a password of another login counts as not there. This is one rule in one place, `store/src/entry.rs`. So our own file decides nothing here: an older copy that comes back, or a host that somebody has written into it, gets no password, and Tandem asks once. The record of the source only says whether there is one to look for: after the keychain has confirmed it, and no longer once the source leads elsewhere. So an app that ends halfway also asks once more. Tests with random orders, ends of the app and older files look for a server that got one of another.
 - Database, TLS and certificate authority are not part of the login. Whoever can write our file can still turn TLS off for the same host.
+- **A copy of our file is as old as it is.** Who goes back to `tandem-version-N.db`, or to a backup, also gets back the agents that were revoked since, and what they were allowed to do.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
 - gcloud access tokens are never read. What wins over the chosen account, in the environment or in gcloud's configuration, is set to nothing for each call: an access token, a file with one, a file with another login, a service account to act as. So the chosen account answers, or nobody does.
 - **Tandem does not act as a service account** ("impersonation") in this version. If gcloud is set to do that, a refusal for a missing role says so, because the same command works in the terminal of the person.
@@ -194,7 +235,14 @@ Statements go in through standard input and parameter values through a file with
 
 ## Audit
 
-One line per agent call, reads included: time, client, tool, source, statement, class, decision and who made it, duration, rows loaded, rows sent, columns masked. Statement text can contain literals, so export warns about it. If the log cannot be written, agents stop.
+One line per agent call, reads included: time, client, tool, source, statement without its values, class, decision and who made it, duration, rows loaded, rows sent, columns masked. If the log cannot be written, agents stop.
+
+- **A call is on the disk before its answer leaves.** If it cannot be written or read, that is an error and not a warning.
+- **No value of a row has a place in it.** What is there: the name of the client at that time, what it searched for, names of tabs, tables and columns, our own reasons, and numbers. What an agent searches for is its own text, so it can be a value that the human has typed into a tab.
+- **Entries are added and read.** Nothing outside `store` can change one or take one away, and the file refuses it too. They stay when the client is revoked or the source is removed. Deleting up to a date comes with SAFE-3.
+- **Of a statement, everything but its values is written.** With them, the log would have values of customers in it that no mask has seen, and it is kept until the human deletes it. So a placeholder stands for each literal, and comments are left out. Names stay, also those that the agent made up, such as aliases: they are its words and not rows. The tab keeps the full text.
+- **If not every literal can be found, only the class is written:** for a statement that cannot be read, and for one with a part that we do not take apart, such as the body of `DO` or of a function, or the data of `COPY`.
+- **An entry has 4 KB at most,** and says so if its statement was cut. T508 builds this. Until then `store` refuses an entry with a statement, and no agent can run one.
 
 ## Hostile cases
 

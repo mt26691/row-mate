@@ -51,9 +51,15 @@ fn pg_catalog() -> Schema {
 
 /// These schemas, `audit`, and what every server has. Nobody may look into `pg_toast`, although it is listed.
 fn with(own: Vec<Schema>) -> Given {
+    with_closed(own, "")
+}
+
+/// Somebody has taken this one of the server away from everybody.
+fn with_closed(own: Vec<Schema>, closed: &str) -> Given {
     let given = Given::new().source("orders-dev");
     let mut list = with_audit();
     let audit = list.schemas.pop();
+    let no_access = audit.as_ref().and_then(|audit| audit.no_access.clone());
     list = schema_list(&own);
     list.schemas.extend(audit);
     for (name, tables) in [
@@ -66,7 +72,7 @@ fn with(own: Vec<Schema>) -> Given {
             is_system: true,
             tables,
             comment: None,
-            no_access: None,
+            no_access: no_access.clone().filter(|_| name == closed),
         });
     }
     let system = [information_schema(), pg_catalog()];
@@ -321,6 +327,47 @@ fn what_was_not_read_in_there_is_named_only_if_it_is_meant(cx: &mut TestAppConte
         read(&opened)[3..],
         [of("information_schema"), of("pg_catalog")],
         "and not pg_toast"
+    );
+}
+
+/// Its row says so, but that one is not there as long as something is filtered.
+#[gpui_kit::test]
+fn one_that_is_closed_is_named_only_if_it_is_meant(cx: &mut TestAppContext) {
+    let opened = with_closed(vec![of_a_person(), billing()], "information_schema").open(cx);
+    unfold(&opened, &["1", "1/public", "1/billing"], cx);
+    unfold(&opened, &[SYSTEM, "1/pg_catalog"], cx);
+    typed(&opened, "information_", cx);
+    let all = rows(&opened, cx);
+    assert!(
+        all[1].ends_with("In orders-dev your role may not look into information_schema"),
+        "{all:?}"
+    );
+    assert!(!there(&opened, "nothing-found/1", cx), "nobody can read it");
+    for text in ["pg_", "notes", "nowhere"] {
+        press(&opened, &["escape"], cx);
+        typed(&opened, text, cx);
+        let (all, foot) = (rows(&opened, cx), says(&opened, "schema-foot", cx));
+        assert!(!format!("{all:?} {foot:?}").contains("your role"), "{text}");
+    }
+}
+
+#[gpui_kit::test]
+fn beside_what_was_found_a_closed_one_is_named_too(cx: &mut TestAppContext) {
+    let opened = with_closed(vec![of_a_person(), billing()], "pg_catalog").open(cx);
+    unfold(&opened, &["1", "1/public", "1/billing"], cx);
+    unfold(&opened, &[SYSTEM, "1/information_schema"], cx);
+    typed(&opened, "pg_", cx);
+    assert!(there(&opened, "1/public/table/pg_notes", cx));
+    let foot = says(&opened, "schema-foot", cx).unwrap();
+    assert!(
+        foot.starts_with(
+            "In orders-dev your role may not look into pg_catalog, so nothing of it is here. Schema read "
+        ),
+        "{foot}"
+    );
+    assert_eq!(
+        says(&opened, "schema-foot/0", cx).as_deref(),
+        Some("Read again")
     );
 }
 

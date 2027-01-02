@@ -14,6 +14,8 @@
 //! | `tandem-damaged-1.db`, `…-wal` | One that could not be read. Counts up, and is never deleted or changed. |
 //! | `….new`, `….new-journal` | One that was not finished. The next start throws it away. |
 
+mod agents;
+mod audit;
 mod database;
 mod entry;
 mod folder;
@@ -29,7 +31,9 @@ mod tests;
 use std::path::Path;
 use std::time::Duration;
 
-use tandem_core::{SourceStore, StoreError, Stored, StoredSources, WorkspaceId, WorkspaceStore};
+use tandem_core::{
+    AgentStore, SourceStore, StoreError, Stored, StoredSources, WorkspaceId, WorkspaceStore,
+};
 use thiserror::Error;
 
 use crate::database::Database;
@@ -86,9 +90,17 @@ impl Store {
         let workspace = self.workspace(WorkspaceId::FIRST)?;
         // Not only at the start that moved the file: nobody may have seen that one, and the list is still empty.
         let empty = workspace.is_none() && sources == StoredSources::default();
+        // The human can work without agents, so an error there is no reason not to start. Without their log they stop too.
+        let calls = self.database.read(audit::last_call_of_each);
+        let agents = match &calls {
+            Ok(_) => self.agents(),
+            Err(error) => Err(*error),
+        };
         Ok(Stored {
             sources,
             workspace: workspace.unwrap_or_default(),
+            agents,
+            last_calls: calls.unwrap_or_default(),
             set_aside: empty.then(|| self.database.set_aside()).flatten(),
         })
     }

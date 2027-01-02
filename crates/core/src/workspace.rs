@@ -1,18 +1,23 @@
+mod agents;
+mod checks;
 mod groups;
+mod looks;
 mod runs;
 mod sources;
 mod tabs;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use crate::naming::named_by;
 use crate::senders::may_send;
 use crate::{
-    Actor, Applied, ClosedTab, Command, CommandId, Effect, Envelope, Event, GroupName, Layout,
-    NoRun, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Revision, Run, RunId,
-    RunState, SessionState, SetAside, Source, SourceId, StorageState, Stored, StoredSources,
-    StoredWorkspace, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
+    Actor, Applied, ClientId, ClosedTab, ComesBack, Command, CommandId, Effect, Envelope, Event,
+    Forgotten, GivenFor, GroupName, Layout, Look, MaskedColumns, NoRun, PasswordQuestion,
+    PasswordState, PolicyGate, Rejection, Removal, Reply, ResultCheck, Revision, Run, RunId,
+    RunState, SessionState, SetAside, Source, SourceId, StorageState, StoreError, Stored,
+    StoredAgents, StoredSources, StoredWorkspace, Strangers, Tab, TabId, Tally, Timestamp,
+    UnreadableSource, WorkspaceId,
 };
 
 /// All state that matters, in one plain value on the UI thread.
@@ -23,6 +28,8 @@ pub struct Workspace {
     unreadable: Vec<UnreadableSource>,
     /// Those that the disk refused. They end with this session, or go back to what was stored before.
     unsaved: BTreeSet<SourceId>,
+    /// New ones that the disk has not taken yet, so nothing about them can be stored either.
+    not_stored: BTreeSet<SourceId>,
     questions: BTreeMap<SourceId, PasswordQuestion>,
     removals: BTreeMap<SourceId, Removal>,
     /// How many times the runtime has still to say that it has forgotten a password. What it tells until then about a
@@ -53,6 +60,32 @@ pub struct Workspace {
     before: BTreeMap<TabId, RunId>,
     /// What the runtime was told to save last, or what it has read.
     saved: Arc<StoredWorkspace>,
+    /// An error if it could not be read. Then it stays one until the next start, or what is stored would be overwritten.
+    agents: Result<Arc<StoredAgents>, StoreError>,
+    /// Everything of it that may be on the disk, the newest at the end: what was read or saved last, and all that somebody
+    /// was told to save since and may still try. `None` is what could not be read.
+    on_disk: Vec<Option<Arc<StoredAgents>>>,
+    /// What the disk has of each source, as far as it matters to a policy.
+    stored_as: BTreeMap<SourceId, GivenFor>,
+    /// The same of what somebody was told to save since, in the order of the answers. Each can be there already.
+    being_saved: BTreeMap<SourceId, VecDeque<GivenFor>>,
+    /// What is open in one of those and closed now. Kept, because finding it takes long if thousands of columns are masked,
+    /// and each key that is pressed meanwhile would wait for it.
+    comes_back: Vec<ComesBack>,
+    /// The same for what was opened or named.
+    forgotten: Vec<Forgotten>,
+    agent_storage: StorageState,
+    /// No client any more, and still named by a tab or a call. Nobody else may get these ids.
+    old_clients: BTreeSet<ClientId>,
+    last_calls: BTreeMap<ClientId, Timestamp>,
+    /// Those that have called with the token that they have now.
+    connected: BTreeSet<ClientId>,
+    strangers: Option<Strangers>,
+    masked: BTreeMap<SourceId, MaskedColumns>,
+    /// Of open tabs, and only about their text and their run of now.
+    looks: BTreeMap<TabId, Arc<Look>>,
+    /// The number of the last [`CheckOrder`](crate::CheckOrder).
+    orders: u64,
 }
 
 impl Workspace {
@@ -71,6 +104,8 @@ impl Workspace {
                     mut closed,
                     layout,
                 },
+            agents,
+            last_calls,
             set_aside,
         } = stored.into();
         groups::with_one_spelling(&mut sources);
@@ -93,11 +128,32 @@ impl Workspace {
         let all: Vec<_> = tabs.iter_mut().chain(closed_ones).collect();
         let as_stored = all.iter().map(|tab| tab.id).collect();
         all.into_iter().for_each(restored);
+        let sources: BTreeMap<SourceId, Arc<Source>> = sources.collect();
+        let stored_as = sources.iter().map(|(id, one)| (*id, GivenFor::of(one)));
+        let stored_as = stored_as.collect();
+        let agents = agents.map(Arc::new);
+        let clients = agents.iter().flat_map(|agents| agents.clients.values());
+        let connected = clients.filter(|client| {
+            let last = last_calls.get(&client.id);
+            last.is_some_and(|last| *last >= client.token_since)
+        });
+        let connected = connected.map(|client| client.id).collect();
+        let on_disk = vec![agents.as_ref().ok().cloned()];
+        let tabs_open_and_closed = tabs.iter().chain(closed.iter().map(|closed| &closed.tab));
+        let old_clients = tabs_open_and_closed
+            .filter_map(|tab| tab.opened_by)
+            .chain(last_calls.keys().copied())
+            .filter(|client| {
+                let agents = agents.as_ref();
+                !agents.is_ok_and(|agents| agents.clients.contains_key(client))
+            })
+            .collect();
         let mut workspace = Self {
             id,
-            sources: sources.collect(),
+            sources,
             unreadable,
             unsaved: BTreeSet::new(),
+            not_stored: BTreeSet::new(),
             questions: BTreeMap::new(),
             removals: BTreeMap::new(),
             forgetting: BTreeMap::new(),
@@ -114,7 +170,22 @@ impl Workspace {
             runs: BTreeMap::new(),
             before: BTreeMap::new(),
             saved: Arc::default(),
+            agents,
+            on_disk,
+            stored_as,
+            being_saved: BTreeMap::new(),
+            comes_back: Vec::new(),
+            forgotten: Vec::new(),
+            agent_storage: StorageState::default(),
+            old_clients,
+            last_calls,
+            connected,
+            strangers: None,
+            masked: BTreeMap::new(),
+            looks: BTreeMap::new(),
+            orders: 0,
         };
+        workspace.compare_policies();
         let layout = workspace.layout.clone();
         workspace.settle(&layout, &mut done(None, None));
         workspace.saved = workspace.to_save().into();
@@ -123,8 +194,13 @@ impl Workspace {
 
     /// The only way to change anything. A rejection changes nothing.
     ///
-    /// T301 adds the `PolicyGate` of the architecture, together with its types.
-    pub fn apply(&mut self, envelope: Envelope) -> Result<Applied, Rejection> {
+    /// `gate` judges statements. It is asked and not told: whatever it says, nothing that an agent may not do gets past
+    /// the sender, the pause and the mode.
+    pub fn apply(
+        &mut self,
+        envelope: Envelope,
+        gate: &dyn PolicyGate,
+    ) -> Result<Applied, Rejection> {
         let Envelope {
             id,
             actor,
@@ -134,7 +210,30 @@ impl Workspace {
         if !may_send(&actor, &command) {
             return Err(Rejection::NotAllowed);
         }
-        let mut applied = self.carry_out(id, actor, at, command)?;
+        self.admit(&actor)?;
+        let for_all = (
+            self.agents_state(),
+            self.comes_back.clone(),
+            self.forgotten.clone(),
+        );
+        let mut applied = self.carry_out(id, actor, at, command, gate)?;
+        self.let_go_of_old_looks();
+        if self.are_sources_saved(&applied.effects) {
+            self.compare_with_disk();
+        }
+        if let Some(agents) = self.agents_to_save()
+            && self.on_disk.last().and_then(Option::as_ref) != Some(&agents)
+        {
+            self.on_disk.push(Some(agents.clone()));
+            self.compare_with_disk();
+            applied.effects.push(Effect::SaveAgents(agents));
+        }
+        if self.agents_state() != for_all.0
+            || self.comes_back != for_all.1
+            || self.forgotten != for_all.2
+        {
+            note(&mut applied, Event::AgentsChanged);
+        }
         if !self.is_as_saved() {
             self.saved = self.to_save().into();
             let save = Effect::SaveWorkspace(self.saved.clone());
@@ -150,6 +249,7 @@ impl Workspace {
         actor: Actor,
         at: Timestamp,
         command: Command,
+        gate: &dyn PolicyGate,
     ) -> Result<Applied, Rejection> {
         match command {
             Command::AddSource {
@@ -182,6 +282,7 @@ impl Workspace {
                 config,
                 password,
             } => self.change_source(source, name, environment, config, password),
+            Command::SaveSourcesAgain { sources } => Ok(self.save_sources_again(&sources)),
             Command::SetGroup { sources, group } => self.set_group(&sources, group),
             Command::RenameGroup { from, to } => self.rename_group(&from, to),
             Command::RemoveSource {
@@ -199,6 +300,7 @@ impl Workspace {
                 title,
                 text,
             } => {
+                self.can_see(&actor, source)?;
                 self.usable(source)?;
                 let tab = Tab {
                     id: self.unused(id)?.into(),
@@ -210,6 +312,10 @@ impl Workspace {
                     revision: Revision::FIRST,
                     run: None,
                     no_run: NoRun::Never,
+                    opened_by: match &actor {
+                        Actor::Agent { client, .. } => Some(*client),
+                        Actor::Human | Actor::System => None,
+                    },
                 };
                 Ok(self.open_tab(tab, actor == Actor::Human))
             }
@@ -251,6 +357,7 @@ impl Workspace {
                     state: RunState::Queued,
                     tally: Tally::default(),
                     evicted: false,
+                    check: ResultCheck::NotWanted,
                     created_at: at,
                     started_at: None,
                     finished_at: None,
@@ -261,6 +368,44 @@ impl Workspace {
             Command::RunProgress { run, progress } => self.run_progress(run, progress, at),
             Command::RunFinished { run, end, tally } => self.run_finished(run, end, tally, at),
             Command::ResultEvicted { run } => self.result_evicted(run),
+
+            Command::AddClient { name, token } => self.add_client(id, name, token, at),
+            Command::ChangeClient {
+                client,
+                name,
+                token,
+            } => self.change_client(client, name, token, at),
+            Command::ClientRevoked { client } => self.revoke(client),
+            Command::ClientSeen(caller) => self.client_seen(caller),
+            Command::AgentsSaved(agents) => Ok(self.agents_are_saved(agents)),
+            Command::AgentsNotSaved { tried, there } => {
+                Ok(self.agents_are_not_saved(&tried, there))
+            }
+            Command::PauseAgents { pause } => self.pause_agents(pause),
+            Command::AgentStorageChanged(state) => Ok(self.agent_storage_is(state)),
+            Command::StartAgentsOver => self.start_agents_over(),
+            Command::SetAgentMode {
+                source,
+                mode,
+                for_production,
+            } => self.set_agent_mode(source, mode, for_production),
+            Command::SetSharing {
+                source,
+                shares_work,
+            } => self.set_sharing(source, shares_work),
+            Command::SetMasks {
+                source,
+                columns,
+                seen,
+            } => self.set_masks(source, &columns, &seen, at),
+            Command::FindMasked { source } => self.look_for_masked(source, &actor),
+            Command::CheckResult { run } => self.check_result(run),
+            Command::ResultChecked { run, order, facts } => {
+                self.result_checked(run, order, facts, gate)
+            }
+            Command::SelectionChanged { tab, selection } => self.selection_changed(tab, selection),
+            Command::ViewportChanged { tab, visible } => self.viewport_changed(tab, visible),
+
             Command::StorageChanged(state) => {
                 let event = (self.storage != state).then_some(Event::StorageChanged);
                 self.storage = state;
@@ -386,7 +531,9 @@ impl Workspace {
         let used = self.is_known(id.into())
             || self.tab(id.into()).is_some()
             || self.closed.iter().any(|closed| closed.tab.id == id.into())
-            || self.runs.contains_key(&id.into());
+            || self.runs.contains_key(&id.into())
+            || self.client(id.into()).is_some()
+            || self.old_clients.contains(&id.into());
         if used {
             Err(Rejection::IdTaken)
         } else {

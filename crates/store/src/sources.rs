@@ -97,9 +97,16 @@ impl SourceStore for Store {
 }
 
 impl Store {
-    /// Under which account the keychain has the password of this source. Only for a person who has to look for it there.
-    pub fn account(&self, source: SourceId) -> String {
-        format!("{}/{source}", self.keychain_name)
+    /// Under which account the keychain has the password of a source. Only for a person who has to look for it there.
+    ///
+    /// The window keeps this until it goes, so it does not hold the store, whose file would stay locked.
+    pub fn accounts(&self) -> impl Fn(SourceId) -> String + Send + use<> {
+        let keychain_name = self.keychain_name.clone();
+        move |source| format!("{keychain_name}/{source}")
+    }
+
+    pub(crate) fn account(&self, source: SourceId) -> String {
+        self.accounts()(source)
     }
 }
 

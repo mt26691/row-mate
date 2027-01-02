@@ -10,14 +10,16 @@ use std::{env, fs, process};
 
 use tandem_connector_postgres::PostgresConnector;
 use tandem_connector_postgres::sources::Places;
+use tandem_policy::Gate;
 use tandem_runtime::{Answers, CatalogScope, CatalogView, Cell, Ids, Parts, Runtime, Sought};
 use tandem_store::Store;
 use tandem_testkit::connector_api::{PostgresConfig, Secret, SourceConfig, TlsMode};
 use tandem_testkit::core::{
-    Actor, CancelReason, Command, ConnectCause, Environment, Extent, KeepPassword, PasswordAnswer,
-    PasswordChange, PasswordNeed, PasswordQuestion, PasswordState, Reply, RunEnd, RunError, RunId,
-    RunLimits, RunState, RunTarget, Source, SourceId, SourceStore, StoreError, StoredSources,
-    StoredWorkspace, TabId, Workspace, WorkspaceId, WorkspaceStore,
+    Actor, AgentStore, AuditEntry, AuditLog, CancelReason, ClientId, Command, ConnectCause,
+    Environment, Extent, KeepPassword, PasswordAnswer, PasswordChange, PasswordNeed,
+    PasswordQuestion, PasswordState, Reply, RunEnd, RunError, RunId, RunLimits, RunState,
+    RunTarget, Source, SourceId, SourceStore, StoreError, StoredAgents, StoredSources,
+    StoredWorkspace, TabId, Timestamp, Workspace, WorkspaceId, WorkspaceStore,
 };
 use tandem_testkit::{Database, DifficultServer, Login, on_each_version};
 use tokio::runtime::Handle;
@@ -95,6 +97,34 @@ impl WorkspaceStore for Kept {
     }
 }
 
+impl AgentStore for Kept {
+    fn agents(&self) -> Result<StoredAgents, StoreError> {
+        self.store.agents()
+    }
+
+    fn save_agents(
+        &self,
+        now: &StoredAgents,
+        before: Option<&StoredAgents>,
+    ) -> Result<(), StoreError> {
+        self.store.save_agents(now, before)
+    }
+}
+
+impl AuditLog for Kept {
+    fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+        self.store.record(entry)
+    }
+
+    fn last_calls(&self, client: ClientId, most: usize) -> Result<Vec<AuditEntry>, StoreError> {
+        self.store.last_calls(client, most)
+    }
+
+    fn calls_since(&self, client: ClientId, since: Timestamp) -> Result<u64, StoreError> {
+        self.store.calls_since(client, since)
+    }
+}
+
 /// What the window does: it applies commands, hands on the effects, and listens.
 struct App {
     workspace: Workspace,
@@ -144,7 +174,7 @@ impl App {
 
     fn press(&mut self, command: Command) -> Reply {
         let envelope = self.ids.envelope(Actor::Human, command);
-        let applied = self.workspace.apply(envelope).unwrap();
+        let applied = self.workspace.apply(envelope, &Gate).unwrap();
         self.runtime.carry_out(applied.effects);
         applied.reply
     }
@@ -203,7 +233,7 @@ impl App {
     async fn hear(&mut self) {
         let envelope = self.answers.next().await.unwrap();
         // One that passed a command of ours is refused, and that is no fault.
-        if let Ok(applied) = self.workspace.apply(envelope) {
+        if let Ok(applied) = self.workspace.apply(envelope, &Gate) {
             self.runtime.carry_out(applied.effects);
         }
     }

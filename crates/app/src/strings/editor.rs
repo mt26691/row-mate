@@ -43,7 +43,12 @@ pub fn run_refused(rejection: Rejection) -> &'static str {
         Rejection::NotAllowed
         | Rejection::UnknownRun
         | Rejection::UnknownGroup
-        | Rejection::IdTaken => "Tandem could not start this. Nothing was sent.",
+        | Rejection::IdTaken
+        | Rejection::UnknownClient
+        | Rejection::AgentsNotKnown
+        | Rejection::NotOffered
+        | Rejection::AsksFirst
+        | Rejection::Refused(_) => "Tandem could not start this. Nothing was sent.",
     }
 }
 

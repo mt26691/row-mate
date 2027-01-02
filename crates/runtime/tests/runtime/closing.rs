@@ -103,7 +103,7 @@ async fn act(app: &mut App, fake: &FakeConnector, then: Then, runs: &mut Vec<tan
             let more = app
                 .ids
                 .envelope(tandem_core::Actor::Human, Command::LoadMore { run });
-            if let Ok(applied) = app.workspace.apply(more) {
+            if let Ok(applied) = app.workspace.apply(more, &tandem_policy::Gate) {
                 app.runtime.as_mut().unwrap().carry_out(applied.effects);
             }
         }

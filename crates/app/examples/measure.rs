@@ -45,7 +45,8 @@ use tandem_core::{
 };
 use tandem_runtime::{ColumnKind, Ids, Parts, Runtime, Schema, Workers};
 use tandem_testkit::{
-    FakeConnector, Script, Watch, column, records, schema_list, script, table as relation,
+    FakeConnector, Script, Watch, column, policy::Gate, records, schema_list, script,
+    table as relation,
 };
 
 const SELECT_ALL: &str = if cfg!(target_os = "macos") {
@@ -115,6 +116,7 @@ fn main() -> Outcome<()> {
         runtime,
         answers,
         ids,
+        gate: Box::new(Gate),
         account: Box::new(|source| format!("3f00c9/{source}")),
     };
     let failure: Rc<RefCell<Option<Box<dyn Error>>>> = Rc::default();

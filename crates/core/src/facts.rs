@@ -6,8 +6,12 @@
 //! something must not make a difference.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
-/// Everything we know about one statement. Names of things stand here, but never a value or the text around them.
+use serde::{Deserialize, Serialize};
+
+/// Everything we know about one statement. Names of things stand here, but never a value or the text around them. `Debug`
+/// leaves the names out and has the numbers of the server, which are enough to find them.
 ///
 /// ```compile_fail,E0277
 /// let harmless: tandem_core::StatementFacts = Default::default();
@@ -60,7 +64,7 @@ impl StatementFacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StatementClass {
     Read,
     Write,
@@ -71,7 +75,7 @@ pub enum StatementClass {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TransactionStep {
     Begin,
     Commit,
@@ -87,7 +91,7 @@ pub enum Answer {
     CannotTell,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum UnknownPart {
     /// The server sent no tree, or we could not read it to its end.
     Tree,
@@ -103,8 +107,26 @@ pub enum UnknownPart {
     Column,
 }
 
+impl fmt::Debug for UnknownPart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tree => f.write_str("Tree"),
+            Self::Syntax(ours) => f.debug_tuple("Syntax").field(ours).finish(),
+            Self::Function(code) => f.debug_tuple("Function").field(code).finish(),
+            Self::Operator(code) => f.debug_tuple("Operator").field(code).finish(),
+            Self::Type(code) => f.debug_tuple("Type").field(code).finish(),
+            Self::Relation(relation) => f.debug_tuple("Relation").field(relation).finish(),
+            Self::Setting(name) => {
+                let name = name.as_ref().map(|_| format_args!("[hidden]"));
+                f.debug_tuple("Setting").field(&name).finish()
+            }
+            Self::Column => f.write_str("Column"),
+        }
+    }
+}
+
 /// A function, operator or type of the server.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CodeRef {
     /// The server's own number for it.
     pub number: u32,
@@ -112,7 +134,13 @@ pub struct CodeRef {
     pub signature: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+impl fmt::Debug for CodeRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "code {}", self.number)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RelationRef {
     /// The server's own number, which tells a table from a new one under the same name. `None` if the statement is
     /// about to create it, or if the server has no such numbers.
@@ -121,7 +149,16 @@ pub struct RelationRef {
     pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+impl fmt::Debug for RelationRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.number {
+            Some(number) => write!(f, "relation {number}"),
+            None => f.write_str("relation [hidden]"),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ColumnRef {
     pub relation: RelationRef,
     /// The server's own number, which stays when the column is renamed.
@@ -129,8 +166,17 @@ pub struct ColumnRef {
     pub name: String,
 }
 
+impl fmt::Debug for ColumnRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.number {
+            Some(number) => write!(f, "column {number} of {:?}", self.relation),
+            None => write!(f, "column [hidden] of {:?}", self.relation),
+        }
+    }
+}
+
 /// Something masked that a value comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Origin {
     Column(ColumnRef),
     /// A masked key in a JSON value.
@@ -140,6 +186,19 @@ pub enum Origin {
         /// `None` if any key may have been read.
         key: Option<String>,
     },
+}
+
+impl fmt::Debug for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Column(column) => f.debug_tuple("Column").field(column).finish(),
+            Self::JsonKey { column, key } => f
+                .debug_struct("JsonKey")
+                .field("column", column)
+                .field("is_known", &key.is_some())
+                .finish(),
+        }
+    }
 }
 
 pub type Origins = BTreeSet<Origin>;
@@ -191,7 +250,7 @@ pub enum ParameterUse {
 }
 
 /// What happens beyond the rows that the statement names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SideEffect {
     /// A foreign key deletes rows here too.
     Deletes(RelationRef),
@@ -199,4 +258,17 @@ pub enum SideEffect {
     Changes(RelationRef),
     /// What a trigger does is not known.
     Trigger { name: String, on: RelationRef },
+}
+
+impl fmt::Debug for SideEffect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Deletes(from) => f.debug_tuple("Deletes").field(from).finish(),
+            Self::Changes(what) => f.debug_tuple("Changes").field(what).finish(),
+            Self::Trigger { on, .. } => f
+                .debug_struct("Trigger")
+                .field("on", on)
+                .finish_non_exhaustive(),
+        }
+    }
 }

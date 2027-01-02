@@ -209,6 +209,7 @@ fn a_run_starts_with_everything_it_needs() {
             state: RunState::Queued,
             tally: Tally::default(),
             evicted: false,
+            check: ResultCheck::NotWanted,
             created_at: desk.now,
             started_at: None,
             finished_at: None,
@@ -405,6 +406,14 @@ fn the_rows_before_go_once_with_the_first_answer() {
     assert_eq!(before(&desk, tab), None);
     let applied = desk.report(new, Progress::Rows(tally(2))).unwrap();
     assert_eq!(work(&applied), []);
+
+    let (mut desk, tab, old, new) = rows_and_a_newer_run();
+    let waits = Progress::Paused {
+        tally: tally(0),
+        left: SECOND,
+    };
+    drops(&desk.report(new, waits).unwrap(), old);
+    assert_eq!(before(&desk, tab), None);
 
     let error = DatabaseError {
         code: "42601".into(),

@@ -7,9 +7,12 @@ use crate::{
     tabs::{click, press, tab, there, three},
 };
 use gpui_kit::TestAppContext;
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 use tandem_app::desk::Desk;
-use tandem_core::{Command, Environment, GroupName, PasswordChange, SourceConfig, SourceId, TabId};
+use tandem_core::{
+    AgentMode, Command, Environment, GroupName, PasswordChange, Removal, Reply, SourceConfig,
+    SourceId, TabId,
+};
 
 /// Longer than anybody waits for the question.
 const ASKED_AFTER: Duration = Duration::from_millis(301);
@@ -187,6 +190,10 @@ struct Round {
     sources: u64,
     /// The last answer was to stay.
     stays: bool,
+    /// Those that somebody wants to have removed.
+    removed: BTreeSet<SourceId>,
+    /// Those of them that are still there, as somebody could see before they wanted to quit.
+    known: BTreeSet<SourceId>,
 }
 
 impl Round {
@@ -202,10 +209,12 @@ impl Round {
             0..=3 if asked => "stay",
             4 if asked => "try again",
             0..=3 => "type",
-            4 => match self.dice.roll(4) {
+            4 => match self.dice.roll(8) {
                 0 => "add a source",
                 1 => "change a source",
                 2 => "move sources",
+                3 | 4 => "remove a source",
+                5 => ["the keychain refuses", "the keychain works"][self.dice.roll(2) as usize],
                 _ if there(opened, "storage-again", cx) => "try again in the line",
                 _ => "type",
             },
@@ -218,6 +227,12 @@ impl Round {
         match what {
             "quit" => {
                 self.stays = false;
+                self.known = opened.desk.read_with(cx, |desk, _| {
+                    let removal = |source: &SourceId| desk.workspace().removal(*source);
+                    let failed =
+                        |source: &SourceId| matches!(removal(source), Some(Removal::Failed(_)));
+                    self.removed.iter().copied().filter(failed).collect()
+                });
                 press(opened, &["ctrl-q"], cx);
                 cx.executor().advance_clock(ASKED_AFTER);
                 if opened.is_open(cx) && asks(opened, cx).is_none() {
@@ -246,8 +261,33 @@ impl Round {
             "add a source" => {
                 self.sources += 1;
                 let new = add(&format!("new {}", self.sources));
-                opened.send(cx, new).unwrap();
+                let Ok(Reply::SourceAdded(source)) = opened.send(cx, new) else {
+                    return Err(self.says("it was not added"));
+                };
+                let open = Command::SetAgentMode {
+                    source,
+                    mode: AgentMode::Draft,
+                    for_production: false,
+                };
+                opened.send(cx, open).unwrap();
             }
+            "remove a source" => {
+                let newest = opened.desk.read_with(cx, |desk, _| {
+                    let all = desk.workspace().sources().map(|one| one.id);
+                    all.max().unwrap()
+                });
+                // The first one is changed by other steps, and that is refused while it goes.
+                if newest != SourceId::new(1) {
+                    self.removed.insert(newest);
+                    let remove = Command::RemoveSource {
+                        source: newest,
+                        leave_password: false,
+                    };
+                    opened.send(cx, remove).unwrap();
+                }
+            }
+            "the keychain refuses" => opened.store.lock_keychain(true),
+            "the keychain works" => opened.store.lock_keychain(false),
             "change a source" => {
                 self.sources += 1;
                 let name = format!("other {}", self.sources);
@@ -335,8 +375,16 @@ impl Round {
             };
             lost || source || groups.any(moved)
         });
-        match (texts, sources, differs) {
-            (0, 0, false) => Ok(()),
+        let (going, decided) = opened.desk.read_with(cx, |desk, _| {
+            let workspace = desk.workspace();
+            let decided = workspace.comes_back().len() + workspace.is_forgotten().len();
+            (desk.sources_that_go().len(), decided)
+        });
+        let still_there = |source: &&SourceId| opened.store.saved_source(**source).is_some();
+        let mut comes_back = self.removed.iter().filter(still_there);
+        let comes_back = comes_back.any(|source| !self.known.contains(source));
+        match (texts, sources, differs, going, decided, comes_back) {
+            (0, 0, false, 0, 0, false) => Ok(()),
             lost => Err(self.says(&format!("something was lost {lost:?}"))),
         }
     }
@@ -383,6 +431,8 @@ fn in_any_order_nothing_goes_that_nobody_gave_up(cx: &mut TestAppContext) {
             told: Vec::new(),
             sources: 0,
             stays: false,
+            removed: BTreeSet::new(),
+            known: BTreeSet::new(),
         };
         if let Err(why) = round.play(&opened, cx) {
             wrong.push(format!("{seed}: {why}"));

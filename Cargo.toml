@@ -28,8 +28,15 @@ async-trait = "=0.1.96"
 # Only the trait behind the rows of tokio-postgres.
 futures-core = "=0.3.34"
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+# The version that the rest of the lock file has already, for the tokens of agents.
+getrandom = "=0.4.4"
 # Only for tests: the text system that GPUI has on Linux. The one of its test windows never leaves anything out.
 gpui_renderer_wgpu = { version = "=0.3.0", default-features = false }
+# The server for agents speaks HTTP itself, so that it decides before `rmcp` who is let in. `rmcp` and its client bring
+# the same versions of these three.
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.23", default-features = false, features = ["tokio"] }
 keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
 pg_query = "=18.1.0"
 proptest = "=1.12.0"
@@ -53,6 +60,7 @@ rustix = { version = "=1.1.7", default-features = false, features = ["process", 
 rustls-native-certs = "=0.8.5"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.158"
+sha2 = { version = "=0.11.3", default-features = false }
 # The same features as tokio asks for.
 socket2 = { version = "=0.6.7", features = ["all"] }
 thiserror = "=2.0.30"
