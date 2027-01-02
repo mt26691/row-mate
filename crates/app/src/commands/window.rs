@@ -1,7 +1,7 @@
 //! Commands that work everywhere in the window, also while somebody types.
 
 use super::{Command, Keys};
-use crate::strings::window as text;
+use crate::{shell, strings::window as text};
 use gpui_kit::App;
 
 gpui_kit::actions!(tandem, [Quit, Sidebar]);
@@ -37,5 +37,6 @@ pub const SIDEBAR: Command = Command {
 };
 
 pub(super) fn handle(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    // Here and not in the window, which does not hear of the menu while another program is in front.
+    cx.on_action(|_: &Quit, cx| shell::quit(cx));
 }

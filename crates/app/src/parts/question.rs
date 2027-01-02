@@ -10,8 +10,8 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::FocusTrapElement,
     component::{
         ActiveTheme, WindowExt, button::Button, h_flex, input::Escape, live_region::LiveRegion,
@@ -56,6 +56,8 @@ pub(crate) struct Question {
     body: Vec<AnyElement>,
     answers: Vec<AnyElement>,
     leave: Leave,
+    /// What of the left edge stays free.
+    edge: Pixels,
 }
 
 impl Question {
@@ -76,7 +78,15 @@ impl Question {
             body: Vec::new(),
             answers: Vec::new(),
             leave: Rc::new(leave),
+            // That of production stays to be seen.
+            edge: px(3.),
         }
+    }
+
+    /// For the one that comes before the window closes. All others cover a tab.
+    pub fn over_the_window(mut self) -> Self {
+        self.edge = px(0.);
+        self
     }
 
     pub fn environment(mut self, environment: Option<Environment>) -> Self {
@@ -208,8 +218,7 @@ impl RenderOnce for Question {
             .top_0()
             .right_0()
             .bottom_0()
-            // The edge of production stays to be seen.
-            .left(px(3.))
+            .left(self.edge)
             .flex()
             .items_center()
             .justify_center()

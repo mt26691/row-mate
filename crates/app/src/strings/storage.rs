@@ -1,4 +1,4 @@
-//! The line about our own storage, and what stands at the start if it was damaged.
+//! The line about our own storage, the question before quitting, and what stands at the start if it was damaged.
 
 use tandem_core::StoreError;
 
@@ -27,6 +27,49 @@ pub fn why(error: StoreError) -> &'static str {
         }
     }
 }
+
+/// Why, without what it means.
+pub fn why_only(error: StoreError) -> &'static str {
+    match error {
+        StoreError::DiskFull => "The disk is full.",
+        StoreError::NotReadable
+        | StoreError::NotWritable
+        | StoreError::KeychainRefused
+        | StoreError::NotBuilt => "Tandem cannot write to its folder.",
+    }
+}
+
+// The question before quitting.
+
+/// `more` is how many others there are, and `tried` if somebody has tried again.
+pub fn not_saved(tab: &str, more: usize, tried: bool) -> String {
+    let still = if tried { "still " } else { "" };
+    match more {
+        0 => format!("{tab} is {still}not saved"),
+        more => format!("{tab} and {more} more are {still}not saved"),
+    }
+}
+
+/// While nobody knows yet if the disk takes them.
+pub fn saving(tab: &str, more: usize) -> String {
+    match more {
+        0 => format!("Saving {tab}…"),
+        more => format!("Saving {tab} and {more} more…"),
+    }
+}
+
+pub const DISK_IS_SLOW: &str = "The disk takes its time.";
+pub const WHAT_IS_LOST: &str = "If you quit now, what you typed there last is lost.";
+pub const GOES_BY_ITSELF: &str = "As soon as it is saved, Tandem quits by itself.";
+
+pub const fn quit_all_the_same(tabs: usize) -> &'static str {
+    match tabs {
+        1 => "Quit and lose it",
+        _ => "Quit and lose them",
+    }
+}
+
+pub const STAY: &str = "Stay in Tandem";
 
 pub const DAMAGED: &str = "Your sources and tabs could not be read";
 pub const DAMAGED_THEN: &str = "The file that holds them is damaged. Tandem set it aside and started with an empty \

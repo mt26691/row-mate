@@ -13,7 +13,7 @@ use tandem_core::{
     Command, StorageState, StoreError, StoredWorkspace, WorkspaceId, WorkspaceStore,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
 use crate::answers::Reply;
@@ -34,12 +34,17 @@ pub(crate) enum Ask {
     TryAgain(oneshot::Sender<StorageState>),
 }
 
+/// What the file held after the last time that saving worked. `None` if it has not worked since the start.
+pub(crate) type OnDisk = Option<Arc<StoredWorkspace>>;
+
 /// There is one workspace until TAB-5. Two would need one of these each, because only the newest state is kept here.
 pub(crate) struct Saving {
     store: Arc<dyn WorkspaceStore>,
     newest: Option<Arc<StoredWorkspace>>,
     /// What the file holds. `None` if that is not known, as at the start and after an error.
     stored: Option<Arc<StoredWorkspace>>,
+    /// The same for the interface, and an error takes nothing back: it changes nothing in the file.
+    on_disk: watch::Sender<OnDisk>,
     /// When to save next.
     due: Option<Instant>,
     /// Those who get their answer from the next try.
@@ -60,11 +65,12 @@ struct Save {
 }
 
 impl Saving {
-    pub fn new(store: Arc<dyn WorkspaceStore>) -> Self {
+    pub fn new(store: Arc<dyn WorkspaceStore>, on_disk: watch::Sender<OnDisk>) -> Self {
         Self {
             store,
             newest: None,
             stored: None,
+            on_disk,
             // To know it before the human has typed the first word.
             due: Some(Instant::now()),
             waiting: Vec::new(),
@@ -159,6 +165,9 @@ impl Saving {
         match saved {
             Ok(()) => {
                 self.state = StorageState::Works;
+                if of.is_some() {
+                    self.on_disk.send_replace(of.clone());
+                }
                 self.stored = of.or(self.stored.take());
                 if !self.is_unsaved() && self.waiting.is_empty() {
                     self.due = None;

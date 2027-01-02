@@ -865,6 +865,19 @@ pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
     Some(names::of(workspace.tab(tab)?, workspace))
 }
 
+/// The same where nobody may take it for another one. The tab may be closed.
+pub(crate) fn full_name(tab: &Tab, workspace: &Workspace) -> String {
+    match names::of_open(workspace).remove(&tab.id) {
+        Some(Name {
+            text: name,
+            source: Some(source),
+            ..
+        }) => text::on_source(&name, &source),
+        Some(name) => name.text.to_string(),
+        None => text::which_is_closed(&names::of(tab, workspace)),
+    }
+}
+
 fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&std::sync::Arc<Run>> {
     workspace.run(workspace.tab(tab)?.run?)
 }

@@ -4,7 +4,7 @@
 //! | --- | --- |
 //! | `fit` | what has room beside what |
 //! | `place` | where the window opens, and where it was |
-//! | `storage` | the line that says that nothing is being saved |
+//! | `storage` | the line that says that nothing is being saved, and the question before quitting |
 //! | `opening` | what stands in the window until the data is there, and if it never comes |
 
 pub mod fit;
@@ -24,10 +24,10 @@ use crate::{
 };
 use fit::Fit;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Size,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
-    WindowDecorations, WindowOptions,
+    AnyElement, AnyWindowHandle, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle,
+    Focusable, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    Pixels, Render, Size, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    WeakEntity, Window, WindowDecorations, WindowOptions,
     base::ResizeHandle,
     component::{TitleBar, h_flex, tooltip::Tooltip, v_flex},
     div, point,
@@ -39,7 +39,7 @@ use std::{
     task::{self, Poll, Waker},
     time::Duration,
 };
-use storage::Storage;
+use storage::{Leaving, Next, Storage};
 use tandem_core::{Event, Layout, WindowPlace};
 use theme::tokens;
 
@@ -96,7 +96,7 @@ enum Inside {
         /// Of the button that has the focus.
         quit: FocusHandle,
     },
-    Work(Parts),
+    Work(Box<Parts>),
 }
 
 struct Parts {
@@ -105,13 +105,15 @@ struct Parts {
     sidebar: Entity<Sidebar>,
     tabs: Entity<Tabs>,
     status: Entity<Status>,
+    /// Somebody wants to quit, and the disk does not have all of their text.
+    leaving: Option<Leaving>,
     /// The person wants to see the sidebar although there is no room for it. Then it lies over the left side.
     called: bool,
     /// Around the tabs.
     centre: FocusHandle,
     /// Of the edge of the sidebar.
     edge: FocusHandle,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 /// Where the sidebar is, and how wide.
@@ -142,6 +144,28 @@ impl Parts {
     fn layout<'a>(&self, cx: &'a App) -> &'a Layout {
         self.desk.read(cx).workspace().layout()
     }
+}
+
+/// For what comes from outside of the window, such as the menu.
+struct Open(AnyWindowHandle, WeakEntity<Shell>);
+
+impl Global for Open {}
+
+/// Somebody wants to quit, wherever they said so. Asks them first if text would be lost.
+pub(crate) fn quit(cx: &mut App) {
+    // With a key it is the window that says so, and nothing else gets at it until it is done.
+    cx.defer(|cx| {
+        let open = cx.try_global::<Open>();
+        let Some((window, shell)) = open.map(|Open(window, shell)| (*window, shell.clone())) else {
+            return cx.quit();
+        };
+        let closes = window.update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.close(window, cx))
+        });
+        if !matches!(closes, Ok(Ok(()))) {
+            cx.quit();
+        }
+    });
 }
 
 /// What is left to do when the window is there.
@@ -179,6 +203,12 @@ impl Shell {
                 }),
             ],
         });
+        let this = shell.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let may_go = this.update(cx, |shell, cx| shell.may_go(window, cx));
+            may_go.unwrap_or(true)
+        });
+        cx.set_global(Open(window.window_handle(), shell.downgrade()));
         shell.focus_handle(cx).focus(window, cx);
         shell.update(cx, |shell, cx| shell.wait(Box::pin(wiring), window, cx));
         shell
@@ -233,7 +263,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.inside = match wiring {
-            Ok(wiring) => Inside::Work(self.parts(wiring, window, cx)),
+            Ok(wiring) => Inside::Work(self.parts(wiring, window, cx).into()),
             Err(why) => Inside::Refused {
                 why,
                 quit: cx.focus_handle(),
@@ -246,6 +276,7 @@ impl Shell {
     fn parts(&self, wiring: Wiring, window: &mut Window, cx: &mut Context<Self>) -> Parts {
         let desk = Desk::new(wiring, cx);
         let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
+        let storage = cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx));
         let centre = cx.focus_handle();
         let events = [
             cx.subscribe_in(&desk, window, |shell, _, event, window, cx| {
@@ -257,6 +288,9 @@ impl Shell {
                 let Inside::Work(parts) = &mut shell.inside else {
                     return;
                 };
+                if let Some(leaving) = parts.leaving.as_ref().filter(|leaving| leaving.asks()) {
+                    return leaving.take_focus(window, cx);
+                }
                 parts.called = false;
                 // The press was for something that takes no focus.
                 if parts.centre.is_focused(window) {
@@ -264,13 +298,17 @@ impl Shell {
                 }
                 cx.notify();
             }),
+            cx.observe_in(&storage, window, |shell, _, window, cx| {
+                shell.follow_leaving(window, cx);
+            }),
         ];
         Parts {
-            storage: cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx)),
+            storage,
             sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), window, cx)),
             status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
             tabs,
             desk,
+            leaving: None,
             called: false,
             centre,
             edge: cx.focus_handle().tab_stop(true).tab_index(2),
@@ -368,6 +406,53 @@ impl Shell {
             self.edge_to(width + by, window, cx);
             cx.stop_propagation();
         }
+    }
+
+    // ------------------------------------------------------------ quitting
+
+    /// Whether the window may go now. If not, everything is being saved, and then it goes by itself or the human is asked.
+    /// What ends the app from outside, such as a signal, asks nobody.
+    fn may_go(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Inside::Work(parts) = &mut self.inside else {
+            return true;
+        };
+        if parts.leaving.is_none() {
+            parts.leaving = Leaving::of(&parts.desk, &parts.storage, window, cx);
+        }
+        parts.leaving.is_none()
+    }
+
+    /// The app ends with its window.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_go(window, cx) {
+            window.remove_window();
+        }
+    }
+
+    fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &mut self.inside else {
+            return;
+        };
+        let leaving = parts.leaving.take();
+        if leaving.is_some_and(|leaving| !leaving.give_back(window, cx)) {
+            self.focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn follow_leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Inside::Work(parts) = &mut self.inside else {
+            return;
+        };
+        let Some(leaving) = &mut parts.leaving else {
+            return;
+        };
+        match leaving.next(cx) {
+            Next::Wait => {}
+            Next::Ask => leaving.ask(window, cx),
+            Next::Go => window.remove_window(),
+        }
+        cx.notify();
     }
 
     // ------------------------------------------------------------ the place of the window
@@ -528,6 +613,8 @@ impl Render for Shell {
             .line_height(relative(tokens::line::UI))
             .child(
                 TitleBar::new()
+                    // Its own button asks nobody.
+                    .on_close_window(cx.listener(|shell, _, window, cx| shell.close(window, cx)))
                     .h(TITLE_BAR)
                     .bg(palette.chrome)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(text::TITLE)),
@@ -539,11 +626,32 @@ impl Render for Shell {
                 Inside::Refused { why, quit } => {
                     shell.child(opening::refused(why, &self.focus, quit, palette, cx))
                 }
-                Inside::Work(parts) => Tabs::handle_commands(&parts.tabs, shell)
-                    .on_action(cx.listener(Self::turn_sidebar))
-                    .child(parts.storage.clone())
-                    .child(self.work(parts, window, cx))
-                    .child(parts.status.clone()),
+                Inside::Work(parts) => {
+                    let leaving = parts.leaving.as_ref().filter(|leaving| leaving.asks());
+                    let leaving = leaving.and_then(|leaving| {
+                        let this = cx.weak_entity();
+                        let stay = move |window: &mut Window, cx: &mut App| {
+                            let _ = this.update(cx, |shell, cx| shell.stay(window, cx));
+                        };
+                        leaving.draw(stay, palette, cx)
+                    });
+                    let shell = match leaving.is_some() {
+                        // No key does anything to what lies below.
+                        true => shell,
+                        false => Tabs::handle_commands(&parts.tabs, shell)
+                            .on_action(cx.listener(Self::turn_sidebar)),
+                    };
+                    shell.child(
+                        v_flex()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(parts.storage.clone())
+                            .child(self.work(parts, window, cx))
+                            .child(parts.status.clone())
+                            .children(leaving),
+                    )
+                }
             })
     }
 }

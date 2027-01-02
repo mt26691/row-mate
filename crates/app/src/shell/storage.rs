@@ -1,17 +1,23 @@
-//! The line that says that our own storage does not work, over everything that would be lost.
+//! The line that says that our own storage does not work, over everything that would be lost, and the question before the
+//! human quits although the disk does not have what they typed.
 
 use crate::{
     desk::Desk,
-    parts,
+    parts::{
+        self,
+        question::{Focus, Question, safe},
+        quiet,
+    },
     strings::storage as text,
-    tabs::Tabs,
+    tabs::{self, Tabs},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    App, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
     TestSupportExt, Window,
-    component::{h_flex, live_region::LiveRegion},
+    base::actions::Cancel,
+    component::{button::ButtonVariants, h_flex, live_region::LiveRegion},
     div, px,
 };
 use std::time::Duration;
@@ -63,9 +69,20 @@ impl Storage {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.desk.read(cx).workspace().storage() {
+        let state = self.desk.read(cx).workspace().storage();
+        self.is(state, false, window, cx);
+    }
+
+    fn is(
+        &mut self,
+        state: StorageState,
+        tried: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match state {
             StorageState::NotSaved(why) => {
-                let tried = self.trouble.is_some_and(|(_, tried)| tried);
+                let tried = tried || self.trouble.is_some_and(|(_, tried)| tried);
                 self.trouble = Some((why, tried));
                 self.is_over = false;
             }
@@ -80,21 +97,23 @@ impl Storage {
         cx.notify();
     }
 
-    fn try_again(&mut self, cx: &mut Context<Self>) {
+    /// For the human, who then reads that it did not help.
+    fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_now(true, window, cx);
+    }
+
+    fn save_now(&mut self, tried: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.trying.is_some() {
             return;
         }
         let answer = self.desk.read(cx).runtime().save_again();
-        let answered = cx.spawn(async move |line, cx| {
+        let answered = cx.spawn_in(window, async move |line, cx| {
             let state = answer.await;
             // The only error is that the window is gone.
-            let _ = line.update(cx, |line: &mut Self, cx| {
+            let _ = line.update_in(cx, |line, window, cx| {
                 line.trying = None;
-                // If it works, the workspace says so, and then the line goes.
-                if let (StorageState::NotSaved(why), Some(trouble)) = (state, &mut line.trouble) {
-                    *trouble = (why, true);
-                }
-                cx.notify();
+                // The workspace says so too, but only if it is news, and later.
+                line.is(state, tried, window, cx);
             });
         });
         let patience = cx.background_executor().timer(SAYS_SO_AFTER);
@@ -178,8 +197,154 @@ impl Render for Storage {
                 .child(
                     parts::button("storage-again", label)
                         .track_focus(&self.button)
-                        .on_click(cx.listener(|line, _, _, cx| line.try_again(cx))),
+                        .on_click(cx.listener(|line, _, window, cx| line.try_again(window, cx))),
                 ),
         )
+    }
+}
+
+/// What the kit calls every menu.
+const MENU: &str = "PopupMenu";
+
+/// Somebody wants to quit, and the disk does not have all of their text.
+pub struct Leaving {
+    desk: Entity<Desk>,
+    storage: Entity<Storage>,
+    focus: Focus,
+    /// Who had the focus before the question. `None` while nobody was asked.
+    before: Option<Option<FocusHandle>>,
+}
+
+/// What is to be done about somebody who wants to quit.
+pub enum Next {
+    /// The disk usually answers before anybody could read a question.
+    Wait,
+    Ask,
+    /// Everything is saved.
+    Go,
+}
+
+impl Leaving {
+    /// Tries to save at once. `None` if nothing would be lost, and so there is nothing to ask.
+    pub fn of(
+        desk: &Entity<Desk>,
+        storage: &Entity<Storage>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Self> {
+        if desk.read(cx).unsaved_tabs().is_empty() {
+            return None;
+        }
+        storage.update(cx, |storage, cx| storage.save_now(false, window, cx));
+        Some(Self {
+            desk: desk.clone(),
+            storage: storage.clone(),
+            focus: Focus {
+                around: cx.focus_handle(),
+                first: cx.focus_handle(),
+            },
+            before: None,
+        })
+    }
+
+    pub fn next(&self, cx: &App) -> Next {
+        let storage = self.storage.read(cx);
+        match (&storage.trying, storage.trouble) {
+            (Some(trying), _) if !trying.slow => Next::Wait,
+            (None, None) => Next::Go,
+            _ => Next::Ask,
+        }
+    }
+
+    pub fn asks(&self) -> bool {
+        self.before.is_some()
+    }
+
+    pub fn ask(&mut self, window: &mut Window, cx: &mut App) {
+        if self.asks() {
+            return;
+        }
+        // A menu would lie above the question. Closed in its own way, it gives the focus back.
+        let in_menu = window.context_stack();
+        let in_menu = in_menu.iter().any(|context| context.contains(MENU));
+        if let Some(menu) = window.focused(cx).filter(|_| in_menu) {
+            menu.dispatch_action(&Cancel, window, cx);
+        }
+        self.before = Some(window.focused(cx));
+        self.take_focus(window, cx);
+        // Quitting works from the menu too, while the window is behind another one or minimised.
+        if !window.is_window_active() {
+            cx.activate(true);
+            window.activate_window();
+        }
+    }
+
+    /// Nobody gets to what lies below.
+    pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.first.focus(window, cx);
+    }
+
+    /// Returns `false` if nobody had it, and then somebody else has to take it.
+    pub fn give_back(self, window: &mut Window, cx: &mut App) -> bool {
+        match self.before {
+            None => true,
+            Some(before) => {
+                let before = before.inspect(|before| before.focus(window, cx));
+                before.is_some()
+            }
+        }
+    }
+
+    pub fn draw(
+        &self,
+        stay: impl Fn(&mut Window, &mut App) + Clone + 'static,
+        palette: &tokens::Palette,
+        cx: &App,
+    ) -> Option<Question> {
+        let desk = self.desk.read(cx);
+        let unsaved = desk.unsaved_tabs();
+        // What somebody sees before them comes first, if it is among them.
+        let workspace = desk.workspace();
+        let layout = workspace.layout();
+        let on_top = layout.on_top(layout.focused);
+        let first = unsaved.iter().find(|tab| Some(tab.id) == on_top);
+        let first = first.or(unsaved.first())?;
+        let (name, more) = (tabs::full_name(first, workspace), unsaved.len() - 1);
+
+        let storage = self.storage.read(cx);
+        let slow = storage.trying.as_ref().is_some_and(|trying| trying.slow);
+        let (title, why) = match storage.trouble {
+            Some((why, tried)) => (text::not_saved(&name, more, tried), text::why_only(why)),
+            None => (text::saving(&name, more), text::DISK_IS_SLOW),
+        };
+        let why = format!("{why} {}", text::WHAT_IS_LOST);
+        let says = format!("{why} {}", text::GOES_BY_ITSELF);
+        let label = if slow { text::TRYING } else { text::TRY_AGAIN };
+        let (again, by_button) = (self.storage.clone(), stay.clone());
+        let question = Question::new("quit-question", title, says, self.focus.clone(), stay)
+            .over_the_window()
+            .child(quiet("quit-why", why, palette).text_color(palette.text))
+            .child(quiet("quit-then", text::GOES_BY_ITSELF, palette))
+            .answer(
+                parts::big_button("quit-try-again", label)
+                    .primary()
+                    .on_click(move |_, window, cx| {
+                        again.update(cx, |storage, cx| storage.try_again(window, cx));
+                    }),
+            )
+            .answer(
+                // Not blue, because it destroys something.
+                parts::big_button("quit-all-the-same", text::quit_all_the_same(unsaved.len()))
+                    .outline()
+                    // It is the last one, and the app ends with it.
+                    .on_click(|_, window, _| window.remove_window()),
+            )
+            .answer(
+                safe("quit-stay", text::STAY, move |_, window, cx| {
+                    by_button(window, cx)
+                })
+                .track_focus(&self.focus.first),
+            );
+        Some(question)
     }
 }

@@ -14,8 +14,9 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, Render, TestAppContext, VisualTestContext, Window, test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, Decorations, ElementId, Entity, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, Render, TestAppContext, Tiling, VisualTestContext, Window,
+    test::TestWindowExt,
 };
 use std::{
     cell::Cell,
@@ -363,6 +364,27 @@ impl Opened {
         cx.update_window(self.window, |_, window, _| window.remove_window())
             .unwrap();
         self.settle(cx);
+    }
+
+    /// As if the human had pressed the button of the window manager. Returns whether the window lets go.
+    pub fn wants_to_close(&self, cx: &mut TestAppContext) -> bool {
+        self.look(cx, |_, _| ());
+        let lets_go = VisualTestContext::from_window(self.window, cx).simulate_close();
+        self.settle(cx);
+        lets_go
+    }
+
+    /// As on a desktop that leaves the title bar with its buttons to us.
+    pub fn draw_own_buttons(&self, cx: &mut TestAppContext) {
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        cx.simulate_window_decorations_change(self.window, client);
+    }
+
+    pub fn is_open(&self, cx: &mut TestAppContext) -> bool {
+        self.settle(cx);
+        cx.update_window(self.window, |_, _, _| ()).is_ok()
     }
 
     /// As if the human had gone to the window of another program.

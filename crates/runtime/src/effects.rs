@@ -20,7 +20,7 @@ use crate::passwords::Passwords;
 use crate::results::{Memory, Rows, Store, report};
 use crate::run::{Job, Order};
 use crate::runtime::DataStore;
-use crate::saving::{Ask, Saving};
+use crate::saving::{Ask, OnDisk, Saving};
 use crate::sessions::Seat;
 
 pub(crate) enum Work {
@@ -66,9 +66,11 @@ impl Effects {
         store: Arc<dyn DataStore>,
         memory: Arc<Memory>,
         catalogs: Catalogs,
+        on_disk: watch::Sender<OnDisk>,
     ) -> Self {
         let (workspaces, asked) = mpsc::unbounded_channel();
-        let save_workspaces = tokio::spawn(Saving::new(store.clone()).work(asked, reply.clone()));
+        let saving = Saving::new(store.clone(), on_disk);
+        let save_workspaces = tokio::spawn(saving.work(asked, reply.clone()));
         let (disk, save_sources) = Disk::new(store.clone(), reply.clone());
         let (news, tell_news) = News::new(reply.clone());
         let (evicted, heard) = mpsc::unbounded_channel();

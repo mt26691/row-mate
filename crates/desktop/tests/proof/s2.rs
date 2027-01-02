@@ -305,6 +305,47 @@ fn app_5_what_is_not_saved_is_said_until_it_is_saved_again() {
     assert!(!app.is_there(LINE));
 }
 
+#[test]
+#[ignore = "run scripts/prove.sh S2"]
+fn tab_2_quitting_asks_while_the_disk_does_not_have_the_text() {
+    const QUESTION: &str = "id:quit-question";
+    const LOST: &str = "SELECT 'typed while nothing could be saved'";
+    let home = new_home();
+    let mut app = App::start_on_a_weak_disk(&home);
+    app.open_source("orders-dev", "postgres://tester@localhost/orders");
+    app.write("SELECT 'before'");
+    thread::sleep(TYPED_BEFORE);
+    app.break_disk(true);
+    // At once, before anybody knows that the disk refuses it.
+    app.write(LOST);
+    app.press("ctrl+q");
+    app.until_says(QUESTION, "orders-dev is not saved");
+    app.photograph("tab-2-quitting");
+    app.drive("key escape");
+    assert!(!app.is_there(QUESTION));
+    assert_eq!(text(&mut app), LOST);
+
+    // Nobody presses anything any more.
+    app.press("ctrl+q");
+    app.until(QUESTION);
+    app.break_disk(false);
+    assert!(app.end().success(), "{}", app.stderr());
+    let mut app = App::start_on_a_weak_disk(&home);
+    app.until("id:editor");
+    assert_eq!(text(&mut app), LOST);
+
+    // A signal cannot wait for an answer.
+    app.break_disk(true);
+    app.write("SELECT 'lost'");
+    app.press("ctrl+q");
+    app.until(QUESTION);
+    app.signal("TERM");
+    assert!(app.end().success(), "{}", app.stderr());
+    let mut app = App::start_in(&home, |_| {});
+    app.until("id:editor");
+    assert_eq!(text(&mut app), LOST);
+}
+
 /// Presses this entry in the menu of the only source.
 fn choose(app: &mut App, entry: &str) {
     app.drive("key secondary-1 shift-f10");

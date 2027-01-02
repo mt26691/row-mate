@@ -79,6 +79,16 @@ pub const FAILED: &str = "failed";
 pub const NO_ANSWER: &str = "no answer";
 pub const CLOSED: &str = "closed";
 
+/// A tab in a sentence that nobody sees in the bar.
+pub fn which_is_closed(name: &str) -> String {
+    format!("{name}, which you closed,")
+}
+
+/// A tab in a sentence, if one on another source has the same name.
+pub fn on_source(name: &str, source: &str) -> String {
+    format!("{name} on {source}")
+}
+
 /// What a screen reader says for a tab. It says by itself which one of how many it is.
 pub fn read_out(name: &str, state: Option<&str>, source: Option<(&str, Environment)>) -> String {
     let mut said = name.to_owned();

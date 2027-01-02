@@ -7,7 +7,7 @@ use tandem_connector_api::{
 };
 use tandem_core::{
     Actor, ConnectCause, ConnectError, Effect, Secret, Source, SourceConfig, SourceStore,
-    StorageState, StoreError, TabText, WorkspaceStore,
+    StorageState, StoreError, StoredWorkspace, TabText, WorkspaceStore,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
@@ -18,6 +18,7 @@ use crate::connectors::{Connectors, Kind};
 use crate::effects::{Effects, Work};
 use crate::guard::{Broke, blocking, guard};
 use crate::results::{MEMORY_CAP, Memory, sweep};
+use crate::saving::OnDisk;
 use crate::{Answers, HumanResults, Ids, Pending, answers};
 
 /// A form waits this long for a connector that does not know when to stop. Connectors have limits of their own, which
@@ -47,6 +48,7 @@ pub struct Runtime {
     work: mpsc::UnboundedSender<Work>,
     results: HumanResults,
     catalogs: Catalogs,
+    on_disk: watch::Receiver<OnDisk>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -74,8 +76,9 @@ impl Runtime {
         let results = HumanResults::new(memory.clone());
         let catalogs = Catalogs::new(on, work.clone());
         let for_effects = catalogs.clone();
+        let (saved, on_disk) = watch::channel(None);
         on.spawn(async move {
-            let effects = Effects::new(reply, all, store, memory, for_effects);
+            let effects = Effects::new(reply, all, store, memory, for_effects, saved);
             effects.carry_out(waiting, end.closing.subscribe()).await;
             end.closed.send_replace(true);
         });
@@ -85,6 +88,7 @@ impl Runtime {
             work,
             results,
             catalogs,
+            on_disk,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -130,6 +134,12 @@ impl Runtime {
         Pending::start(&self.on, broken, async move {
             answered.await.unwrap_or_else(|_| broken())
         })
+    }
+
+    /// The last state of the tabs that the disk took. What the human has done since then is lost if the program ends and
+    /// cannot save it. `None` if nothing was saved since the start: then the disk has what was read from it.
+    pub fn saved_tabs(&self) -> Option<Arc<StoredWorkspace>> {
+        self.on_disk.borrow().clone()
     }
 
     /// What the sources contain.

@@ -592,6 +592,13 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
+**T215 · Quitting loses no text, and S2 looks as it was designed** · `review` · **UI**
+`app`, modules `shell`, `sources`, `status`, `parts`, `theme`, and one method of `runtime` · TAB-2, APP-5, SRC-1, SRC-2 · after T213
+- **Quitting:** `shell/storage.rs` has the question (`Leaving`), `shell/mod.rs` every way to it, and `Desk::unsaved_tabs` says which texts and names the disk does not have. It compares with `Runtime::saved_tabs`, the last state that the disk took. A caret, a place in the bar or an emptied text asks nobody. A closed tab counts, because it can be opened again.
+- **Decided on the way:** quitting tries to save first, also if nobody knows of any trouble yet: a disk can have become full with the last letter. The human is asked when that fails or takes longer than 0.3 s. The question has no mockup; its words are in `strings/storage.rs`.
+- **Not in here:** "Save as a file…" in the question (LIB-4). On a Mac, Quit in the menu of the Dock and logging out end the app without a question, see `facts/gpui-kit.md`.
+- **For T301:** what else would be lost goes into `Leaving`. Its `of` decides whether there is anything to ask, and `next` whether the app may go by itself.
+
 **T211 · Proof of S2** · `todo` · **UI**
 
 ## G1 The databases of a Google Cloud project

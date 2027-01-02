@@ -224,6 +224,35 @@ async fn the_human_can_ask_for_another_try_and_hears_what_came_of_it() {
     assert_eq!(store.last_text(), "more");
 }
 
+/// The interface names the tabs that are not in it before the human quits, so it must not say more than the disk has.
+#[tokio::test(start_paused = true)]
+async fn only_what_the_disk_took_counts_as_saved() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    let saved = |app: &App| {
+        let saved = app.runtime().saved_tabs();
+        saved.map(|saved| saved.tabs[0].text.to_string())
+    };
+    sleep(ms(1)).await;
+    assert_eq!(saved(&app), None, "the start only asks the disk");
+    app.types("first");
+    sleep(ms(499)).await;
+    assert_eq!(saved(&app), None);
+    sleep(ms(2)).await;
+    assert_eq!(saved(&app).as_deref(), Some("first"));
+
+    store.set_disk(Mood::IsFull);
+    app.types("second");
+    sleep(ms(7_000)).await;
+    assert_eq!(app.runtime().save_again().await, FULL);
+    assert_eq!(saved(&app).as_deref(), Some("first"));
+
+    store.set_disk(Mood::Works);
+    assert_eq!(app.runtime().save_again().await, StorageState::Works);
+    let now = saved(&app);
+    assert_eq!(now.as_deref(), Some("second"), "as soon as it says so");
+}
+
 #[tokio::test]
 async fn a_store_that_panics_is_trouble_like_any_other() {
     let store = Arc::new(FakeStore::default());

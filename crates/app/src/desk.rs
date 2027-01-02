@@ -19,10 +19,10 @@
 //! Nothing here waits, so nothing stands between a key press and the paint.
 
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tandem_core::{
     Actor, Applied, Command, Envelope, Event, Layout, Rejection, Reply, Side, SourceId, Stored,
-    TabId, Workspace,
+    StoredWorkspace, Tab, TabId, Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -80,6 +80,8 @@ pub struct Desk {
     runtime: Runtime,
     ids: Ids,
     account: Account,
+    /// What the disk has of the tabs until something is saved: only what could be read from it.
+    read: Arc<StoredWorkspace>,
     _listening: Task<()>,
 }
 
@@ -95,11 +97,13 @@ impl Desk {
             ids,
             account,
         } = wiring;
+        let read = Arc::new(stored.workspace.clone());
         cx.new(|cx| Self {
             workspace: Workspace::new(stored),
             runtime,
             ids,
             account,
+            read,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -144,6 +148,31 @@ impl Desk {
     /// For rows, and for everything that changes no state and so needs no command.
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// The tabs with a text or a name that the disk does not have. First the open ones in their order, then those that
+    /// somebody could open again. What is lost with an empty text or with a caret is not worth a question.
+    pub fn unsaved_tabs(&self) -> Vec<Arc<Tab>> {
+        let saved = self.runtime.saved_tabs();
+        let saved = saved.as_ref().unwrap_or(&self.read);
+        let closed = saved.closed.iter().map(|closed| &closed.tab);
+        let saved: HashMap<_, _> = saved
+            .tabs
+            .iter()
+            .chain(closed)
+            .map(|tab| (tab.id, tab))
+            .collect();
+        let closed = self.workspace.closed_tabs().iter();
+        let all = self.workspace.tabs().iter();
+        all.chain(closed.map(|closed| &closed.tab))
+            .filter(|tab| {
+                let saved = saved.get(&tab.id);
+                let has_text = saved.is_some_and(|saved| saved.text == tab.text);
+                let has_name = saved.is_some_and(|saved| saved.title == tab.title);
+                (!has_text && tab.text.len() > 0) || (!has_name && tab.title.is_some())
+            })
+            .cloned()
+            .collect()
     }
 
     /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
