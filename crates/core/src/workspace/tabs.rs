@@ -195,8 +195,8 @@ impl Workspace {
         if let Some(run) = tab.run {
             self.let_go(run, reason, now, applied);
             let tab = Arc::make_mut(tab);
+            tab.no_run = tab.no_run_after(NoRun::Reopened);
             tab.run = None;
-            tab.no_run = NoRun::Reopened;
         }
         self.sessions.remove(&tab.id);
         self.behind.insert(tab.id);
