@@ -174,7 +174,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 
 - Passwords and tokens live in the OS keychain. Types that hold them print as `[secret]`.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
-- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, so the chosen account is really used.
+- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
 
 ### Programs of Google that Tandem starts
 

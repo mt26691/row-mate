@@ -67,7 +67,7 @@ const ch = (t, what, name, e, from, text, c = '') => `<li class="gc-row gc-ch ${
 const move = (a, b) => `<span class="mono sm"><span class="dim">${a}</span> → ${b}</span>`;
 const changes = [kind('Changed in your sources', '4'),
   ch(1, 'Now primary', 'reports-copy / reports', 'production', 'Was a replica', 'Its server takes writes now. Tandem stops calling it a replica.'),
-  ch(1, 'New address', 'billing-db / billing', 'production', move('203.0.113.20', '203.0.113.41'), 'Tandem forgets the password of the old address.'),
+  ch(1, 'New address', 'billing-db / billing', 'production', move('203.0.113.20', '203.0.113.41'), 'Google says it is the same instance, so the password stays.'),
   ch(0, 'New address', 'checkout / orders and 1 more', 'production', move('127.0.0.1:5433', '10.20.0.16'), 'You typed the old address yourself, so this is not ticked.'),
   ch(1, 'Gone', 'loyalty-old / points', 'production', 'No longer in Google’s list', 'It stays in your list with a mark until you remove it.'),
   kind('New in the project', '1 cluster'), cluster('warehouse', 'AlloyDB 17, asia-southeast1', 0), R({ c: 'gc-in', name: 'warehouse-main', kind: 'Primary', t: 0, via: at('10.20.0.31'), e: env('production', 'prod') }),
