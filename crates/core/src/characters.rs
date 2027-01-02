@@ -36,8 +36,8 @@ pub fn is_hidden(character: char) -> bool {
 }
 
 /// What a reader takes this character for, one by one: `đ` and the Cyrillic `а` are plain letters, `４` is a digit, `ﬁ` are
-/// two letters and so is `ß`, every dash is `-` and every space is a space. Accents and what nobody sees are nothing at all. Case stays,
-/// and so does a letter of another script that looks like none of ours.
+/// two letters and so is `ß`, every dash is `-` and every space is a space. Accents and what nobody sees are nothing at
+/// all. Case stays, and so does a letter of another script that looks like none of ours.
 ///
 /// For finding things in names and in values, and never for showing them.
 pub fn read_as(character: char, mut to: impl FnMut(char)) {
