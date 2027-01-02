@@ -601,6 +601,53 @@ async fn what_a_statement_changes_is_read_again() {
     }
 }
 
+/// They change only with the version of the server, and some hold hundreds of views.
+#[tokio::test(start_paused = true)]
+async fn after_a_change_the_schemas_of_the_server_come_last() {
+    let (fake, names) = with_those_of_the_server(&["public"]);
+    let mut app = opened(&fake, &names).await;
+    let before = fake.catalogs().len();
+    run(&mut app, "CREATE TABLE b ()").await;
+    settle(&mut app).await;
+    let expected = ["public", "zoo", "information_schema", "pg_catalog"];
+    assert_eq!(read_since(&fake, before)[1..], expected.map(of));
+}
+
+/// Whoever reads that `pg_catalog` has no `order_notes` looks for a mistake in the wrong place.
+#[tokio::test(start_paused = true)]
+async fn nobody_is_told_that_the_server_itself_has_no_such_table() {
+    let (fake, names) = with_those_of_the_server(&["pg_catalog", "public"]);
+    let mut app = opened(&fake, &names).await;
+    let source = app.source();
+    for (statement, expected) in [
+        ("SELECT * FROM order_notes", "public"),
+        ("SELECT * FROM pg_catalog.pg_clas", "pg_catalog"),
+    ] {
+        let found = app
+            .catalogs()
+            .missing(&source, Sought::Relation, statement, 14);
+        assert_eq!(found.unwrap().not_in, [expected]);
+        let before = fake.catalogs().len();
+        fake.on(statement, script().fail(does_not_exist(Some(14))));
+        run(&mut app, statement).await;
+        settle(&mut app).await;
+        assert_eq!(read_since(&fake, before), [SCHEMAS, of(expected)]);
+    }
+}
+
+fn with_those_of_the_server(path: &[&str]) -> (FakeConnector, [&'static str; 4]) {
+    let fake = shop();
+    let names = ["information_schema", "pg_catalog", "public", "zoo"];
+    let schemas = names.map(|name| schema(name, &["columns"]));
+    let mut list = schema_list(&schemas);
+    for one in &mut list.schemas[..2] {
+        one.is_system = true;
+    }
+    list.path = path.iter().map(|one| (*one).to_owned()).collect();
+    fake.set_catalog(list, schemas.into());
+    (fake, names)
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_transaction_counts_when_it_ends() {
     let all = || vec![SCHEMAS, of("public")];

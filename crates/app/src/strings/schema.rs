@@ -251,6 +251,22 @@ pub fn of_system_not_searched(them: &OfSystem) -> String {
     nothing_of(them.unread())
 }
 
+/// `In orders-dev your role may not look into pg_catalog.`
+pub fn closed(schema: &str, sources: &[String]) -> String {
+    format!("{}.", may_not_look(schema, sources))
+}
+
+/// The same, where something was found elsewhere.
+pub fn closed_not_searched(schema: &str, sources: &[String]) -> String {
+    let may_not = may_not_look(schema, sources);
+    format!("{may_not}, so nothing of it is here.")
+}
+
+fn may_not_look(schema: &str, sources: &[String]) -> String {
+    let sources = list(sources, "source");
+    format!("In {sources} your role may not look into {schema}")
+}
+
 /// `The system schemas are not read yet.`
 pub fn of_system_not_read(them: &OfSystem) -> String {
     not_yet(them.unread())
@@ -707,6 +723,19 @@ mod tests {
         );
         assert_eq!(read_of_system(&one), "Read information_schema too");
         assert_eq!(read_of_system(&OfSystem::Some), "Read them too");
+    }
+
+    #[test]
+    fn a_closed_schema_is_named_with_its_sources() {
+        let sources = ["orders", "staging", "audit"].map(str::to_owned);
+        assert_eq!(
+            closed("pg_catalog", &sources[..2]),
+            "In orders and staging your role may not look into pg_catalog."
+        );
+        assert_eq!(
+            closed_not_searched("pg_catalog", &sources),
+            "In three sources your role may not look into pg_catalog, so nothing of it is here."
+        );
     }
 
     #[test]

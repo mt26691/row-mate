@@ -20,7 +20,7 @@ use gpui_kit::{
     Window,
     component::input::{InputEvent, InputState},
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tandem_core::Source;
 use tandem_runtime::{CatalogScope, Found, FoundIn, WhyNot};
 
@@ -70,6 +70,8 @@ struct NotRead {
     of_system: Unread,
     /// Others of those were read.
     some_of_system: bool,
+    /// Those that somebody means and the role may not look into, each with the names of its sources.
+    closed: BTreeMap<String, Vec<String>>,
     /// Sources of which not even the schemas are known.
     sources: usize,
     under_way: bool,
@@ -324,6 +326,7 @@ impl Tree {
 
     fn not_read(&self) -> NotRead {
         let mut all = NotRead::default();
+        let typed = self.filter.as_ref().map_or("", |filter| &filter.typed);
         for found in self.found().unwrap_or_default() {
             let Some(branch) = self.branch(found.source) else {
                 continue;
@@ -335,6 +338,11 @@ impl Tree {
             }
             for unread in &found.not_read {
                 all.under_way |= unread.why == WhyNot::UnderWay;
+                // The row of this one is folded away in another.
+                if unread.why == WhyNot::NoAccess && system::is_meant(&unread.schema, typed) {
+                    let sources = all.closed.entry(foreign::name(&unread.schema)).or_default();
+                    sources.push(foreign::name(&branch.source.name));
+                }
                 // Of one without access its row says so.
                 if !system::is_offered(&unread.why) {
                     continue;
@@ -387,6 +395,9 @@ impl Tree {
         if self.lacks_a_part() {
             foot.text.push(text::PART_NOT_SEARCHED.into());
         }
+        let closed = not_read.closed.iter();
+        let closed = closed.map(|(schema, sources)| text::closed_not_searched(schema, sources));
+        foot.text.extend(closed.map(SharedString::from));
         let own = &not_read.own.names;
         let own = (!own.is_empty() || not_read.sources > 0)
             .then(|| text::not_searched(own, not_read.sources));
@@ -422,6 +433,9 @@ impl Tree {
         );
         if let Some(them) = not_read.of_system() {
             then = format!("{then} {}", text::of_system_not_read(&them));
+        }
+        for (schema, sources) in &not_read.closed {
+            then = format!("{then} {}", text::closed(schema, sources));
         }
         (what, then)
     }
