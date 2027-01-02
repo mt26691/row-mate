@@ -7,11 +7,12 @@ use tandem_runtime::{Found, FoundIn, WhyNot};
 /// The server looks in here for every name, whatever its path says.
 pub(crate) const CATALOG: &str = "pg_catalog";
 
-/// Those that somebody can read. The others, such as `pg_toast`, are closed to an ordinary role, so they are nowhere.
-const SHOWN: [&str; 2] = ["information_schema", CATALOG];
+/// Those that somebody can read, and how the names in them or their own begin. The others, such as `pg_toast`, are closed
+/// to an ordinary role, so they are nowhere.
+const SHOWN: [(&str, &str); 2] = [("information_schema", "information_"), (CATALOG, "pg_")];
 
 pub(crate) fn is_shown(schema: &str) -> bool {
-    SHOWN.contains(&schema)
+    SHOWN.iter().any(|(name, _)| *name == schema)
 }
 
 /// Takes away what the filter neither shows nor speaks of.
@@ -39,10 +40,14 @@ pub(crate) fn leave_out(all: &mut [Found], typed: &str, is_open: impl Fn(SourceI
 
 /// Whether somebody types a name as PostgreSQL gives them.
 fn is_named(typed: &str) -> bool {
+    SHOWN.iter().any(|(schema, _)| is_meant(schema, typed))
+}
+
+/// Whether somebody types a name that stands in this one, or its own.
+pub(crate) fn is_meant(schema: &str, typed: &str) -> bool {
     let typed = typed.trim_start().trim_start_matches('"').to_lowercase();
-    ["pg_", "information_"]
-        .iter()
-        .any(|begin| typed.starts_with(begin))
+    let mut shown = SHOWN.iter().filter(|(name, _)| *name == schema);
+    shown.any(|(_, begin)| typed.starts_with(begin))
 }
 
 fn own(found: &Found) -> impl Iterator<Item = &FoundIn> {

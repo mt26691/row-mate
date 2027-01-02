@@ -370,6 +370,10 @@ fn a_keychain_that_has_refused_is_not_asked_again(cx: &mut TestAppContext) {
     save_again(&opened, cx);
     assert!(opened.store.saved_group(id).is_some());
     assert!(!opened.store.has_any_password(id));
+    let waits = opened
+        .desk
+        .read_with(cx, |desk, _| desk.is_storing_passwords());
+    assert!(!waits, "quitting would wait for nothing");
 }
 
 /// What is in front comes first. Otherwise it is a source, which is more work than a text.
