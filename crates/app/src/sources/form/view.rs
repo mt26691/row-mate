@@ -56,8 +56,10 @@ impl SourceForm {
                 Some(problem) => of(problem),
                 None => {
                     let fate = self.password_fate(cx).or_else(|| self.fate(cx));
-                    fate.map(|(_, words)| text::both(&words))
-                        .unwrap_or_default()
+                    let because = self.chosen_environment(cx).1.map(text::production_because);
+                    let all = because.into_iter().chain(fate.map(|(_, words)| words));
+                    let all: Vec<_> = all.map(|words| text::both(&words)).collect();
+                    all.join(" ")
                 }
             },
         };

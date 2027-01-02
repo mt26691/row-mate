@@ -623,6 +623,7 @@ impl Tabs {
         let Some(side) = side else {
             return;
         };
+        self.remember_field(side, window, cx);
         self.bring_form_up(side, place, cx);
         self.desk.update(cx, |desk, cx| {
             let bring = |layout: &mut Layout| {
@@ -658,8 +659,26 @@ impl Tabs {
         }
     }
 
+    /// Closes it, or asks first if something in it would be lost for good.
     fn close(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (top, in_bar) = (self.top(cx), self.in_bar(window, cx).is_some());
+        let in_bar = self.in_bar(window, cx).is_some();
+        if let Place::Form(form) = place
+            && self.ask_to_close(form, in_bar, window, cx)
+        {
+            return;
+        }
+        self.close_now(place, in_bar, window, cx);
+    }
+
+    /// `in_bar` is whether somebody walks along the bar with the keys.
+    fn close_now(
+        &mut self,
+        place: Place,
+        in_bar: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.top(cx);
         match place {
             Place::Tab(tab) => {
                 let command = Command::CloseTab { tab };
@@ -865,15 +884,15 @@ pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
     Some(names::of(workspace.tab(tab)?, workspace))
 }
 
-/// The same where nobody may take it for another one. The tab may be closed.
-pub(crate) fn full_name(tab: &Tab, workspace: &Workspace) -> String {
+/// The same in a sentence, where nobody may take it for another one. The tab may be closed.
+pub(crate) fn in_words(tab: &Tab, workspace: &Workspace) -> String {
     match names::of_open(workspace).remove(&tab.id) {
         Some(Name {
             text: name,
             source: Some(source),
             ..
         }) => text::on_source(&name, &source),
-        Some(name) => name.text.to_string(),
+        Some(name) => text::quoted(&name.text),
         None => text::which_is_closed(&names::of(tab, workspace)),
     }
 }

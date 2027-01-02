@@ -509,7 +509,7 @@ fn tab_2_quitting_asks_while_the_disk_does_not_have_the_text() {
     // At once, before anybody knows that the disk refuses it.
     app.write(LOST);
     app.press("ctrl+q");
-    app.until_says(QUESTION, "orders-dev is not saved");
+    app.until_says(QUESTION, "“orders-dev” is not saved");
     app.photograph("tab-2-quitting");
     app.drive("key escape");
     assert!(!app.is_there(QUESTION));

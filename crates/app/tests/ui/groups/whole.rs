@@ -3,7 +3,7 @@
 use super::*;
 use crate::tabs::{self, assert_focus, press_button};
 use gpui_kit::{MouseButton, ScrollDelta, point, px};
-use tandem_core::{Command, Environment, SourceConfig};
+use tandem_core::{Command, Environment, PasswordChange, SourceConfig};
 
 const FIELD: &str = "group-name";
 const HINT: &str = "group-name-note";
@@ -251,6 +251,79 @@ fn undo_is_there_until_the_next_change_or_escape(cx: &mut TestAppContext) {
         )
         .unwrap();
     assert_eq!(foot(&opened, cx), None);
+}
+
+/// An agent or a form can do that. Undo would take away what came after it.
+#[gpui_kit::test]
+fn undo_is_gone_as_soon_as_a_group_changes_in_another_way(cx: &mut TestAppContext) {
+    let opened = given().open(cx);
+    ungroup(&opened, cx);
+    assert!(there(&opened, UNDO, cx));
+    let other = Command::SetGroup {
+        sources: vec![SourceId::new(3)],
+        group: Some(named("prod")),
+    };
+    opened.send(cx, other).unwrap();
+    assert_eq!(foot(&opened, cx), None);
+    go_to(&opened, STAGING, cx);
+    opened.press("secondary-z", cx);
+    assert_eq!(group_of(&opened, 3, cx).as_deref(), Some("prod"));
+    assert_eq!(group_of(&opened, 5, cx), None);
+
+    // Another name of a source has nothing to do with it.
+    let opened = given().open(cx);
+    ungroup(&opened, cx);
+    let other = Command::ChangeSource {
+        source: SourceId::new(3),
+        name: "staging-2".into(),
+        environment: Environment::Staging,
+        config: SourceConfig::Postgres(crate::support::config("localhost")),
+        password: PasswordChange::Keep,
+    };
+    opened.send(cx, other).unwrap();
+    assert!(there(&opened, UNDO, cx));
+    opened.press("secondary-z", cx);
+    assert_eq!(group_of(&opened, 3, cx).as_deref(), Some("test"));
+}
+
+/// Whoever types wants their letters back, and does not think of a group.
+#[gpui_kit::test]
+fn undo_in_a_field_belongs_to_the_field(cx: &mut TestAppContext) {
+    let rows: [(ElementId, _, _); 2] = [
+        (PROD.into(), "shift-f6", FIELD),
+        (REPLICA.into(), "secondary-g", "group"),
+    ];
+    for (row, key, field) in rows {
+        let opened = given().open(cx);
+        ungroup(&opened, cx);
+        go_to(&opened, row, cx);
+        opened.press(key, cx);
+        assert_focus(&opened, field, cx);
+        let value = |cx: &mut TestAppContext| {
+            opened.look(cx, |window, _| {
+                window.find(field).value().map(str::to_owned)
+            })
+        };
+        let before = value(cx);
+        opened.look(cx, |window, cx| window.input("x", cx));
+        assert_ne!(value(cx), before);
+        opened.press("secondary-z", cx);
+        assert_eq!(value(cx), before, "{field}");
+        assert_eq!(group_of(&opened, 3, cx), None, "{field}");
+        // And nothing is removed by the key that takes a letter away.
+        opened.press("backspace delete", cx);
+        assert!(!there(&opened, "remove-question", cx), "{field}");
+        assert_focus(&opened, field, cx);
+    }
+
+    // Also while the field has nothing to take back: a letter in the tree opens the filter with it.
+    let opened = given().open(cx);
+    ungroup(&opened, cx);
+    go_to(&opened, REPLICA, cx);
+    opened.look(cx, |window, cx| window.input("r", cx));
+    opened.press("secondary-z", cx);
+    assert_focus(&opened, "schema-filter", cx);
+    assert_eq!(group_of(&opened, 3, cx), None);
 }
 
 #[gpui_kit::test]

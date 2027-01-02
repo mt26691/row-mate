@@ -1,4 +1,4 @@
-//! The line about our own storage, the question before quitting, and what stands at the start if it was damaged.
+//! The line about our own storage, the questions before quitting, and what stands at the start if it was damaged.
 
 use tandem_core::StoreError;
 
@@ -39,9 +39,37 @@ pub fn why_only(error: StoreError) -> &'static str {
     }
 }
 
-// The question before quitting.
+// The questions before quitting.
 
-/// `more` is how many others there are, and `tried` if somebody has tried again.
+/// What of the form of one source is lost: title and text.
+pub fn form_not_saved(name: &str, is_new: bool) -> (String, String) {
+    let (title, text) = match is_new {
+        true => (
+            format!("“{name}” is not saved"),
+            "If you quit now, what you typed there is lost.",
+        ),
+        false => (
+            format!("Your changes to “{name}” are not saved"),
+            "If you quit now, they are lost. The source stays as it was.",
+        ),
+    };
+    (title, text.to_owned())
+}
+
+/// The same for two forms or more.
+pub fn forms_not_saved(names: &[&str]) -> (String, String) {
+    let quoted: Vec<_> = names.iter().map(|name| format!("“{name}”")).collect();
+    let all = match quoted.split_last() {
+        Some((last, others)) if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        _ => quoted.concat(),
+    };
+    (
+        format!("{} forms are not saved", names.len()),
+        format!("If you quit now, what you typed in {all} is lost."),
+    )
+}
+
+/// `tab` has its quotes. `more` is how many others there are, and `tried` if somebody has tried again.
 pub fn not_saved(tab: &str, more: usize, tried: bool) -> String {
     let still = if tried { "still " } else { "" };
     match more {
@@ -60,15 +88,9 @@ pub fn saving(tab: &str, more: usize) -> String {
 
 pub const DISK_IS_SLOW: &str = "The disk takes its time.";
 pub const WHAT_IS_LOST: &str = "If you quit now, what you typed there last is lost.";
-pub const GOES_BY_ITSELF: &str = "As soon as it is saved, Tandem quits by itself.";
+pub const GOES_BY_ITSELF: &str = "As soon as everything is saved, Tandem quits by itself.";
 
-pub const fn quit_all_the_same(tabs: usize) -> &'static str {
-    match tabs {
-        1 => "Quit and lose it",
-        _ => "Quit and lose them",
-    }
-}
-
+pub const QUIT_WITHOUT_SAVING: &str = "Quit without saving";
 pub const STAY: &str = "Stay in Tandem";
 
 pub const DAMAGED: &str = "Your sources and tabs could not be read";

@@ -4,10 +4,12 @@
 //! | --- | --- |
 //! | `fit` | what has room beside what |
 //! | `place` | where the window opens, and where it was |
-//! | `storage` | the line that says that nothing is being saved, and the question before quitting |
+//! | `storage` | the line that says that nothing is being saved |
+//! | `leaving` | the questions before quitting |
 //! | `opening` | what stands in the window until the data is there, and if it never comes |
 
 pub mod fit;
+mod leaving;
 mod opening;
 mod place;
 mod storage;
@@ -34,12 +36,13 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative, size,
 };
+use leaving::{Leaving, Next};
 use std::{
     pin::Pin,
     task::{self, Poll, Waker},
     time::Duration,
 };
-use storage::{Leaving, Next, Storage};
+use storage::Storage;
 use tandem_core::{Event, Layout, WindowPlace};
 use theme::tokens;
 
@@ -105,7 +108,7 @@ struct Parts {
     sidebar: Entity<Sidebar>,
     tabs: Entity<Tabs>,
     status: Entity<Status>,
-    /// Somebody wants to quit, and the disk does not have all of their text.
+    /// Somebody wants to quit, and something of theirs would be lost.
     leaving: Option<Leaving>,
     /// The person wants to see the sidebar although there is no room for it. Then it lies over the left side.
     called: bool,
@@ -151,7 +154,7 @@ struct Open(AnyWindowHandle, WeakEntity<Shell>);
 
 impl Global for Open {}
 
-/// Somebody wants to quit, wherever they said so. Asks them first if text would be lost.
+/// Somebody wants to quit, wherever they said so. Asks them first if something would be lost.
 pub(crate) fn quit(cx: &mut App) {
     // With a key it is the window that says so, and nothing else gets at it until it is done.
     cx.defer(|cx| {
@@ -417,9 +420,12 @@ impl Shell {
             return true;
         };
         if parts.leaving.is_none() {
-            parts.leaving = Leaving::of(&parts.desk, &parts.storage, window, cx);
+            parts.leaving = Leaving::of(&parts.desk, &parts.storage, &parts.tabs, window, cx);
         }
-        parts.leaving.is_none()
+        let may_go = parts.leaving.is_none();
+        // About a form there is nothing to wait for.
+        self.follow_leaving(window, cx);
+        may_go
     }
 
     /// The app ends with its window.
@@ -433,11 +439,20 @@ impl Shell {
         let Inside::Work(parts) = &mut self.inside else {
             return;
         };
-        let leaving = parts.leaving.take();
-        if leaving.is_some_and(|leaving| !leaving.give_back(window, cx)) {
-            self.focus_handle(cx).focus(window, cx);
+        if let Some(leaving) = parts.leaving.take() {
+            leaving.give_back(window, cx);
         }
         cx.notify();
+    }
+
+    /// What was typed into the forms of sources may be lost.
+    fn let_forms_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Inside::Work(parts) = &mut self.inside
+            && let Some(leaving) = &mut parts.leaving
+        {
+            leaving.let_forms_go(window, cx);
+        }
+        self.follow_leaving(window, cx);
     }
 
     fn follow_leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -628,13 +643,8 @@ impl Render for Shell {
                 }
                 Inside::Work(parts) => {
                     let leaving = parts.leaving.as_ref().filter(|leaving| leaving.asks());
-                    let leaving = leaving.and_then(|leaving| {
-                        let this = cx.weak_entity();
-                        let stay = move |window: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |shell, cx| shell.stay(window, cx));
-                        };
-                        leaving.draw(stay, palette, cx)
-                    });
+                    let this = cx.weak_entity();
+                    let leaving = leaving.and_then(|leaving| leaving.draw(&this, palette, cx));
                     let shell = match leaving.is_some() {
                         // No key does anything to what lies below.
                         true => shell,

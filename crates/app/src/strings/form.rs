@@ -37,6 +37,23 @@ pub const MAY_SAVE_UNTESTED: &str =
 pub const NOTHING_CHANGED: &str = "Nothing is changed yet.";
 pub const SAVED: &str = "Saved.";
 
+// The question before its tab is closed.
+
+pub fn close(name: &str) -> String {
+    format!("Close “{name}”?")
+}
+
+/// `reopen` are the keys that bring back any other tab.
+pub fn closing_new(reopen: &str) -> String {
+    format!(
+        "This source is not saved. What you typed is lost, and {reopen} does not bring it back."
+    )
+}
+
+pub const CLOSING_CHANGED: &str =
+    "Your changes are not saved and are lost. The source stays as it was.";
+pub const KEEP_EDITING: &str = "Keep editing";
+
 /// The label of a copy, until somebody types another one.
 pub fn copy_of(name: &str) -> String {
     format!("{name} copy")

@@ -286,6 +286,8 @@ pub enum Mood {
     Refuses,
     IsFull,
     Panics,
+    /// It has written everything when it says that it has not. Only for tabs and layout.
+    FailsAfterwards,
     /// Does not answer before somebody opens it, and then it works.
     WaitsFor(Arc<Lock>),
 }
@@ -294,7 +296,7 @@ impl Mood {
     fn act(mood: &Mutex<Self>, error: StoreError) -> Result<(), StoreError> {
         let mood = mood.lock().unwrap().clone();
         match mood {
-            Self::Works => Ok(()),
+            Self::Works | Self::FailsAfterwards => Ok(()),
             Self::Refuses => Err(error),
             Self::IsFull => Err(StoreError::DiskFull),
             Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
@@ -457,6 +459,9 @@ impl WorkspaceStore for FakeStore {
                 .unwrap()
                 .push((Instant::now(), now.clone()));
         }
-        Ok(())
+        match *self.disk.lock().unwrap() {
+            Mood::FailsAfterwards => Err(StoreError::NotWritable),
+            _ => Ok(()),
+        }
     }
 }

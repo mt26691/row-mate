@@ -13,7 +13,7 @@ use super::{
 use crate::{
     commands::tabs as commands,
     parts,
-    strings::{form, tabs as text},
+    strings::tabs as text,
     theme::{
         self,
         tokens::{self, Color, Palette},
@@ -144,16 +144,11 @@ impl Tabs {
                 Place::Start | Place::Nothing => {
                     plain("tab-start".into(), text::START.into(), None)
                 }
-                Place::Form(id) => {
-                    let source = self.source_of(id, cx);
-                    let name = source.and_then(|source| names::source_name(workspace, source));
-                    let name = name.unwrap_or(form::NEW.into());
-                    plain(
-                        ("tab-form", id.number()).into(),
-                        name,
-                        Some(IconName::Database),
-                    )
-                }
+                Place::Form(id) => plain(
+                    ("tab-form", id.number()).into(),
+                    self.name_of_form(id, cx),
+                    Some(IconName::Database),
+                ),
                 Place::Tab(tab) => {
                     let name = self.names.get(&tab);
                     let source = workspace.tab(tab).map(|tab| tab.source);

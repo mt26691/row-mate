@@ -58,17 +58,21 @@ pub fn plain_button(id: impl Into<ElementId>, says: impl Into<SharedString>) -> 
         .accessibility_label(says)
 }
 
-/// The keys of a command as they are written on this system, for behind its name. Muted in the colour of the text, so it
-/// works on a filled button too.
-pub fn keys(command: &Command) -> Option<impl IntoElement + use<>> {
+/// The keys of a command as they are written on this system.
+pub fn key_words(command: &Command) -> Option<String> {
     let keys = command.keys.here().first()?;
     let strokes: Vec<_> = keys
         .split_whitespace()
         .filter_map(|stroke| Keystroke::parse(stroke).ok())
         .map(|stroke| Kbd::format(&stroke))
         .collect();
+    Some(strokes.join(" "))
+}
+
+/// The same for behind its name. Muted in the colour of the text, so it works on a filled button too.
+pub fn keys(command: &Command) -> Option<impl IntoElement + use<>> {
     let hint = div().text_size(tokens::size::META).opacity(0.75);
-    Some(hint.child(strokes.join(" ")))
+    Some(hint.child(key_words(command)?))
 }
 
 /// 28 px high, for the buttons that end a form.

@@ -3,6 +3,7 @@
 mod address;
 mod changing;
 mod found;
+mod leaving;
 mod removing;
 mod saving;
 mod testing;

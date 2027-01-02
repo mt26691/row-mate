@@ -12,6 +12,7 @@ use super::{
     rows::paste_password,
 };
 use crate::{desk::Desk, groups, strings::form as text};
+use existing::Before;
 use gpui_kit::{
     App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     PathPromptOptions, Subscription, Task, Window,
@@ -24,8 +25,8 @@ use std::{
     time::Duration,
 };
 use tandem_core::{
-    Command, ConnectError, Environment, Event, PasswordChange, PasswordState, PostgresConfig,
-    Reply, Secret, SourceConfig, SourceId, TlsMode,
+    Command, ConnectError, Environment, Event, GroupName, PasswordChange, PasswordState,
+    PostgresConfig, Reply, Secret, SourceConfig, SourceId, TlsMode,
 };
 use tandem_runtime::{AddressError, FoundSource, SourceDraft, SourceReport};
 
@@ -52,8 +53,12 @@ pub struct SourceForm {
     inputs: BTreeMap<Field, Entity<InputState>>,
     /// What the human typed. All others follow the address, and an address that names nothing empties them.
     own: BTreeSet<Field>,
-    /// Chosen by the human. Until then it follows host and label.
+    /// Chosen by the human in this form. Until then it follows host and label.
     environment: Option<Environment>,
+    /// What it was filled from, if that is a source.
+    before: Option<Before>,
+    /// Of a source that is not added yet: what was in the form before the human did anything.
+    at_first: Option<Filled>,
     /// Chosen by the human or named by an address. Until then it follows the host.
     tls: Option<TlsMode>,
     authority: Option<PathBuf>,
@@ -120,6 +125,17 @@ enum Test {
     Passed(SourceReport),
     /// No field, if it could be anything.
     Failed(Option<Field>, Problem),
+}
+
+/// All that the human can have put into the form, apart from the password.
+#[derive(PartialEq)]
+struct Filled {
+    fields: Vec<String>,
+    environment: Option<Environment>,
+    tls: TlsMode,
+    authority: Option<PathBuf>,
+    /// `None` if the name cannot be one.
+    group: Option<Option<GroupName>>,
 }
 
 /// What a test was about, and where the focus was when it began.
@@ -193,12 +209,14 @@ impl SourceForm {
             ));
         }
         let group = GroupField::new(&desk, window, cx);
-        Self {
+        let mut form = Self {
             desk,
             found,
             inputs,
             own: BTreeSet::new(),
             environment: None,
+            before: None,
+            at_first: None,
             tls: None,
             authority: None,
             problems: BTreeMap::new(),
@@ -229,7 +247,9 @@ impl SourceForm {
                 hide: cx.focus_handle(),
             },
             _subscriptions: subscriptions,
-        }
+        };
+        form.is_at_first(cx);
+        form
     }
 
     /// The source that this form changes. `None` until it is added.
@@ -253,6 +273,34 @@ impl SourceForm {
     }
 
     // What is in the fields.
+
+    /// What is in the form now came from Tandem, and nobody would miss it. Call it after you have filled something in.
+    fn is_at_first(&mut self, cx: &App) {
+        self.at_first = Some(self.filled(cx));
+    }
+
+    fn filled(&self, cx: &App) -> Filled {
+        let typed = Field::TYPED.into_iter();
+        let typed = typed.filter(|field| *field != Field::Password);
+        Filled {
+            fields: typed.map(|field| self.value(field, cx)).collect(),
+            environment: self.chosen_environment(cx).0,
+            tls: self.tls_mode(cx),
+            authority: self.authority.clone(),
+            group: self.chosen_group(cx),
+        }
+    }
+
+    /// Whether something that the human did is lost if the form goes now.
+    pub fn would_lose(&self, cx: &App) -> bool {
+        // An address with a password in it is in no field until it is read.
+        let reads = matches!(self.address, Address::Reading { .. });
+        let differs = match self.source {
+            Some(_) => self.is_changed(cx),
+            None => self.password(cx).is_some() || self.at_first.as_ref() != Some(&self.filled(cx)),
+        };
+        reads || differs
+    }
 
     /// As it stands there, without spaces around it, which nobody sees. Not for the password, where they count.
     fn value(&self, field: Field, cx: &App) -> String {
@@ -305,8 +353,10 @@ impl SourceForm {
             return (self.environment, None);
         }
         let host = self.value(Field::Host, cx);
-        let names_production = |name: &str| name.to_lowercase().contains("prod");
         let label = names_production(&self.value(Field::Label, cx));
+        if let Some(before) = &self.before {
+            return before.or_production(label, names_production(&host));
+        }
         if label && self.is_own(Field::Label, cx) {
             (Some(Environment::Production), Some(text::BY_LABEL))
         } else if names_production(&host) {
@@ -899,7 +949,7 @@ impl SourceForm {
         for field in [Field::Password, Field::Address] {
             self.set(field, "", window, cx);
         }
-        self.is_all_chosen(environment, config);
+        self.is_all_chosen(environment, config, cx);
         self.is_copy = false;
         (self.elsewhere, self.forgets) = (false, false);
         self.left.clear();
@@ -932,6 +982,10 @@ impl Focusable for SourceForm {
         };
         self.inputs[&first].focus_handle(cx)
     }
+}
+
+fn names_production(name: &str) -> bool {
+    name.to_lowercase().contains("prod")
 }
 
 fn port(text: &str) -> Option<u16> {

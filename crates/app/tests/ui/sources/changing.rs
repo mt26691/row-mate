@@ -650,3 +650,122 @@ fn the_form_goes_with_its_source_and_the_focus_goes_on(cx: &mut TestAppContext) 
         assert!(!has_focus(window, ElementId::from("sidebar-add")));
     });
 }
+
+// ---------------------------------------------------------------- production
+
+/// Which one is chosen in the form, and why if nobody has chosen it.
+fn environment(opened: &Opened, cx: &mut TestAppContext) -> (Option<usize>, Option<String>) {
+    let because = says(opened, cx, "form-environment-note");
+    (super::environment(opened, cx), because)
+}
+
+const LOCAL: usize = Environment::Local as usize;
+const PRODUCTION: usize = Environment::Production as usize;
+
+fn because(field: &str) -> Option<String> {
+    Some(format!(
+        "Production, because the {field} contains “prod”. Its tabs carry the edge and the word. Choose another if \
+         this is wrong."
+    ))
+}
+
+/// A source that is local, and the form that changes or copies it.
+fn local(name: &str, what: &str, cx: &mut TestAppContext) -> Opened {
+    let opened = Given::new().source_of(name, Environment::Local).open(cx);
+    press_button(&opened, FIRST, MouseButton::Right, cx);
+    tabs::choose(&opened, what, cx);
+    assert_eq!(environment(&opened, cx), (Some(LOCAL), None));
+    opened
+}
+
+#[gpui_kit::test]
+fn who_copies_or_changes_a_source_to_production_is_told_and_gets_it(cx: &mut TestAppContext) {
+    for what in ["Copy…", "Edit…"] {
+        for (field, value, name) in [
+            ("form-host", "prod-1.example.com", "host"),
+            ("form-label", "billing PROD", "label"),
+        ] {
+            let opened = local("billing", what, cx);
+            fill(&opened, cx, field, value);
+            let proposed = (Some(PRODUCTION), because(name));
+            assert_eq!(environment(&opened, cx), proposed, "{what} {field}");
+            save(&opened, cx);
+            let saved = sources(&opened, cx).pop().unwrap();
+            assert_eq!(saved.environment, Environment::Production, "{what} {field}");
+            assert_eq!(environment(&opened, cx), (Some(PRODUCTION), None));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_address_that_leads_to_production_counts_too(cx: &mut TestAppContext) {
+    let opened = local("billing", "Edit…", cx);
+    let address = "postgres://tester@prod-1.example.com/orders";
+    opened
+        .connector
+        .on_address(address, draft(config("prod-1.example.com"), None));
+    paste(&opened, cx, "form-address", address);
+    opened.settle(cx);
+    assert_eq!(
+        environment(&opened, cx),
+        (Some(PRODUCTION), because("host"))
+    );
+}
+
+/// Who calls a source that is local "prod" has said so on purpose.
+#[gpui_kit::test]
+fn what_said_prod_before_proposes_nothing(cx: &mut TestAppContext) {
+    for what in ["Copy…", "Edit…"] {
+        let opened = local("copy of prod", what, cx);
+        for (field, value) in [
+            ("form-port", "5433"),
+            ("form-host", "db.example.com"),
+            ("form-label", "another prod"),
+        ] {
+            fill(&opened, cx, field, value);
+            assert_eq!(environment(&opened, cx), (Some(LOCAL), None), "{field}");
+        }
+        // That is news, whatever the label says.
+        fill(&opened, cx, "form-host", "prod-1.example.com");
+        assert_eq!(
+            environment(&opened, cx),
+            (Some(PRODUCTION), because("host"))
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn who_has_chosen_keeps_what_they_chose(cx: &mut TestAppContext) {
+    let opened = local("billing", "Edit…", cx);
+    choose(&opened, cx, Environment::Local);
+    fill(&opened, cx, "form-host", "prod-1.example.com");
+    assert_eq!(environment(&opened, cx), (Some(LOCAL), None));
+    save(&opened, cx);
+    // And that was on purpose, also for the next change in the same form.
+    fill(&opened, cx, "form-port", "5433");
+    assert_eq!(environment(&opened, cx), (Some(LOCAL), None));
+    save(&opened, cx);
+    assert_eq!(sources(&opened, cx)[0].environment, Environment::Local);
+}
+
+#[gpui_kit::test]
+fn nothing_leaves_production_by_itself(cx: &mut TestAppContext) {
+    let opened = Given::new()
+        .source_of("billing prod", Environment::Production)
+        .open(cx);
+    press_button(&opened, FIRST, MouseButton::Right, cx);
+    tabs::choose(&opened, "Edit…", cx);
+    fill(&opened, cx, "form-label", "billing");
+    fill(&opened, cx, "form-host", "localhost");
+    assert_eq!(environment(&opened, cx), (Some(PRODUCTION), None));
+}
+
+/// The source was local all the time.
+#[gpui_kit::test]
+fn a_host_that_is_changed_back_proposes_nothing_any_more(cx: &mut TestAppContext) {
+    let opened = local("billing", "Edit…", cx);
+    fill(&opened, cx, "form-host", "prod-1.example.com");
+    fill(&opened, cx, "form-host", "localhost");
+    assert_eq!(environment(&opened, cx), (Some(LOCAL), None));
+    assert!(is_off("form-save", &opened, cx));
+}

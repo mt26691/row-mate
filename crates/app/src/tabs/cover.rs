@@ -1,5 +1,5 @@
-//! What covers the content of a tab until somebody has answered: the question for a password, and those of
-//! [`super::removing`], which lie above it.
+//! What covers the content of a tab until somebody has answered: the question for a password, those of
+//! [`super::removing`], which lie above it, and above all of them whether a form may be closed.
 //!
 //! The content below it is drawn, and nobody can get into it, neither with the mouse nor with Tab. Each side of the
 //! window shows the question of its own tab, and only the side that the person works on takes the keys.
@@ -27,6 +27,11 @@ pub(super) struct Asked {
 impl Tabs {
     /// The question that covers this place. Of several, the one that the person has to answer first.
     pub(super) fn question_at(&self, place: Place, cx: &App) -> Option<(AnyView, Focus)> {
+        if let Place::Form(form) = place
+            && let Some((question, focus)) = self.question_of_form(form, cx)
+        {
+            return Some((question.into(), focus));
+        }
         if let Some((view, focus)) = self.removing.at(place) {
             return Some((view.clone(), focus.clone()));
         }

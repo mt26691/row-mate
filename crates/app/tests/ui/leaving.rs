@@ -1,4 +1,6 @@
-//! Quitting while the disk does not have what somebody typed.
+//! Quitting while something would be lost: text that the disk does not have, and the forms of sources.
+
+mod forms;
 
 use crate::{
     support::{Given, Opened, has_focus},
@@ -39,12 +41,12 @@ fn quitting_names_the_tabs_that_are_not_on_the_disk(cx: &mut TestAppContext) {
     let opened = typed_into(&[1], cx);
     press(&opened, &["ctrl-q"], cx);
     let one = asks(&opened, cx);
-    assert_eq!(one.as_deref(), Some("failed captures is not saved"));
+    assert_eq!(one.as_deref(), Some("“failed captures” is not saved"));
     let why = says(&opened, "quit-why", cx);
     let expected = "The disk is full. If you quit now, what you typed there last is lost.";
     assert_eq!(why.as_deref(), Some(expected));
     let lose = says(&opened, "quit-all-the-same", cx);
-    assert_eq!(lose.as_deref(), Some("Quit and lose it"));
+    assert_eq!(lose.as_deref(), Some("Quit without saving"));
     opened.look(cx, |window, _| {
         assert!(has_focus(window, "quit-stay"), "the safe answer is first");
     });
@@ -53,10 +55,10 @@ fn quitting_names_the_tabs_that_are_not_on_the_disk(cx: &mut TestAppContext) {
     type_into(&opened, &[0, 2, 1], cx);
     press(&opened, &["ctrl-q"], cx);
     let three = asks(&opened, cx);
-    let expected = "failed captures and 2 more are not saved";
+    let expected = "“failed captures” and 2 more are not saved";
     assert_eq!(three.as_deref(), Some(expected), "the one on top is first");
     let lose = says(&opened, "quit-all-the-same", cx);
-    assert_eq!(lose.as_deref(), Some("Quit and lose them"));
+    assert_eq!(lose.as_deref(), Some("Quit without saving"));
 }
 
 #[gpui_kit::test]
@@ -71,7 +73,7 @@ fn a_name_and_a_closed_tab_are_named_and_twins_are_told_apart(cx: &mut TestAppCo
     opened.send(cx, rename(2, "refunds today")).unwrap();
     press(&opened, &["ctrl-q"], cx);
     let twin = asks(&opened, cx);
-    let expected = "refunds today on billing-dev is not saved";
+    let expected = "“refunds today” on billing-dev is not saved";
     assert_eq!(twin.as_deref(), Some(expected));
     press(&opened, &["escape"], cx);
 
@@ -80,7 +82,7 @@ fn a_name_and_a_closed_tab_are_named_and_twins_are_told_apart(cx: &mut TestAppCo
     press(&opened, &["ctrl-w"], cx);
     press(&opened, &["ctrl-q"], cx);
     let closed = asks(&opened, cx);
-    let expected = "failed captures, which you closed, is not saved";
+    let expected = "“failed captures”, which you closed, is not saved";
     assert_eq!(closed.as_deref(), Some(expected));
 }
 
@@ -94,7 +96,7 @@ fn what_was_typed_a_moment_ago_is_tried_first(cx: &mut TestAppContext) {
     assert!(!there(&opened, "storage", cx));
     press(&opened, &["ctrl-q"], cx);
     let asked = asks(&opened, cx);
-    assert_eq!(asked.as_deref(), Some("refunds today is not saved"));
+    assert_eq!(asked.as_deref(), Some("“refunds today” is not saved"));
     press(&opened, &["escape"], cx);
 
     opened.store.fill_disk(false);
@@ -148,7 +150,7 @@ fn what_could_not_be_read_does_not_count_as_saved(cx: &mut TestAppContext) {
     opened.send(cx, new).unwrap();
     assert!(!opened.wants_to_close(cx));
     let asked = asks(&opened, cx);
-    assert_eq!(asked.as_deref(), Some("orders-dev is not saved"));
+    assert_eq!(asked.as_deref(), Some("“orders-dev” is not saved"));
 }
 
 #[gpui_kit::test]
@@ -237,7 +239,7 @@ fn trying_again_quits_if_it_helps_and_says_so_if_not(cx: &mut TestAppContext) {
     press(&opened, &["ctrl-q"], cx);
     click(&opened, "quit-try-again", cx);
     let still = asks(&opened, cx);
-    let expected = "failed captures and 1 more are still not saved";
+    let expected = "“failed captures” and 1 more are still not saved";
     assert_eq!(still.as_deref(), Some(expected));
 
     opened.store.fill_disk(false);
@@ -260,6 +262,50 @@ fn the_app_quits_by_itself_as_soon_as_everything_is_saved(cx: &mut TestAppContex
     assert_eq!(saved.tabs[0].text.to_string(), "SELECT 1x");
 }
 
+/// On a disk that hangs, the answer can come after minutes or never.
+#[gpui_kit::test]
+fn who_stays_while_the_disk_hangs_can_ask_again_and_nothing_closes_later(cx: &mut TestAppContext) {
+    let opened = three().open(cx);
+    opened.pass(cx, SAVED_AFTER);
+    press(&opened, &["ctrl-end", "x"], cx);
+    opened.without_runtime(cx, |cx, opened| {
+        press(opened, &["ctrl-q"], cx);
+        cx.executor().advance_clock(Duration::from_millis(301));
+        for _ in 0..3 {
+            let asked = asks(opened, cx);
+            assert_eq!(asked.as_deref(), Some("Saving “refunds today”…"));
+            press(opened, &["escape"], cx);
+            assert_eq!(asks(opened, cx), None);
+            press(opened, &["ctrl-q"], cx);
+        }
+        press(opened, &["escape"], cx);
+        // Before anything was asked the wish to quit still holds, and the question comes in its time.
+        cx.executor().advance_clock(Duration::from_secs(60));
+        assert_eq!(asks(opened, cx), None);
+    });
+    opened.settle(cx);
+    assert!(opened.is_open(cx), "the last answer was to stay");
+    press(&opened, &["y"], cx);
+    assert_eq!(text_of(&opened, 0, cx), "SELECT 1xy");
+}
+
+/// The button in the line over the tabs has asked the disk, and it has not answered.
+#[gpui_kit::test]
+fn quitting_while_somebody_tries_again_asks_in_time_too(cx: &mut TestAppContext) {
+    let opened = typed_into(&[0], cx);
+    opened.store.fill_disk(false);
+    opened.without_runtime(cx, |cx, opened| {
+        click(opened, "storage-again", cx);
+        press(opened, &["ctrl-q"], cx);
+        assert_eq!(asks(opened, cx), None, "the disk usually answers sooner");
+        cx.executor().advance_clock(Duration::from_millis(301));
+        assert!(asks(opened, cx).is_some());
+        press(opened, &["escape"], cx);
+    });
+    opened.settle(cx);
+    assert!(opened.is_open(cx));
+}
+
 #[gpui_kit::test]
 fn a_slow_disk_is_said_and_can_be_left_alone(cx: &mut TestAppContext) {
     let opened = three().open(cx);
@@ -270,7 +316,7 @@ fn a_slow_disk_is_said_and_can_be_left_alone(cx: &mut TestAppContext) {
         assert_eq!(asks(opened, cx), None, "it usually answers sooner");
         cx.executor().advance_clock(Duration::from_millis(301));
         let asked = asks(opened, cx);
-        assert_eq!(asked.as_deref(), Some("Saving refunds today…"));
+        assert_eq!(asked.as_deref(), Some("Saving “refunds today”…"));
         let why = says(opened, "quit-why", cx).unwrap();
         assert!(why.starts_with(text::DISK_IS_SLOW), "{why}");
         press(opened, &["escape"], cx);

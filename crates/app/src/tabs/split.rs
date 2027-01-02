@@ -30,7 +30,7 @@ pub(super) struct Half {
     around: FocusHandle,
     /// Around what is on top, without the question that can cover it.
     pub(super) below: FocusHandle,
-    _events: [Subscription; 3],
+    _events: [Subscription; 4],
 }
 
 /// The line between the two.
@@ -60,6 +60,13 @@ impl Half {
             }),
             cx.on_focus_in(&below, window, move |tabs, window, cx| {
                 tabs.entered(side, window, cx);
+            }),
+            cx.on_focus_out(&below, window, move |tabs, event, window, cx| {
+                // It can also have gone with a tab that is not on top any more.
+                let there = event.blurred.upgrade();
+                if there.is_some_and(|field| field.is_rendered(window)) {
+                    tabs.left(side, event.blurred, cx);
+                }
             }),
         ];
         Self {

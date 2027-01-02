@@ -79,6 +79,11 @@ impl SourceForm {
         !written.is_ok_and(|one| is_same(one.as_ref(), now))
     }
 
+    /// `None` if the name cannot be one.
+    pub(super) fn chosen_group(&self, cx: &App) -> Option<Option<GroupName>> {
+        self.group.choose.read(cx).chosen(cx).ok()
+    }
+
     /// Whether the name can be one. If not, the field says why, and gets the cursor.
     pub(super) fn written_group(
         &self,

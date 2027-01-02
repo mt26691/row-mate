@@ -47,7 +47,7 @@ pub(crate) struct Saving {
     on_disk: watch::Sender<OnDisk>,
     /// When to save next.
     due: Option<Instant>,
-    /// Those who get their answer from the next try.
+    /// Those who get their answer from the next try, or when patience with this one ends.
     waiting: Vec<oneshot::Sender<StorageState>>,
     running: Option<Save>,
     state: StorageState,
@@ -193,7 +193,9 @@ impl Saving {
             return;
         };
         save.late = None;
-        let waiting = take(&mut save.waiting);
+        let mut waiting = take(&mut save.waiting);
+        // The next try cannot begin either.
+        waiting.append(&mut self.waiting);
         tracing::warn!("the disk does not answer");
         self.state = StorageState::NotSaved(StoreError::NotWritable);
         self.answer(waiting);
