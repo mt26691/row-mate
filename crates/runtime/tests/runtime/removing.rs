@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use tandem_core::{
     CancelReason, Command, Effect, Environment, Extent, GroupName, KeepPassword, PasswordAnswer,
-    PasswordChange, PasswordState, Removal, Reply, RunEnd, RunId, RunState, Secret, SourceId,
-    StoreError,
+    PasswordChange, PasswordState, Removal, Reply, RunEnd, RunId, RunState, Secret, SourceChange,
+    SourceId, StoreError,
 };
 use tandem_testkit::{FakeConnector, script};
 
@@ -45,6 +45,18 @@ impl App {
     async fn until_it_stays(&mut self, error: StoreError) {
         self.until(|app| app.workspace.removal(ID) == Some(Removal::Failed(error)))
             .await;
+    }
+
+    fn was_told_of_a_password_left_behind(&self) -> bool {
+        self.heard.iter().any(|(_, told)| {
+            matches!(
+                told,
+                Command::SourceChanged {
+                    change: SourceChange::PasswordLeftBehind,
+                    ..
+                }
+            )
+        })
     }
 
     async fn works(&mut self) {
@@ -109,7 +121,34 @@ async fn if_the_keychain_keeps_the_password_the_source_stays_and_works() {
         app.until_removed(ID).await;
         assert_eq!(store.stored(ID), None);
         assert!(store.stored_password(ID).is_some(), "as the human was told");
+        assert!(app.was_told_of_a_password_left_behind());
     }
+}
+
+/// The system would put its question once more to somebody who has just said no to it.
+#[tokio::test(start_paused = true)]
+async fn who_leaves_the_password_is_not_asked_for_it_again() {
+    let (_, store, mut app) = world();
+    let question = Arc::new(Lock::default());
+    store.set_keychain(Mood::WaitsFor(question.clone()));
+    app.remove(ID, true);
+    app.until_removed(ID).await;
+    assert_eq!(store.stored(ID), None);
+    assert!(app.was_told_of_a_password_left_behind());
+    store.set_keychain(Mood::Works);
+    assert!(store.stored_password(ID).is_some());
+}
+
+/// The source stays and still uses it.
+#[tokio::test(start_paused = true)]
+async fn a_password_is_not_left_behind_before_its_source_is_gone() {
+    let (_, store, mut app) = world();
+    store.set_keychain(Mood::Refuses);
+    store.set_disk(Mood::Refuses);
+    app.remove(ID, true);
+    app.until_it_stays(StoreError::NotWritable).await;
+    assert_eq!(app.password(ID), PasswordState::InKeychain);
+    assert!(!app.was_told_of_a_password_left_behind());
 }
 
 /// The password is gone by then, so the source may not say that the keychain has it.

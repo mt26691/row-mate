@@ -2,12 +2,17 @@
 //!
 //! The kit's controls have a text size of their own, which is not ours. What is here sets it once.
 
+pub(crate) mod copy;
 pub(crate) mod edge;
 pub(crate) mod hidden;
+pub(crate) mod line;
 pub(crate) mod menu;
+pub(crate) mod question;
 mod ring;
+mod words;
 
 pub use ring::ring;
+pub(crate) use words::{bold, tip};
 
 use crate::{
     commands::Command,
@@ -126,7 +131,10 @@ pub fn note(
     (what, then): &(String, String),
     palette: &Palette,
 ) -> Said {
-    let all = format!("{what} {then}");
+    let all = match then.is_empty() {
+        true => what.clone(),
+        false => format!("{what} {then}"),
+    };
     let note = said(
         id,
         match tone {
@@ -154,7 +162,7 @@ pub fn note(
             .font_weight(FontWeight::SEMIBOLD)
             .child(what.clone()),
     )
-    .child(div().child(then.clone()))
+    .children((!then.is_empty()).then(|| div().child(then.clone())))
 }
 
 /// The word that marks a source. Production has a colour of its own everywhere, and always the word too.

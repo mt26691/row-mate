@@ -103,9 +103,11 @@ A column is masked by its name, by hand, or because it holds a copy of a masked 
 | Filled by an approved write, and what is generated from it | The server's tree of that write, including `SET (a, b) = (SELECT …)` and `excluded` **[v]**. The card says so: "Copies customers.email into notes.body" **[v]** |
 | Keys in JSON | See below |
 
-**The rule for names.** A column is masked if one of these words† is in its name: `apikey`, `birthdate`, `birthday`, `credential(s)`, `cvc`, `cvv`, `dob`, `email(s)`, `iban`, `jwt`, `mobile`, `otp`, `passport`, `passwd`, `password(s)`, `phone(s)`, `secret(s)`, `ssn`, `token`. A word ends at an underscore, at any other sign, beside a digit and at a capital letter, and two that stand next to each other also count as one: `work_email`, `workEmail`, `phone2`, `api_key` and `e_mail` are masked, and `phonetic` is not. The rule exists once, as `NameRule` in `core`, and keys in JSON follow it too.
+**The rule for names.** A column is masked if one of these words† is in its name: `apikey`, `birthdate`, `birthday`, `cardnumber`, `cccd`, `cmnd`, `credential`, `cvc`, `cvv`, `dienthoai`, `dob`, `email`, `iban`, `jwt`, `matkhau`, `medicare`, `mobile`, `otp`, `passport`, `passwd`, `password`, `phone`, `pin`, `sdt`, `secret`, `ssn`, `taxid`, `tfn`, `token`, or the plural of one. A word ends at an underscore, at any other sign, beside a digit and at a capital letter, and two that stand next to each other also count as one: `work_email`, `workEmail`, `phone2`, `api_keys`, `so_dien_thoai` and `e_mail` are masked, and `phonetic` and `spinner` are not. Case, accents and letters that only look like the usual ones make no difference: `EMAİL` and `Mật_khẩu` are masked. Names of people and addresses are left out on purpose: they would mask so much that people unmask without reading. The rule exists once, as `NameRule` in `core`, and keys in JSON follow it too.
 
-The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it.
+The human can unmask each of these. Unmasking an original takes its copies with it, with two exceptions: a copy that is masked for a reason of its own as well, and one that is also made from another masked column. What a generated column makes from `email` and `phone` stays masked until neither of them is. A mask belongs to the column, not to its name: after `RENAME COLUMN` it stays until the human unmasks it. After a database was built again, when every table has a new number, it is found by its name and waits until then. Where the two disagree, more is masked and never less.
+
+**What was allowed holds for one database in one environment.** Both are stored with it. If the source has another host, port or database now, or another label, its mode is Off, and whatever was unmasked by hand is masked again. A mask by hand stays, because it only hides more. Going back to the old one does not bring the mode back.
 
 **JSON.** Its keys follow the name rules, at every depth.
 
@@ -142,6 +144,8 @@ The agent reads them too, and nobody approved them for it. So:
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
 - A token that was encoded or reversed is not recognised as one.
+- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped, a line names what could come back, and quitting asks. A signal of the system does not ask.
+- Somebody who drops an unmasked column and adds another one with the same name in its place, while no agent mode was on, gets one that Tandem takes for the old one.
 
 ### Sharing the human's results
 
@@ -163,6 +167,7 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 - The approval card ignores Enter and never takes focus.
 - Text from rows, logs, comments and errors is wrapped as untrusted and never used in tool descriptions, policy or button labels.
 - **Pausing** cancels agent work that is queued, being checked or running. Requests waiting for approval stay but cannot be run. A write waiting for commit stays with its countdown: it holds locks, and the human decides.
+- **Rules that cannot be read** stop all agents. The human can start them over: every source is Off then, no mask by hand is left, and every agent has to connect again.
 - Lowering a mode, revoking a client or closing the tab cancels what is no longer allowed, including waiting requests, and tells the agent why.
 
 ## The MCP port
@@ -176,7 +181,19 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 
 - Passwords live in the OS keychain. The token of an agent is shown once and kept nowhere: the file has its SHA-256, and nobody can guess 256 random bits. Types that hold one of them print as `[secret]`.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
-- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, so the chosen account is really used.
+- gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
+
+### Programs of Google that Tandem starts
+
+`gcloud` and `bq` sign in by themselves, and Tandem never sees how. Three habits of theirs would still leave a token where others can read it, so every call is made in the one place that prevents them (tested, `facts/bigquery.md`):
+
+- **`gcloud` writes its own answers into a log, and `bq` asks it for a token each time.** So each `bq` leaves a token in plain text in gcloud's folder. `CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1` in the child's environment stops that.
+- **With an impersonated service account `bq` puts the token on the command line of its child,** where every user of the machine sees it. `--use_google_auth=true` stops that.
+- **`--use_gcloud_config_cache` and `--httplib2_debuglevel`** write or print one. They are never used.
+
+Statements go in through standard input and parameter values through a file with mode 0600 in a folder of our own, never on a command line. `~/.bigqueryrc` is never read, since it can name a table to write into. Questions, update notices and usage reports of these programs are off. What they write on standard error can contain statements and rows, so it never goes into a log of ours.
+
+**BigQuery and agents.** All of this document rests on PostgreSQL's own tree of a statement. BigQuery has none, so a BigQuery source is Off for agents and cannot be switched on (BQ-11): no name, text, row, error or count of it is in any answer.
 
 ## Audit
 

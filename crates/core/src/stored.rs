@@ -59,10 +59,11 @@ impl Stored {
         let sources = readable.iter().map(|source| source.id);
         let sources = sources.chain(unreadable.iter().map(|source| source.id));
         let tabs = tabs.iter().chain(closed.iter().map(|closed| &closed.tab));
-        // A tab can be the last one that names a source or a run.
+        // A tab can be the last one that names a source, a run or an agent. Another agent with that number would see it.
         let named = tabs.flat_map(|tab| {
             let run = tab.run.map_or(0, |run| run.number());
-            [tab.id.number(), tab.source.number(), run]
+            let opened_by = tab.opened_by.map_or(0, |client| client.number());
+            [tab.id.number(), tab.source.number(), run, opened_by]
         });
         // A policy can be the last thing that is left of a source, and a call the last one of an agent.
         let agents = agents.iter().flat_map(|agents| {

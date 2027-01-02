@@ -1,21 +1,27 @@
-//! The line that says that our own storage does not work, over everything that would be lost.
+//! The line that says that our own storage does not work, over everything that would be lost, and the question before the
+//! human quits although it would bring something back that they have closed to agents.
 
 use crate::{
     desk::Desk,
-    parts,
-    strings::storage as text,
+    errors::foreign,
+    parts::{
+        self,
+        question::{Focus, Question, safe},
+        quiet, said,
+    },
+    strings::{form::Words, storage as text},
     tabs::Tabs,
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    App, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
     TestSupportExt, Window,
-    component::{h_flex, live_region::LiveRegion},
+    component::{h_flex, live_region::LiveRegion, v_flex},
     div, px,
 };
 use std::time::Duration;
-use tandem_core::{Event, StorageState, StoreError};
+use tandem_core::{AgentsState, ComesBack, Event, StorageState, StoreError, Workspace};
 
 /// The disk usually answers sooner, and a word that is gone at once cannot be read.
 const SAYS_SO_AFTER: Duration = Duration::from_millis(300);
@@ -24,12 +30,80 @@ pub struct Storage {
     desk: Entity<Desk>,
     tabs: Entity<Tabs>,
     button: FocusHandle,
-    /// Since when it does not work, and whether somebody has tried again without success.
-    trouble: Option<(StoreError, bool)>,
+    trouble: Option<Trouble>,
     trying: Option<Trying>,
     /// It works again, and a screen reader says so.
-    is_over: bool,
+    is_over: Option<&'static str>,
     _changes: Subscription,
+}
+
+struct Trouble {
+    why: StoreError,
+    /// Whether it is about the tabs.
+    tabs: bool,
+    /// What the human has closed to agents and what the next start would open again.
+    agents: Vec<Words>,
+    /// Somebody has tried again without success.
+    tried: bool,
+}
+
+impl Trouble {
+    fn of(workspace: &Workspace) -> Option<Self> {
+        let agents = comes_back(workspace);
+        let (why, tabs) = match (workspace.storage(), workspace.agents_state()) {
+            (StorageState::NotSaved(why), _) => (why, true),
+            (StorageState::Works, AgentsState::Stopped(why)) if !agents.is_empty() => (why, false),
+            (StorageState::Works, _) => return None,
+        };
+        Some(Self {
+            why,
+            tabs,
+            agents,
+            tried: false,
+        })
+    }
+
+    /// First what stands out.
+    fn words(&self) -> Words {
+        let Some(((what, then), more)) = self.agents.split_first() else {
+            let what = match self.tried {
+                true => text::STILL_NOT_SAVED,
+                false => text::NOT_SAVED,
+            };
+            return (what.to_owned(), text::why(self.why).to_owned());
+        };
+        let what = format!("{what}{}", text::could_not_be_saved(more.len(), self.tried));
+        let why = text::why_only(self.why);
+        let tabs = match self.tabs {
+            true => text::TABS_NEITHER,
+            false => "",
+        };
+        (what, [why, then, tabs].join(" ").trim_end().to_owned())
+    }
+
+    fn over(&self) -> &'static str {
+        match self.tabs {
+            true => text::SAVED_AGAIN,
+            false => text::CLOSED_IS_SAVED,
+        }
+    }
+}
+
+/// What the next start would open again, in words.
+fn comes_back(workspace: &Workspace) -> Vec<Words> {
+    let closed = workspace.comes_back();
+    let closed = closed.iter().map(|closed| {
+        let name = match closed {
+            ComesBack::Client(agent) | ComesBack::OldToken(agent) => foreign::name(agent),
+            ComesBack::AllOfThem => String::new(),
+            ComesBack::Source(source) => workspace
+                .source(*source)
+                .map(|source| foreign::name(&source.name))
+                .unwrap_or_default(),
+        };
+        text::comes_back(closed, &name)
+    });
+    closed.collect()
 }
 
 struct Trying {
@@ -45,7 +119,7 @@ impl Storage {
         cx: &mut Context<Self>,
     ) -> Self {
         let changes = cx.subscribe_in(&desk, window, |line, _, event, window, cx| {
-            if matches!(event, Event::StorageChanged) {
+            if matches!(event, Event::StorageChanged | Event::AgentsChanged) {
                 line.follow(window, cx);
             }
         });
@@ -55,7 +129,7 @@ impl Storage {
             button: cx.focus_handle(),
             trouble: None,
             trying: None,
-            is_over: false,
+            is_over: None,
             _changes: changes,
         };
         line.follow(window, cx);
@@ -63,14 +137,15 @@ impl Storage {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.desk.read(cx).workspace().storage() {
-            StorageState::NotSaved(why) => {
-                let tried = self.trouble.is_some_and(|(_, tried)| tried);
-                self.trouble = Some((why, tried));
-                self.is_over = false;
+        match Trouble::of(self.desk.read(cx).workspace()) {
+            Some(mut trouble) => {
+                trouble.tried = self.trouble.as_ref().is_some_and(|before| before.tried);
+                self.trouble = Some(trouble);
+                self.is_over = None;
             }
-            StorageState::Works => {
-                self.is_over |= self.trouble.take().is_some();
+            None => {
+                let over = self.trouble.take().map(|trouble| trouble.over());
+                self.is_over = over.or(self.is_over);
                 // The button goes, and nobody would have the focus.
                 if self.button.is_focused(window) {
                     self.tabs.update(cx, |tabs, cx| tabs.take_focus(window, cx));
@@ -92,7 +167,7 @@ impl Storage {
                 line.trying = None;
                 // If it works, the workspace says so, and then the line goes.
                 if let (StorageState::NotSaved(why), Some(trouble)) = (state, &mut line.trouble) {
-                    *trouble = (why, true);
+                    (trouble.why, trouble.tried) = (why, true);
                 }
                 cx.notify();
             });
@@ -118,10 +193,10 @@ impl Render for Storage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let line = div().flex_none();
-        let Some((why, tried)) = self.trouble else {
+        let Some(trouble) = &self.trouble else {
             // A region that appears with words in it is read.
-            return line.children(self.is_over.then(|| {
-                let words: SharedString = text::SAVED_AGAIN.into();
+            return line.children(self.is_over.map(|words| {
+                let words: SharedString = words.into();
                 div()
                     .id("storage-announced")
                     .aria_label(words.clone())
@@ -132,18 +207,15 @@ impl Render for Storage {
                     .child(LiveRegion::new("storage-over", words).assertive())
             }));
         };
-        let what = match tried {
-            true => text::STILL_NOT_SAVED,
-            false => text::NOT_SAVED,
-        };
-        let why = text::why(why);
+        let (what, why) = trouble.words();
+        let all = SharedString::from(format!("{what} {why}"));
         let slow = self.trying.as_ref().is_some_and(|trying| trying.slow);
         let label = if slow { text::TRYING } else { text::TRY_AGAIN };
         line.child(
             h_flex()
                 .id("storage")
                 .role(Role::Group)
-                .aria_label(what)
+                .aria_label(what.clone())
                 .test_support()
                 .min_h(px(36.))
                 .pl(px(12.))
@@ -157,7 +229,7 @@ impl Render for Storage {
                 .child(
                     h_flex()
                         .id("storage-says")
-                        .aria_label(format!("{what} {why}"))
+                        .aria_label(all.clone())
                         .test_support()
                         .relative()
                         .flex_1()
@@ -171,9 +243,13 @@ impl Render for Storage {
                                 .child(what),
                         )
                         .child(div().flex_1().min_w_0().child(why))
-                        .child(div().absolute().size_0().overflow_hidden().child(
-                            LiveRegion::new("storage-trouble", format!("{what} {why}")).assertive(),
-                        )),
+                        .child(
+                            div()
+                                .absolute()
+                                .size_0()
+                                .overflow_hidden()
+                                .child(LiveRegion::new("storage-trouble", all).assertive()),
+                        ),
                 )
                 .child(
                     parts::button("storage-again", label)
@@ -181,5 +257,85 @@ impl Render for Storage {
                         .on_click(cx.listener(|line, _, _, cx| line.try_again(cx))),
                 ),
         )
+    }
+}
+
+/// Covers the window while the human decides whether to quit all the same.
+pub struct Leaving {
+    focus: Focus,
+    /// Who had the focus before.
+    before: Option<FocusHandle>,
+}
+
+impl Leaving {
+    /// `None` if nothing would come back, and so there is nothing to ask.
+    pub fn ask(desk: &Entity<Desk>, window: &mut Window, cx: &mut App) -> Option<Self> {
+        if desk.read(cx).workspace().comes_back().is_empty() {
+            return None;
+        }
+        let before = window.focused(cx);
+        let focus = Focus {
+            around: cx.focus_handle(),
+            first: cx.focus_handle(),
+        };
+        focus.first.focus(window, cx);
+        Some(Self { focus, before })
+    }
+
+    /// Nobody gets to what lies below.
+    pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.first.focus(window, cx);
+    }
+
+    /// Returns `false` if nobody had it, and then somebody else has to take it.
+    pub fn give_back(self, window: &mut Window, cx: &mut App) -> bool {
+        let before = self.before.inspect(|before| before.focus(window, cx));
+        before.is_some()
+    }
+
+    pub fn draw(
+        &self,
+        workspace: &Workspace,
+        stay: impl Fn(&mut Window, &mut App) + Clone + 'static,
+        palette: &tokens::Palette,
+    ) -> Question {
+        let why = match workspace.agents_state() {
+            AgentsState::Stopped(why) => text::why_only(why),
+            AgentsState::Allowed | AgentsState::Paused => "",
+        };
+        let tabs = matches!(workspace.storage(), StorageState::NotSaved(_));
+        let tabs = tabs.then_some(text::TABS_ARE_LOST);
+        let closed = comes_back(workspace);
+        let says = [why.to_owned()]
+            .into_iter()
+            .chain(closed.iter().map(|(what, then)| format!("{what}. {then}")))
+            .chain(tabs.map(str::to_owned));
+        let says = says.collect::<Vec<_>>().join(" ");
+        let closed = closed.into_iter().enumerate().map(|(at, (what, then))| {
+            said(("quit-closed", at), Role::Label, format!("{what}. {then}"))
+                .flex()
+                .flex_col()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(what))
+                .child(div().text_color(palette.text_2).child(then))
+        });
+        let by_button = stay.clone();
+        Question::new("quit-question", text::QUIT, says, self.focus.clone(), stay)
+            .over_the_window()
+            .child(quiet("quit-why", why, palette))
+            .child(v_flex().gap(px(8.)).children(closed))
+            .children(tabs.map(|tabs| quiet("quit-tabs", tabs, palette)))
+            .answer(
+                // Not blue, because it weakens a protection.
+                parts::big_button("quit-all-the-same", text::QUIT_ALL_THE_SAME)
+                    .outline()
+                    // It is the last one, and the app ends with it.
+                    .on_click(|_, window, _| window.remove_window()),
+            )
+            .answer(
+                safe("quit-stay", text::STAY, move |_, window, cx| {
+                    by_button(window, cx)
+                })
+                .track_focus(&self.focus.first),
+            )
     }
 }

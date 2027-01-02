@@ -55,9 +55,14 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         tracing::warn!(kind = ?error.kind(), "this start cannot be counted");
         Ids::unsaved()
     });
+    let store = Arc::new(store);
+    let account = {
+        let store = store.clone();
+        move |source| store.account(source)
+    };
     let parts = Parts {
         postgres: Arc::new(PostgresConnector::new(Places::of_this_machine())),
-        store: Arc::new(store),
+        store,
         ids: ids.clone(),
     };
     let (runtime, answers) = Runtime::start(on, parts);
@@ -77,6 +82,7 @@ fn open(on: &Handle, folder: Option<&Path>, closer: &LateCloser) -> Result<Wirin
         answers,
         ids,
         gate: Box::new(Gate),
+        account: Box::new(account),
     })
 }
 
@@ -189,6 +195,7 @@ mod tests {
             revision: Revision::FIRST,
             run: None,
             no_run: NoRun::Never,
+            opened_by: None,
         };
         let workspace = StoredWorkspace {
             tabs: vec![tab.into()],

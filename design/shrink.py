@@ -1,12 +1,12 @@
 # python3 design/shrink.py — reduces design/shots to 256 colours, in place. Needs Pillow, numpy and zopfli, all from PyPI.
 # Token colours always stay exact: an ordinary reduction turns a rare red into the magenta of production.
-# zopfli packs the biggest ones a tenth smaller and changes no pixel. Half a minute each, so only those.
+# zopfli packs the bigger ones up to a tenth smaller and changes no pixel. Up to half a minute each, so not the small ones.
 import glob, json, os
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import zopfli.png
 from PIL import Image
-BIG, LIMIT = 290_000, 10_000_000
+BIG, LIMIT = 170_000, 11_500_000
 
 def pack(f):
     with open(f, 'rb') as file: old = file.read()

@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use super::{Workspace, done, note};
 use crate::{
-    Actor, AgentMode, AgentsState, Applied, Caller, Client, ClientId, ColumnRef, CommandId, Effect,
-    Environment, Event, Hidden, KnownTables, MaskList, MaskWish, MaskedColumns, Masks, Reason,
-    Rejection, Reply, RunError, SourceConfig, SourceId, SourcePolicy, StorageState, StoredAgents,
-    Strangers, Timestamp, TokenHash,
+    Actor, AgentMode, AgentsState, Applied, Caller, Client, ClientId, ColumnRef, ComesBack,
+    CommandId, Effect, Environment, Event, FoundColumns, GivenFor, Hidden, KnownTables, MaskWish,
+    MaskedColumns, Reason, Rejection, Reply, RunError, SourceConfig, SourceId, SourcePolicy,
+    StorageState, StoredAgents, Strangers, Timestamp, TokenHash,
 };
 
 impl Workspace {
@@ -28,14 +28,38 @@ impl Workspace {
     }
 
     /// Whether the agent has called with the token that it has now.
-    pub fn has_called(&self, client: &Client) -> bool {
-        let last = self.last_call(client.id);
-        last.is_some_and(|last| last >= client.token_since)
+    pub fn has_called(&self, client: ClientId) -> bool {
+        self.connected.contains(&client)
     }
 
     /// Calls with a token that nobody has.
-    pub fn strangers(&self) -> Option<Strangers> {
-        self.strangers
+    pub fn strangers(&self) -> Option<&Strangers> {
+        self.strangers.as_ref()
+    }
+
+    /// What the next start would open again, because it could not be saved. Agents are stopped for as long as there is
+    /// something, and whoever quits now has to be told. What opens most comes first. Empty while saving works: then it
+    /// takes a moment at most.
+    pub fn comes_back(&self) -> Vec<ComesBack> {
+        let mut all = Vec::new();
+        if let (Ok(now), StorageState::NotSaved(_)) = (&self.agents, self.agent_storage) {
+            for one in self
+                .on_disk
+                .iter()
+                .flat_map(|then| now.what_comes_back(then))
+            {
+                if !all.contains(&one) {
+                    all.push(one);
+                }
+            }
+        }
+        all.sort_by_key(|one| match one {
+            ComesBack::Client(_) => 0,
+            ComesBack::OldToken(_) => 1,
+            ComesBack::AllOfThem => 2,
+            ComesBack::Source(_) => 3,
+        });
+        all
     }
 
     pub fn agents_state(&self) -> AgentsState {
@@ -54,7 +78,7 @@ impl Workspace {
 
     /// What holds for a source now. Whatever is not certain is [`AgentMode::Off`]: a source that is not there or is being
     /// removed, rules that could not be read, a mode that this version does not have, and production without the human's
-    /// word. The last one can only come from the disk, when the app ended between two saves.
+    /// word.
     pub fn agent_mode(&self, source: SourceId) -> AgentMode {
         let Ok(known) = self.usable(source) else {
             return AgentMode::Off;
@@ -148,6 +172,9 @@ impl Workspace {
         if client == **old {
             return Ok(done(None, None));
         }
+        if client.token != old.token {
+            self.connected.remove(&id);
+        }
         self.agents_mut()?.clients.insert(id, client.into());
         Ok(done([Event::AgentsChanged], None))
     }
@@ -156,22 +183,23 @@ impl Workspace {
         self.known_client(id)?;
         self.agents_mut()?.clients.remove(&id);
         self.last_calls.remove(&id);
+        self.connected.remove(&id);
         Ok(done([Event::AgentsChanged], None))
     }
 
-    pub(super) fn client_seen(
-        &mut self,
-        caller: Caller,
-        at: Timestamp,
-    ) -> Result<Applied, Rejection> {
+    pub(super) fn client_seen(&mut self, caller: Caller) -> Result<Applied, Rejection> {
         match caller {
-            Caller::Client(id) => {
-                self.known_client(id)?;
+            Caller::Client { id, token, at } => {
+                let is_of_now = self.known_client(id)?.token == token;
                 let last = self.last_calls.entry(id).or_insert(at);
                 *last = at.max(*last);
+                if is_of_now {
+                    self.connected.insert(id);
+                }
             }
-            Caller::Stranger { times } => {
-                self.strangers = Some(Strangers::with(self.strangers, times, at));
+            Caller::Strangers { times, at } => {
+                let before = self.strangers.take();
+                self.strangers = Some(Strangers::with(before, times, at));
             }
         }
         Ok(done([Event::AgentsChanged], None))
@@ -188,9 +216,42 @@ impl Workspace {
     }
 
     pub(super) fn agent_storage_is(&mut self, state: StorageState) -> Applied {
-        let event = (self.agent_storage != state).then_some(Event::AgentsChanged);
         self.agent_storage = state;
-        done(event, None)
+        done(None, None)
+    }
+
+    pub(super) fn agents_are_saved(&mut self, stored: Arc<StoredAgents>) -> Applied {
+        let at = self
+            .on_disk
+            .iter()
+            .position(|one| Arc::ptr_eq(one, &stored));
+        match at {
+            Some(at) => drop(self.on_disk.drain(..at)),
+            // Nobody was told to save that, so it says nothing about the others.
+            None => self.on_disk.insert(0, stored),
+        }
+        done(None, None)
+    }
+
+    /// Only if nothing could be read. Otherwise the human would lose what they can see and change.
+    pub(super) fn start_agents_over(&mut self) -> Result<Applied, Rejection> {
+        if self.agents.is_ok() {
+            return Err(Rejection::TooLate);
+        }
+        self.agents = Ok(Arc::default());
+        Ok(done([Event::AgentsChanged], None))
+    }
+
+    /// Without the policies of sources that are not stored. The disk would refuse them.
+    pub(super) fn agents_to_save(&self) -> Option<Arc<StoredAgents>> {
+        let agents = self.agents.as_ref().ok()?;
+        let can_wait = |source: &SourceId| self.not_stored.contains(source);
+        if !agents.policies.keys().any(can_wait) {
+            return Some(agents.clone());
+        }
+        let mut stored = StoredAgents::clone(agents);
+        stored.policies.retain(|source, _| !can_wait(source));
+        Some(stored.into())
     }
 
     fn known_client(&self, id: ClientId) -> Result<&Arc<Client>, Rejection> {
@@ -258,16 +319,13 @@ impl Workspace {
     pub(super) fn set_masks(
         &mut self,
         id: SourceId,
-        columns: Vec<(ColumnRef, MaskWish)>,
+        columns: &[(ColumnRef, MaskWish)],
         seen: &[u32],
         now: Timestamp,
     ) -> Result<Applied, Rejection> {
         self.usable(id)?;
         let before = self.policy(id).masks.clone();
-        let mut masks = Masks::clone(&before);
-        for (column, wish) in columns {
-            masks.wish(column, wish, now);
-        }
+        let masks = before.wished(columns, now);
         let are_others = masks != *before;
         let has_changed = self.change_policy(id, |policy| {
             if are_others {
@@ -299,7 +357,7 @@ impl Workspace {
     }
 
     /// `same_masks` says that the last list was made with the masks of now. Then it holds until the next one comes.
-    fn find_masked(&mut self, id: SourceId, same_masks: bool, applied: &mut Applied) {
+    pub(super) fn find_masked(&mut self, id: SourceId, same_masks: bool, applied: &mut Applied) {
         let Some(source) = self.source(id).cloned() else {
             return;
         };
@@ -314,20 +372,21 @@ impl Workspace {
         &mut self,
         id: SourceId,
         order: u64,
-        found: Result<Arc<MaskList>, RunError>,
+        found: Result<FoundColumns, RunError>,
     ) -> Result<Applied, Rejection> {
         let masked = self.masked.get_mut(&id);
         let masked = masked.filter(|masked| masked.order() == Some(order));
         let masked = masked.ok_or(Rejection::TooLate)?;
-        masked.answered(found.clone());
-        if let (Ok(list), Ok(_)) = (found, &self.agents) {
+        masked.answered(match &found {
+            Ok(found) => Ok(found.list().clone()),
+            Err(error) => Err(error.clone()),
+        });
+        if let (Ok(found), Ok(_)) = (found, &self.agents) {
             self.change_policy(id, |policy| {
-                let mut masks = Masks::clone(&policy.masks);
-                masks.remember(&list);
-                if masks != *policy.masks {
-                    policy.masks = masks.into();
-                }
-                policy.tables = Some(KnownTables::with(policy.tables.as_ref(), &list));
+                policy.masks = found.rules(&policy.masks);
+                let tables =
+                    KnownTables::with(policy.tables.as_ref(), found.tables(), found.list().at);
+                policy.tables = Some(tables);
             })?;
         }
         Ok(done([Event::SourceChanged(id)], None))
@@ -348,14 +407,13 @@ impl Workspace {
         let is_other_database = !now.config.is_same_database(config);
         let before = self.agent_mode(id);
         let changed = self.change_policy(id, |policy| {
-            if became_production || is_other_database {
+            if is_other_database {
+                policy.close();
+            }
+            if became_production {
                 policy.mode = AgentMode::Off;
             }
             policy.for_production &= is_production && policy.mode > AgentMode::Off;
-            if is_other_database {
-                Arc::make_mut(&mut policy.masks).close_all();
-                policy.tables = None;
-            }
         });
         // An error means that nothing is known, and then everything is off already.
         if changed == Ok(true) {
@@ -382,12 +440,27 @@ impl Workspace {
         }
     }
 
-    /// A source can have lost its record while its policy stayed. A new one must not get that one with its number.
-    pub(super) fn forget_policies_of_nobody(&mut self) {
-        let agents = self.agents.iter().flat_map(|agents| agents.policies.keys());
-        let of_nobody = agents.filter(|source| !self.is_known(**source));
-        for source in of_nobody.copied().collect::<Vec<_>>() {
-            self.forget_policy(source);
+    /// At the start. Sources and policies are saved in steps of their own, and the app can have ended between two of them.
+    /// A policy then holds for something else, or for a source that is not there any more, and a new one must not get it
+    /// with its number.
+    pub(super) fn compare_policies(&mut self) {
+        let Ok(agents) = &self.agents else {
+            return;
+        };
+        let mut compared = StoredAgents::clone(agents);
+        compared.policies.retain(|id, _| self.is_known(*id));
+        for (id, policy) in &mut compared.policies {
+            // One that this version cannot read is off anyway, and its policy waits for one that can.
+            if let Some(source) = self.sources.get(id) {
+                let mut met = SourcePolicy::clone(policy);
+                met.meet(source);
+                if met != **policy {
+                    *policy = met.into();
+                }
+            }
+        }
+        if compared != **agents {
+            self.agents = Ok(compared.into());
         }
     }
 
@@ -400,6 +473,11 @@ impl Workspace {
         let before = self.policy(id);
         let mut policy = SourcePolicy::clone(&before);
         change(&mut policy);
+        if let Some(source) = self.source(id)
+            && (before.given_for.is_some() || policy != *before)
+        {
+            policy.given_for = Some(GivenFor::of(source));
+        }
         if policy == *before {
             return Ok(false);
         }

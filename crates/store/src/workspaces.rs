@@ -9,8 +9,8 @@ use std::sync::Arc;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Map, Value};
 use tandem_core::{
-    ClosedTab, Layout, NoRun, Revision, RunId, SourceId, StoreError, StoredWorkspace, Tab, TabId,
-    Timestamp, WorkspaceId, WorkspaceStore,
+    ClientId, ClosedTab, Layout, NoRun, Revision, RunId, SourceId, StoreError, StoredWorkspace,
+    Tab, TabId, Timestamp, WorkspaceId, WorkspaceStore,
 };
 
 use crate::Store;
@@ -77,6 +77,7 @@ impl Placed<'_> {
             revision,
             run,
             no_run,
+            opened_by,
         } = &**self.tab;
         let hidden = |text: &Option<tandem_core::Hidden<String>>| text.as_deref().cloned().into();
         Ok(vec![
@@ -89,6 +90,10 @@ impl Placed<'_> {
             ("revision", revision.number().cast_signed().into()),
             ("run", run.map(|run| run.number().cast_signed()).into()),
             ("no_run", word(no_run).map_err(not_json)?.into()),
+            (
+                "opened_by",
+                opened_by.map(|client| client.number().cast_signed()).into(),
+            ),
             (
                 "closed_at",
                 self.closed.map(|it| it.closed_at.micros()).into(),
@@ -225,6 +230,9 @@ fn tab(row: &Row<'_>) -> rusqlite::Result<Tab> {
             .get::<_, Option<i64>>("run")?
             .map(|run| RunId::new(run.cast_unsigned())),
         no_run: from_word(row.get("no_run")?).unwrap_or(NoRun::Never),
+        opened_by: row
+            .get::<_, Option<i64>>("opened_by")?
+            .map(|client| ClientId::new(client.cast_unsigned())),
     })
 }
 

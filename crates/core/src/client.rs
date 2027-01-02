@@ -1,6 +1,6 @@
 //! The agents that are connected, and everything about them that outlives the program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,41 +54,66 @@ impl fmt::Debug for TokenHash {
     }
 }
 
-/// Who called at the port for agents.
+/// Who called at the port for agents, and when. The call itself says both, because it is reported later: until then, the
+/// agent can have got another token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caller {
-    Client(ClientId),
+    Client {
+        id: ClientId,
+        /// The one that it called with.
+        token: TokenHash,
+        at: Timestamp,
+    },
     /// With a token that nobody has: a wrong one, an old one, or one that was revoked. Nobody can tell which. Report
     /// them together, once a second at most, because a program that guesses would fill the way for everything else.
-    Stranger {
+    Strangers {
         times: u32,
+        /// The last one of them.
+        at: Timestamp,
     },
 }
 
 /// The last calls with wrong tokens, as long as there is no minute without one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Strangers {
     pub since: Timestamp,
     pub last: Timestamp,
     pub times: u32,
+    /// How many in which second, for the last minute. Never more than a minute has seconds.
+    recent: VecDeque<(Timestamp, u32)>,
 }
 
 impl Strangers {
-    const APART: Duration = Duration::from_secs(60);
+    const MINUTE: Duration = Duration::from_secs(60);
+    const SECOND: Duration = Duration::from_secs(1);
 
     pub(crate) fn with(before: Option<Self>, times: u32, at: Timestamp) -> Self {
-        match before {
-            Some(before) if at.since(before.last) < Self::APART => Self {
-                since: before.since,
-                last: at,
-                times: before.times.saturating_add(times),
-            },
-            _ => Self {
-                since: at,
-                last: at,
-                times,
-            },
+        let before = before.filter(|before| at.since(before.last) < Self::MINUTE);
+        let mut now = before.unwrap_or_else(|| Self {
+            since: at,
+            last: at,
+            times: 0,
+            recent: VecDeque::new(),
+        });
+        now.last = at.max(now.last);
+        now.times = now.times.saturating_add(times);
+        match now.recent.back_mut() {
+            Some((second, before)) if at.since(*second) < Self::SECOND => {
+                *before = before.saturating_add(times);
+            }
+            _ => now.recent.push_back((at, times)),
         }
+        let last = now.last;
+        now.recent
+            .retain(|(second, _)| last.since(*second) < Self::MINUTE);
+        now
+    }
+
+    /// How many there were in the minute before this moment.
+    pub fn in_the_minute_before(&self, now: Timestamp) -> u32 {
+        let recent = self.recent.iter();
+        let recent = recent.filter(|(second, _)| now.since(*second) < Self::MINUTE);
+        recent.fold(0, |all, (_, times)| all.saturating_add(*times))
     }
 }
 
@@ -109,8 +134,45 @@ pub enum AgentsState {
 pub struct StoredAgents {
     pub paused: bool,
     pub clients: BTreeMap<ClientId, Arc<Client>>,
-    /// Only for sources that somebody has touched. One that is missing is [at the start](SourcePolicy::at_first).
+    /// Only for sources that somebody has touched. One that is missing is [at the start](SourcePolicy::at_first). Each says
+    /// [what it was given for](SourcePolicy::given_for), and a workspace believes it for nothing else.
     pub policies: BTreeMap<SourceId, Arc<SourcePolicy>>,
+}
+
+/// Something that the human has closed to agents, and that the next start would open again, because it could not be saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComesBack {
+    /// It was revoked. By the name that it had.
+    Client(Hidden<String>),
+    /// It got a new token, and the old one would work again.
+    OldToken(Hidden<String>),
+    /// Agents were paused.
+    AllOfThem,
+    /// Agents saw more of it before.
+    Source(SourceId),
+}
+
+impl StoredAgents {
+    /// What is closed here and open in `stored`, which is what the next start would find.
+    pub(crate) fn what_comes_back(&self, stored: &Self) -> Vec<ComesBack> {
+        let clients = stored.clients.values().filter_map(|then| {
+            let now = self.clients.get(&then.id);
+            match now {
+                None => Some(ComesBack::Client(then.name.clone())),
+                Some(now) if now.token != then.token => Some(ComesBack::OldToken(now.name.clone())),
+                Some(_) => None,
+            }
+        });
+        let sources = stored.policies.iter().filter(|(source, then)| {
+            let now = self.policies.get(source);
+            now.is_some_and(|now| now.is_closer_than(then))
+        });
+        let paused = self.paused && !stored.paused;
+        clients
+            .chain(paused.then_some(ComesBack::AllOfThem))
+            .chain(sources.map(|(source, _)| ComesBack::Source(*source)))
+            .collect()
+    }
 }
 
 /// Where [`StoredAgents`] are kept. `store` implements it and `runtime` calls it. Every call may block.
@@ -119,9 +181,14 @@ pub trait AgentStore: Send + Sync {
     /// is missing for a column that is free.
     fn agents(&self) -> Result<StoredAgents, StoreError>;
 
-    /// Brings what is stored from `before` to `now`, all or nothing, as
-    /// [`WorkspaceStore::save_workspace`](crate::WorkspaceStore::save_workspace) does. What has not changed is the same
-    /// `Arc` in both. The hash of a token that is gone from `now` is gone from the file afterwards.
+    /// Brings what is stored from `before` to `now`. `before` is what was read or saved last, and `None` if that is not
+    /// known. What has not changed is the same `Arc` in both.
+    ///
+    /// Who is connected and whether agents are paused is one step, and the policy of each source is one of its own, so a
+    /// policy that is refused keeps no revoked token in the file. An error says that something of it was not saved. The
+    /// policy of a source that is not stored is left out, and that is no error: there is nothing that it could open. Without
+    /// a `before`, the first step takes away everything that was there, also what cannot be read. The hash of a token that
+    /// is gone from `now` is gone from the file afterwards.
     fn save_agents(
         &self,
         now: &StoredAgents,

@@ -7,6 +7,7 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use tandem_core::*;
 
+use super::disk::Part;
 use crate::desk::{agent, column, tally};
 
 #[derive(Clone, Debug)]
@@ -17,13 +18,20 @@ pub struct Step {
     pub actor: Option<Actor>,
     /// In milliseconds. A clock can be set back.
     pub wait: i64,
+    /// What the disk does before it, and whether that works.
+    pub disk: Vec<(Part, bool)>,
     pub what: What,
 }
 
 #[derive(Clone, Debug)]
 pub enum What {
     /// The app ends and starts again.
-    Restart,
+    Restart {
+        /// Somebody waits until everything is saved.
+        clean: bool,
+        /// Whether what agents may do can be read.
+        readable: bool,
+    },
     AddSource {
         password: bool,
         group: Option<&'static str>,
@@ -61,10 +69,8 @@ pub enum What {
     LeftPassword {
         source: Pick,
     },
-    IsSaved {
-        source: Pick,
-        saved: bool,
-    },
+    /// The oldest answer that nobody has heard yet.
+    IsSaved,
     SetGroup {
         sources: Vec<Pick>,
         group: Option<&'static str>,
@@ -166,7 +172,11 @@ pub enum What {
     Seen {
         /// A stranger if there is none.
         client: Option<Pick>,
+        /// With a token that it had before.
+        old: bool,
     },
+    AgentsSaved,
+    StartOver,
     Pause(bool),
     AgentStorage(StorageState),
     Mode {
@@ -346,7 +356,7 @@ fn about_a_source() -> impl Strategy<Value = What> {
         2 => (pick(), now).prop_map(|(source, now)| What::PasswordIs { source, now }),
         3 => pick().prop_map(|source| What::HasForgotten { source }),
         1 => pick().prop_map(|source| What::LeftPassword { source }),
-        2 => (pick(), any::<bool>()).prop_map(|(source, saved)| What::IsSaved { source, saved }),
+        8 => Just(What::IsSaved),
         3 => (prop::collection::vec(pick(), 0..3), prop::option::of(group()))
             .prop_map(|(sources, group)| What::SetGroup { sources, group }),
         2 => (group(), group()).prop_map(|(from, to)| What::RenameGroup { from, to }),
@@ -384,21 +394,24 @@ fn about_agents() -> impl Strategy<Value = What> {
         2 => (pick(), prop::option::of(0..4_u8))
             .prop_map(|(client, token)| What::ChangeClient { client, token }),
         1 => pick().prop_map(|client| What::Revoke { client }),
-        2 => prop::option::of(pick()).prop_map(|client| What::Seen { client }),
+        2 => (prop::option::of(pick()), any::<bool>())
+            .prop_map(|(client, old)| What::Seen { client, old }),
+        2 => Just(What::AgentsSaved),
+        3 => Just(What::StartOver),
         2 => prop::bool::weighted(0.3).prop_map(What::Pause),
         1 => storage.prop_map(What::AgentStorage),
         8 => (pick(), mode, any::<bool>())
             .prop_map(|(source, mode, asked)| What::Mode { source, mode, asked }),
-        2 => (pick(), prop::bool::weighted(0.7))
+        2 => (pick(), prop::bool::weighted(0.6))
             .prop_map(|(source, shares_work)| What::Share { source, shares_work }),
         4 => (pick(), wishes, prop::collection::vec(1..4_u32, 0..2))
             .prop_map(|(source, columns, seen)| What::Mask { source, columns, seen }),
-        3 => (pick(), any::<bool>())
+        5 => (pick(), any::<bool>())
             .prop_map(|(source, by_itself)| What::FindMasked { source, by_itself }),
-        8 => (pick(), old(), there)
+        12 => (pick(), old(), there)
             .prop_map(|(source, late, there)| What::Found { source, late, there }),
         1 => pick().prop_map(|run| What::CheckAgain { run }),
-        8 => (pick(), old(), prop::bool::weighted(0.6))
+        12 => (pick(), old(), prop::bool::weighted(0.6))
             .prop_map(|(run, late, found)| What::Checked { run, late, found }),
         2 => (pick(), old(), (0..8_usize, 0..8_usize))
             .prop_map(|(tab, old, range)| What::Select { tab, old, range }),
@@ -412,7 +425,7 @@ fn about_a_tab() -> impl Strategy<Value = What> {
     let folded = prop::collection::vec(group(), 0..3);
     let on_top = || prop::option::weighted(0.3, pick());
     prop_oneof![
-        5 => (pick(), title(), words())
+        8 => (pick(), title(), words())
             .prop_map(|(source, title, text)| What::Open { source, title, text }),
         1 => (pick(), title()).prop_map(|(tab, title)| What::Rename { tab, title }),
         4 => (pick(), side(), 0..4_usize)
@@ -451,20 +464,28 @@ fn step() -> impl Strategy<Value = Step> {
         25 => about_a_source(),
         30 => about_a_tab(),
         40 => about_a_run(),
-        35 => about_agents(),
+        45 => about_agents(),
         1 => storage.prop_map(What::Storage),
-        1 => Just(What::Restart),
+        1 => (prop::bool::weighted(0.3), prop::bool::weighted(0.95))
+            .prop_map(|(clean, readable)| What::Restart { clean, readable }),
     ];
+    let part = one_of(&[Part::Sources, Part::Tabs, Part::Agents, Part::Agents]);
+    let disk = prop::collection::vec((part, prop::bool::weighted(0.9)), 0..4);
     (
         prop::option::weighted(0.05, any::<Index>()),
-        prop::option::weighted(0.1, one_of(&[Actor::Human, agent(), Actor::System])),
+        prop::option::weighted(
+            0.15,
+            one_of(&[Actor::Human, agent(), agent(), Actor::System]),
+        ),
         prop_oneof![10 => 0..3_000_i64, 1 => 60_000..200_000_i64, 1 => -5_000..0_i64],
+        disk,
         what,
     )
-        .prop_map(|(used_id, actor, wait, what)| Step {
+        .prop_map(|(used_id, actor, wait, disk, what)| Step {
             used_id,
             actor,
             wait,
+            disk,
             what,
         })
 }

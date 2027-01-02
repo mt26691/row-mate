@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use super::{Workspace, done, note};
 use crate::{
-    Applied, CancelReason, Effect, Environment, Event, Hidden, PasswordAnswer, PasswordChange,
-    PasswordQuestion, PasswordState, Rejection, Removal, Reply, Secret, SessionState, Source,
-    SourceChange, SourceConfig, SourceId, StoreError, Timestamp,
+    AgentMode, Applied, CancelReason, Effect, Environment, Event, Hidden, PasswordAnswer,
+    PasswordChange, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Secret,
+    SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, Timestamp,
 };
 
 impl Workspace {
@@ -31,6 +31,7 @@ impl Workspace {
         let id = source.id;
         let source = Arc::new(source);
         self.sources.insert(id, source.clone());
+        self.not_stored.insert(id);
         let mut effects = vec![Effect::SaveSource(source)];
         effects.extend(password.map(|password| Effect::SavePassword {
             source: id,
@@ -68,9 +69,13 @@ impl Workspace {
         });
         let before = old.password;
         let mut applied = done(None, None);
-        if source != old {
+        let is_different = source != old;
+        if is_different {
             self.sources.insert(id, source.clone());
             applied.events.push(Event::SourceChanged(id));
+        }
+        // What the disk refused can be tried again as it is.
+        if is_different || !self.is_saved(id) {
             applied.effects.push(Effect::SaveSource(source));
         }
         if goes_elsewhere {
@@ -247,17 +252,26 @@ impl Workspace {
         if self.removal(id) != Some(Removal::UnderWay) {
             return Err(Rejection::TooLate);
         }
+        let goes_without = self.going_without.remove(&id);
         if let Err(error) = removed {
             self.removals.insert(id, Removal::Failed(error));
             // It stays, and what changed meanwhile was not saved.
             let save = self.source(id).cloned().map(Effect::SaveSource);
-            return Ok(done([Event::SourceChanged(id)], save));
+            let mut applied = done([Event::SourceChanged(id)], save);
+            // Whoever wanted this meanwhile was told that it is too late.
+            if self.agent_mode(id) > AgentMode::Off {
+                self.find_masked(id, true, &mut applied);
+            }
+            return Ok(applied);
         }
         self.removals.remove(&id);
         self.questions.remove(&id);
         self.unsaved.remove(&id);
+        self.not_stored.remove(&id);
         self.forgetting.remove(&id);
-        self.left_passwords.remove(&id);
+        if !goes_without {
+            self.left_passwords.remove(&id);
+        }
         self.sources.remove(&id);
         self.forget_policy(id);
         self.unreadable.retain(|source| source.id != id);
@@ -285,6 +299,9 @@ impl Workspace {
             SourceChange::Password(state) => self.password_is(id, state),
             SourceChange::Forgotten => self.password_is_forgotten(id),
             SourceChange::PasswordLeftBehind => {
+                if self.removal(id) == Some(Removal::UnderWay) {
+                    self.going_without.insert(id);
+                }
                 let news = self.left_passwords.insert(id);
                 Ok(done(news.then_some(Event::SourceChanged(id)), None))
             }
@@ -319,6 +336,7 @@ impl Workspace {
 
     fn source_is_saved(&mut self, id: SourceId, saved: bool) -> Applied {
         let news = if saved {
+            self.not_stored.remove(&id);
             self.unsaved.remove(&id)
         } else {
             self.unsaved.insert(id)

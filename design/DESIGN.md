@@ -5,21 +5,21 @@ The visual direction was approved by the user on 2027-01-01. Extend it, do not r
 | File | What it is |
 | --- | --- |
 | `mockups.html` | Every screen in one file. Open it in a browser. The strip at the very top switches screen, state, density and theme; it is not part of the product. |
-| `shots/` | The first state of every screen in light, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
+| `shots/` | The first state of every screen in light, the preview and the question of `bigquery`, and `solo`, `agent-edit`, `approval` and `logs` in dark as well. `workspace` is not there in dark, because those show all of it. `shoot.cjs` makes every other state and theme. |
 | `tokens.json` | Colours, spacing, type and motion. The app reads its theme from this file. |
-| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. |
+| `src/` | Sources. `lib.mjs` has the shared parts, `app.css` the shared look. `screens`, `data`, `agents` and `logs` hold the screens of the approved core, Phase 1, Phase 2 and Phases 3 and 4. `tabs` holds tabs, split and schema tree, also Phase 1. `cloud` holds the databases of a Google Cloud project, `bigquery` what its name says; both use `cloud.css`. |
 
 ```bash
 node design/build.mjs                                   # rebuilds mockups.html, stops if a contrast or a screen list is wrong
 node design/shoot.cjs /tmp/shots 2 run-states,solo dark # any screen, every state, any theme, needs Playwright
-node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 10,000,000 bytes
+node design/shoot.cjs && python3 design/shrink.py       # retakes design/shots, which stays under 11,500,000 bytes
 ```
 
 Direct address of a state: `mockups.html?theme=dark#solo/2`. States count from 0.
 
 ## Find a screen
 
-Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states`, `schema-states` and `first-agent-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
+Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the screen by the name in `code`, then the state. `states`, `foundations`, everything ending in `-states` (also `tab-states`, `schema-states`, `google-states`, `bigquery-states` and `first-agent-states`), and `grid-tools`, `agent-setup`, `approval-cards`, `write-endings`, `working-together`, `activity-notes`, `connect-extras` are sheets: many small states side by side, each with its feature id, at real size. The phase belongs to the feature, so one screen can hold states of a later phase.
 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
@@ -106,6 +106,23 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | LOG-9 Request budget | 3 | `log-tab` Following while scrolled<br>`log-states` Following, no requests left · No requests left for your run · No requests left for the agent · Google says the limit is reached |
 | LOG-10 Login and gcloud problems | 3 | `log-source` gcloud not found<br>`states` Logs, login expired<br>`log-states` No permission · Unknown project · API is off · gcloud is silent |
 | LOG-11 Take logs elsewhere | 3 | `log-states` Copy or export · The command that is copied · Export |
+| GCP-1 Choose a Google account and project | 1, G1 | `google-cloud` Choose a project<br>`google-states` In the form for a new source · The first source of all · In the palette · While the list loads, an id works · The list is refused · No project in the list · Another account · Nothing matches<br>Words, keys: [From Google Cloud](#from-google-cloud) |
+| GCP-2 See which databases a project has | 1, G1 | `google-cloud` Databases to tick<br>`google-states` One kind refused, the other works · Both are being read · A region without an answer · Nothing found |
+| GCP-3 Make sources from them | 1, G1 | `google-cloud` Databases to tick · Ticked, before signing in · Some added, some not<br>`google-states` Already one of your sources · Every row refuses the password · One row refuses it, and gets its own · Nothing to open · The environment, and why · Added without looking · Three sources added |
+| GCP-4 How an instance is reached | 1, G1 | `google-cloud` Databases to tick<br>`google-states` Trying the addresses · No address at all · How an instance is reached · Cloud SQL’s certificate · AlloyDB’s certificate, asked once for all |
+| GCP-5 Look again | 1, G1 | `google-again` What has changed · Could not be checked<br>`google-states` The menu of the group · Gone, after Apply · Gone, in a folded group · A source cannot be reached · Nothing has changed · The network goes away · Changes, and a new cluster ticked |
+| GCP-6 When Google says no | 1, G1 | `google-states` the group “When Google says no” · One kind refused, the other works · AlloyDB is switched off |
+| BQ-1 Add a BigQuery source | 1, B1 | `bigquery-form` Tested<br>`bigquery-states` Queries work, the list does not · The list works, queries do not · Among the databases of a project<br>Words, keys: [BigQuery](#bigquery) |
+| BQ-2 Browse datasets and tables | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` Daily tables are one row · A table with nested columns · Views and tables outside · A dataset without permission |
+| BQ-3 Look at a table for free | 1, B1 | `bigquery` Preview of a table<br>`bigquery-states` A view has no stored rows · Several days |
+| BQ-4 See what a statement will read | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` The number beside Run |
+| BQ-5 Stop an expensive run | 1, B1 | `bigquery` Question before an expensive run · Rows, and what they cost<br>`bigquery-form` Tested<br>`bigquery-states` Above the second limit · BigQuery cannot say how much · A model is billed on its own · The tables grew since the check · No limit at all |
+| BQ-6 Run and cancel in BigQuery | 1, B1 | `bigquery-states` Not a SELECT · Other things that do not run · From Run to the rows · Cancelled · The network is lost |
+| BQ-7 More rows, also after a restart | 1, B1 | `bigquery` After a restart<br>`bigquery-states` The rows are no longer there · Tandem closed before it was sent · Quitting, said once<br>Load more: as `states` Partial |
+| BQ-8 Show BigQuery’s values truthfully | 1, B1 | `bigquery` A nested value<br>`bigquery-states` bq has changed: to the second · bq has changed: one of two fields is lost |
+| BQ-9 Write GoogleSQL | 1, B1 | `bigquery` Rows, and what they cost<br>`bigquery-states` Other things that do not run |
+| BQ-10 When BigQuery says no | 1, B1 | `bigquery-states` the group “When BigQuery says no” · A dataset without permission |
+| BQ-11 Keep agents out of BigQuery | 1, B1 | `bigquery-states` The mode stays Off |
 | PIV-1 Pivot rules | 3 | `pivot-rules` New rule tried · Cannot be saved · Broken rule |
 | PIV-2 From a log entry to rows | 3 | `logs`<br>`pivot-states` Value has the wrong type · No rows, and the replica is late · You edited the tab of this rule |
 | PIV-3 From a cell to logs | 3 | `logs`<br>`pivot-states` Cell without a rule · Time cell · Logs around a time · Time without a zone · Awkward value, no entries |
@@ -145,6 +162,7 @@ Two people ride this window. At any moment you can tell who did what without rea
 **Toolbar of an SQL tab.** Always the same, in this order: source with its environment, Run, Run all, Cancel, Explain, then at the right the commit mode and Send to agent. What someone just did to the tab takes the place of Send to agent: "Claude Code changed 2 lines", Undo. In a narrow pane first the key hints go, then Run all, then the word "commit". Source, Run and commit mode always stay.
 
 - Cancel is off while nothing runs. Run stays on when the connection is lost, and connects again.
+- A BigQuery tab has source, Run, the number of bytes and Cancel. What it cannot do is not there, also not greyed.
 - The commit mode is a button that says "Manual commit" or "Automatic commit". It is per tab.
 
 **Results.** Tabs are Results, Plan, Raw. Chart joins after Results in Phase 4. Raw shows a number when the server sent messages.
@@ -224,6 +242,9 @@ An error says what happened, then what to do. Sentence case except environment l
 | Lost write with automatic commit | No number of rows, because no answer came. |
 | Real times for a plan | It runs the statement, so a write is asked about first: "Run this UPDATE to measure it?" |
 | Rows edited in the grid | All changes go as one transaction. UPDATE compares the old values, DELETE the whole row. |
+| Databases of a Google Cloud project | One tab that grows, not steps. With steps, a row that failed would have to be left behind or block the next step, and the way back would be a walk through pages. Here the row keeps its reason and its own way out, beside the rows that worked. |
+| What a BigQuery statement costs | The look changes only where Run would do something else: quiet as long as it runs, bold when it asks, amber when it refuses. A number that always shouts is not read after a week. |
+| The question before an expensive run | The button is not blue and the focus is on “Do not run”, because money is lost like rows are. |
 | Log histogram | Folds to one line for a trace and for entries around one entry. |
 | "Load older" | "Asks for up to 1,000 more". It never promises a number. |
 | Incident summary | Row values and log lines are off until ticked. |
@@ -297,6 +318,68 @@ The results panel is drawn on `states`. The other panels use these words.
 | SSH key changed | The host key of bastion.example.com has changed | Copy both keys / Close |
 | SSH or PostgreSQL | SSH: bastion.example.com refused your key · PostgreSQL: nothing answers at db-1.internal:5432 | Choose another key · Edit host and port |
 
+### Google Cloud databases
+
+| When | Text | Buttons |
+| --- | --- | --- |
+| Where it starts | Choose a project. Tandem lists its AlloyDB and Cloud SQL databases and changes nothing there. | From Google Cloud… · in the palette Add sources from Google Cloud… |
+| List of projects loads | Reading the projects of linh@example.com. With many of them this takes a moment. · Use the id **shop-data-eu** | |
+| List refused | **Not allowed** linh@example.com may not list projects. Type the id, it works without the list. | |
+| List empty | **No project for linh@example.com.** gcloud shows only projects where this account has a role. Type the id, or choose another account. | |
+| One kind refused | **linh@example.com may not see AlloyDB in shop-prod.** Ask for the role roles/alloydb.viewer in this project. | Copy role name / Try again |
+| API off | Beside AlloyDB: switched off in shop-prod, below it: So there is probably no cluster. Tandem does not switch it on. | none |
+| A region is silent | **asia-southeast2 did not answer.** There may be more clusters than these. | Read again |
+| Nothing there | **No AlloyDB and no PostgreSQL in Cloud SQL in shop-prod** 3 instances that Tandem cannot open: 2 MySQL, 1 SQL Server. | Another project / Read again |
+| Ticked | Tandem signs in to the 3 ticked instances to list their databases. No other instance is contacted. | Sign in to 3 instances |
+| Trying | Signing in to 10.20.0.6 as linh_ro · 10.30.0.3 gave no answer in 3 s. Trying 203.0.113.20, its public address | |
+| Signed in | 3 sources: **checkout / orders**, **checkout / payments**, **billing-db / billing**. catalog-main stays here until it answers. | Add 3 sources |
+| No answer | **10.24.0.9 gave no answer in 3 s.** A private address answers only inside its network. Connect your VPN, or choose a proxy that runs on this machine. | Try again / Through a proxy… or add it without looking, Database [its name] |
+| No address | **Google lists no address for it.** It can only be reached through a proxy that you run on this machine. | |
+| Certificate, AlloyDB | **This Mac does not trust the certificates of checkout-read and catalog-main.** Google’s list of AlloyDB does not say who signs them. Nothing was sent to them, also no password. | Choose the certificate file… / Encrypted only |
+| Certificate, Cloud SQL | **Certificate checked**, against the authority in Google’s list. The address is not part of this check. | |
+| Password refused | On every row: **PostgreSQL refused this password for linh_ro on all 3.** Tandem tried once on each, so no role gets locked. Type it again. · On one: Tandem tried once. Type the role and password for this instance alone. | Sign in again · Sign in to billing-db |
+| No database | **linh_ro may open no database here.** Sign in with another role, or untick it. | Other role… |
+| Some added | **3 sources are in the group shop-prod now.** catalog-main gave no answer, so it was not added. | Try catalog-main again |
+| Look again | Now primary · Now read-only · New address · Gone. Nothing in your sources changes before you apply it. Names, groups and environments stay as you chose them. | Apply 3 changes · Apply 3 changes, add 1 source |
+| A region is silent, while looking again | **asia-southeast2 did not answer.** 1 source could not be checked: catalog / products. Tandem does not know whether it is still there, so it stays as it is. | Read again |
+| Nothing changed | **Nothing has changed in shop-prod** All 6 sources are as Google lists them. There is nothing new. | Close / Read again |
+| Gone, in the foot of the sidebar | **loyalty-old is gone** Google no longer lists it in shop-prod. The source stays until you remove it. | Remove… |
+| Nothing answers, and it came from Google | **Nothing answers at 203.0.113.20:5432** billing-db / billing comes from the Google Cloud project shop-prod. Its address may have changed. | Look again in shop-prod / Try again |
+| No account · login expired | **gcloud knows no account** Sign in once in your terminal, then try again. · **Google Cloud login has expired** Run this in your terminal, then try again. | Copy command / Try again |
+| Unknown project | **Google does not know the project “shop-prd”** It does not exist, or linh@example.com has no role in it. Google does not say which. | Another project / Try again |
+| Too many requests | **Google takes no more requests for shop-prod right now** Its limit holds for everybody who uses the project. It is over in about a minute. | Try again |
+| Silent | **gcloud gave no answer for 60 s** Tandem ended it. | Try again / Copy gcloud command |
+
+### BigQuery
+
+| When | Text | Buttons |
+| --- | --- | --- |
+| Beside Run | Checking · Reads 1.2 GiB · Reads 1.2 GiB, about $0.01 · Reads 317 MiB, under $0.01 · Reads at most 18 GiB · Reads at least 3.1 GiB · BigQuery cannot say · From the cache, free · Error in line 2 · Checked when you run · Not checked, no network | |
+| Tooltip of at most, and of 0 B | The table is clustered. It can be much less. · With row policies BigQuery always says 0 B. The limit of 20 GiB still holds. | |
+| Above the first limit | **Read 340 GiB in BigQuery?** Source, price, tables, today so far. **LIMIT 500 does not make it cheaper.** Naming the columns you need does, and fewer days: _TABLE_SUFFIX >= '20261226' | Read 340 GiB / Do not run · Change the limits… |
+| No number | **Run without knowing how much it reads?** billing_export.rates is a table outside BigQuery. Tandem tells BigQuery to stop at 20 GiB, and then nothing is charged. | Run, 20 GiB at most / Do not run |
+| A model | **Run AI.GENERATE?** Google bills models separately. The 1.2 GiB beside Run do not contain that, and the limit of 20 GiB may not stop it. | Run with the model / Do not run |
+| Above the second limit | **2.4 TiB is more than shop-events allows** Its limit is 1 TiB. Nothing was sent, and nothing was charged. | Open the source settings / Go to the statement |
+| The tables grew | **Nothing was charged** It would read more than the 374 GiB you agreed to, because the tables have grown. | Check again |
+| Not a SELECT | **This version only reads. This is an INSERT.** It was not run, and nothing was charged. · **This is a script of 3 statements.** This version runs one SELECT at a time. · **Tandem cannot fill in parameters for BigQuery yet.** Write the value in place of @order_id. | Go to the statement · Go to the second · Go to it |
+| A run | Checking what this reads · Waiting in BigQuery for 2 s · Running in BigQuery for 6 s · Reading the first 500 rows | Cancel |
+| Afterwards | Billed 1.2 GiB, tooltip: Today on shop-events: 3.4 GiB in 41 runs, counted by Tandem on this machine | |
+| Cancelled | **Cancelled after 6 s.** BigQuery may still charge up to 1.2 GiB. · BigQuery billed 310 MiB. | Run again |
+| No answer to Cancel | **BigQuery does not react to Cancel.** The query may go on, and is paid for. | Cancel again / Copy the job’s id |
+| Network lost | **The query goes on in BigQuery.** The connection to Google is lost. Tandem asks for its rows when it is back, and does not send it again. | Ask now |
+| After a restart | **BigQuery has these rows until about 18:40 tomorrow** Tandem was closed meanwhile. The query ran once and is paid for. Loading its rows costs nothing. | Load rows, free / Run again |
+| Rows gone · never sent | **BigQuery no longer has this result** It keeps one for about a day. Run again reads 1.2 GiB. · **It did not reach BigQuery** Nothing was charged. | Run again · Run |
+| Quitting | **One query goes on in BigQuery** “double clicks” is paid for either way. Its rows can be loaded after the next start, for about a day. | Quit / Stay in Tandem |
+| Preview | **Preview of events_20270101, free.** Not the result of the statement above. · 500 stored rows, more available · **press_pay_daily is a view, so there is nothing to preview** Its rows exist only when it runs. That reads 86 GiB. | Load more · Run… |
+| Values | Tooltip of []: Empty or NULL: BigQuery stores both in the same way | |
+| Values, when `bq` has changed | TIMESTAMP, to the second. Tooltip: BigQuery’s own program cuts off fractions of a second. Write STRING(event_at) in the query to see them. · 1 of 2 fields is missing | |
+| Tree | 1,097 days · 1 January 2024 to 1 January 2027, newest first · Show 100 more, of 1,097 · 12 GiB. Needs a filter on created_at · The first 50,000 tables. Write the name of another one in a statement. | |
+| No permission for a dataset | **marketing cannot be read** linh@example.com has no role there. Ask for roles/bigquery.dataViewer on this dataset. | Copy role name |
+| Test | **14 datasets** can be listed in shop-events-prod. · **linh@example.com may run queries**, paid by shop-events-prod. Half of it: You can save it. Write the names of the tables yourself, the tree stays empty. · You can save it, look at tables and preview their rows. | Save source / Test again, free |
+| First limit 0 | **It has to be more than 0.** With 0, BigQuery would get no limit at all. | |
+| Agents | Tandem cannot yet tell what to mask in BigQuery. | |
+| BigQuery says no | bq is missing beside gcloud · Google Cloud login has expired · linh@example.com may not run queries in shop-events-prod · … may not read marketing.campaigns · There is no table events_20270102 in web_events · orders_mirror needs a filter on created_at · These tables are in two regions · shop-events-prod has used up its quota for today · Too many queries run in shop-events-prod | Copy command · Copy role name · Go to the error · Try again |
+
 ### Editor, tabs and library
 
 | When | Text | Buttons |
@@ -364,6 +447,8 @@ The results panel is drawn on `states`. The other panels use these words.
 | Row conflict | **Nothing was written** Order 8841 was changed by someone else after you loaded it. | Drop my change to 8841 / Replace “refunded” with “paid” |
 | Not editable | These rows come from 3 tables | Open order 8841 in orders |
 | Storage full | Tabs and history are not being saved. The disk is full. · Tandem may not write to its folder. | Try saving again / Save “orders by status” as a file |
+| Agents closed, not saved | Claude Code is revoked, but this could not be saved. The disk is full. After the next start this agent could connect again. | Try saving again |
+| Quitting then | **What you decided about agents is not saved** Claude Code is revoked. After the next start this agent could connect again. | Quit without saving it / Stay in Tandem |
 | Storage damaged | Your sources, tabs and history could not be read | Show the file in Finder / Copy its path |
 | Updates | Tandem 1.4.1 is ready · Tandem 1.4.1 waits for your transaction · Tandem 1.4.1 was not installed · Tandem 1.4.1 could not start | Quit and install · Go to the tab · Download again · Try again when I quit |
 
@@ -593,6 +678,7 @@ Screens `schema-states` and `source-states`, feature SRC-8. A group is a name on
 | --- | --- | --- |
 | `!` in a circle, red | 1 lost | The connection is lost |
 | `!` in a circle, red | 1 not read | Its schema could not be read |
+| `!` in a triangle, amber | 1 gone | Google no longer lists it, and you applied that |
 | Key, neutral | password | Tandem waits for its password |
 | Ring, neutral | reading | It connects or reads the schema |
 
@@ -626,6 +712,100 @@ Screen `source-states`, and `solo` Password needed.
 - The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
 - **Sources this version cannot read** are one row at the end of the list. The card names them with their environment, because both are stored apart from the rest. Nothing about them is changed unless you remove one. Their tabs keep the text and ask for another source.
 - **Screen reader.** The question is announced with its title and text. A refusal at once. The row says "Warning, 2 sources cannot be used".
+
+## From Google Cloud
+
+Screens `google-cloud`, `google-again` and `google-states`, features GCP-1 to GCP-6, built with G1. Nothing here belongs to S2: until G1 the button “From Google Cloud…” is not in the form.
+
+**One tab that grows.** Account and project on top, the list in the middle, role, password and group at the bottom with the one blue button. What is next appears inside the row it belongs to: first a line that says so, then the databases, or the reason why there are none. Nothing above a row moves when it changes, and top and bottom stay in view at 1240 × 680. It is a tab and not a window of its own, so you can look up a password in another tab meanwhile. Closing it adds nothing and forgets the password.
+
+**Enter always goes to the next thing that is missing, and never further.** One project, two clusters and one password take: type “shop”, `↩`, Space on both, `↩`, the password, `↩`, `↩`.
+
+| Where | `↩` does | Then the focus is |
+| --- | --- | --- |
+| Project | Takes the marked project, or the typed id | on the first row of the list |
+| A row, something is ticked | Nothing is sent | in Password, or in Role if it is empty |
+| Role or password | Signs in to the ticked instances | on the first row with databases and none ticked, otherwise on Add 3 sources |
+| While signing in | Nothing. A second `↩` from habit does not add anything | |
+| Add 3 sources | Adds them | on the first new source in the sidebar. The tab closes, unless something is left |
+
+| Key or click in the list | Does |
+| --- | --- |
+| `↑` `↓`, Home, End | Go through the rows, also through the databases below an instance |
+| Space, click on the tick | Ticks. On a cluster its read pool, or its primary if it has none. Again: unticks all of it |
+| `⌘A` | Ticks every cluster and instance by the same rule, never a stopped one |
+| `→` `←` | Go to the buttons of the row: how it is reached, the environment, the role. `↓` opens one |
+| Letters | Go to the row of this name |
+| `⌘W`, Esc in the list | `⌘W` closes. Esc does nothing, because typed work would be lost |
+
+- **Project.** The field filters name and id at each letter, and sorts those you used last first. An id that is long enough and not in the list appears as the last line, “Use the id …”; while the list loads or is refused it is the first. Another project or account empties the list, the ticks and the password.
+- **The list.** AlloyDB and Cloud SQL each have a heading with their own state, so a refusal stands below its own heading. What can only be read stands above its primary. A stopped instance has no tick.
+- **Role and password** at the bottom hold for all ticked rows. “Other role…” gives one row its own two fields, and after signing in the row says “as linh_ro”. If the password is refused everywhere, the field at the bottom is red and the rows are quiet. If it is refused in one place, the fields appear there.
+- **Databases.** A single one besides `postgres` is ticked already, with several none is. One that is a source already has no tick and says which. The line at the bottom names what will be added; more than three names become two “and 5 more”.
+- **Names** are “checkout / orders”. In Cloud SQL the instance takes the place of the cluster. If the name exists, it gets a 2.
+- **Environment.** The mark is a button once the row is ticked, with the reason beside it: “prod” in shop-prod, “staging” in the label env, or “you chose it”. `stag`, `test` and `dev` preselect Staging and Development in the same way. Without any hint it is Production, “no hint, so the careful one”.
+- **How it is reached.** “Private, then public” until it was tried, then what answered. The menu has the other ways with what Tandem knows about them, and below them the certificate. A way chosen by hand is the only one tried.
+- **AlloyDB’s certificate** is asked about once for all its rows, before any password is sent. The answer holds for this tab. Each row can still have its own in the menu.
+- **Without an answer.** “or add it without looking” takes the name of a database. The row then counts in the button.
+- **Afterwards** a strip says what was added and what was not, and the rows that were added can be ticked again for another database.
+
+**Look again** is the same tab with what has changed on top. It starts from the menu of a source or group, the palette, and the page of a source that cannot be reached. A group with sources of two projects has two entries.
+
+- One line for each instance, in this order: Now primary, Now read-only, New address, Gone. They are ticked, except an address you typed yourself. New instances follow with the list as above, unticked.
+- **New** means that it was not there at the last look. What was there and is no source is one folded line, otherwise every look would offer again what you left out.
+- The focus starts on the first line, not on the button, so an Enter from habit applies nothing. Ticking something new brings back role, password and group, and the button says both: “Apply 3 changes, add 1 source”.
+- **Gone** needs a complete answer. Applied, the source has an amber triangle in the place of its icon, and selecting it says why in the foot of the sidebar. It works as before until you remove it.
+
+**Screen reader.** The list is a tree with levels and ticks: “checkout-read, read pool, 2 nodes, in AlloyDB checkout, Production because of prod in shop-prod, ticked, level 2, 1 of 2”. A cluster with one of two ticked is “partly ticked”. Polite: “AlloyDB, 2 clusters”, “billing-db, 2 databases, 1 ticked”. At once: “catalog-main, no answer”. The blue button is read anew when its text changes, at most once in 2 seconds. In Look again: “New address, billing-db / billing, from 203.0.113.20 to 203.0.113.41, ticked”.
+
+## BigQuery
+
+Screens `bigquery`, `bigquery-form` and `bigquery-states`, features BQ-1 to BQ-11, built with B1.
+
+**The number beside Run.** A statement is paid by what it reads, so the number stands where the hand goes. Three looks, one for each thing that Run can do:
+
+| Look | Run | When |
+| --- | --- | --- |
+| Quiet, `text` and `text-2` | runs | Up to the first limit, or from the cache |
+| Bold, and the button says “Run…” | asks | More than the first limit, or BigQuery cannot say |
+| Bold with an amber triangle, and “Run…” | refuses | More than the second limit |
+
+- Its place is 214 px wide, also while it is empty, and Run is as wide as “Run…”, so Cancel stays where it is. The longest text is “Reads at most 340 GiB, about $2.08”. In a pane below 760 px the place shrinks with its text and the money goes into the tooltip.
+- With the next key the number goes at once. The ring comes only when a check is sent, and stays 1.5 to 3 s, because `bq` needs that to start. After a restart nothing is checked until you type or press Run, because nothing connects by itself.
+- `⌘↩` without a number that fits waits for the check. Then it runs, asks or refuses. Pressing it again meanwhile does nothing.
+- An error found by the check is underlined as after a run. Run then goes to the error and sends nothing.
+
+**The question.** It has the number in its title and on its button. “Today so far” stands below the price, because 340 GiB means little alone and much beside 3.4 GiB. The line about `LIMIT` appears only if the statement has one, and what it suggests fits the table: fewer days for daily tables, the partition column for others. With a number that is “at most”, it says “It can be much less, because orders_mirror is clustered.” The focus is on “Do not run”. Agreeing holds for this text and this number; the next run of the same text asks again, unless the cache answers.
+
+**Rows and stored rows never look alike.** A result fills the place below the editor and has the tabs Results and Raw. A preview has the tab Preview, a frame, a title that says what it is, and no row numbers, because stored rows have no order. After the first run Results and Raw come first, and Preview stays behind them as the last tab, where you can look up a column. The bar of a preview has no Export and no Filter.
+
+**After a run** the results bar says “Billed 1.2 GiB”, before everything else at its right end. In a narrow pane it is the last to go. The status bar names the project that pays.
+
+**Amber in a run** only where you may pay for something you do not get: no answer to Cancel, and a lost network. A cancelled run is neutral.
+
+**Values.** A `TIMESTAMP` has all six digits of its fraction and looks as everywhere. Tandem reads the values from the log of `bq`. If a newer `bq` writes that log differently, rows still come, and each loss is named where it happens: the head of the column says “to the second”, and a cell says “1 of 2 fields is missing”. An empty ARRAY and NULL are both `[]`, in either case, and the tooltip says why.
+
+**The tree.**
+
+- Datasets are like schemas. Tables come by name, then views and the rest, each with its word at the right: view, materialized, external.
+- Daily tables are one row with the number of days. First and last day are in the tooltip, and above the days when it is unfolded: at 256 px there is no room for both in the row. The days lose their front when they are cut, as partitions do.
+- Rows and size are known only after a table was unfolded, so before that nothing stands at the right. “Needs a filter on created_at” stands above the columns.
+- On a column, “partition” and “cluster 1” stand before the type, because the type is cut first. Fields of a STRUCT or ARRAY are one step further in. Deeper than that nothing moves in any further, and the tooltip has the whole path.
+- `⌘C` on the row of daily tables copies the name with `*`, on a day its own name.
+
+**The form.** PostgreSQL and BigQuery are two buttons beside “New source”. Left is what the source is, right what a run may read. “Refuse above” must be at least as much as “Ask above”. A price is never guessed: the field is empty at first, and empty means that no money appears anywhere.
+
+**Agents.** Off is chosen and Draft is greyed with its reason below. This is the one place where a mode is greyed, because other sources have it. “Masked columns…” and “Hide my tabs and results” are not in the menu, and no word about agents stands above the rows.
+
+| Key | Does |
+| --- | --- |
+| `⌘↩`, `⌘.` | Runs, cancels, as everywhere |
+| `F2` | Goes to the error, also before a run |
+| Tab after Run | Reaches the number and shows its tooltip |
+| Enter on a table or a day | Opens its preview and runs nothing |
+| `→` on “Show 100 more”, Enter | Shows them |
+
+**Screen reader.** When typing pauses and the check is done, politely: “Reads 1.2 gibibytes”, “Reads 340 gibibytes, about 2 dollars 8, Run asks first”. At once: “Error in line 2”. Run is read with the number: “Run, reads 1.2 gibibytes”. The question is announced with its title, price and tables. The preview is a table called “Preview of events_20270101, not a result”. A run says “Running in BigQuery” once, then “7 rows, billed 1.2 gibibytes”. Nested values are read as their number of fields or elements, and the viewer has them whole.
 
 ## The first agent, S3
 

@@ -45,4 +45,5 @@ Reading 200 tabs and one of 5 MB at the start takes 19 ms. After a start or an e
 - Other programs can list service and account without unlocking anything. Put no host or name in them. (unverified; gnome-keyring keeps only hashes of them in its file, tested)
 - The dialog of gnome-keyring stays on the screen when the program that asked for it has ended. (tested with `gcr-prompter` 3.41)
 - To try it all without installing anything: `apt-get download gnome-keyring gcr` and their libraries, unpack them with `dpkg -x`, start a `dbus-daemon` with a `servicedir` that starts `gcr-prompter`, and the daemon with `--unlock` or without. The real dialog then appears on Xvfb and takes keys from `xdotool`. (tested)
+- **If the human closes the dialog of a locked keychain,** the call ends with `NoAccess`, and the next call opens the dialog again. So `RemoveSource` with `leave_password` does not ask the keychain at all: the person has just said no. (the keychain tested with the app and gnome-keyring 46.1)
 - macOS ties an entry to the signature of the program that made it. A new unsigned build probably asks the human again. (unverified)

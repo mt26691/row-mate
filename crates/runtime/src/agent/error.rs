@@ -1,14 +1,16 @@
 use serde::Serialize;
-use tandem_core::{AgentMode, Code, Hidden, Reason};
+use tandem_core::{AgentMode, Code, Reason};
+
+use super::Words;
 
 /// What an agent is told if it does not get what it asked for. As JSON it has the form that `MCP.md` describes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentError {
     pub code: Code,
     /// Can name tables and columns, so it is for the agent and not for a log.
-    pub message: Hidden<String>,
+    pub message: Words,
     /// What to do now.
-    pub hint: Hidden<String>,
+    pub hint: Words,
     pub retry: Retry,
 }
 
@@ -23,11 +25,11 @@ pub enum Retry {
 
 impl AgentError {
     /// Every error with this code can be tried again in the same way.
-    pub(super) fn new(code: Code, message: &str, hint: &str) -> Self {
+    pub(super) fn new(code: Code, message: Words, hint: Words) -> Self {
         Self {
             code,
-            message: message.into(),
-            hint: hint.into(),
+            message,
+            hint,
             retry: match code {
                 Code::NotAllowed
                 | Code::NotFound
@@ -102,12 +104,20 @@ impl From<Reason> for AgentError {
                 "The rows of this result are not in memory any more.",
                 "Ask the human to run it again.",
             ),
+            Reason::TabClosed => (
+                "The human has closed this tab.",
+                "Call workspace_context to see what is open.",
+            ),
+            Reason::OlderRun => (
+                "There is a newer run in this tab.",
+                "Call tab_read for the newest one.",
+            ),
             Reason::NotKnown(_) => (
                 "Tandem could not tell what this statement does.",
                 "Show the statement to the human, who can run it.",
             ),
         };
-        Self::new(reason.code(), message, hint)
+        Self::new(reason.code(), message.into(), hint.into())
     }
 }
 
@@ -124,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_log_does_not_get_the_words() {
-        let error = AgentError::new(Code::SyntaxError, "zq-marker", "zq-marker");
+        let error = AgentError::new(Code::SyntaxError, "zq-marker".into(), "zq-marker".into());
         assert!(!format!("{error:?}").contains("zq-marker"));
     }
 }

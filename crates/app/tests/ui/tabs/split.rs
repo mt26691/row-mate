@@ -194,7 +194,7 @@ fn what_is_no_tab_does_not_go_to_the_other_side(cx: &mut TestAppContext) {
     let opened = three().open(cx);
     click(&opened, "sidebar-add", cx);
     press(&opened, &["ctrl-\\"], cx);
-    assert!(there(&opened, "tab-form", cx));
+    assert!(there(&opened, ("tab-form", 1_u64), cx));
     assert_bars(
         &opened,
         "refunds today failed captures daily totals [New source]",
@@ -526,5 +526,5 @@ fn a_split_comes_back_with_both_tabs_on_top_and_the_focus_on_its_side(cx: &mut T
     );
     assert_typing_goes_into(&opened, "slow payouts", cx);
     press(&opened, &["ctrl-1"], cx);
-    assert_focus(&opened, FIRST, cx);
+    crate::sidebar::assert_on(&opened, FIRST, cx);
 }

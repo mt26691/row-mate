@@ -6,7 +6,7 @@ use std::time::Duration;
 use tandem_core::*;
 
 use crate::desk::{
-    CLIENT, Desk, add_source, agent, agents, client, column, config, last_search, open_tab,
+    CLIENT, Desk, add_source, agent, agents, client, column, config, last_search, open_tab, seen,
     set_mode, source, work,
 };
 
@@ -15,11 +15,18 @@ const ONE: SourceId = SourceId::new(1);
 fn with_policy(source: Source, policy: SourcePolicy) -> Desk {
     Desk::with(Stored {
         agents: Ok(StoredAgents {
-            policies: [(source.id, policy.into())].into(),
+            policies: [(source.id, for_it(&source, policy).into())].into(),
             ..agents(AgentMode::Off)
         }),
         ..vec![source].into()
     })
+}
+
+fn for_it(source: &Source, policy: SourcePolicy) -> SourcePolicy {
+    SourcePolicy {
+        given_for: Some(GivenFor::of(source)),
+        ..policy
+    }
 }
 
 fn in_mode(mode: AgentMode) -> SourcePolicy {
@@ -89,7 +96,11 @@ fn a_new_source_does_not_get_the_policy_of_an_old_one() {
 
     let mut desk = Desk::with(Stored {
         agents: Ok(StoredAgents {
-            policies: [(SourceId::new(5), in_mode(AgentMode::Draft).into())].into(),
+            policies: [(
+                SourceId::new(5),
+                for_it(&source(5), in_mode(AgentMode::Draft)).into(),
+            )]
+            .into(),
             ..StoredAgents::default()
         }),
         ..Stored::default()
@@ -202,6 +213,20 @@ fn another_database_is_off_and_keeps_only_what_masks() {
     }
 }
 
+/// The first list makes no table new, because the human is asked about all of them. A table of the other database would be
+/// taken for one that they have seen.
+#[test]
+fn the_tables_of_one_database_are_not_known_in_another() {
+    let mut desk = Desk::with_agent();
+    let search = desk.human(Command::FindMasked { source: ONE }).unwrap();
+    desk.found(ONE, last_search(&search), vec![], &[1, 2])
+        .unwrap();
+    assert!(desk.policy(ONE).tables.is_some());
+    let elsewhere = postgres(|config| config.host = "db.example.com".into());
+    desk.human(change(Environment::Local, elsewhere)).unwrap();
+    assert_eq!(desk.policy(ONE).tables, None);
+}
+
 #[test]
 fn another_role_sees_other_columns_so_they_are_looked_for_again() {
     let mut desk = Desk::with_agent();
@@ -227,9 +252,21 @@ fn a_source_that_is_being_removed_is_off_and_its_policy_goes_with_it() {
     assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
     let opened = desk.send(agent(), open_tab(""));
     assert_eq!(opened, Err(Rejection::UnknownSource));
+    // Somebody wants to know the masked columns meanwhile.
+    let search = Command::FindMasked { source: ONE };
+    assert_eq!(desk.system(search), Err(Rejection::TooLate));
     // It stays, and then so does what the human had allowed.
-    desk.system(removed(Err(StoreError::DiskFull))).unwrap();
+    assert_eq!(desk.policy(ONE).mode, AgentMode::Draft);
+    let stays = desk.system(removed(Err(StoreError::DiskFull))).unwrap();
     assert_eq!(desk.agent_mode(ONE), AgentMode::Draft);
+    last_search(&stays);
+
+    desk.set_mode(1, AgentMode::Off).unwrap();
+    desk.human(remove.clone()).unwrap();
+    let stays = desk.system(removed(Err(StoreError::DiskFull))).unwrap();
+    let is_search = |effect: &Effect| matches!(effect, Effect::FindMasked { .. });
+    assert!(!stays.effects.iter().any(is_search), "nobody waits for it");
+    desk.set_mode(1, AgentMode::Draft).unwrap();
 
     desk.human(remove).unwrap();
     let gone = desk.system(removed(Ok(()))).unwrap();
@@ -282,11 +319,24 @@ fn a_paused_agent_hears_only_that_until_the_human_resumes() {
     desk.send(agent(), open_tab("")).unwrap();
 }
 
+/// Whether there is something to pause is nothing that it may hear.
+#[test]
+fn a_stranger_hears_that_it_is_one_and_not_that_agents_are_paused() {
+    let mut desk = Desk::with_agent();
+    desk.human(Command::PauseAgents { pause: true }).unwrap();
+    let stranger = Actor::Agent {
+        client: ClientId::new(404),
+        label: "a stranger".into(),
+    };
+    let refused = Err(Rejection::Refused(Reason::UnknownClient));
+    assert_eq!(desk.send(stranger, open_tab("")), refused);
+    assert!(desk.snapshot().client(ClientId::new(404)).is_none());
+}
+
 #[test]
 fn a_revoked_agent_is_a_stranger_at_once_and_its_token_leaves_the_disk() {
     let mut desk = Desk::with_agent();
-    desk.system(Command::ClientSeen(Caller::Client(CLIENT)))
-        .unwrap();
+    desk.system(seen(desk.now)).unwrap();
     let revoked = desk
         .human(Command::ClientRevoked { client: CLIENT })
         .unwrap();
@@ -295,8 +345,8 @@ fn a_revoked_agent_is_a_stranger_at_once_and_its_token_leaves_the_disk() {
     assert_eq!(desk.send(agent(), open_tab("")), refused);
     assert_eq!(desk.last_call(CLIENT), None);
     // A call that was on its way.
-    let seen = desk.system(Command::ClientSeen(Caller::Client(CLIENT)));
-    assert_eq!(seen, Err(Rejection::UnknownClient));
+    let late = desk.system(seen(desk.now));
+    assert_eq!(late, Err(Rejection::UnknownClient));
     let token = client().token;
     assert_eq!(desk.snapshot().client_with(&token), None);
 }
@@ -330,13 +380,81 @@ fn an_agent_is_added_and_recognised_by_its_token() {
 }
 
 #[test]
+fn a_token_is_another_one_wherever_it_differs() {
+    let mut desk = Desk::with_agent();
+    for at in 0..32 {
+        let mut bytes = [7; 32];
+        bytes[at] = 8;
+        let token = TokenHash::new(bytes);
+        assert_eq!(desk.snapshot().client_with(&token), None, "byte {at}");
+        let added = desk.human(Command::AddClient {
+            name: "another".into(),
+            token,
+        });
+        let Reply::ClientAdded(id) = added.unwrap().reply else {
+            panic!("it was not added")
+        };
+        assert_eq!(desk.snapshot().client_with(&token), Some(id));
+    }
+}
+
+/// A call is reported later than it came. Until then the human can have made a new token, and would be told that the agent
+/// has it.
+#[test]
+fn a_call_with_the_old_token_says_nothing_about_the_new_one() {
+    let mut desk = Desk::with_agent();
+    let on_its_way = seen(desk.now);
+    desk.wait(Duration::from_secs(1));
+    let token = TokenHash::new([8; 32]);
+    desk.human(Command::ChangeClient {
+        client: CLIENT,
+        name: "an agent".into(),
+        token: Some(token),
+    })
+    .unwrap();
+    desk.wait(Duration::from_secs(1));
+    desk.system(on_its_way).unwrap();
+    assert!(!desk.has_called(CLIENT));
+    assert!(desk.last_call(CLIENT).is_some());
+
+    let at = desk.now;
+    let call = |id, at| Command::ClientSeen(Caller::Client { id, token, at });
+    desk.system(call(CLIENT, at)).unwrap();
+    assert!(desk.has_called(CLIENT));
+    assert_eq!(desk.last_call(CLIENT), Some(at));
+    // One that was reported after a later one.
+    desk.system(seen(Timestamp::from_micros(1))).unwrap();
+    assert_eq!(desk.last_call(CLIENT), Some(at));
+    assert!(desk.has_called(CLIENT));
+}
+
+/// What the audit log says about the last one is enough for that.
+#[test]
+fn after_a_start_a_call_counts_if_it_came_after_the_token() {
+    let since = Timestamp::from_micros(1_000);
+    for (last, has_called) in [(999, false), (1_000, true), (2_000, true)] {
+        let mut stored = agents(AgentMode::Draft);
+        let token_since = since;
+        let client = Client {
+            token_since,
+            ..client()
+        };
+        stored.clients.insert(CLIENT, client.into());
+        let desk = Desk::with(Stored {
+            agents: Ok(stored),
+            last_calls: [(CLIENT, Timestamp::from_micros(last))].into(),
+            ..vec![source(1)].into()
+        });
+        assert_eq!(desk.has_called(CLIENT), has_called, "{last}");
+    }
+}
+
+#[test]
 fn with_a_new_token_the_old_one_is_worth_nothing_and_the_first_call_is_awaited_again() {
     let mut desk = Desk::with_agent();
-    let has_called = |desk: &Desk| desk.has_called(desk.client(CLIENT).unwrap());
-    assert!(!has_called(&desk));
-    desk.system(Command::ClientSeen(Caller::Client(CLIENT)))
-        .unwrap();
-    assert!(has_called(&desk));
+    assert!(!desk.has_called(CLIENT));
+    desk.system(seen(desk.now)).unwrap();
+    assert!(desk.has_called(CLIENT));
     let called = desk.now;
 
     desk.wait(Duration::from_secs(1));
@@ -347,7 +465,7 @@ fn with_a_new_token_the_old_one_is_worth_nothing_and_the_first_call_is_awaited_a
         token: Some(token),
     })
     .unwrap();
-    assert!(!has_called(&desk));
+    assert!(!desk.has_called(CLIENT));
     assert_eq!(desk.last_call(CLIENT), Some(called));
     let snapshot = desk.snapshot();
     assert_eq!(snapshot.client_with(&client().token), None);
@@ -376,20 +494,19 @@ fn another_name_changes_nothing_else() {
 #[test]
 fn a_call_writes_nothing() {
     let mut desk = Desk::with_agent();
-    let seen = desk
-        .system(Command::ClientSeen(Caller::Client(CLIENT)))
-        .unwrap();
-    assert_eq!(seen.events, [Event::AgentsChanged]);
-    assert_eq!(seen.effects, []);
+    let called = desk.system(seen(desk.now)).unwrap();
+    assert_eq!(called.events, [Event::AgentsChanged]);
+    assert_eq!(called.effects, []);
 }
 
 #[test]
 fn wrong_tokens_are_counted_until_there_is_a_minute_without_one() {
     let mut desk = Desk::new();
     let wrong = |desk: &mut Desk, times| {
-        desk.system(Command::ClientSeen(Caller::Stranger { times }))
+        let at = desk.now;
+        desk.system(Command::ClientSeen(Caller::Strangers { times, at }))
             .unwrap();
-        desk.strangers().unwrap()
+        desk.strangers().unwrap().clone()
     };
     let since = desk.now;
     wrong(&mut desk, 1);
@@ -401,6 +518,35 @@ fn wrong_tokens_are_counted_until_there_is_a_minute_without_one() {
     desk.wait(Duration::from_secs(60));
     let one = wrong(&mut desk, 1);
     assert_eq!((one.since, one.times), (desk.now, 1));
+}
+
+#[test]
+fn how_many_wrong_tokens_came_in_the_last_minute_can_be_asked_at_any_time() {
+    let mut desk = Desk::new();
+    let start = desk.now;
+    for _ in 0..20 {
+        let at = desk.now;
+        desk.system(Command::ClientSeen(Caller::Strangers { times: 1, at }))
+            .unwrap();
+        desk.wait(Duration::from_secs(10));
+    }
+    let strangers = desk.strangers().unwrap();
+    assert_eq!(strangers.times, 20);
+    let after = |seconds| start + Duration::from_secs(seconds);
+    for (now, times) in [(190, 6), (199, 6), (200, 5), (249, 1), (250, 0)] {
+        let asked = strangers.in_the_minute_before(after(now));
+        assert_eq!(asked, times, "after {now} s");
+    }
+    // Two in one second are kept together, or a program that guesses would fill the memory.
+    let mut desk = Desk::new();
+    for _ in 0..1_000 {
+        desk.now = desk.now + Duration::from_millis(1);
+        let at = desk.now;
+        desk.system(Command::ClientSeen(Caller::Strangers { times: 7, at }))
+            .unwrap();
+    }
+    let strangers = desk.strangers().unwrap();
+    assert_eq!(strangers.in_the_minute_before(desk.now), 7_000);
 }
 
 // ------------------------------------------------------------ when the disk fails
@@ -480,6 +626,200 @@ fn agents_stop_while_nothing_can_be_recorded() {
     assert_eq!(desk.agents_state(), AgentsState::Paused);
 }
 
+/// The human has closed something, and the next start would open it again. Nobody may find that out by themselves.
+#[test]
+fn what_was_closed_and_not_saved_is_named_until_it_is() {
+    let not_saved = || Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+    let close = |mask: bool| {
+        let columns = vec![(column(1, 1, "note"), MaskWish::Mask)];
+        let source = ONE;
+        let with_token = Command::ChangeClient {
+            client: CLIENT,
+            name: "renamed".into(),
+            token: Some(TokenHash::new([8; 32])),
+        };
+        let mut all = vec![
+            (
+                Command::ClientRevoked { client: CLIENT },
+                ComesBack::Client("an agent".into()),
+            ),
+            (with_token, ComesBack::OldToken("renamed".into())),
+            (Command::PauseAgents { pause: true }, ComesBack::AllOfThem),
+            (
+                set_mode(1, AgentMode::Off, false),
+                ComesBack::Source(source),
+            ),
+            (
+                Command::SetSharing {
+                    source,
+                    shares_work: false,
+                },
+                ComesBack::Source(source),
+            ),
+        ];
+        let seen = vec![];
+        let set = Command::SetMasks {
+            source,
+            columns,
+            seen,
+        };
+        all.extend(mask.then_some((set, ComesBack::Source(source))));
+        all
+    };
+    for (command, named) in close(true) {
+        let mut desk = Desk::with_agent();
+        let closed = desk.human(command).unwrap();
+        assert_eq!(desk.comes_back(), [], "it is being saved");
+        let failed = desk.system(not_saved()).unwrap();
+        assert_eq!(failed.events, [Event::AgentsChanged]);
+        assert_eq!(desk.comes_back(), [named]);
+
+        let agents = saved(&closed).clone();
+        let works = Command::AgentStorageChanged(StorageState::Works);
+        desk.system(Command::AgentsSaved(agents)).unwrap();
+        assert_eq!(desk.comes_back(), []);
+        desk.system(works).unwrap();
+        assert_eq!(
+            desk.agents_state() == AgentsState::Paused,
+            desk.are_agents_paused()
+        );
+    }
+    // While it cannot be saved already.
+    for (command, named) in close(false) {
+        let mut desk = Desk::with_agent();
+        desk.system(not_saved()).unwrap();
+        assert_eq!(desk.comes_back(), []);
+        let closed = desk.human(command).unwrap();
+        assert!(closed.events.contains(&Event::AgentsChanged));
+        assert_eq!(desk.comes_back(), [named]);
+    }
+}
+
+#[test]
+fn of_all_that_comes_back_a_revoked_agent_is_named_first() {
+    let mut desk = Desk::with_agent();
+    let other = TokenHash::new([8; 32]);
+    let Reply::ClientAdded(second) = desk.human(add_client(9)).unwrap().reply else {
+        panic!("it was not added")
+    };
+    let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+    desk.system(failed).unwrap();
+    desk.set_mode(1, AgentMode::Off).unwrap();
+    desk.human(Command::PauseAgents { pause: true }).unwrap();
+    desk.human(Command::ChangeClient {
+        client: second,
+        name: "Claude Code".into(),
+        token: Some(other),
+    })
+    .unwrap();
+    desk.human(Command::ClientRevoked { client: CLIENT })
+        .unwrap();
+    let expected = [
+        ComesBack::Client("an agent".into()),
+        ComesBack::OldToken("Claude Code".into()),
+        ComesBack::AllOfThem,
+        ComesBack::Source(ONE),
+    ];
+    assert_eq!(desk.comes_back(), expected);
+}
+
+/// What only opens something is lost with the app, and that does no harm.
+#[test]
+fn what_was_opened_and_not_saved_is_no_reason_to_ask() {
+    let mut desk = Desk::with_agent();
+    let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+    desk.system(failed).unwrap();
+    desk.human(Command::SetMasks {
+        source: ONE,
+        columns: vec![(column(1, 1, "email"), MaskWish::Show)],
+        seen: vec![],
+    })
+    .unwrap();
+    desk.human(Command::ChangeClient {
+        client: CLIENT,
+        name: "renamed".into(),
+        token: None,
+    })
+    .unwrap();
+    assert_eq!(desk.comes_back(), []);
+}
+
+/// Of a save that failed, some of it can have reached the disk.
+#[test]
+fn an_agent_that_was_added_and_revoked_while_nothing_was_saved_for_sure_is_named() {
+    let mut desk = Desk::new();
+    let Reply::ClientAdded(client) = desk.human(add_client(1)).unwrap().reply else {
+        panic!("it was not added")
+    };
+    let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+    desk.system(failed).unwrap();
+    desk.human(Command::ClientRevoked { client }).unwrap();
+    assert_eq!(desk.comes_back(), [ComesBack::Client("Claude Code".into())]);
+}
+
+/// Without this, agents would be stopped for good.
+#[test]
+fn what_cannot_be_read_can_be_started_over_by_the_human_with_everything_off() {
+    let mut desk = Desk::with(Stored {
+        agents: Err(StoreError::NotReadable),
+        ..vec![source(1)].into()
+    });
+    let over = Command::StartAgentsOver;
+    let applied = desk.human(over.clone()).unwrap();
+    assert!(applied.events.contains(&Event::AgentsChanged));
+    assert_eq!(**saved(&applied), StoredAgents::default());
+    assert_eq!(desk.agents_state(), AgentsState::Allowed);
+    assert_eq!(desk.clients().count(), 0);
+    assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
+    assert_eq!(*desk.policy(ONE), SourcePolicy::at_first());
+    desk.human(add_client(1)).unwrap();
+    desk.set_mode(1, AgentMode::Draft).unwrap();
+    // Twice would take away what the human has decided since.
+    assert_eq!(desk.human(over), Err(Rejection::TooLate));
+}
+
+#[test]
+fn the_policy_of_a_source_that_is_not_stored_waits_for_it() {
+    let mut desk = Desk::with_agent();
+    let Reply::SourceAdded(new) = desk.human(add_source(None)).unwrap().reply else {
+        panic!("it was not added")
+    };
+    let on = set_mode(new.number(), AgentMode::Draft, false);
+    let on = desk.human(on).unwrap();
+    assert!(!saves_agents(&on), "{on:?}");
+    assert_eq!(desk.agent_mode(new), AgentMode::Draft);
+    // Something else is saved meanwhile, and the disk refuses the source.
+    let paused = desk.human(Command::PauseAgents { pause: true }).unwrap();
+    assert!(!saved(&paused).policies.contains_key(&new));
+    let is_saved = |saved| Command::SourceChanged {
+        source: new,
+        change: SourceChange::Saved(saved),
+    };
+    let refused = desk.system(is_saved(false)).unwrap();
+    assert!(!saves_agents(&refused));
+    let stored = desk.system(is_saved(true)).unwrap();
+    assert_eq!(saved(&stored).policies[&new].mode, AgentMode::Draft);
+    // The policy of one that was there stays on the disk, whatever becomes of a change of it.
+    let one = |saved| Command::SourceChanged {
+        source: ONE,
+        change: SourceChange::Saved(saved),
+    };
+    desk.system(one(false)).unwrap();
+    let again = desk.human(Command::PauseAgents { pause: false }).unwrap();
+    assert!(saved(&again).policies.contains_key(&ONE));
+}
+
+/// What the start has taken back would be there again at the next one.
+#[test]
+fn what_a_start_has_closed_is_saved_with_the_first_change() {
+    let mut desk = started_with(production(), &agents(AgentMode::Draft));
+    assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
+    let tab = desk.human(open_tab("")).unwrap();
+    assert_eq!(saved(&tab).policies[&ONE].mode, AgentMode::Off);
+    let again = desk.human(open_tab("")).unwrap();
+    assert!(!saves_agents(&again));
+}
+
 #[test]
 fn a_change_is_saved_once_and_before_the_tabs() {
     let mut desk = Desk::with_agent();
@@ -501,4 +841,84 @@ fn a_change_is_saved_once_and_before_the_tabs() {
     assert_eq!(again.unwrap().effects, []);
     let closed = desk.human(Command::CloseTab { tab }).unwrap();
     assert!(!saves_agents(&closed), "{:?}", work(&closed));
+}
+
+// ------------------------------------------------------------ when the app ends between two saves
+
+/// The source and its policy are saved one after the other, in any order. This is the start after only one of them has
+/// reached the disk.
+fn started_with(source: Source, agents: &StoredAgents) -> Desk {
+    Desk::with(Stored {
+        agents: Ok(agents.clone()),
+        ..vec![source].into()
+    })
+}
+
+#[test]
+fn what_was_allowed_for_one_database_does_not_hold_for_another_after_a_crash() {
+    let (hidden, open) = (column(1, 1, "note"), column(1, 2, "email"));
+    let mut desk = Desk::with_agent();
+    let before = Source::clone(desk.source(ONE).unwrap());
+    let allowed = desk
+        .human(Command::SetMasks {
+            source: ONE,
+            columns: vec![
+                (hidden.clone(), MaskWish::Mask),
+                (open.clone(), MaskWish::Show),
+            ],
+            seen: vec![],
+        })
+        .unwrap();
+    let allowed = saved(&allowed).clone();
+    let elsewhere = postgres(|config| config.host = "db.example.com".into());
+    let moved = desk.human(change(Environment::Local, elsewhere)).unwrap();
+    let after = Source::clone(desk.source(ONE).unwrap());
+
+    let both = started_with(before.clone(), &allowed);
+    assert_eq!(both.agent_mode(ONE), AgentMode::Draft);
+    assert!(both.policy(ONE).masks.is_shown(&open));
+    for (source, agents) in [(after, &allowed), (before, saved(&moved))] {
+        let desk = started_with(source, agents);
+        assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
+        assert_eq!(desk.policy(ONE).mode, AgentMode::Off);
+        assert_eq!(desk.policy(ONE).tables, None);
+        let masks = desk.policy(ONE).masks.clone();
+        assert!(masks.reason(&hidden).is_some(), "it only hides more");
+        assert!(masks.reason(&open).is_some(), "it is another column");
+    }
+}
+
+/// The human was asked about production, or was not. Another label later must not bring back what was allowed before.
+#[test]
+fn what_was_allowed_under_another_label_does_not_come_back_after_a_crash() {
+    let mut desk = Desk::with_agent();
+    let local = desk
+        .human(Command::SetSharing {
+            source: ONE,
+            shares_work: false,
+        })
+        .unwrap();
+    let local = saved(&local).clone();
+    desk.human(change(Environment::Production, config()))
+        .unwrap();
+    desk.human(set_mode(1, AgentMode::Draft, true)).unwrap();
+    let asked = desk
+        .human(Command::SetSharing {
+            source: ONE,
+            shares_work: true,
+        })
+        .unwrap();
+    let asked = saved(&asked).clone();
+    assert!(asked.policies[&ONE].for_production);
+
+    for (now, agents, next) in [
+        (production(), &local, Environment::Local),
+        (source(1), &asked, Environment::Production),
+    ] {
+        let mut desk = started_with(now, agents);
+        assert_eq!(desk.agent_mode(ONE), AgentMode::Off);
+        assert!(!desk.policy(ONE).for_production);
+        desk.human(change(next, config())).unwrap();
+        assert_eq!(desk.agent_mode(ONE), AgentMode::Off, "{next:?}");
+    }
 }

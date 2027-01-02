@@ -2,7 +2,7 @@
 
 use tandem_core::*;
 
-use crate::desk::{Desk, client, column, open_tab, relation, source};
+use crate::desk::{CLIENT, Desk, column, open_tab, relation, source};
 
 const ONE: SourceId = SourceId::new(1);
 
@@ -104,6 +104,21 @@ fn other_masks_take_the_result_back_until_it_was_checked_with_them() {
     assert_eq!(answer(&mut desk, run, first), Err(Rejection::TooLate));
 }
 
+/// The one that is under way looks with masks that do not hold any more.
+#[test]
+fn other_masks_order_another_check_also_while_one_is_under_way() {
+    let mut desk = Desk::with_agent();
+    let tab = desk.open("SELECT 1");
+    let run = desk.paused(tab);
+    let first = desk.order(run).unwrap();
+    let applied = mask_a_column(&mut desk);
+    let is_check = |effect: &&Effect| matches!(effect, Effect::CheckResult { .. });
+    assert_eq!(applied.effects.iter().filter(is_check).count(), 1);
+    assert!(desk.order(run).unwrap() > first);
+    assert_eq!(answer(&mut desk, run, first), Err(Rejection::TooLate));
+    assert_eq!(for_agents(&desk, run), Err(Reason::BeingChecked));
+}
+
 #[test]
 fn a_check_without_an_answer_shares_nothing_and_can_be_tried_again() {
     let mut desk = Desk::with_agent();
@@ -190,6 +205,8 @@ fn every_reason_has_a_word_of_the_protocol() {
         (Reason::CheckFailed, "not_shared"),
         (Reason::ColumnsNotKnown, "source_unavailable"),
         (Reason::RowsGone, "stale_result"),
+        (Reason::TabClosed, "stale_result"),
+        (Reason::OlderRun, "stale_result"),
         (Reason::NotKnown([relation].into()), "not_allowed"),
     ] {
         assert_eq!(of(reason), word);
@@ -210,5 +227,5 @@ fn the_human_never_waits_for_a_check() {
     // And the answer may come after the end.
     desk.checked(run).unwrap();
     assert!(for_agents(&desk, run).is_ok());
-    assert!(!desk.has_called(&client()));
+    assert!(!desk.has_called(CLIENT));
 }

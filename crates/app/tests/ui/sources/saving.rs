@@ -1,9 +1,12 @@
 //! What is said about the source and its password once it was added.
 
-use super::{fill, filled, says, sources};
-use crate::support::{Given, Opened, has_focus};
+use super::{fill, filled, says, sources, value};
+use crate::{
+    support::{Given, Opened, has_focus},
+    tabs::{choose, there},
+};
 use gpui_kit::{TestAppContext, test::TestWindowExt};
-use tandem_core::{Command, SourceStore};
+use tandem_core::{Command, SourceConfig, SourceStore};
 
 const PASSWORD: &str = "tr0ub4dor";
 
@@ -13,7 +16,7 @@ fn save(opened: &Opened, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_form_says_what_became_of_it_and_can_no_longer_be_changed(cx: &mut TestAppContext) {
+fn the_form_says_what_became_of_it_and_is_the_form_of_that_source_now(cx: &mut TestAppContext) {
     let opened = filled(Given::new(), cx);
     save(&opened, cx);
     let added = says(&opened, cx, "form-added").unwrap();
@@ -21,33 +24,71 @@ fn the_form_says_what_became_of_it_and_can_no_longer_be_changed(cx: &mut TestApp
         added.starts_with("orders-dev is in the sidebar."),
         "{added}"
     );
-    assert_eq!(says(&opened, cx, "tab-form").unwrap(), "orders-dev");
+    assert_eq!(
+        says(&opened, cx, ("tab-form", 1_u64)).unwrap(),
+        "orders-dev"
+    );
     assert_eq!(opened.store.sources().unwrap().readable.len(), 1);
-    fill(&opened, cx, "form-host", "other");
-    assert_eq!(super::value(&opened, cx, "form-host"), "db.example.com");
     let row = ("source", sources(&opened, cx)[0].id.number());
-    opened.look(cx, |window, cx| {
-        window.click(("form-environment", 0usize), cx);
-        window.click(("form-environment", 1usize), cx);
-        assert_eq!(
-            window.find(("form-environment", 1usize)).selected(),
-            Some(true)
-        );
-        assert!(
-            window.try_find("form-address").is_none(),
-            "nothing is left to fill"
-        );
+    opened.look(cx, |window, _| {
         assert_eq!(window.find(row).selected(), Some(true));
         assert_eq!(
             window.find(("status", 0usize)).label(),
             Some("No tab open"),
             "it is saved"
         );
-        window.click("form-close", cx);
+        assert_eq!(window.find("form-save").label(), Some("Save changes"));
+        assert_eq!(window.find("form-save").disabled(), Some(true));
     });
+    fill(&opened, cx, "form-host", "other.example.com");
+    save(&opened, cx);
+    let changed = sources(&opened, cx);
+    assert_eq!(changed.len(), 1, "it is the same one");
+    let SourceConfig::Postgres(config) = &changed[0].config;
+    assert_eq!(config.host, "other.example.com");
+    assert_eq!(says(&opened, cx, "form-added").unwrap(), "Saved.");
+    opened.click("form-close", cx);
     opened.look(cx, |window, _| {
         assert!(window.try_find("form").is_none());
         assert!(window.try_find(row).is_some());
+    });
+}
+
+/// Who adds five sources would have five forms to close.
+#[gpui_kit::test]
+fn the_form_of_an_added_source_makes_room_for_the_next_one(cx: &mut TestAppContext) {
+    let opened = filled(Given::new(), cx);
+    save(&opened, cx);
+    opened.click("sidebar-add", cx);
+    assert_eq!(value(&opened, cx, "form-label"), "");
+    assert!(!there(&opened, ("tab-form", 1_u64), cx));
+    assert!(there(&opened, ("tab-form", 2_u64), cx));
+
+    // One that somebody has changed meanwhile, or opened on purpose, stays.
+    let opened = filled(Given::new(), cx);
+    save(&opened, cx);
+    fill(&opened, cx, "form-schema", "billing");
+    opened.click("sidebar-add", cx);
+    assert!(there(&opened, ("tab-form", 1_u64), cx));
+    let opened = Given::new().source("orders-dev").open(cx);
+    opened.click(("source", 1_u64), cx);
+    opened.press("secondary-1 shift-f10", cx);
+    choose(&opened, "Edit…", cx);
+    opened.click("sidebar-add", cx);
+    assert!(there(&opened, ("tab-form", 1_u64), cx));
+    assert!(there(&opened, ("tab-form", 2_u64), cx));
+}
+
+/// Who changes something and then opens a tab would lose it otherwise.
+#[gpui_kit::test]
+fn a_form_with_changes_stays_when_its_tab_is_opened(cx: &mut TestAppContext) {
+    let opened = filled(Given::new(), cx);
+    save(&opened, cx);
+    fill(&opened, cx, "form-schema", "billing");
+    opened.click("form-open", cx);
+    opened.look(cx, |window, _| {
+        assert!(has_focus(window, "editor"));
+        assert!(window.try_find(("tab-form", 1_u64)).is_some());
     });
 }
 
@@ -80,7 +121,7 @@ fn a_keychain_that_refuses_is_told_and_can_be_asked_again(cx: &mut TestAppContex
         says(&opened, cx, "form-password-place").unwrap(),
         "Until you quit"
     );
-    let told = says(&opened, cx, "form-keychain").unwrap();
+    let told = says(&opened, cx, "form-password-fate").unwrap();
     assert!(
         told.contains("did not let Tandem use the keychain"),
         "{told}"
@@ -117,7 +158,7 @@ fn a_label_that_was_taken_in_the_meantime_is_told(cx: &mut TestAppContext) {
     let other = Command::AddSource {
         name: "ORDERS-dev".into(),
         environment: tandem_core::Environment::Local,
-        config: tandem_core::SourceConfig::Postgres(config),
+        config: SourceConfig::Postgres(config),
         password: None,
         group: None,
     };

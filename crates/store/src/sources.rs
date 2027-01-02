@@ -81,7 +81,8 @@ impl SourceStore for Store {
 }
 
 impl Store {
-    fn account(&self, source: SourceId) -> String {
+    /// Under which account the keychain has the password of this source. Only for a person who has to look for it there.
+    pub fn account(&self, source: SourceId) -> String {
         format!("{}/{source}", self.keychain_name)
     }
 }

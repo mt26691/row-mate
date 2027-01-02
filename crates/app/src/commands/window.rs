@@ -37,5 +37,6 @@ pub const SIDEBAR: Command = Command {
 };
 
 pub(super) fn handle(cx: &mut App) {
+    // The window takes it first, and asks if something would be lost.
     cx.on_action(|_: &Quit, cx| cx.quit());
 }

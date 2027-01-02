@@ -14,8 +14,8 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, Render, TestAppContext, VisualTestContext,
-    Window, test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, ElementId, Entity, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, Render, TestAppContext, VisualTestContext, Window, test::TestWindowExt,
 };
 use std::{
     cell::Cell,
@@ -29,8 +29,8 @@ use tandem_app::{
 };
 use tandem_core::{
     ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored,
-    StoredWorkspace, Tab, TabId, TlsMode, WindowPlace,
+    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, Stored, StoredSources,
+    StoredWorkspace, Tab, TabId, TlsMode, Unreadable, UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
 use tandem_testkit::{FakeConnector, policy::Gate};
@@ -40,6 +40,7 @@ pub struct Given {
     pub connector: FakeConnector,
     pub store: MemoryStore,
     sources: Vec<Source>,
+    unreadable: Vec<UnreadableSource>,
     stored: StoredWorkspace,
     set_aside: Option<SetAside>,
 }
@@ -50,6 +51,7 @@ impl Given {
             connector: FakeConnector::new(),
             store: MemoryStore::default(),
             sources: Vec::new(),
+            unreadable: Vec::new(),
             stored: StoredWorkspace::default(),
             set_aside: None,
         }
@@ -62,13 +64,37 @@ impl Given {
 
     pub fn source_of(mut self, name: &str, environment: Environment) -> Self {
         self.sources.push(Source {
-            id: SourceId::new(self.sources.len() as u64 + 1),
+            id: self.next_source(),
             name: name.into(),
             environment,
             config: SourceConfig::Postgres(config("localhost")),
             password: PasswordState::NotGiven,
             group: None,
         });
+        self
+    }
+
+    /// One that a newer version has stored. It counts like any other.
+    pub fn unreadable(mut self, name: &str, environment: Option<Environment>) -> Self {
+        self.unreadable.push(UnreadableSource {
+            id: self.next_source(),
+            name: name.to_owned().into(),
+            environment,
+            group: None,
+            why: Unreadable::Config,
+        });
+        self
+    }
+
+    fn next_source(&self) -> SourceId {
+        SourceId::new((self.sources.len() + self.unreadable.len()) as u64 + 1)
+    }
+
+    /// The keychain has the password of the source that was given last.
+    pub fn password(mut self, password: &str) -> Self {
+        let source = self.sources.last_mut().unwrap();
+        source.password = PasswordState::InKeychain;
+        self.store.keep_password(source.id, password);
         self
     }
 
@@ -124,6 +150,7 @@ impl Given {
             revision: Revision::FIRST,
             run: Some(RunId::new(1_000 + number)),
             no_run: NoRun::Never,
+            opened_by: None,
         };
         tab.into()
     }
@@ -145,7 +172,10 @@ impl Given {
         let (runtime, answers) = Runtime::start(tokio.handle(), parts);
         let wiring = Wiring {
             stored: Stored {
-                sources: self.sources.clone().into(),
+                sources: StoredSources {
+                    readable: self.sources.clone(),
+                    unreadable: self.unreadable.clone(),
+                },
                 workspace: self.stored.clone(),
                 set_aside: self.set_aside.clone(),
                 ..Stored::default()
@@ -154,6 +184,7 @@ impl Given {
             answers,
             ids,
             gate: Box::new(Gate),
+            account: Box::new(|source| format!("3f00c9/{source}")),
         };
         (wiring, tokio)
     }
@@ -254,6 +285,32 @@ impl Opened {
         .unwrap()
     }
 
+    /// Presses keys as the window gets them from the system. The kit's own way draws before anybody has heard what a key
+    /// did, and then the focus can be on something that is gone already.
+    pub fn press(&self, keys: &str, cx: &mut TestAppContext) {
+        self.look(cx, |_, _| ());
+        let os = cx.read(|cx| cx.platform_info().os);
+        let mut window = VisualTestContext::from_window(self.window, cx);
+        for key in keys.split(' ') {
+            let keystroke = Keystroke::parse_with_os(key, os).unwrap();
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            // A button acts when its key goes up again.
+            window.simulate_event(KeyUpEvent { keystroke });
+        }
+        self.settle(cx);
+    }
+
+    /// Clicks on the middle of an element, in the same way.
+    pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+        let at = self.look(cx, |window, _| window.find(id).bounds().center());
+        VisualTestContext::from_window(self.window, cx).simulate_click(at, Modifiers::none());
+        self.settle(cx);
+    }
+
     /// A command of the human that has no button yet.
     pub fn send(&self, cx: &mut TestAppContext, command: Command) -> Result<Reply, Rejection> {
         self.desk.update(cx, |desk, cx| desk.send(command, cx))
@@ -286,11 +343,30 @@ impl Opened {
         self.settle(cx);
     }
 
+    /// What a screen reader gets: `nodes` by a short id, and the id of the one it is on as `active_descendant_focus`.
+    pub fn for_screen_reader(&self, cx: &mut TestAppContext) -> serde_json::Value {
+        VisualTestContext::from_window(self.window, cx).simulate_accessibility_activation();
+        let tree = self.look(cx, |window, _| window.debug_a11y_tree_json());
+        serde_json::from_str(&tree.unwrap()).unwrap()
+    }
+
     /// As if the human had closed it.
     pub fn close_window(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, _| window.remove_window())
             .unwrap();
         self.settle(cx);
+    }
+
+    /// As if the human had pressed the button of the window manager. Returns whether the window lets go.
+    pub fn wants_to_close(&self, cx: &mut TestAppContext) -> bool {
+        self.look(cx, |_, _| ());
+        let lets_go = VisualTestContext::from_window(self.window, cx).simulate_close();
+        self.settle(cx);
+        lets_go
+    }
+
+    pub fn is_open(&self, cx: &mut TestAppContext) -> bool {
+        cx.update_window(self.window, |_, _, _| ()).is_ok()
     }
 
     /// As if the human had gone to the window of another program.
@@ -335,4 +411,9 @@ pub fn config(host: &str) -> PostgresConfig {
 /// Whether the next key goes to this element.
 pub fn has_focus(window: &Window, id: impl Into<ElementId>) -> bool {
     window.find(id).focused() == Some(true)
+}
+
+/// Whether the next key goes to this row of the schema tree. The tree has the focus, and a row in it is selected.
+pub fn is_on(window: &Window, id: impl Into<ElementId>) -> bool {
+    has_focus(window, "sources") && window.find(id).selected() == Some(true)
 }

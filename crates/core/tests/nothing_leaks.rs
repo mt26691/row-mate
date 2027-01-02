@@ -83,7 +83,10 @@ fn run() -> Run {
         )))),
         tally: Tally::default(),
         evicted: false,
-        check: ResultCheck::NotWanted,
+        check: ResultCheck::Done(Arc::new(Checked {
+            masks: MaskPlan::Columns(vec![ColumnMask::Masked([Origin::Column(column())].into())]),
+            facts: facts(),
+        })),
         created_at: Timestamp::from_micros(0),
         started_at: None,
         finished_at: None,
@@ -101,6 +104,7 @@ fn tab() -> Tab {
         revision: Revision::FIRST,
         run: None,
         no_run: NoRun::Never,
+        opened_by: Some(ClientId::new(7)),
     }
 }
 
@@ -163,8 +167,10 @@ fn agents() -> StoredAgents {
         token_since: Timestamp::from_micros(0),
     };
     let policy = SourcePolicy {
+        given_for: Some(GivenFor::of(&source())),
         mode: AgentMode::Draft,
         for_production: true,
+        masks: masks().into(),
         ..SourcePolicy::at_first()
     };
     StoredAgents {
@@ -177,8 +183,147 @@ fn agents() -> StoredAgents {
 fn order() -> CheckOrder {
     CheckOrder {
         number: 1,
-        masks: SourcePolicy::at_first().masks,
+        masks: masks().into(),
     }
+}
+
+fn relation() -> RelationRef {
+    RelationRef {
+        number: Some(1),
+        schema: Some(MARKER.into()),
+        name: MARKER.into(),
+    }
+}
+
+fn column() -> ColumnRef {
+    ColumnRef {
+        relation: relation(),
+        number: Some(1),
+        name: MARKER.into(),
+    }
+}
+
+/// Of something that has no numbers.
+fn field() -> ColumnRef {
+    ColumnRef {
+        relation: RelationRef {
+            number: None,
+            ..relation()
+        },
+        number: None,
+        name: MARKER.into(),
+    }
+}
+
+fn mask_rules() -> Vec<MaskRule> {
+    let since = Timestamp::from_micros(0);
+    vec![
+        MaskRule::Masked { since },
+        MaskRule::Shown { since },
+        MaskRule::HadName {
+            name: MARKER.into(),
+            until: Some(since),
+        },
+    ]
+}
+
+fn masks() -> Masks {
+    let rules = mask_rules().into_iter().enumerate();
+    let rules = rules.map(|(at, rule)| ColumnRule {
+        column: ColumnRef {
+            number: Some(at as u32 + 1),
+            ..column()
+        },
+        rule,
+    });
+    Masks::new(NameRule::default(), rules)
+}
+
+fn mask_list() -> MaskList {
+    let why = vec![
+        MaskReason::Name("email".into()),
+        MaskReason::ByHand {
+            since: Timestamp::from_micros(0),
+        },
+        MaskReason::HadName {
+            name: MARKER.into(),
+            until: None,
+        },
+        MaskReason::Copy {
+            of: field(),
+            how: CopiedBy::View,
+        },
+        MaskReason::NotKnown,
+    ];
+    for reason in &why {
+        match reason {
+            MaskReason::Name(_)
+            | MaskReason::ByHand { .. }
+            | MaskReason::HadName { .. }
+            | MaskReason::Copy { .. }
+            | MaskReason::NotKnown => {}
+        }
+    }
+    MaskList {
+        at: Timestamp::from_micros(0),
+        masked: vec![MaskedColumn {
+            column: column(),
+            why,
+        }],
+        tables: vec![relation()],
+    }
+}
+
+/// Every name that a statement can have, in every place where one can stand.
+fn facts() -> StatementFacts {
+    let code = || CodeRef {
+        number: 1,
+        signature: MARKER.into(),
+    };
+    let setting = UnknownPart::Setting(Some(MARKER.into()));
+    let unknown = [
+        UnknownPart::Function(code()),
+        UnknownPart::Operator(code()),
+        UnknownPart::Type(code()),
+        UnknownPart::Relation(relation()),
+        setting,
+    ];
+    let mut facts = StatementFacts::not_known(UnknownPart::Tree);
+    facts.unknown = unknown.into();
+    let of = Origin::Column(column());
+    let origins: Origins = [
+        Origin::Column(column()),
+        Origin::JsonKey {
+            column: Some(field()),
+            key: Some(MARKER.into()),
+        },
+    ]
+    .into();
+    facts.side_effects = [
+        SideEffect::Deletes(relation()),
+        SideEffect::Changes(relation()),
+        SideEffect::Trigger {
+            on: relation(),
+            name: MARKER.into(),
+        },
+    ]
+    .into();
+    facts.relations = [relation()].into();
+    facts.other_uses = [MaskedUse {
+        of,
+        how: UsedFor::Other,
+    }]
+    .into();
+    facts.parameters = [(1, ParameterUse::Compared([column()].into()))].into();
+    facts.fills = [(column(), Output::Made(origins.clone()))].into();
+    facts.outputs = Outputs::Columns(vec![
+        Output::Clean,
+        Output::Plain(origins.clone()),
+        Output::Made(origins.clone()),
+        Output::Json(origins),
+        Output::Unknown,
+    ]);
+    facts
 }
 
 fn agent() -> Actor {
@@ -337,7 +482,13 @@ fn commands() -> Vec<Command> {
         Command::ClientRevoked {
             client: ClientId::new(7),
         },
-        Command::ClientSeen(Caller::Client(ClientId::new(7))),
+        Command::ClientSeen(Caller::Client {
+            id: ClientId::new(7),
+            token: token(),
+            at: Timestamp::from_micros(0),
+        }),
+        Command::AgentsSaved(Arc::new(agents())),
+        Command::StartAgentsOver,
         Command::PauseAgents { pause: true },
         Command::SetAgentMode {
             source,
@@ -350,8 +501,8 @@ fn commands() -> Vec<Command> {
         },
         Command::SetMasks {
             source,
-            columns: vec![],
-            seen: vec![],
+            columns: vec![(column(), MaskWish::Mask), (field(), MaskWish::Show)],
+            seen: vec![1],
         },
         Command::FindMasked { source },
         Command::CheckResult { run },
@@ -371,6 +522,18 @@ fn commands() -> Vec<Command> {
                 order: 1,
                 found: Err(RunError::Connect(connect_error())),
             },
+        },
+        Command::SourceChanged {
+            source,
+            change: SourceChange::MaskedColumns {
+                order: 1,
+                found: Ok(FoundColumns::new(&order(), mask_list())),
+            },
+        },
+        Command::ResultChecked {
+            run,
+            order: 1,
+            facts: Some(Box::new(facts())),
         },
     ];
     all.extend(
@@ -417,6 +580,8 @@ fn commands() -> Vec<Command> {
             | Command::ChangeClient { .. }
             | Command::ClientRevoked { .. }
             | Command::ClientSeen(_)
+            | Command::AgentsSaved(_)
+            | Command::StartAgentsOver
             | Command::PauseAgents { .. }
             | Command::SetAgentMode { .. }
             | Command::SetSharing { .. }
@@ -524,6 +689,7 @@ fn rejections() -> Vec<Rejection> {
         Rejection::NotOffered,
         Rejection::AsksFirst,
         Rejection::Refused(Reason::Paused),
+        Rejection::Refused(Reason::NotKnown(facts().unknown)),
     ];
     for rejection in &all {
         match rejection {
@@ -620,7 +786,13 @@ fn what_the_workspace_holds_hides_them() {
     let workspace = Workspace::new(stored);
     assert_clean("the workspace", format!("{workspace:?}"));
     let snapshot = workspace.snapshot();
-    assert_eq!((snapshot.sources().len(), snapshot.tabs().len()), (1, 1));
+    assert_eq!(
+        (
+            snapshot.sources().len(),
+            snapshot.tabs(ClientId::new(7)).count()
+        ),
+        (1, 1)
+    );
     assert_clean("what agents see", format!("{snapshot:?}"));
 }
 

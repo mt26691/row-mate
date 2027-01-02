@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::{
     AgentMode, Caller, CancelReason, CheckOrder, ClientId, ColumnRef, CommandId, Environment,
-    GroupName, Hidden, Layout, MaskList, MaskWish, PasswordAnswer, PasswordChange,
+    FoundColumns, GroupName, Hidden, Layout, MaskWish, PasswordAnswer, PasswordChange,
     PasswordQuestion, PasswordState, Reason, Revision, Run, RunEnd, RunError, RunId, RunLimits,
     RunTarget, Secret, Selection, Side, Source, SourceConfig, SourceId, StatementFacts,
     StorageState, StoreError, StoredAgents, StoredSources, StoredWorkspace, TabId, TabText, Tally,
@@ -73,7 +73,7 @@ pub enum Command {
     /// source has no password any more, unless a new one comes with it. Closes no connection, see
     /// [`SessionState`](crate::SessionState). The name and the environment count at once. The group stays:
     /// [`Self::SetGroup`] has that, so that a form which was open for a while does not bring back a group that was
-    /// renamed meanwhile.
+    /// renamed meanwhile. What the disk refused is saved once more, also if nothing is different.
     ///
     /// Copying a source needs no command of its own. It is [`Self::AddSource`] with what the human left in the form and
     /// with the group, but without the password, because that could go to another host.
@@ -110,7 +110,7 @@ pub enum Command {
     /// [`Removal`]: crate::Removal
     RemoveSource {
         source: SourceId,
-        /// Remove it even if the keychain does not let go of the password. Only for a human who has seen it refuse:
+        /// Do not ask the keychain, and leave the password where it is. Only for a human who has seen it refuse:
         /// without this, a keychain that is broken for good would keep the source for ever.
         leave_password: bool,
     },
@@ -201,6 +201,9 @@ pub enum Command {
     PauseAgents {
         pause: bool,
     },
+    /// When what agents may do [could not be read](crate::AgentsState::Stopped): nobody is connected, every source is off,
+    /// and every mask by hand is forgotten. Without this, agents would be stopped for good.
+    StartAgentsOver,
     /// For all agents. Only the modes in [`AgentMode::OFFERED`]. Going back to off takes everything from them at once.
     SetAgentMode {
         source: SourceId,
@@ -278,8 +281,11 @@ pub enum Command {
         order: u64,
         facts: Option<Box<StatementFacts>>,
     },
-    /// Somebody called at the port for agents. Send it for the first call of an agent, and then once a second at most.
+    /// Somebody called at the port for agents. Send it for the first call of an agent, and then once a second at most, with
+    /// what was true when the call came.
     ClientSeen(Caller),
+    /// What came of [`Effect::SaveAgents`], each time that it worked: all of this is on the disk.
+    AgentsSaved(Arc<StoredAgents>),
     /// Saving stopped working, or works again.
     StorageChanged(StorageState),
     /// The same for what agents may do and for the record of what they do. If one of the two cannot be saved, agents are
@@ -295,7 +301,7 @@ pub enum SourceChange {
     /// that was told before is about a password that is not wanted any more, so none of it is believed until this comes.
     Forgotten,
     /// The keychain did not let go of a password that nobody uses any more. It is never read again, and it goes when
-    /// another one is stored or the source is removed.
+    /// another one is stored or the source is removed. Comes right before [`Self::Removed`] if the source goes without it.
     PasswordLeftBehind,
     /// What came of [`Effect::SaveSource`] or [`Effect::SaveSources`].
     Saved(bool),
@@ -309,7 +315,7 @@ pub enum SourceChange {
     MaskedColumns {
         /// [`CheckOrder::number`]
         order: u64,
-        found: Result<Arc<MaskList>, RunError>,
+        found: Result<FoundColumns, RunError>,
     },
 }
 
@@ -413,7 +419,8 @@ pub enum Effect {
     },
     /// Take the password out of the keychain, then the source off the disk, then forget everything that is held for
     /// it: its password, its catalog and the session for that. Answer with [`SourceChange::Removed`]. If the first step
-    /// fails, leave the rest, unless `leave_password` says otherwise.
+    /// fails, leave the rest. With `leave_password` there is no first step: do not ask the keychain, and say
+    /// [`SourceChange::PasswordLeftBehind`] before the answer.
     RemoveSource {
         source: SourceId,
         leave_password: bool,
@@ -439,8 +446,9 @@ pub enum Effect {
     /// [`WorkspaceStore::save_workspace`](crate::WorkspaceStore::save_workspace).
     SaveWorkspace(Arc<StoredWorkspace>),
     /// Save it now, without waiting for more: a token that was revoked must not be back after a crash. Each holds
-    /// everything, so an old one is not worth saving any more. Say [`Command::AgentStorageChanged`] when that stops
-    /// working and when it works again.
+    /// everything, so an old one is not worth saving any more. It names no source that was not
+    /// [saved](SourceChange::Saved) before. Say [`Command::AgentsSaved`] when it is done, and
+    /// [`Command::AgentStorageChanged`] when that stops working and when it works again.
     SaveAgents(Arc<StoredAgents>),
     /// Look at all columns of the source with these masks, and answer with [`SourceChange::MaskedColumns`] either way. An
     /// older order for the same source is not worth finishing.
@@ -480,7 +488,7 @@ pub enum Rejection {
     #[error("the tab is running something else")]
     AlreadyRunning(RunId),
     /// The run is over or no longer paused, the question for a password is answered or gone, no password is held that
-    /// could be stored, or the source is being removed.
+    /// could be stored, the source is being removed, or there is nothing to start over.
     #[error("too late for that")]
     TooLate,
     #[error("no such agent")]

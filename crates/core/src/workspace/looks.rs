@@ -1,11 +1,14 @@
 //! What the human looks at, and what agents can see of the whole.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{Workspace, done, tabs::same_revision};
+use crate::snapshot::SeenBy;
 use crate::{
-    AgentMode, AgentsState, Applied, Look, Reason, Rejection, RunId, Selection, SharedSource,
-    SharedTab, SharedWork, Side, Snapshot, Tab, TabId, VisibleRows,
+    Actor, AgentMode, AgentsState, Applied, ClientId, Look, Reason, Rejection, Run, RunId,
+    Selection, SharedRun, SharedSource, SharedTab, SharedWork, Side, Snapshot, Tab, TabId,
+    VisibleRows,
 };
 
 impl Workspace {
@@ -97,27 +100,61 @@ impl Workspace {
                     .and_then(|masked| masked.known().cloned()),
             })
             .collect();
-        let shared = |tab: &Arc<Tab>| {
-            let source = sources.iter().find(|source| source.id() == tab.source)?;
-            let work = if !source.policy.shares_work {
-                Err(Reason::WorkIsHidden)
-            } else if source.masked.is_none() {
-                Err(Reason::ColumnsNotKnown)
+        let source = |id| sources.iter().find(|source| source.id() == id);
+        // What an agent did itself it may always see. What the human did is theirs to hide.
+        let seen_by = |id, whose: Option<ClientId>| {
+            if source(id)?.shares_work() {
+                Some(SeenBy::All)
             } else {
-                Ok(SharedWork {
-                    tab: tab.clone(),
-                    look: self.look(tab.id).cloned(),
-                    run: tab.run.and_then(|run| self.run(run)).cloned(),
-                })
-            };
+                let whose = whose.filter(|client| empty.clients.contains_key(client));
+                whose.map(SeenBy::Only)
+            }
+        };
+        let shared = |tab: &Arc<Tab>| {
+            let seen_by = seen_by(tab.source, tab.opened_by)?;
+            let run = tab.run.and_then(|run| self.run(run));
+            let run = run.filter(|run| match seen_by {
+                SeenBy::All => true,
+                SeenBy::Only(client) => started_by(run) == Some(client),
+            });
+            let is_known = source(tab.source).is_some_and(|source| source.masked.is_some());
+            let work = is_known.then(|| SharedWork {
+                tab: match run {
+                    None if tab.run.is_some() => Arc::new(Tab {
+                        run: None,
+                        ..Tab::clone(tab)
+                    }),
+                    _ => tab.clone(),
+                },
+                look: match seen_by {
+                    SeenBy::All => self.look(tab.id).cloned(),
+                    SeenBy::Only(_) => None,
+                },
+                run: run.cloned().map(SharedRun),
+            });
             Some(SharedTab {
                 id: tab.id,
                 source: tab.source,
-                run: tab.run,
-                work,
+                work: work.ok_or(Reason::ColumnsNotKnown),
+                run: run.map(|run| run.id),
+                seen_by,
             })
         };
         let tabs: Vec<_> = self.tabs.iter().filter_map(shared).collect();
+        let closed = self.closed.iter().filter_map(|closed| {
+            let tab = &closed.tab;
+            Some((tab.id, seen_by(tab.source, tab.opened_by)?))
+        });
+        let open: BTreeMap<_, _> = self.tabs.iter().map(|tab| (tab.id, tab.run)).collect();
+        let older = self.runs.values().rev().take(OLDER_RUNS);
+        let older = older.filter_map(|run| {
+            let why = match open.get(&run.tab) {
+                Some(shown) if *shown == Some(run.id) => return None,
+                Some(_) => Reason::OlderRun,
+                None => Reason::TabClosed,
+            };
+            Some((run.id, (seen_by(run.source, started_by(run))?, why)))
+        });
         let layout = self.layout();
         let other = match layout.focused {
             Side::Left => Side::Right,
@@ -125,13 +162,28 @@ impl Workspace {
         };
         let in_front = [layout.focused, other].into_iter();
         let in_front = in_front.filter_map(|side| layout.on_top(side));
-        let in_front = in_front.filter(|id| tabs.iter().any(|tab| tab.id == *id));
+        let is_shared = |id: &TabId| {
+            let mut tabs = tabs.iter();
+            tabs.any(|tab| tab.id == *id && tab.seen_by == SeenBy::All)
+        };
         Snapshot {
-            in_front: in_front.collect(),
+            in_front: in_front.filter(is_shared).collect(),
+            closed: closed.collect(),
+            older: older.collect(),
             sources,
             tabs,
             ..empty
         }
+    }
+}
+
+/// So many of the newest ones are told from runs that never were. This is done after every key.
+const OLDER_RUNS: usize = 1_000;
+
+fn started_by(run: &Run) -> Option<ClientId> {
+    match run.actor {
+        Actor::Agent { client, .. } => Some(client),
+        Actor::Human | Actor::System => None,
     }
 }
 

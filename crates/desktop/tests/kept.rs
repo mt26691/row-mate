@@ -36,6 +36,7 @@ fn after(keys: u32) -> StoredWorkspace {
         revision: Revision::new(keys.into()),
         run: None,
         no_run: NoRun::Restarted,
+        opened_by: None,
     };
     // One that grows, and others that come and go. So many that saving takes long enough to be hit by a kill.
     let mut tabs = vec![tab(1, words.collect())];

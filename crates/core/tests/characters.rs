@@ -24,6 +24,8 @@ fn letters_digits_and_signs_are_read_as_what_they_look_like() {
         ("a\u{200b}b\u{ad}c\u{feff}d", "abcd"),
         ("“x” ‘y’", "\"x\" 'y'"),
         ("ﬁ", "fi"),
+        ("Straße STRAẞE ſ", "Strasse STRASSE s"),
+        ("İIıi", "IIii"),
         ("日本", "日本"),
     ] {
         assert_eq!(read(text), plain, "{text}");

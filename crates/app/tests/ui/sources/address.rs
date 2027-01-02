@@ -14,7 +14,7 @@ use tandem_runtime::SourceDraft;
 const PASSWORD: &str = "tr0ub4dor";
 const ADDRESS: &str = "postgres://tester:tr0ub4dor@db.example.com:6432/orders?options=x";
 
-fn draft(config: PostgresConfig, password: Option<&str>) -> SourceDraft {
+pub fn draft(config: PostgresConfig, password: Option<&str>) -> SourceDraft {
     SourceDraft {
         config: SourceConfig::Postgres(config),
         password: password.map(Secret::new),
