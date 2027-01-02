@@ -168,7 +168,7 @@ impl Storage {
                 self.is_over = over.or(self.is_over);
                 // The button goes, and nobody would have the focus.
                 if self.button.is_focused(window) {
-                    self.tabs.update(cx, |tabs, cx| tabs.take_focus(window, cx));
+                    self.tabs.update(cx, |tabs, cx| tabs.rest(window, cx));
                 }
             }
         }

@@ -297,6 +297,14 @@ pub fn off_again(name: &str, are_masked_again: bool) -> Words {
     )
 }
 
+/// Agents did not see it before either, so nothing has changed for them.
+pub fn masked_again(name: &str) -> Words {
+    (
+        format!("The columns that you had unmasked in {name} are masked again."),
+        "Its environment or its address has changed. Agents do not see it.".into(),
+    )
+}
+
 // In the menu of a source, and behind its name in the tree.
 
 pub const IN_MENU: &str = "What agents can do here";

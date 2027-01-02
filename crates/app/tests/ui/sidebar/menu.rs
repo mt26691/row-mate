@@ -207,5 +207,7 @@ fn when_a_row_goes_the_focus_goes_to_the_next_one(cx: &mut TestAppContext) {
     assert_on(&opened, FIRST, cx);
     opened.send(cx, remove(1)).unwrap();
     opened.settle(cx);
-    assert!(opened.look(cx, |window, _| has_focus(window, "sidebar-add")));
+    assert!(opened.look(cx, |window, _| has_focus(window, "sidebar")));
+    opened.press("enter space", cx);
+    assert!(!opened.look(cx, |window, _| window.try_find("form").is_some()));
 }

@@ -258,7 +258,10 @@ fn the_first_one_that_is_read_later_is_chosen_if_there_was_none(cx: &mut TestApp
         press(&opened, keys, cx);
         click(&opened, "nothing-found/1", cx);
         assert_eq!(selected(&opened, cx).as_deref(), Some("invoices, table"));
-        press(&opened, &["enter"], cx);
+        // It can be the second one for the button, which has gone.
+        press(&opened, &["enter", "space"], cx);
+        assert!(opened.connector.statements().is_empty());
+        press(&opened, &["down", "enter"], cx);
         assert_eq!(
             opened.connector.statements(),
             ["SELECT * FROM billing.invoices"]

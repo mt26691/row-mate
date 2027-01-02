@@ -95,7 +95,9 @@ impl Means {
 }
 
 pub(crate) enum UnmaskEvent {
-    /// It is unmasked, or the human does not want that.
+    /// The human does not want that.
+    Keep,
+    /// It is unmasked.
     Done,
     /// Something has changed, and there is nothing to ask any more.
     Settled,
@@ -208,7 +210,7 @@ impl Render for Unmask {
 
         let this = cx.weak_entity();
         let keep = move |_: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |_, cx| cx.emit(UnmaskEvent::Done));
+            let _ = this.update(cx, |_, cx| cx.emit(UnmaskEvent::Keep));
         };
         Question::new(
             "unmask",

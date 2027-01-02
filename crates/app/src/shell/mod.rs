@@ -369,13 +369,18 @@ impl Shell {
         if let Some(leaving) = parts.leaving.as_ref().filter(|leaving| leaving.asks()) {
             return leaving.take_focus(window, cx);
         }
-        let (sidebar, tabs) = (parts.sidebar.clone(), parts.tabs.clone());
+        let (sidebar, tabs) = (parts.sidebar.read(cx), parts.tabs.read(cx));
         match near.filter(|near| near.is_rendered(window)) {
-            Some(near) if near == sidebar.read(cx).around() => {
-                sidebar.update(cx, |sidebar, cx| sidebar.take_focus(window, cx));
+            Some(near) if near == sidebar.around() => {
+                let sidebar = parts.sidebar.clone();
+                sidebar.update(cx, |sidebar, cx| sidebar.rest(window, cx));
             }
-            Some(near) => near.focus(window, cx),
-            None => tabs.update(cx, |tabs, cx| tabs.take_focus(window, cx)),
+            // These pass it on to the text.
+            Some(near) if near != parts.centre && !tabs.passes_on(&near) => near.focus(window, cx),
+            _ => {
+                let tabs = parts.tabs.clone();
+                tabs.update(cx, |tabs, cx| tabs.rest(window, cx));
+            }
         }
     }
 

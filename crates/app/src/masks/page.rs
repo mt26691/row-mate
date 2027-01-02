@@ -13,7 +13,7 @@ use crate::{
     agents::refusal,
     desk::Desk,
     errors::foreign,
-    parts::{find, hidden::written_out},
+    parts::{find, hidden::written_out, rest::Keys},
     strings::{form::Words, masks as text},
 };
 use gpui_kit::{
@@ -54,7 +54,12 @@ pub(crate) struct Page {
     pub(super) at: usize,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) list: FocusHandle,
+    pub(super) keys: Keys,
     pub(super) around: FocusHandle,
+    /// Somebody has pressed "Try again", and the columns are being read since.
+    pub(super) tries_again: bool,
+    /// The same for the schemas that could not be read.
+    pub(super) reads_again: bool,
     /// Why nothing came of a button.
     pub(super) problem: Option<Words>,
     /// What a screen reader says, and its number: an id that is new makes it read.
@@ -62,7 +67,7 @@ pub(crate) struct Page {
     pause: Option<Task<()>>,
     /// Draws the page again, as long as somebody sees it.
     pub(super) clock: Option<Task<()>>,
-    _events: [Subscription; 4],
+    _events: [Subscription; 6],
 }
 
 pub(crate) enum PageEvent {
@@ -130,6 +135,7 @@ impl Page {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(text::FILTER));
+        let list = cx.focus_handle().tab_stop(true);
         let events = [
             cx.subscribe(&desk, |page: &mut Self, _, event, cx| {
                 page.on_event(event, cx)
@@ -140,6 +146,8 @@ impl Page {
                 |page: &mut Self, field, event, window, cx| match event {
                     // The input method takes this one, and the next one is for us.
                     InputEvent::PressEnter { .. } if field.read(cx).is_composing() => {}
+                    // Nobody has looked for anything. This can be a second Enter for the button that led here.
+                    InputEvent::PressEnter { .. } if page.typed.trim().is_empty() => {}
                     // Not at once to what the first row does: the rows can still be those from before the last letter.
                     InputEvent::PressEnter { .. } => page.go_to_list(window, cx),
                     InputEvent::Change | InputEvent::Focus | InputEvent::Blur => {}
@@ -158,8 +166,16 @@ impl Page {
             cx.on_focus_lost(window, |page: &mut Self, window, cx| {
                 let near = window.focus_lost_restore_target(cx);
                 if near.is_some_and(|near| page.around.contains(&near, window)) {
-                    page.take_focus_back(window, cx);
+                    page.rest(window, cx);
                 }
+            }),
+            cx.on_focus_in(&list, window, |page: &mut Self, _, cx| {
+                page.keys.come();
+                cx.notify();
+            }),
+            cx.on_blur(&list, window, |page: &mut Self, _, cx| {
+                page.keys = Keys::Away;
+                cx.notify();
             }),
         ];
         let mut page = Self {
@@ -178,8 +194,11 @@ impl Page {
             once_more: false,
             at: 0,
             scroll: UniformListScrollHandle::new(),
-            list: cx.focus_handle().tab_stop(true),
+            list,
+            keys: Keys::default(),
             around: cx.focus_handle(),
+            tries_again: false,
+            reads_again: false,
             problem: None,
             told: (0, SharedString::default()),
             pause: None,
@@ -206,6 +225,7 @@ impl Page {
     }
 
     pub(super) fn check_again(&mut self, cx: &mut Context<Self>) {
+        self.tries_again = self.error(cx).is_some();
         // Refused only if the source goes.
         let command = Command::FindMasked {
             source: self.source,
@@ -231,6 +251,12 @@ impl Page {
     pub(super) fn error<'a>(&self, cx: &'a Context<Self>) -> Option<&'a RunError> {
         let workspace = self.desk.read(cx).workspace();
         workspace.masked_columns(self.source)?.error()
+    }
+
+    pub(super) fn is_being_read(&self, cx: &Context<Self>) -> bool {
+        let workspace = self.desk.read(cx).workspace();
+        let masked = workspace.masked_columns(self.source);
+        masked.is_some_and(|masked| masked.is_being_read())
     }
 
     pub(super) fn known(&self, cx: &Context<Self>) -> Known {
@@ -263,6 +289,8 @@ impl Page {
 
     /// Something is known now that the rows do not have.
     fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.tries_again &= self.is_being_read(cx);
+        self.reads_again &= self.progress(cx).is_some_and(|now| now.is_under_way());
         if self.known(cx).list.is_some() && self.problem == self.not_yet(cx) {
             self.problem = None;
         }
@@ -314,10 +342,14 @@ impl Page {
             .spawn(async move { drop(rows_before) })
             .detach();
         let found = self.found.iter().filter_map(|at| self.rows.all.get(*at));
-        let same = before.filter(|_| is_same).and_then(|before| {
+        let before = before.filter(|_| is_same);
+        let same = before.as_ref().and_then(|before| {
             let mut found = found.map(|row| &row.column);
-            found.position(|column| *column == before)
+            found.position(|column| column == before)
         });
+        if before.is_some() && same.is_none() {
+            self.keys.lose_row();
+        }
         self.at = match is_same {
             // Its row can be gone, because it was masked or unmasked. Then the next one is there.
             true => same
@@ -386,6 +418,7 @@ impl Page {
                 catalogs.read_again(&source, CatalogScope::Schemas);
             }
         }
+        self.reads_again = true;
         self.look_again(cx);
     }
 
@@ -410,18 +443,28 @@ impl Page {
         self.field.update(cx, |field, cx| field.focus(window, cx));
     }
 
-    pub(super) fn go_to_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Somebody wants to do something with the chosen row.
+    pub(super) fn hold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys = Keys::Row;
         self.list.focus(window, cx);
+    }
+
+    pub(super) fn go_to_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hold(window, cx);
         self.say_row(cx);
         cx.notify();
     }
 
-    /// To the list, if it is there. It is what every button here is about.
-    fn take_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// For what has gone with the focus. The list is what every button here is about, and an arrow key goes on there.
+    pub(crate) fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.found.is_empty() {
-            true => self.field.update(cx, |field, cx| field.focus(window, cx)),
-            false => self.list.focus(window, cx),
+            true => self.around.focus(window, cx),
+            false => {
+                self.keys = Keys::Nobody;
+                self.list.focus(window, cx);
+            }
         }
+        cx.notify();
     }
 
     pub(super) fn row(&self, at: usize) -> Option<&Row> {
@@ -433,6 +476,7 @@ impl Page {
     }
 
     pub(super) fn step_to(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.keys = Keys::Row;
         self.at = at.min(self.found.len().saturating_sub(1));
         self.scroll.scroll_to_item(self.at, ScrollStrategy::Nearest);
         self.say_row(cx);
@@ -474,7 +518,7 @@ impl Page {
         if self.wish(Vec::new(), seen, cx) {
             self.choose(Which::Masked, cx);
             // Its button is gone.
-            self.go_to_list(window, cx);
+            self.rest(window, cx);
         }
     }
 

@@ -11,9 +11,9 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    App, Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    TestSupportExt, Window,
+    AnyElement, App, Context, Div, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, TestSupportExt, Window,
     assets::IconName,
     component::{
         ActiveTheme, Disableable,
@@ -321,7 +321,7 @@ impl SourceForm {
         )
     }
 
-    fn password_row(&self, cx: &mut Context<Self>) -> Div {
+    fn password_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let typed = self.password(cx).is_some();
         let kept = self.kept(cx);
@@ -355,7 +355,7 @@ impl SourceForm {
                     .text_color(palette.text_3)
             }))
             .children(forget);
-        row(
+        let fields = row(
             text::PASSWORD,
             palette,
             column()
@@ -390,7 +390,14 @@ impl SourceForm {
                         ),
                     )
                 }),
-        )
+        );
+        fields
+            .id("form-password-row")
+            .role(Role::Group)
+            .aria_label(text::PASSWORD)
+            .test_support()
+            .track_focus(&self.buttons.password_row)
+            .into_any_element()
     }
 
     /// The line above the form.
@@ -444,7 +451,7 @@ impl SourceForm {
         ))
     }
 
-    fn tls_row(&self, cx: &mut Context<Self>) -> Div {
+    fn tls_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let mode = self.tls_mode(cx);
         let problem = self.problem(Field::Tls);
@@ -505,7 +512,7 @@ impl SourceForm {
                     )
                 })
         });
-        row(
+        let fields = row(
             text::TLS,
             palette,
             column()
@@ -514,7 +521,14 @@ impl SourceForm {
                 .children(trusts)
                 .children(self.at(Field::Tls, cx))
                 .children(certificate),
-        )
+        );
+        fields
+            .id("form-tls-row")
+            .role(Role::Group)
+            .aria_label(text::TLS)
+            .test_support()
+            .track_focus(&self.buttons.tls_row)
+            .into_any_element()
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
@@ -662,6 +676,7 @@ impl Render for SourceForm {
             .role(Role::Form)
             .aria_label(text::TITLE)
             .test_support()
+            .track_focus(&self.buttons.form)
             .flex_1()
             .min_h_0()
             .border_l(px(3.))

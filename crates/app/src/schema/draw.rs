@@ -48,7 +48,9 @@ const FUNCTION: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="14" h
 #[derive(Clone, Copy)]
 pub(super) struct Look {
     pub selected: bool,
-    /// The next key is for it.
+    /// The next key is for it, if the rows have the focus.
+    pub is_meant: bool,
+    /// The next key is for it, and it is drawn so.
     pub has_keys: bool,
     /// Too narrow for words that the icon says too.
     pub narrow: bool,
@@ -221,7 +223,7 @@ impl Tree {
             .aria_size_of_set(row.place.1)
             .aria_selected(look.selected)
             .when_some(row.open, |line, open| line.aria_expanded(open))
-            .when(look.selected, |line| line.aria_active_descendant())
+            .when(look.is_meant, |line| line.aria_active_descendant())
     }
 
     /// The place before the name. Free if there is nothing to unfold, and not there for a column.
@@ -282,7 +284,7 @@ impl Tree {
             .aria_position_in_set(row.place.0)
             .aria_size_of_set(row.place.1)
             .aria_selected(look.selected)
-            .when(look.selected, |element| element.aria_active_descendant())
+            .when(look.is_meant, |element| element.aria_active_descendant())
             .test_support()
             .w_full()
             .items_start()

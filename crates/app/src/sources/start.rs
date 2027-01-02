@@ -196,6 +196,8 @@ fn screen(
         .children(below);
     div()
         .id("start")
+        .role(Role::Group)
+        .aria_label(title)
         .test_support()
         .track_focus(focus)
         .flex_1()

@@ -809,7 +809,7 @@ report, then facts · GCP-1 to GCP-5, and the risks of B1 · the commands at any
 
 ## S3 Claude Code sees what I see
 
-Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 → T312`
+Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T315 | T309 | T310 → T317 | T316 | T308 | T318 → T307 | T319 → T312`
 
 **T301 · Types for clients, modes and masking** · `done`
 `core`, `policy`, `runtime` · all of S3 · after S2
@@ -931,6 +931,13 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T315:** the card of a check that failed says "Tandem got no answer from the server", because `ResultCheck::Failed` has no reason.
 - **For T317:** the word and its card ask in the order in which an agent is refused: stopped, paused, no list, hidden, not the newest run, and then `Run::for_agents`. Without a list an agent does not get the schema either, so that comes before hidden. If that order changes, `Now::of` in `grid/gets.rs` has to change too.
 - **For S4:** an agent's own tabs stay readable when the human hides theirs. The menu and the card say so as soon as there is such a tab.
+- **For every task with a screen:** the rule for what goes while it has the focus is in `DESIGN.md`, "Accessibility". `app/src/parts/rest.rs` has what a list and a question need for it. `tests/ui/twice.rs` presses each such button once and then Enter and Space again; add yours there.
+
+**T319 · A mask by hand can be taken back before the first list** · `todo` · **UI**
+`core`, `app` module `masks` · SAFE-1 · after T314, which writes `going_with` and `open_with` anew
+- **Why:** to hide a column is never too early, so it works also while the masked columns could not be read. To take that back is not possible then, also a moment later: unmasking waits for the list, because nobody could say which copies open with it. Whoever has pressed Enter on the wrong row waits for the server, and agents get nothing of the source meanwhile.
+- **Why it needs a wish of its own:** `MaskWish::Show` does not take back, it opens. It writes a rule that the column is shown, and that holds as soon as a list arrives: for the column and for its copies, without the question. What is needed only drops the rule that was set by hand, so that the next list decides as if nobody had touched the column.
+- **Done when:** a mask by hand that was set since the last list goes without a question and leaves no rule. A column that was masked before, by its name, as a copy or by hand, still waits for the list. After the next list the column is masked exactly if it would have been without all this.
 
 **T312 · Proof of S3** · `todo` · **UI** · **part needs the user**
 - **Also:** the copied command, run with the `claude` program on this machine, leads to a visible first call. Each kind of copy in `SECURITY.md` that exists in S3 is tried in the running app.

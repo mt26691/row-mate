@@ -30,7 +30,9 @@ pub(crate) struct Letting {
 }
 
 pub(crate) enum LettingEvent {
-    /// They see it, or the human does not want that.
+    /// The human does not want that.
+    Keep,
+    /// They see it.
     Done,
     /// The human wants to know first which columns are masked.
     ShowMasked,
@@ -101,7 +103,7 @@ impl Render for Letting {
 
         let this = cx.weak_entity();
         let keep = move |_: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |_, cx| cx.emit(LettingEvent::Done));
+            let _ = this.update(cx, |_, cx| cx.emit(LettingEvent::Keep));
         };
         Question::new(
             "agents-question",

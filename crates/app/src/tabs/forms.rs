@@ -11,7 +11,7 @@ use super::{Place, Tabs, names};
 use crate::{
     agents::{Connect, ConnectEvent},
     masks::{self, PageEvent},
-    parts::question::Focus,
+    parts::{question::Focus, rest::Back},
     sources::{FormEvent, Found, Leave, LeaveEvent, SourceForm, Unsaved},
     strings::{agents::CONNECT, form::NEW, masks::page as masked_columns},
 };
@@ -273,7 +273,7 @@ impl Tabs {
                     tabs.choose(*source, window, cx);
                 }
                 // The button has said what becomes of the changes.
-                FormEvent::Close => tabs.close_now(Place::Form(id), false, window, cx),
+                FormEvent::Close => tabs.close_by_button(id, window, cx),
             },
         );
         self.put_form(id, Page::Source(form, opened_for), events, cx);
@@ -338,8 +338,14 @@ impl Tabs {
     ) -> FormId {
         let id = self.next_form();
         let page = cx.new(|cx| masks::Page::new(self.desk.clone(), source, window, cx));
-        let events = cx.subscribe_in(&page, window, move |tabs, _, event, window, cx| {
-            let back = window.focused(cx);
+        let events = cx.subscribe_in(&page, window, move |tabs, page, event, window, cx| {
+            let page = page.downgrade();
+            let back = window.focused(cx).map(|focus| {
+                Back::or(focus, move |window, cx| {
+                    // Otherwise it has been closed, and the focus is elsewhere.
+                    let _ = page.update(cx, |page, cx| page.rest(window, cx));
+                })
+            });
             match event {
                 PageEvent::Unmask(column) => {
                     tabs.ask_to_unmask(source, column.clone(), back, window, cx);
@@ -365,21 +371,45 @@ impl Tabs {
             &page,
             window,
             move |tabs, _, event, window, cx| match event {
-                ConnectEvent::LetIn(source) => {
-                    let back = window.focused(cx);
-                    tabs.ask_to_let_in(*source, back, window, cx);
+                ConnectEvent::LetIn(source, back) => {
+                    tabs.ask_to_let_in(*source, Some(back.clone()), window, cx);
                 }
                 ConnectEvent::Another => {
                     tabs.forms.retain(|open| open.id != id);
                     let id = tabs.open_agent(None, window, cx);
                     tabs.turn_to(Place::Form(id), window, cx);
+                    // Not in the field for the name: one more Enter there would already connect this one.
+                    tabs.rest_in_form(id, window, cx);
                 }
-                ConnectEvent::ToTabs => tabs.close_now(Place::Form(id), false, window, cx),
+                ConnectEvent::ToTabs => tabs.close_by_button(id, window, cx),
             },
         );
         self.connecting = Some(page.clone());
         self.put_form(id, Page::Agent(page), events, cx);
         id
+    }
+
+    /// The button has gone with its page, and the next key may be a second Enter for it.
+    fn close_by_button(&mut self, id: FormId, window: &mut Window, cx: &mut Context<Self>) {
+        let place = Place::Form(id);
+        let was_seen = self.top(cx) == place;
+        self.close_now(place, false, window, cx);
+        if was_seen {
+            self.rest(window, cx);
+        }
+    }
+
+    /// For what has gone with the focus in one of them.
+    pub(super) fn rest_in_form(&self, id: FormId, window: &mut Window, cx: &mut App) {
+        let around = match self.page(id).map(|open| &open.page) {
+            Some(Page::Source(form, _)) => form.read(cx).around(),
+            Some(Page::Agent(page)) => page.read(cx).around(),
+            Some(Page::Masks(page, _)) => {
+                return page.update(cx, |page, cx| page.rest(window, cx));
+            }
+            None => return,
+        };
+        around.focus(window, cx);
     }
 
     /// Returns whether the focus was in one of those that go.
@@ -429,11 +459,9 @@ impl Tabs {
     // ------------------------------------------------------------ leaving one that is not saved
 
     /// Returns whether it asks. Otherwise nothing would be lost.
-    /// `in_bar` is whether somebody walks along the bar with the keys.
     pub(super) fn ask_to_close(
         &mut self,
         id: FormId,
-        in_bar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -452,9 +480,7 @@ impl Tabs {
                     window,
                     move |tabs, _, event, window, cx| match event {
                         LeaveEvent::Keep => tabs.keep_form(id, window, cx),
-                        LeaveEvent::Close => {
-                            tabs.close_now(Place::Form(id), in_bar, window, cx);
-                        }
+                        LeaveEvent::Close => tabs.close_by_button(id, window, cx),
                     },
                 );
             if let Some(open) = self.open_mut(id) {

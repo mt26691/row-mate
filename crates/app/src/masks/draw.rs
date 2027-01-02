@@ -12,7 +12,9 @@ use crate::{
         self, Tone, bold,
         find::{self, Findable},
         hidden::written_out,
-        note, quiet, said,
+        note, quiet,
+        rest::Keys,
+        said,
     },
     sources::Choices,
     strings::{masks as text, sources::environment_label},
@@ -132,18 +134,24 @@ impl Page {
         }
         let masked = workspace.masked_columns(source.id);
         let reads = masked.is_some_and(|masked| masked.is_being_read());
-        if self.error(cx).is_some() {
-            let words = note(
-                "masks-not-read",
-                Tone::Error,
-                &text::not_read(&name),
-                palette,
-            );
+        // Its button stays while that is done, and keeps the keyboard. What came in its place would get a second Enter.
+        let tries = reads && self.tries_again;
+        if self.error(cx).is_some() || tries {
+            let words = match tries {
+                true => note("masks-read", Tone::Plain, &text::being_read(), palette),
+                false => note(
+                    "masks-not-read",
+                    Tone::Error,
+                    &text::not_read(&name),
+                    palette,
+                ),
+            };
             let last = known
                 .list
                 .as_ref()
                 .map(|list| quiet("masks-last", text::last_list(ago(list.at)), palette).mt(px(2.)));
             let again = parts::button("masks-try-again", text::TRY_AGAIN)
+                .disabled(tries)
                 .on_click(cx.listener(|page, _, _, cx| page.check_again(cx)));
             let words = v_flex().child(words).children(last);
             notes.push(
@@ -164,7 +172,7 @@ impl Page {
                     |page, _, window, cx| {
                         page.choose(Which::New, cx);
                         // The button goes.
-                        page.go_to_list(window, cx);
+                        page.rest(window, cx);
                     },
                 ))
             });
@@ -237,7 +245,9 @@ impl Page {
         if !progress.failed.is_empty() {
             missing.push(text::schemas_not_read(&progress.failed.join(", ")));
         }
-        let can_repeat = !missing.is_empty();
+        // As with the columns, its button stays until that is done.
+        let repeats = self.reads_again && progress.is_under_way();
+        let can_repeat = !missing.is_empty() || repeats;
         if !progress.no_access.is_empty() {
             missing.push(text::no_access(&progress.no_access.join(", ")));
         }
@@ -246,6 +256,7 @@ impl Page {
         }
         let again = can_repeat.then(|| {
             parts::button("masks-read-again", text::TRY_AGAIN)
+                .disabled(repeats)
                 .on_click(cx.listener(|page, _, _, cx| page.read_failed_again(cx)))
         });
         let ring = reads.is_some().then(|| parts::ring("masks-ring"));
@@ -255,11 +266,13 @@ impl Page {
                 .gap(px(8.))
                 .children(ring)
                 .children(reads.map(|words| quiet("masks-reads", words, palette)))
-                .children((!missing.is_empty()).then(|| {
-                    quiet("masks-missing", missing.join(" "), palette)
+                .child(match missing.is_empty() {
+                    true => div().flex_1().into_any_element(),
+                    false => quiet("masks-missing", missing.join(" "), palette)
                         .min_w_0()
                         .flex_1()
-                }))
+                        .into_any_element(),
+                })
                 .children(again),
         )
     }
@@ -326,7 +339,16 @@ impl Page {
         // So many are seen at once, and one of them stays when a page is turned.
         let page = (self.scroll.0.borrow().base_handle.bounds().size.height / px(ROW)) as usize;
         let page = page.saturating_sub(1).max(1);
-        match event.keystroke.key.as_str() {
+        let key = event.keystroke.key.as_str();
+        if self.keys == Keys::Nobody && !matches!(key, "home" | "end") {
+            match key {
+                "enter" | "space" => {}
+                "up" | "down" | "pageup" | "pagedown" => self.step_to(self.at, cx),
+                _ => return,
+            }
+            return cx.stop_propagation();
+        }
+        match key {
             "up" if self.at == 0 => self.field.update(cx, |field, cx| field.focus(window, cx)),
             "up" => self.step_to(self.at - 1, cx),
             "down" => self.step_to(self.at + 1, cx),
@@ -350,7 +372,7 @@ impl Page {
         cx: &Context<Self>,
     ) -> AnyElement {
         let palette = theme::palette(cx);
-        let is_on = at == self.at && self.list.is_focused(window);
+        let is_on = at == self.at && self.list.is_focused(window) && self.keys != Keys::Nobody;
         let table = words::table(&row.column.relation);
         let name = written_out(&row.column.name);
         let whole = words::column(&row.column);
@@ -373,7 +395,7 @@ impl Page {
             .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
                 // The row would take it too and read itself out, over what became of it.
                 cx.stop_propagation();
-                page.list.focus(window, cx);
+                page.hold(window, cx);
                 page.act(at, cx);
             }));
         h_flex()
@@ -437,7 +459,7 @@ impl Page {
                 )
             })
             .on_click(cx.listener(move |page, _, window, cx| {
-                page.list.focus(window, cx);
+                page.hold(window, cx);
                 page.step_to(at, cx);
             }))
             .into_any_element()

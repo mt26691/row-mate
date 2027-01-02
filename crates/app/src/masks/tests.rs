@@ -12,11 +12,11 @@ use gpui_kit::{
 };
 use std::time::Duration;
 use tandem_core::{
-    AgentMode, ColumnRef, Command, CopiedBy, Environment, MaskReason, MaskedColumn, RelationRef,
-    RunError, SourceId,
+    AgentMode, ColumnRef, Command, CopiedBy, Environment, MaskReason, MaskRule, MaskedColumn,
+    RelationRef, RunError, SourceId,
 };
-use tandem_runtime::Schema;
-use tandem_testkit::{schema_list, table};
+use tandem_runtime::{CatalogScope, Schema};
+use tandem_testkit::{Gate, schema_list, script, table};
 
 const SOURCE: SourceId = SourceId::new(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -687,31 +687,69 @@ fn a_new_table_is_shown_with_what_is_masked_in_it_until_somebody_has_looked(
 
 // ------------------------------------------------------------ the keyboard
 
-/// A button that has done its work goes, or the note with it, and somebody without a mouse goes on beside it.
-#[gpui_kit::test]
-fn a_button_that_goes_leaves_the_keyboard_to_its_neighbour(cx: &mut TestAppContext) {
-    let tabs = |opened: &Opened, cx: &mut TestAppContext| {
-        let desk = &opened.desk;
-        desk.read_with(cx, |desk, _| desk.workspace().tabs().len())
+/// Everything that the human has decided about the columns.
+fn rules(opened: &Opened, cx: &TestAppContext) -> Vec<(ColumnRef, MaskRule)> {
+    opened.desk.read_with(cx, |desk, _| {
+        let masks = &desk.workspace().policy(SOURCE).masks;
+        let rules = masks
+            .columns()
+            .map(|one| (one.column.clone(), one.rule.clone()));
+        rules.collect()
+    })
+}
+
+#[track_caller]
+fn assert_keys_do_nothing(opened: &Opened, cx: &mut TestAppContext) {
+    let now = |opened: &Opened, cx: &TestAppContext| {
+        let mode = |desk: &crate::desk::Desk, _: &_| desk.workspace().agent_mode(SOURCE);
+        (rules(opened, cx), opened.desk.read_with(cx, mode))
     };
-    for (id, has_list, neighbour) in [
-        ("masks-try-again", false, "masks-filter"),
-        ("masks-try-again", true, "masks-list"),
-        ("masks-let-in", false, "masks-filter"),
-        ("masks-let-in", true, "masks-list"),
+    let before = now(opened, cx);
+    opened.press("enter space enter", cx);
+    assert_eq!(now(opened, cx), before);
+    assert!(!there(opened, "unmask", cx), "it asks about a column");
+    let problem = says(opened, "masks-problem", cx);
+    assert_eq!(problem, None, "a key was meant for a row");
+}
+
+fn tabs(opened: &Opened, cx: &TestAppContext) -> usize {
+    opened
+        .desk
+        .read_with(cx, |desk, _| desk.workspace().tabs().len())
+}
+
+/// A button that has done its work goes, or the note with it. Somebody without a mouse goes on beside it, and a second
+/// Enter is for nothing.
+#[gpui_kit::test]
+fn a_button_that_goes_leaves_the_keyboard_beside_every_row(cx: &mut TestAppContext) {
+    for (id, which, rests) in [
+        ("masks-try-again", text::MASKED, "masks-list"),
+        ("masks-try-again", text::ALL, "masks-list"),
+        ("masks-try-again", text::SHOWN, "masks"),
+        ("masks-let-in", text::MASKED, "masks-list"),
+        ("masks-let-in", text::ALL, "masks-list"),
+        ("masks-let-in", text::SHOWN, "masks"),
     ] {
-        let opened = given().open(cx);
+        let opened = page(cx);
+        choose(&opened, which, cx);
+        read_schemas(&opened, cx);
         opened.without_runtime(cx, |cx, opened| {
-            open_page(opened, cx);
-            if has_list {
-                answer(opened, Ok((list(), tables())), cx);
-                opened.click("masks-check", cx);
-            }
+            opened.click("masks-check", cx);
             answer(opened, Err(RunError::ConnectionLost), cx);
+            opened.click("masks-filter", cx);
             walk_to(opened, id, cx);
             opened.press("enter", cx);
+            if id == "masks-try-again" {
+                assert_keys_do_nothing(opened, cx);
+                assert_focus(opened, id, cx);
+                let is_off = opened.look(cx, |window, _| window.find(id).disabled());
+                assert_eq!(is_off, Some(true));
+                assert!(there(opened, "masks-read", cx), "it says what it does");
+                answer(opened, Ok((list(), tables())), cx);
+            }
             assert!(!there(opened, id, cx));
-            assert_focus(opened, neighbour, cx);
+            assert_focus(opened, rests, cx);
+            assert_keys_do_nothing(opened, cx);
             let before = tabs(opened, cx);
             opened.press("secondary-t", cx);
             assert_eq!(tabs(opened, cx), before + 1, "{id}: no shortcut works");
@@ -720,19 +758,165 @@ fn a_button_that_goes_leaves_the_keyboard_to_its_neighbour(cx: &mut TestAppConte
     }
 }
 
-/// It goes by itself, while somebody stands on it.
+/// It fails once more, and whoever has pressed it can do so again at once.
 #[gpui_kit::test]
-fn a_note_that_is_over_leaves_the_keyboard_to_its_neighbour(cx: &mut TestAppContext) {
+fn the_list_can_be_read_again_and_again_with_enter(cx: &mut TestAppContext) {
     let opened = given().open(cx);
     opened.without_runtime(cx, |cx, opened| {
         open_page(opened, cx);
         answer(opened, Err(RunError::ConnectionLost), cx);
         walk_to(opened, "masks-try-again", cx);
+        for _ in 0..3 {
+            opened.press("enter", cx);
+            assert!(there(opened, "masks-read", cx));
+            answer(opened, Err(RunError::ConnectionLost), cx);
+            assert!(there(opened, "masks-not-read", cx));
+            assert_focus(opened, "masks-try-again", cx);
+        }
+        assert_eq!(rules(opened, cx), []);
+    });
+}
+
+/// The same for the schemas, which are read apart from the list.
+#[gpui_kit::test]
+fn a_schema_can_be_read_again_with_enter(cx: &mut TestAppContext) {
+    let public = || CatalogScope::Schema("public".into());
+    let given = given();
+    let fails = script().fail(RunError::ConnectionLost);
+    given.connector.on_catalog(public(), fails);
+    let connector = given.connector.clone();
+    let opened = page_with(given, list(), tables(), cx);
+    choose(&opened, text::ALL, cx);
+    read_schemas(&opened, cx);
+    opened.click("masks-filter", cx);
+    walk_to(&opened, "masks-read-again", cx);
+    let gate = Gate::new();
+    connector.on_catalog(public(), script().hold(&gate));
+    opened.press("enter", cx);
+    assert_focus(&opened, "masks-read-again", cx);
+    assert_keys_do_nothing(&opened, cx);
+    gate.open();
+    read_schemas(&opened, cx);
+    assert!(!there(&opened, "masks-read-again", cx));
+    assert_eq!(rows(&opened, cx).len(), 9);
+    assert_keys_do_nothing(&opened, cx);
+}
+
+/// It goes by itself, while somebody stands on it.
+#[gpui_kit::test]
+fn a_note_that_is_over_leaves_the_keyboard_beside_every_row(cx: &mut TestAppContext) {
+    for (has_list, rests) in [(false, "masks"), (true, "masks-list")] {
+        let opened = given().open(cx);
+        opened.without_runtime(cx, |cx, opened| {
+            open_page(opened, cx);
+            if has_list {
+                answer(opened, Ok((list(), tables())), cx);
+                opened.click("masks-check", cx);
+            }
+            answer(opened, Err(RunError::ConnectionLost), cx);
+            walk_to(opened, "masks-try-again", cx);
+            opened
+                .send(cx, Command::FindMasked { source: SOURCE })
+                .unwrap();
+            assert!(!there(opened, "masks-try-again", cx));
+            assert_focus(opened, rests, cx);
+            assert_keys_do_nothing(opened, cx);
+        });
+        opened.close_window(cx);
+    }
+}
+
+/// The button goes while the question lies over it. Without a focus no key says anything.
+#[gpui_kit::test]
+fn whoever_stays_finds_a_focus_also_if_its_button_has_gone(cx: &mut TestAppContext) {
+    let opened = given().tab(1, "", "SELECT 1").open(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        open_page(opened, cx);
+        answer(opened, Err(RunError::ConnectionLost), cx);
+        opened.store.fill_disk(true);
+        opened.click("masks-filter", cx);
+        walk_to(opened, "masks-try-again", cx);
+        let hide = Command::SetSharing {
+            source: SOURCE,
+            shares_work: false,
+        };
+        opened.send(cx, hide).unwrap();
+        opened.pass(cx, Duration::from_secs(1));
+        assert!(!opened.wants_to_close(cx));
+        opened.pass(cx, Duration::from_secs(1));
+        assert!(there(opened, "quit-question", cx));
         opened
             .send(cx, Command::FindMasked { source: SOURCE })
             .unwrap();
-        assert_focus(opened, "masks-filter", cx);
+        answer(opened, Ok((list(), tables())), cx);
+
+        opened.press("escape", cx);
+        assert!(!there(opened, "quit-question", cx));
+        opened.look(cx, |window, cx| {
+            let focus = window.focused(cx).expect("nobody has the focus");
+            assert!(focus.is_rendered(window));
+        });
+        assert_keys_do_nothing(opened, cx);
+        let before = tabs(opened, cx);
+        opened.press("secondary-t", cx);
+        assert_eq!(tabs(opened, cx), before + 1, "no shortcut works");
     });
+}
+
+/// What was done to a row takes it out of the list, and the next one stands where it was.
+#[gpui_kit::test]
+fn a_row_that_goes_leaves_the_keyboard_to_none(cx: &mut TestAppContext) {
+    let opened = page(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        opened.click("masks-filter", cx);
+        write(opened, "customers.phone", cx);
+        opened.press("enter enter", cx);
+        assert!(there(opened, "unmask", cx), "the first row was chosen");
+        // The safe answer changes nothing, and one more Enter asks again.
+        opened.press("enter", cx);
+        assert!(!there(opened, "unmask", cx));
+        assert_focus(opened, "masks-list", cx);
+        opened.press("enter", cx);
+        assert!(there(opened, "unmask", cx));
+
+        opened.press("shift-tab", cx);
+        assert_focus(opened, "unmask-yes", cx);
+        opened.press("enter", cx);
+        assert!(is_shown(opened, &phone(), cx));
+        assert_keys_do_nothing(opened, cx);
+        answer(opened, Ok((list(), tables())), cx);
+        assert_keys_do_nothing(opened, cx);
+    });
+}
+
+/// The first arrow key chooses the row that stands there, and then the keys are for it again.
+#[gpui_kit::test]
+fn an_arrow_key_goes_on_from_where_nothing_is_chosen(cx: &mut TestAppContext) {
+    let opened = page(cx);
+    opened.without_runtime(cx, |cx, opened| {
+        opened.click("masks-filter", cx);
+        walk_to(opened, "masks-let-in", cx);
+        opened.press("enter", cx);
+        assert_focus(opened, "masks-list", cx);
+        assert_keys_do_nothing(opened, cx);
+        opened.press("down enter", cx);
+        assert!(there(opened, "unmask", cx));
+        let first = says(opened, "question-title", cx).unwrap();
+        assert!(first.contains("customer_contact"), "{first}");
+    });
+}
+
+/// A button leads to the field, and nobody has looked for anything yet.
+#[gpui_kit::test]
+fn enter_in_the_empty_field_masks_nothing(cx: &mut TestAppContext) {
+    let opened = page_with(given(), Vec::new(), tables(), cx);
+    opened.click("masks-filter", cx);
+    walk_to(&opened, "masks-look-in-all", cx);
+    opened.press("enter", cx);
+    read_schemas(&opened, cx);
+    assert_eq!(rows(&opened, cx).len(), 9);
+    assert_focus(&opened, "masks-filter", cx);
+    assert_keys_do_nothing(&opened, cx);
 }
 
 /// This one stays and waits, and so does the keyboard.

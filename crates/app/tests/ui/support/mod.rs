@@ -15,8 +15,8 @@ pub use store::MemoryStore;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Decorations, ElementId, Entity, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, Render, TestAppContext, Tiling, VisualTestContext, Window,
-    test::TestWindowExt,
+    Keystroke, Modifiers, Render, Role, TestAppContext, Tiling, VisualTestContext, Window,
+    test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use std::{
     cell::Cell,
@@ -522,9 +522,19 @@ pub fn config(host: &str) -> PostgresConfig {
     }
 }
 
-/// Whether the next key goes to this element.
+/// Whether the next key goes to this element. Of a frame the kit says so too if something in it has the focus.
 pub fn has_focus(window: &Window, id: impl Into<ElementId>) -> bool {
-    window.find(id).focused() == Some(true)
+    let this = window.find(id);
+    let is_frame = matches!(
+        this.role(),
+        Some(Role::Group | Role::Form | Role::Dialog | Role::AlertDialog)
+    );
+    let elements = window.elements();
+    let mut others = elements.iter().filter(|other| {
+        other.path().len() > this.path().len() && other.path().starts_with(this.path())
+    });
+    let is_in = |other: &ElementSnapshot| other.try_focused() == Ok(Some(true));
+    this.focused() == Some(true) && !(is_frame && others.any(is_in))
 }
 
 /// Whether the next key goes to this row of the schema tree. The tree has the focus, and a row in it is selected.

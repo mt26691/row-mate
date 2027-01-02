@@ -207,11 +207,13 @@ fn what_was_unmasked_is_masked_again_with_another_label_or_address_and_somebody_
     cx: &mut TestAppContext,
 ) {
     for is_label in [true, false] {
-        masked_again(is_label, cx);
+        for was_seen in [true, false] {
+            masked_again(is_label, was_seen, cx);
+        }
     }
 }
 
-fn masked_again(is_label: bool, cx: &mut TestAppContext) {
+fn masked_again(is_label: bool, was_seen: bool, cx: &mut TestAppContext) {
     let opened = given().open(cx);
     choose_in(&opened, FIRST, TURN_TO_DRAFT, cx);
     let email = ColumnRef {
@@ -229,6 +231,12 @@ fn masked_again(is_label: bool, cx: &mut TestAppContext) {
         seen: Vec::new(),
     };
     opened.send(cx, show).unwrap();
+    if !was_seen {
+        // It stays unmasked as long as the source is the same one, also while agents do not see it.
+        choose_in(&opened, FIRST, TURN_OFF, cx);
+        opened.click("agents-off-hide", cx);
+        assert_eq!(says(&opened, "line-says", cx), None);
+    }
     let change = opened.desk.read_with(cx, |desk, _| {
         let source = desk.workspace().source(DEV).unwrap();
         let mut config = source.config.clone();
@@ -252,7 +260,14 @@ fn masked_again(is_label: bool, cx: &mut TestAppContext) {
     opened.send(cx, change).unwrap();
     opened.settle(cx);
     assert_eq!(mode(&opened, DEV, cx), AgentMode::Off);
-    assert_eq!(says(&opened, "line-says", cx), Some(off_again(true)));
+    let expected = match was_seen {
+        true => off_again(true),
+        false => {
+            let (what, then) = text::masked_again("orders-dev");
+            format!("{what} {then}")
+        }
+    };
+    assert_eq!(says(&opened, "line-says", cx), Some(expected));
     opened.close_window(cx);
 }
 

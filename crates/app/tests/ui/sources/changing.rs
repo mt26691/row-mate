@@ -140,7 +140,7 @@ fn changes_apply_where_the_source_is_and_nothing_connects(cx: &mut TestAppContex
     assert!(is_off("form-save", &opened, cx));
     assert_eq!(opened.connector.connections(), 0);
     opened.click("form-close", cx);
-    assert_focus(&opened, "editor", cx);
+    assert_focus(&opened, "pane", cx);
     assert!(!tabs::there(&opened, FORM, cx));
 }
 
@@ -157,8 +157,10 @@ fn the_keys_alone_change_a_source(cx: &mut TestAppContext) {
     opened.press("enter", cx);
     opened.settle(cx);
     assert_eq!(**sources(&opened, cx)[0].name, *"billing-primary");
-    // Save is off now, and would hear no key.
-    assert_focus(&opened, "form-test", cx);
+    // Save is greyed now, and the Tab key goes on from there.
+    assert_focus(&opened, "form-save", cx);
+    opened.press("enter", cx);
+    opened.look(cx, |window, cx| tab_to("form-close", window, cx));
 }
 
 #[gpui_kit::test]
@@ -526,7 +528,7 @@ fn a_connection_from_before_is_told_and_can_be_closed(cx: &mut TestAppContext) {
     opened.settle(cx);
     assert_eq!(opened.connector.open_sessions(), 0);
     assert!(line(&opened, cx).is_none());
-    assert_focus(&opened, "form-test", cx);
+    assert_focus(&opened, "form", cx);
 }
 
 #[gpui_kit::test]
@@ -553,7 +555,7 @@ fn a_password_that_stayed_in_the_keychain_is_told_with_its_account(cx: &mut Test
     opened.look(cx, |window, cx| tab_to("form-saved-hide", window, cx));
     opened.press("enter", cx);
     assert!(line(&opened, cx).is_none());
-    assert_focus(&opened, "form-test", cx);
+    assert_focus(&opened, "form", cx);
     // Whoever opens the form again has not read it there.
     opened.click("form-close", cx);
     press_button(&opened, FIRST, MouseButton::Right, cx);

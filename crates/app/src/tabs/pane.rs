@@ -1,5 +1,6 @@
 //! What is below the bar in a SQL tab: the editor, and under it the results.
 
+use super::names;
 use crate::{
     commands::grid::Switch,
     desk::Desk,
@@ -9,7 +10,8 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, StyleRefinement, Styled, Subscription, Window,
+    IntoElement, KeyDownEvent, ParentElement, Render, Role, StatefulInteractiveElement,
+    StyleRefinement, Styled, Subscription, TestSupportExt, Window,
     component::resizable::{resizable_panel, v_resizable},
     div, px,
 };
@@ -73,6 +75,28 @@ impl Pane {
     }
 }
 
+impl Pane {
+    /// Has the focus for what has gone. In the text a second Enter would begin a new line, so it stays beside it, and the
+    /// first arrow key goes there.
+    pub fn resting(&self, cx: &App) -> FocusHandle {
+        match self.in_rows {
+            true => self.focus_handle(cx),
+            false => self.around.clone(),
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let goes_on = matches!(
+            event.keystroke.key.as_str(),
+            "up" | "down" | "left" | "right"
+        );
+        if goes_on && !event.keystroke.modifiers.modified() && self.around.is_focused(window) {
+            self.focus_handle(cx).focus(window, cx);
+            cx.stop_propagation();
+        }
+    }
+}
+
 impl Focusable for Pane {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.in_rows {
@@ -86,15 +110,19 @@ impl Render for Pane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let workspace = self.desk.read(cx).workspace();
-        let source = workspace
-            .tab(self.tab)
-            .and_then(|tab| workspace.source(tab.source));
+        let tab = workspace.tab(self.tab);
+        let source = tab.and_then(|tab| workspace.source(tab.source));
         let edge = match source.map(|source| source.environment) {
             Some(Environment::Production) => palette.production.into(),
             _ => gpui_kit::transparent_black(),
         };
         Editor::handle_commands(&self.editor, div())
+            .id("pane")
+            .role(Role::Group)
+            .aria_label(tab.map_or_else(String::new, |tab| names::of(tab, workspace)))
+            .test_support()
             .track_focus(&self.around)
+            .on_key_down(cx.listener(Self::on_key))
             .flex_1()
             .min_h_0()
             .border_l(px(3.))

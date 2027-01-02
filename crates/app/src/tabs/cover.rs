@@ -59,14 +59,17 @@ impl Tabs {
             question.map(|(view, _)| view.entity_id())
         };
         let before = seen(self, cx);
-        let mut lost = self.follow_removals(window, cx);
+        let went = self.follow_removals(window, cx);
         self.follow_asking(window, cx);
-        lost |= self.follow_passwords(window, cx);
+        // Whoever has given the password goes on where they ran something.
+        let answered = self.follow_passwords(window, cx);
         let now = seen(self, cx);
         let is_new = now.is_some() && now != before;
         // It is there because of something that the person has just done. Only who is writing somewhere goes on there.
-        if lost || (is_new && !self.writes_elsewhere(window, cx)) {
+        if answered || (is_new && (went || !self.writes_elsewhere(window, cx))) {
             self.take_focus(window, cx);
+        } else if went {
+            self.rest(window, cx);
         }
     }
 

@@ -6,8 +6,8 @@ use crate::{
     agents::{self, LettingEvent},
     errors::foreign,
     masks::{Unmask, UnmaskEvent},
-    parts::{Tone, line::Line, question::Focus},
-    strings::agents::off_again,
+    parts::{Tone, line::Line, question::Focus, rest::Back},
+    strings::agents::{masked_again, off_again},
 };
 use gpui_kit::{AnyView, App, AppContext, Context, Entity, FocusHandle, Subscription, Window};
 use std::{collections::BTreeMap, sync::Arc};
@@ -21,8 +21,7 @@ pub(super) struct Asking {
     source: Arc<Source>,
     question: Question,
     pub at: Place,
-    /// What had the focus before.
-    back: Option<FocusHandle>,
+    back: Option<Back>,
     _events: Subscription,
 }
 
@@ -42,20 +41,43 @@ impl Asking {
     }
 }
 
-/// Which sources agents see, and the one that they saw until a moment ago.
+/// What agents may see of each source, and the one of which that has just become less.
 pub(super) struct Seen {
-    /// With what masks their columns.
-    now: BTreeMap<SourceId, Arc<Masks>>,
+    now: BTreeMap<SourceId, May>,
     off: Option<Off>,
     /// Hides the line about it.
     hide: FocusHandle,
 }
 
+struct May {
+    see: bool,
+    masks: Arc<Masks>,
+    source: Arc<Source>,
+}
+
 #[derive(Clone, Copy)]
 struct Off {
     source: SourceId,
+    /// Otherwise they did not see it before either.
+    was_seen: bool,
     /// What the human had unmasked there is masked again.
     are_masked_again: bool,
+}
+
+impl May {
+    /// What has become less since then, apart from what the human has masked.
+    fn less_than(&self, before: &Self) -> Option<Off> {
+        let is_another = (self.source.environment, &self.source.config)
+            != (before.source.environment, &before.source.config);
+        let off = Off {
+            source: self.source.id,
+            was_seen: before.see && !self.see,
+            are_masked_again: is_another
+                && has_unmasked(&before.masks)
+                && !has_unmasked(&self.masks),
+        };
+        (off.was_seen || (!self.see && off.are_masked_again)).then_some(off)
+    }
 }
 
 fn has_unmasked(masks: &Masks) -> bool {
@@ -79,7 +101,7 @@ impl Tabs {
         &mut self,
         source: SourceId,
         mode: AgentMode,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -95,11 +117,11 @@ impl Tabs {
         }
     }
 
-    /// Over what the person looks at now. `back` has the focus again when they have answered.
+    /// Over what the person looks at now.
     pub(crate) fn ask_to_let_in(
         &mut self,
         source: SourceId,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -109,7 +131,8 @@ impl Tabs {
                 &question,
                 window,
                 move |tabs, _, event, window, cx| match event {
-                    LettingEvent::Done => tabs.leave_asking(window, cx),
+                    LettingEvent::Keep => tabs.leave_asking(true, window, cx),
+                    LettingEvent::Done => tabs.leave_asking(false, window, cx),
                     LettingEvent::ShowMasked => {
                         tabs.asking = None;
                         tabs.show_masked(source, window, cx);
@@ -123,7 +146,7 @@ impl Tabs {
         &mut self,
         source: SourceId,
         column: ColumnRef,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -135,7 +158,8 @@ impl Tabs {
             &question,
             window,
             |tabs, _, event, window, cx| match event {
-                UnmaskEvent::Done => tabs.leave_asking(window, cx),
+                UnmaskEvent::Keep => tabs.leave_asking(true, window, cx),
+                UnmaskEvent::Done => tabs.leave_asking(false, window, cx),
                 UnmaskEvent::Settled => tabs.follow_asking(window, cx),
             },
         );
@@ -147,7 +171,7 @@ impl Tabs {
         source: SourceId,
         question: Question,
         events: Subscription,
-        back: Option<FocusHandle>,
+        back: Option<Back>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -166,16 +190,30 @@ impl Tabs {
         cx.notify();
     }
 
-    fn leave_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(asking) = self.asking.take() else {
-            return;
-        };
-        let back = asking.back.filter(|back| back.is_rendered(window));
-        match back {
-            Some(back) => back.focus(window, cx),
-            None => self.take_focus(window, cx),
+    /// `kept` is whether somebody has given the safe answer.
+    fn leave_asking(&mut self, kept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(asking) = self.asking.take() {
+            self.go_back(asking.back, kept, window, cx);
+            cx.notify();
         }
-        cx.notify();
+    }
+
+    /// The focus goes to where it was before a question came, or beside it if more has changed than that the question is
+    /// gone.
+    pub(super) fn go_back(
+        &self,
+        back: Option<Back>,
+        kept: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        match back.filter(|back| back.to.is_rendered(window)) {
+            Some(back) if kept => back.to.focus(window, cx),
+            Some(Back {
+                rest: Some(rest), ..
+            }) => rest(window, cx),
+            _ => self.rest(window, cx),
+        }
     }
 
     /// It goes if nobody has to answer any more: the source is gone or is another one now, agents get it already, or its tab
@@ -198,7 +236,7 @@ impl Tabs {
         }
         let around = asking.question(cx).1.around;
         match around.contains_focused(window, cx) {
-            true => self.leave_asking(window, cx),
+            true => self.leave_asking(false, window, cx),
             false => self.asking = None,
         }
     }
@@ -208,29 +246,30 @@ impl Tabs {
     /// Whoever switched it off: the human in its menu, or a new label or address in its form.
     pub(super) fn follow_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.desk.read(cx).workspace();
-        let sources = workspace.sources().map(|source| source.id);
-        let now = sources.filter(|source| workspace.agent_mode(*source) > AgentMode::Off);
-        let now = now.map(|source| (source, workspace.policy(source).masks.clone()));
-        let now: BTreeMap<_, _> = now.collect();
-        let goes = |source: SourceId| {
-            workspace.source(source).is_none() || workspace.removal(source).is_some()
-        };
-        let stays = |source: &SourceId| !now.contains_key(source) && !goes(*source);
-        let mut off = self.seen_by_agents.now.iter();
-        let off = off.find(|(source, _)| stays(source));
-        let off = off.map(|(source, masks)| Off {
-            source: *source,
-            are_masked_again: has_unmasked(masks)
-                && !has_unmasked(&workspace.policy(*source).masks),
+        let now = workspace.sources().map(|source| {
+            let may = May {
+                see: workspace.agent_mode(source.id) > AgentMode::Off,
+                masks: workspace.policy(source.id).masks.clone(),
+                source: source.clone(),
+            };
+            (source.id, may)
         });
-        let before = self.seen_by_agents.off.filter(|off| stays(&off.source));
+        let now: BTreeMap<_, _> = now.collect();
+        let stays = |source: SourceId| workspace.removal(source).is_none();
+        let mut all = now.iter().filter(|(source, _)| stays(**source));
+        let before = &self.seen_by_agents.now;
+        let off = all.find_map(|(source, now)| now.less_than(before.get(source)?));
+        let before = self.seen_by_agents.off.filter(|off| {
+            let now = now.get(&off.source);
+            stays(off.source) && now.is_some_and(|now| !now.see)
+        });
         // That page says it itself, beside the button.
         let off = off.filter(|_| !self.connects_agent(cx)).or(before);
         let had_focus = off.is_none() && self.seen_by_agents.hide.is_focused(window);
         self.seen_by_agents.now = now;
         self.seen_by_agents.off = off;
         if had_focus {
-            self.take_focus(window, cx);
+            self.rest(window, cx);
         }
     }
 
@@ -238,7 +277,7 @@ impl Tabs {
         let had_focus = self.seen_by_agents.hide.is_focused(window);
         self.seen_by_agents.off = None;
         if had_focus {
-            self.take_focus(window, cx);
+            self.rest(window, cx);
         }
         cx.notify();
     }
@@ -247,7 +286,11 @@ impl Tabs {
     pub(super) fn draw_off(&self, side: Side, cx: &Context<Self>) -> Option<Line> {
         let off = self.seen_by_agents.off.filter(|_| side == self.side(cx))?;
         let source = self.desk.read(cx).workspace().source(off.source)?;
-        let words = off_again(&foreign::name(&source.name), off.are_masked_again);
+        let name = foreign::name(&source.name);
+        let words = match off.was_seen {
+            true => off_again(&name, off.are_masked_again),
+            false => masked_again(&name),
+        };
         let line = Line::new("agents-off", Tone::Plain, words);
         let hide = cx.listener(|tabs, _, window, cx| tabs.hide_off(window, cx));
         Some(line.hide("agents-off-hide", &self.seen_by_agents.hide, hide))

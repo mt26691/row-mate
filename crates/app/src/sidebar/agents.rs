@@ -92,7 +92,7 @@ impl Tree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let back = Some(self.focus.clone());
+        let back = Some(self.back(cx));
         self.tabs.update(cx, |tabs, cx| {
             tabs.set_agent_mode(source, mode, back, window, cx);
         });

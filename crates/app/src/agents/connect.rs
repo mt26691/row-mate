@@ -11,7 +11,7 @@ use super::{
 use crate::{
     desk::Desk,
     errors::foreign,
-    parts::{self, Tone, note, quiet, said},
+    parts::{self, Tone, note, quiet, rest::Back, said},
     sources::Choices,
     strings::{
         agents as text,
@@ -45,7 +45,7 @@ use gpui_kit::{
 };
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -64,7 +64,7 @@ const SLOWLY: Duration = Duration::from_secs(30);
 
 pub(crate) enum ConnectEvent {
     /// The human wants agents to see this source of production, and is asked first.
-    LetIn(SourceId),
+    LetIn(SourceId, Back),
     Another,
     ToTabs,
 }
@@ -87,7 +87,9 @@ pub(crate) struct Connect {
     pub(super) copy_grants: FocusHandle,
     /// The buttons of each source. Made when it is drawn first.
     pub(super) rows: RefCell<HashMap<SourceId, RowButtons>>,
-    _events: [Subscription; 3],
+    /// Somebody has pressed "Try again" there, and the columns are being read since.
+    pub(super) tries: BTreeSet<SourceId>,
+    _events: [Subscription; 2],
 }
 
 /// In characters. A longer name pushes everything else out of the title bar.
@@ -152,11 +154,13 @@ impl Connect {
                     Event::SourceAdded(_)
                     | Event::SourceChanged(_)
                     | Event::SourceRemoved(_)
-                    | Event::StorageChanged => cx.notify(),
+                    | Event::StorageChanged => {
+                        page.follow_tries(cx);
+                        cx.notify();
+                    }
                     _ => {}
                 };
             }),
-            cx.on_focus_lost(window, |page, window, cx| page.stay_in_row(window, cx)),
         ];
         Self {
             desk,
@@ -171,6 +175,7 @@ impl Connect {
             again: cx.focus_handle(),
             copy_grants: cx.focus_handle(),
             rows: RefCell::default(),
+            tries: BTreeSet::new(),
             _events: events,
         }
     }
@@ -199,6 +204,11 @@ impl Connect {
                 Now::Waiting(client, now.saturating_duration_since(copied.since))
             }
         }
+    }
+
+    /// Has the focus for what has gone.
+    pub fn around(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {

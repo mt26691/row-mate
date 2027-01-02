@@ -9,6 +9,7 @@ pub(crate) mod hidden;
 pub(crate) mod line;
 pub(crate) mod menu;
 pub(crate) mod question;
+pub(crate) mod rest;
 mod ring;
 mod words;
 

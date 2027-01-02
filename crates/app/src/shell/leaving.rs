@@ -287,7 +287,9 @@ impl Leaving {
     /// Everything is as it was before. Only a form that was asked about stays in front.
     pub fn give_back(self, window: &mut Window, cx: &mut App) {
         match self.before {
-            Some(before) => before.focus(window, cx),
+            Some(before) if before.is_rendered(window) => before.focus(window, cx),
+            // It has gone while the question lay over it.
+            Some(_) => self.tabs.update(cx, |tabs, cx| tabs.rest(window, cx)),
             None if self.asks() => self
                 .tabs
                 .update(cx, |tabs, cx| tabs.take_focus_again(window, cx)),

@@ -7,15 +7,15 @@ use super::{
 use crate::{
     errors::foreign,
     groups,
-    parts::{self, Tone, copy::Copy, note, quiet, said},
+    parts::{self, Tone, copy::Copy, note, quiet, rest::Back, said},
     strings::{agents as text, sources::environment_label},
     theme::{self, tokens},
 };
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, IntoElement, ParentElement, Role, SharedString,
-    Styled, Window,
+    AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     assets::IconName,
-    component::{h_flex, v_flex},
+    component::{Disableable, h_flex, v_flex},
     div,
     prelude::FluentBuilder,
     px, relative,
@@ -69,8 +69,9 @@ impl Gets {
 /// What has the focus in the row of a source.
 #[derive(Clone)]
 pub(super) struct RowButtons {
+    /// Around both. Has it for a button that has gone, or that does the opposite now.
+    row: FocusHandle,
     again: FocusHandle,
-    /// This one is always there.
     turn: FocusHandle,
 }
 
@@ -78,20 +79,37 @@ impl Connect {
     fn buttons_of(&self, source: SourceId, cx: &App) -> RowButtons {
         let mut rows = self.rows.borrow_mut();
         let buttons = rows.entry(source).or_insert_with(|| RowButtons {
+            row: cx.focus_handle(),
             again: cx.focus_handle(),
             turn: cx.focus_handle(),
         });
         buttons.clone()
     }
 
-    /// The button that reads the columns again goes as soon as somebody presses it.
-    pub(super) fn stay_in_row(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.rows.borrow();
-        let row = rows.values().find(|row| row.again.is_focused(window));
-        if let Some(turn) = row.map(|row| row.turn.clone()) {
-            drop(rows);
-            turn.focus(window, cx);
+    fn is_being_read(&self, source: SourceId, cx: &App) -> bool {
+        let workspace = self.desk.read(cx).workspace();
+        let masked = workspace.masked_columns(source);
+        masked.is_some_and(|masked| masked.is_being_read())
+    }
+
+    /// The button that reads the columns again waits until they are there.
+    pub(super) fn follow_tries(&mut self, cx: &App) {
+        let mut tries = std::mem::take(&mut self.tries);
+        tries.retain(|source| self.is_being_read(*source, cx));
+        self.tries = tries;
+    }
+
+    fn try_again(&mut self, source: SourceId, cx: &mut Context<Self>) {
+        let again = Command::FindMasked { source };
+        // Refused only if the source goes.
+        if self
+            .desk
+            .update(cx, |desk, cx| desk.send(again, cx))
+            .is_ok()
+        {
+            self.tries.insert(source);
         }
+        cx.notify();
     }
 
     fn sources(&self, cx: &Context<Self>) -> Vec<Arc<Source>> {
@@ -102,7 +120,13 @@ impl Connect {
     }
 
     /// The mode of the source is that of all agents.
-    fn set_mode(&mut self, source: SourceId, mode: AgentMode, cx: &mut Context<Self>) {
+    fn set_mode(
+        &mut self,
+        source: SourceId,
+        mode: AgentMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let command = Command::SetAgentMode {
             source,
             mode,
@@ -112,8 +136,19 @@ impl Connect {
         self.switched_off = None;
         self.problem = None;
         match sent {
-            Ok(_) => self.switched_off = (mode == AgentMode::Off).then_some(source),
-            Err(Rejection::AsksFirst) => cx.emit(ConnectEvent::LetIn(source)),
+            Ok(_) => {
+                self.switched_off = (mode == AgentMode::Off).then_some(source);
+                let RowButtons { row, turn, .. } = self.buttons_of(source, cx);
+                // The button does the opposite now. Pressed twice, it would let agents in again.
+                if turn.is_focused(window) {
+                    row.focus(window, cx);
+                }
+            }
+            Err(Rejection::AsksFirst) => {
+                let RowButtons { row, turn, .. } = self.buttons_of(source, cx);
+                let back = Back::or(turn, move |window, cx| row.focus(window, cx));
+                cx.emit(ConnectEvent::LetIn(source, back));
+            }
             Err(why) => {
                 self.problem = Some(Problem {
                     at: At::Source(source),
@@ -174,12 +209,13 @@ impl Connect {
         let name = foreign::name(&source.name);
         let is_production = source.environment == Environment::Production;
         let focus = self.buttons_of(id, cx);
-        // The same button before and after, so that the keyboard stays on it.
         let turn = |label, says: String, to: AgentMode| {
             parts::button(("agents-turn", number), label)
                 .track_focus(&focus.turn)
                 .accessibility_label(says)
-                .on_click(cx.listener(move |page, _, _: &mut Window, cx| page.set_mode(id, to, cx)))
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.set_mode(id, to, window, cx);
+                }))
         };
         let turn = match gets {
             Gets::Nothing => {
@@ -191,16 +227,15 @@ impl Connect {
             }
             _ => turn(text::SWITCH_OFF, text::switch_off(&name), AgentMode::Off),
         };
-        let again = (gets == Gets::NotRead).then(|| {
+        let tries = gets == Gets::NotReadYet && self.tries.contains(&id);
+        let again = (gets == Gets::NotRead || tries).then(|| {
             parts::button(("agents-read-again", number), text::TRY_AGAIN)
                 .track_focus(&focus.again)
                 .accessibility_label(text::read_again(&name))
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    // Refused only if the source goes.
-                    let again = Command::FindMasked { source: id };
-                    let _ = page.desk.update(cx, |desk, cx| desk.send(again, cx));
-                }))
+                .disabled(tries)
+                .on_click(cx.listener(move |page, _, _, cx| page.try_again(id, cx)))
         });
+        let says = format!("{name}: {}", gets.words());
         let environment = source.environment;
         let name = SharedString::from(name);
         let row = h_flex()
@@ -233,12 +268,20 @@ impl Connect {
             )
             .children(again)
             .child(turn);
-        v_flex()
-            .px(px(12.))
-            .py(px(9.))
-            .gap(px(6.))
-            .child(row)
-            .children(self.problem_at(At::Source(id), palette))
+        div().child(
+            v_flex()
+                .id(("agents-row", number))
+                .role(Role::Group)
+                .aria_label(says)
+                .test_support()
+                .track_focus(&focus.row)
+                .focus_visible(|row| row.bg(palette.hover))
+                .px(px(12.))
+                .py(px(9.))
+                .gap(px(6.))
+                .child(row)
+                .children(self.problem_at(At::Source(id), palette)),
+        )
     }
 
     /// Nobody here knows what a role may do before its source is connected, so this says it for all that agents see. Of the

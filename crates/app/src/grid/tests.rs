@@ -318,6 +318,38 @@ fn a_check_that_failed_can_be_tried_again(cx: &mut TestAppContext) {
     });
 }
 
+/// Each button goes with what it has done, and the card or the rows take the keys.
+#[gpui_kit::test]
+fn a_button_of_the_card_acts_once(cx: &mut TestAppContext) {
+    for (button, rests) in [("gets-check-again", CARD), ("gets-run-again", "table")] {
+        let opened = open_with(given(), STATEMENT, cx);
+        let is_loaded_before = button == "gets-run-again";
+        if !is_loaded_before {
+            let_agents_in(&opened, cx);
+        }
+        run(&opened, cx);
+        if is_loaded_before {
+            let_agents_in(&opened, cx);
+        }
+        opened.click(WORD, cx);
+        opened.press("tab", cx);
+        opened.look(cx, |window, _| assert!(has_focus(window, button)));
+        opened.press("enter", cx);
+        arrive(&opened, cx);
+        let sent = opened.connector.statements();
+        for key in ["enter", "space", "enter"] {
+            opened.press(key, cx);
+            arrive(&opened, cx);
+            opened.look(cx, |window, _| {
+                assert!(has_focus(window, rests), "{button}")
+            });
+            assert_eq!(there(&opened, CARD, cx), rests == CARD);
+            assert_eq!(opened.connector.statements(), sent);
+        }
+        opened.close_window(cx);
+    }
+}
+
 #[gpui_kit::test]
 fn the_card_says_why_and_names_the_others(cx: &mut TestAppContext) {
     let outputs = [
