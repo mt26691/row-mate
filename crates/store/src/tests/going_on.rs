@@ -13,7 +13,7 @@ use tandem_core::{
     UnknownPart, WorkspaceId, WorkspaceStore,
 };
 
-use super::audit::call;
+use super::audit::{call, noted};
 use super::passwords::{has, log_everything};
 use super::saved_agents::{agents, client, policy};
 use super::saved_workspaces::{tab, workspace};
@@ -443,9 +443,11 @@ fn has_trouble_with_agents(store: &Store) {
     let now = agents([client(5, MARKER)], [(1, policy(1))]);
     store.save_agents(&now, None).unwrap();
     let asked = [
-        Request::SchemaSearch { text: marked() },
+        Request::SchemaSearch {
+            text: noted(&[MARKER]),
+        },
         Request::SchemaDescribe {
-            names: vec![marked()],
+            names: noted(&[MARKER]),
         },
     ];
     let unknown = UnknownPart::Setting(Some(MARKER.to_owned()));
@@ -465,7 +467,7 @@ fn has_trouble_with_agents(store: &Store) {
     let masked = Decision::Allowed {
         by: DecidedBy::Rules,
         sent: Sent {
-            masked: vec![marked()],
+            masked: noted(&[MARKER]),
             ..Sent::default()
         },
     };

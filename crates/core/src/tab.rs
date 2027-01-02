@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
+use crate::naming::all_of_the_name;
 use crate::{ClientId, Hidden, RunId, Side, SourceId, TabId, Timestamp};
 
 /// The text of a tab. Cloning shares it, so a run and every revision can keep their own.
@@ -59,6 +60,13 @@ impl Tab {
     /// `None` if nobody named it and its text does not either. Then the interface calls it after its source.
     pub fn name(&self) -> Option<&Hidden<String>> {
         self.title.as_ref().or(self.from_text.as_ref())
+    }
+
+    /// As [`Self::name`], and not cut. For whoever has to find a secret in it: the first half of one does not look like
+    /// one.
+    pub fn whole_name(&self) -> Option<Hidden<String>> {
+        let from_text = || all_of_the_name(&self.text).map(Hidden::from);
+        self.title.clone().or_else(from_text)
     }
 
     /// Why this tab has no rows, now that the app has ended or the tab was closed. Without any text there is nothing

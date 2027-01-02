@@ -43,7 +43,7 @@ Reading 200 tabs and one of 5 MB at the start takes 19 ms. After a start or an e
 | 100,000 | 25 MB | 93 ms | 0.9 ms, at most 13 | 1.2 ms | 0.4 ms |
 | 1,000,000 | 255 MB | 0.7 s | 0.5 ms, at most 11 | 0.8 ms | 0.2 ms |
 
-A text of 2,000 bytes in a call takes a whole page, so 4.2 KB. (measured with the same tables in Python's SQLite)
+A call and its answer take 251 bytes for a short search, and 720 if both hold as many texts as they may, 200 bytes each. (measured in a test with 5,000 of each, on 2027-01-02)
 
 Opening grows because `quick_check` reads the log too. A policy with 20,000 masked columns takes 0.2 s to save the first time and 0.15 s to read at the start.
 

@@ -781,6 +781,9 @@ pub(super) fn named<'n, 't>(
         if NUMBERS.contains(&word) && sign(signs, end - 1).is_some_and(is_in_number) {
             end = end_of_number(signs, end);
         }
+        if word == "iban" {
+            end = end.max(end_of_iban(signs, value).unwrap_or(end));
+        }
         if value < end {
             finds.push((value..end, word));
         }
@@ -1002,6 +1005,38 @@ fn end_of_number(signs: &[u8], from: usize) -> usize {
         is_in_number(sign) || matches!(sign, b' ' | b'\t')
     });
     back(signs, from, end, |sign| !sign.is_ascii_digit())
+}
+
+/// The longest one, and nobody has one as long as this yet. (ISO 13616)
+const LONGEST_IBAN: usize = 34;
+
+/// Behind the last group of the number of an account that begins here. It begins with two letters for the country and two
+/// digits, and the name of the bank can be the next group, as in `GB82 WEST 1234 5698 7654 32`.
+fn end_of_iban(signs: &[u8], start: usize) -> Option<usize> {
+    let [first, second, tens, ones] = *signs.get(start..)?.first_chunk()?;
+    let is_country = first.is_ascii_alphabetic() && second.is_ascii_alphabetic();
+    if !is_country || !tens.is_ascii_digit() || !ones.is_ascii_digit() {
+        return None;
+    }
+    let (mut end, mut length, mut next) = (None, 0, start);
+    loop {
+        let group_ends = ahead(signs, next, |sign| sign.is_ascii_alphanumeric());
+        let group = signs.get(next..group_ends).unwrap_or_default();
+        length += group.len();
+        let is_bank = |sign: &u8| {
+            sign.is_ascii_alphabetic() && sign.is_ascii_uppercase() == first.is_ascii_uppercase()
+        };
+        let belongs = group.iter().any(u8::is_ascii_digit)
+            || group.len() <= 4 && !group.is_empty() && group.iter().all(is_bank);
+        // `paid=5` and `2027-01-01` are something else.
+        let behind = ahead(signs, group_ends, |sign| sign == b'.');
+        let is_whole = sign(signs, behind).is_none_or(|sign| !is_in_value(sign));
+        if !belongs || !is_whole || length > LONGEST_IBAN {
+            return end;
+        }
+        end = Some(group_ends);
+        next = ahead(signs, group_ends, |sign| matches!(sign, b' ' | b'\t'));
+    }
 }
 
 /// What a value without brackets of its own can begin with.

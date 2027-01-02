@@ -19,7 +19,7 @@ use serde_json::Value;
 use tandem_core::{Revision, RunId, SourceId, Tab, TabId, Tally};
 use tandem_policy::AgentValue;
 
-pub(super) use draft::{Done, Draft, fitting, length_in_json};
+pub(super) use draft::{Done, Draft, length_in_json};
 
 /// Characters of a name, a title or a comment.†
 const MOST_OF_A_NAME: usize = 200;

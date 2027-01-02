@@ -1,6 +1,6 @@
 use std::fmt;
 
-use tandem_core::{ColumnMask, NameRule, Origin, Origins, Tab, TextRange};
+use tandem_core::{ColumnMask, Masked, NameRule, Origin, Origins, Tab, TextRange};
 
 use crate::contents::{MASKED, cleaned, is_broken_json, mask};
 
@@ -77,6 +77,12 @@ impl AgentValue {
         // A megabyte of it may wait in an answer with many others.
         self.0.shrink_to_fit();
         (self, Some(length))
+    }
+}
+
+impl Masked for AgentValue {
+    fn masked(&self) -> &str {
+        &self.0
     }
 }
 

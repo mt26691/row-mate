@@ -3,11 +3,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tandem_core::{
-    Actor, AgentStore, AuditEntry, AuditLog, CallId, ClientId, Command, Conclusion, Envelope,
-    Environment, PasswordAnswer, PasswordQuestion, PasswordState, PostgresConfig, Progress, Reply,
-    RunEnd, RunId, RunLimits, RunState, RunTarget, Secret, Source, SourceConfig, SourceId,
-    SourceStore, StoreError, Stored, StoredAgents, StoredSources, StoredWorkspace, TabId,
-    TextRange, Timestamp, TlsMode, Workspace, WorkspaceId, WorkspaceStore,
+    Actor, AgentMode, AgentStore, AuditEntry, AuditLog, CallId, ClientId, Command, Conclusion,
+    Effect, Envelope, Environment, FoundColumns, MaskList, PasswordAnswer, PasswordQuestion,
+    PasswordState, PostgresConfig, Progress, Reply, RunEnd, RunId, RunLimits, RunState, RunTarget,
+    Secret, Source, SourceChange, SourceConfig, SourceId, SourceStore, StoreError, Stored,
+    StoredAgents, StoredSources, StoredWorkspace, TabId, TextRange, Timestamp, TlsMode, Workspace,
+    WorkspaceId, WorkspaceStore,
 };
 use tandem_policy::Gate;
 use tandem_runtime::{Answers, DataStore, Ids, Parts, Runtime};
@@ -22,6 +23,14 @@ pub const MARKER: &str = "zq-marker";
 /// Large enough that a run brings several batches before it pauses.
 pub fn limits() -> RunLimits {
     RunLimits::rows(10_000)
+}
+
+pub fn let_see(source: SourceId) -> Command {
+    Command::SetAgentMode {
+        source,
+        mode: AgentMode::Draft,
+        for_production: false,
+    }
 }
 
 /// What `app` does, without a window: it applies commands, hands on the effects, and listens.
@@ -113,6 +122,41 @@ impl App {
         runtime.carry_out(applied.effects);
         runtime.publish(self.workspace.snapshot());
         applied.reply
+    }
+
+    /// Agents see this source from now on, and it has no masked columns. Nothing reads them before T314, so this says what
+    /// the runtime would.
+    pub fn show(&mut self, source: SourceId) {
+        let effects = self.decide(let_see(source));
+        self.runtime.as_mut().unwrap().carry_out(effects);
+    }
+
+    /// Agents know of it, and what the runtime should do about it is left to the test.
+    pub fn decide(&mut self, command: Command) -> Vec<Effect> {
+        let envelope = self.ids.envelope(Actor::Human, command);
+        let applied = self.workspace.apply(envelope, &Gate).unwrap();
+        let mut others = Vec::new();
+        for effect in applied.effects {
+            let Effect::FindMasked { source, order } = effect else {
+                others.push(effect);
+                continue;
+            };
+            let list = MaskList {
+                at: Timestamp::from_micros(0),
+                masked: Vec::new(),
+                tables: [].into(),
+            };
+            let change = SourceChange::MaskedColumns {
+                order: order.number,
+                found: Ok(FoundColumns::new(&order, list)),
+            };
+            let source = source.id;
+            let change = Command::SourceChanged { source, change };
+            let envelope = self.ids.envelope(Actor::System, change);
+            self.workspace.apply(envelope, &Gate).unwrap();
+        }
+        self.runtime().publish(self.workspace.snapshot());
+        others
     }
 
     /// A tab of the first source.

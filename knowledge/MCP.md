@@ -72,7 +72,7 @@ The 16 KB are the JSON of the answer. A client gets it twice, as structured cont
 - **`left_out`** is a list of `{ "what", "count", "how" }`, and is missing if nothing is missing.
 - **A long name** is `{ "untrusted": true, "beginning", "characters" }` in place of a text.
 - **`tab_read` takes `from`,** the first character that the agent wants. The answer has `text`, `characters` of the whole text, `from`, and `next` if there is more: the `from` of the next call.
-- **`schema_search`** finds relations, columns, functions and types by a part of the name, with the schema in front if somebody writes it. It reads nothing from the database: `nothing_read` and `schemas_not_searched` say what Tandem has not read yet and why.
+- **`schema_search`** finds relations, columns, functions and types by a part of the name, with the schema in front if somebody writes it. It reads nothing from the database: `nothing_read` and `schemas_not_searched` say what Tandem has not read yet and why. What is masked in a name is not found. Ten words count; more are in `left_out` as "words of the text".
 - **Too many calls:** `rate_limited`, and the hint says in how many seconds the next one comes through.
 
 A statement an agent wants to run may be 100 KB long. A longer one is refused before it is parsed, because parsing it would delay the human.

@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use tandem_core::{Command, SourceId, TextEdit, TextRange};
 use tandem_runtime::{Call, CatalogScope, Visitor, Workers};
@@ -46,14 +46,29 @@ fn middle_press(app: &mut App) -> Duration {
     times[285]
 }
 
-/// Measured with searches through a large catalog, which is the longest work that an agent can ask for.
-#[test]
-fn a_human_does_not_wait_for_agents_that_are_busy() {
-    let workers = Workers::start().unwrap();
+/// The longest work that an agent can ask for: every word is in the names, and they are as many as there may be.
+fn a_lot() -> Call {
+    let words = ["o", "r", "d", "e", "rs", "or", "rd", "de", "er", "ord"];
+    Call::SchemaSearch {
+        source: ONE,
+        text: words
+            .iter()
+            .cycle()
+            .take(600)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into(),
+    }
+}
+
+/// An app with a catalog of so many tables, and each has so many columns.
+fn with_tables(workers: &Workers, tables: usize, columns: usize) -> App {
     let fake = FakeConnector::new();
     let mut schema = Schema::new("public");
-    let columns = [("id", "bigint"), ("email", "text"), ("at", "timestamp")];
-    let many = (0..3_000).map(|n| Arc::new(table("public", &format!("orders_{n}"), &columns)));
+    let columns: Vec<_> = (0..columns).map(|n| format!("order_{n}")).collect();
+    let columns: Vec<_> = columns.iter().map(|name| (name.as_str(), "text")).collect();
+    let many = (0..tables).map(|n| Arc::new(table("public", &format!("orders_{n}"), &columns)));
     schema.relations = many.collect();
     fake.set_catalog(schema_list(&[schema.clone()]), vec![schema]);
     let mut app = App::on(workers.handle(), Arc::new(fake), Arc::default());
@@ -71,41 +86,104 @@ fn a_human_does_not_wait_for_agents_that_are_busy() {
         while app.answers.try_next().is_some() {}
         thread::sleep(Duration::from_millis(1));
     }
+    app
+}
 
-    let agents: Vec<Visitor> = (0..AGENTS).map(|_| app.visitor()).collect();
-    let alone = middle_press(&mut app);
-    let (stop, answered) = (
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicUsize::new(0)),
-    );
-    let busy: Vec<_> = agents
-        .into_iter()
-        .map(|visitor| {
-            let (view, stop) = (app.runtime().agent_view(), stop.clone());
-            let (handle, answered) = (workers.handle().clone(), answered.clone());
+/// Agents that ask for this again as soon as they have an answer.
+struct Busy {
+    stop: Arc<AtomicBool>,
+    answered: Arc<AtomicUsize>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Busy {
+    fn with(app: &App, workers: &Workers, agents: Vec<Visitor>, call: &Call) -> Self {
+        let (stop, answered) = (Arc::default(), Arc::default());
+        let threads = agents.into_iter().map(|visitor| {
+            let (stop, answered): (Arc<AtomicBool>, Arc<AtomicUsize>) =
+                (Arc::clone(&stop), Arc::clone(&answered));
+            let (view, handle, call) = (
+                app.runtime().agent_view(),
+                workers.handle().clone(),
+                call.clone(),
+            );
             thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
-                    let call = Call::SchemaSearch {
-                        source: ONE,
-                        text: "r".into(),
-                    };
-                    let answer = handle.block_on(view.call(&visitor, call));
+                    let answer = handle.block_on(view.call(&visitor, call.clone()));
                     answered.fetch_add(usize::from(answer.is_ok()), Ordering::SeqCst);
                 }
             })
-        })
-        .collect();
-    while answered.load(Ordering::SeqCst) == 0 {
+        });
+        let threads = threads.collect();
+        Self {
+            stop,
+            answered,
+            threads,
+        }
+    }
+
+    fn answered(&self) -> usize {
+        self.answered.load(Ordering::SeqCst)
+    }
+
+    fn end(self) {
+        self.stop.store(true, Ordering::SeqCst);
+        for agent in self.threads {
+            agent.join().unwrap();
+        }
+    }
+}
+
+/// Measured with searches through a large catalog.
+#[test]
+fn a_human_does_not_wait_for_agents_that_are_busy() {
+    let workers = Workers::start().unwrap();
+    let mut app = with_tables(&workers, 3_000, 3);
+    let agents: Vec<_> = (0..AGENTS).map(|_| app.visitor()).collect();
+    let alone = middle_press(&mut app);
+    let busy = Busy::with(&app, &workers, agents, &a_lot());
+    while busy.answered() == 0 {
         thread::sleep(Duration::from_millis(1));
     }
-    let beside = (0..3).map(|_| middle_press(&mut app)).min().unwrap();
-    let during = answered.load(Ordering::SeqCst);
-    stop.store(true, Ordering::SeqCst);
-    for agent in busy {
-        agent.join().unwrap();
+    // Three times, and until one more search is through, however fast the presses are: agents that hear "no" at once would
+    // disturb nobody.
+    let (first, began) = (busy.answered(), Instant::now());
+    let mut beside = Duration::MAX;
+    let mut rounds = 0;
+    while rounds < 3 || busy.answered() == first && began.elapsed() < Duration::from_secs(60) {
+        beside = beside.min(middle_press(&mut app));
+        rounds += 1;
     }
-    assert!(during > 1, "nobody was busy");
+    let during = busy.answered() - first;
+    busy.end();
+    assert!(during > 0, "nobody was busy");
     let most = alone * 3 + Duration::from_millis(1);
     assert!(beside < most, "{beside:?} beside them, {alone:?} alone");
+    workers.finish(&app.runtime().closer());
+}
+
+/// It asks for as much at once as it may, of a catalog in which one search takes longer than a call may take here.
+#[test]
+fn another_agent_does_not_wait_for_the_one_that_asks_for_everything() {
+    let workers = Workers::start().unwrap();
+    let mut app = with_tables(&workers, 5_000, 20);
+    let (greedy, other) = (app.visitor(), app.visitor());
+    let busy = Busy::with(&app, &workers, vec![greedy; 8], &a_lot());
+    // Until all of them have had their first turn, and wait for the next one.
+    thread::sleep(Duration::from_millis(300));
+    let view = app.runtime().agent_view();
+    let mut times: Vec<_> = (0..20)
+        .map(|_| {
+            let began = Instant::now();
+            let answer = workers
+                .handle()
+                .block_on(view.call(&other, Call::SourcesList));
+            answer.unwrap();
+            began.elapsed()
+        })
+        .collect();
+    busy.end();
+    times.sort();
+    assert!(times[10] < Duration::from_millis(200), "{times:?}");
     workers.finish(&app.runtime().closer());
 }

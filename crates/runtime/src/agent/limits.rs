@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tandem_core::ClientId;
+use tokio::sync::Mutex as Turn;
 use tokio::time::Instant;
 
 /// Calls of one agent in a minute.† One that reads what the human looks at needs a few for each question.
@@ -27,6 +28,7 @@ struct Calls {
     /// When those of the last minute began. Never more than [`A_MINUTE`].
     recent: VecDeque<Instant>,
     at_work: usize,
+    turn: Arc<Turn<()>>,
     refused: Option<Refused>,
 }
 
@@ -48,6 +50,8 @@ pub(super) struct TooMany {
 pub(super) struct Place {
     limits: Limits,
     client: ClientId,
+    /// The work of one agent is done one after the other, so it never has all the threads that there are for agents.
+    pub turn: Arc<Turn<()>>,
 }
 
 impl Limits {
@@ -64,8 +68,11 @@ impl Limits {
         if wait.is_none() && calls.at_work < AT_ONCE {
             calls.recent.push_back(now);
             calls.at_work += 1;
-            let limits = self.clone();
-            return Ok(Place { limits, client });
+            return Ok(Place {
+                limits: self.clone(),
+                client,
+                turn: calls.turn.clone(),
+            });
         }
         let is_first = calls.refused.is_none();
         let refused = calls.refused.get_or_insert(Refused {
@@ -101,7 +108,9 @@ impl Calls {
         {
             self.recent.pop_front();
         }
-        self.recent.is_empty() && self.at_work == 0 && self.refused.is_none()
+        // Work that hangs goes on without its place, and still has the turn.
+        let is_done = self.at_work == 0 && Arc::strong_count(&self.turn) == 1;
+        self.recent.is_empty() && is_done && self.refused.is_none()
     }
 }
 

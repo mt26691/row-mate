@@ -64,8 +64,9 @@ impl AgentView {
         journal: Journal,
         seen: Seen,
     ) -> Self {
-        let work =
-            move |ground: &_, visitor: &_, call: &_| work::answer(&catalogs, ground, visitor, call);
+        let work = move |ground: &_, visitor: &_, call: &_, until| {
+            work::answer(&catalogs, ground, visitor, call, until)
+        };
         let door = Door::new(on.clone(), shared, journal, seen, Box::new(work));
         Self(Arc::new(door))
     }

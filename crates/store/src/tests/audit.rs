@@ -7,8 +7,8 @@ use std::time::Duration;
 use rusqlite::Connection;
 use tandem_core::{
     AgentMode, AgentStore, AuditEntry, AuditLog, CallId, ClientId, Conclusion, DecidedBy, Decision,
-    Reason, Request, RunId, Sent, SourceId, SourceStore, StatementClass, StoreError, StoredAgents,
-    TabId, TransactionStep, UnknownPart,
+    Masked, Noted, Reason, Request, RunId, Sent, SourceId, SourceStore, StatementClass, StoreError,
+    StoredAgents, TabId, TransactionStep, UnknownPart,
 };
 
 use super::saved_agents::{agents, at, client};
@@ -17,13 +17,27 @@ use super::{LONG, Place, StandIn, folder, in_process, source, with};
 const ONE: ClientId = ClientId::new(5);
 const OTHER: ClientId = ClientId::new(u64::MAX);
 
+struct Looked<'a>(&'a str);
+
+impl Masked for Looked<'_> {
+    fn masked(&self) -> &str {
+        self.0
+    }
+}
+
+/// As if `policy` had looked at them.
+pub fn noted(texts: &[&str]) -> Noted {
+    let texts: Vec<_> = texts.iter().copied().map(Looked).collect();
+    Noted::of(&texts)
+}
+
 pub fn call(client: ClientId, micros: i64) -> AuditEntry {
     AuditEntry {
         at: at(micros),
         client,
         name: "claude in the terminal".into(),
         asked: Request::SchemaSearch {
-            text: "orders".into(),
+            text: noted(&["orders"]),
         },
         source: Some(SourceId::new(1)),
         statement: None,
@@ -55,18 +69,23 @@ fn end(decision: Decision) -> Conclusion {
 
 /// Every tool, every end, and what is odd about each.
 fn all_kinds() -> Vec<AuditEntry> {
-    let odd = || "Đơn '\0\n\"hàng".into();
+    let odd = "Đơn '\0\n\"hàng";
     let asked = [
         Request::WorkspaceContext,
         Request::SourcesList,
-        Request::SchemaSearch { text: odd() },
-        Request::SchemaDescribe { names: vec![] },
+        Request::SchemaSearch {
+            text: noted(&[odd]),
+        },
+        Request::SchemaSearch {
+            text: Noted::lengths([odd].into_iter()),
+        },
+        Request::SchemaDescribe { names: noted(&[]) },
         Request::SchemaDescribe {
-            names: vec!["public.orders".into(), odd()],
+            names: noted(&["public.orders", &odd.repeat(50), odd]),
         },
         Request::TabRead {
             tab: TabId::new(u64::MAX),
-            name: Some(odd()),
+            name: Some(noted(&[odd])),
         },
         Request::ResultRead {
             run: RunId::new(3),
@@ -82,7 +101,7 @@ fn all_kinds() -> Vec<AuditEntry> {
         rows_loaded: u64::MAX,
         rows: 50,
         things: 7,
-        masked: vec!["email".into(), odd()],
+        masked: noted(&["email", odd]),
     };
     let by_human = Decision::Allowed {
         by: DecidedBy::Human,
@@ -105,7 +124,7 @@ fn all_kinds() -> Vec<AuditEntry> {
     let all = asked.into_iter().cycle().take(3 * number).enumerate();
     all.map(|(number, asked)| AuditEntry {
         asked,
-        name: odd(),
+        name: odd.into(),
         source: (number % 2 == 0).then(|| SourceId::new(u64::MAX - number as u64)),
         decision: decisions[number % decisions.len()].clone(),
         class: classes[number % classes.len()],

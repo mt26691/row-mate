@@ -42,7 +42,12 @@ enum Line {
 
 /// The log has not taken it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NotWritten;
+pub(crate) enum NotWritten {
+    /// It is the one that is tried again until it goes through.
+    Kept,
+    /// Nobody has tried, and nobody will.
+    Lost,
+}
 
 impl Journal {
     pub fn new(log: Weak<dyn AuditLog>) -> Self {
@@ -60,10 +65,22 @@ impl Journal {
         self.0.state.subscribe()
     }
 
+    /// Returns when the log takes something.
+    pub async fn works(&self) {
+        let mut state = self.state();
+        // It is this that could say that nothing comes any more, and it is here.
+        let _ = state.wait_for(|state| *state == StorageState::Works).await;
+    }
+
     /// Returns when it is on the disk.
     pub async fn record(&self, entry: AuditEntry) -> Result<CallId, NotWritten> {
+        let why = match entry.decision {
+            // It stands for many, and the log has to say so.
+            Decision::Refused(Reason::TooManyCalls { times }) => Reason::TooManyCalls { times },
+            _ => Reason::Stopped,
+        };
         let refused = Line::Call(AuditEntry {
-            decision: Decision::Refused(Reason::Stopped),
+            decision: Decision::Refused(why),
             ..entry.clone()
         });
         self.write(refused, move |log| log.record(&entry)).await
@@ -94,9 +111,9 @@ impl Journal {
         self.is_well()?;
         // Whoever has the turn reports what is wrong, if it does not get done.
         let turn = timeout_at(until, self.0.turn.clone().lock_owned()).await;
-        let turn = turn.map_err(|_| NotWritten)?;
+        let turn = turn.map_err(|_| NotWritten::Lost)?;
         self.is_well()?;
-        let log = self.0.log.upgrade().ok_or(NotWritten)?;
+        let log = self.0.log.upgrade().ok_or(NotWritten::Lost)?;
         let work = blocking(move || {
             // Until the end of the work, also if nobody waits for it any more.
             let _turn = turn;
@@ -114,7 +131,7 @@ impl Journal {
         tracing::warn!(error = %why, "what an agent does was not written down");
         *self.failed() = Some(or_else);
         self.0.state.send_replace(StorageState::NotSaved(why));
-        Err(NotWritten)
+        Err(NotWritten::Kept)
     }
 
     /// For a human who has made room. Does nothing if nothing is wrong.
@@ -172,10 +189,10 @@ impl Journal {
 
     fn is_well(&self) -> Result<(), NotWritten> {
         let is_well = self.failed().is_none() && !self.is_closed();
-        is_well.then_some(()).ok_or(NotWritten)
+        is_well.then_some(()).ok_or(NotWritten::Lost)
     }
 
-    fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.0.is_closed.load(Ordering::SeqCst)
     }
 

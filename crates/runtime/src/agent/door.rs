@@ -5,18 +5,18 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tandem_core::{
-    AuditEntry, CallId, Client, Conclusion, DecidedBy, Decision, Hidden, Reason, Request, Secret,
-    SharedTab, Snapshot,
+    AuditEntry, CallId, Client, Conclusion, DecidedBy, Decision, Hidden, NameRule, Noted, Reason,
+    Request, Secret, SharedTab, Snapshot, SourceId,
 };
+use tandem_policy::text_for_agent;
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Mutex as Turn, Semaphore, watch};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
-use super::answer::Done;
-use super::answer::{fitting, length_in_json};
+use super::answer::{Done, length_in_json};
 use super::ground::{Ground, known, nobody, not_paused};
 use super::journal::{Journal, NotWritten};
-use super::limits::{Limits, TooMany};
+use super::limits::Limits;
 use super::seen::Seen;
 use super::{AgentError, Answer, Call, Shared, Visitor, token};
 use crate::guard::{Broke, blocking};
@@ -30,13 +30,15 @@ const AT_WORK: usize = 2;
 /// An answer is made anew when the human changes what it stands on. Nobody does that all the time.
 const TRIES: usize = 3;
 
-/// Names in one call, and the bytes of everything that an agent has written in it, as they stand in JSON.† All of it goes
-/// into the log like that, and there a control character takes six.
+/// Names in one call, and the bytes of everything that an agent has written in it, as they stand in JSON.† The log keeps
+/// the beginning, see [`Noted`].
 const MOST_NAMES: usize = 50;
 const MOST_TEXT: usize = 2_000;
 
-/// What is done for a call that came through, on a thread that it may keep for a while.
-pub(super) type Work = dyn Fn(&Ground, &Visitor, &Call) -> Result<Done, Reason> + Send + Sync;
+/// What is done for a call that came through, on a thread that it may keep for a while. At the given moment nobody waits for
+/// it any more, and it has to end: until then the thread is taken.
+pub(super) type Work =
+    dyn Fn(&Ground, &Visitor, &Call, Instant) -> Result<Done, Reason> + Send + Sync;
 
 pub(super) struct Door {
     pub on: Handle,
@@ -85,22 +87,24 @@ impl Door {
         let began = Instant::now();
         let snapshot = self.snapshot()?;
         let client = known(&snapshot, &visitor)?;
-        let entry = entry(client, &call, &snapshot);
         // While agents are paused or stopped their calls count too, or the log would be full of them.
         let place = self.limits.enter(client.id);
         let paused = not_paused(&snapshot);
-        let _place = match (paused, place) {
-            (Ok(()), Ok(place)) => place,
-            (Ok(()), Err(over)) => {
-                self.refuse_many(entry, over).await?;
+        let place = match place {
+            Ok(place) => place,
+            Err(over) => {
+                if let Some(until) = over.counted_until {
+                    let entry = entry(client, &call, &snapshot);
+                    self.refuse_many(entry, until).await?;
+                }
+                paused?;
                 return Err(AgentError::too_many(over.wait));
             }
-            (Err(why), Ok(_)) => return Err(self.refuse(entry, why).await),
-            (Err(why), Err(over)) => {
-                self.refuse_many(entry, over).await?;
-                return Err(why.into());
-            }
         };
+        let entry = entry(client, &call, &snapshot);
+        if let Err(why) = paused {
+            return Err(self.refuse(entry, why).await);
+        }
         if asks_too_much(&call) {
             return Err(self.refuse(entry, Reason::AsksTooMuch).await);
         }
@@ -110,7 +114,8 @@ impl Door {
         };
         let written = self.journal.record(entry).await?;
         let call = Arc::new(call);
-        let end = self.answer(ground, &visitor, &call, written, began).await;
+        let (me, turn) = (&visitor, &place.turn);
+        let end = self.answer(ground, me, turn, &call, written, began).await;
         let why = match end {
             Ok(answer) => return Ok(answer),
             Err(End::NotWritten) => return Err(Reason::Stopped.into()),
@@ -127,6 +132,7 @@ impl Door {
         self: &Arc<Self>,
         mut ground: Ground,
         visitor: &Visitor,
+        turn: &Arc<Turn<()>>,
         call: &Arc<Call>,
         written: CallId,
         began: Instant,
@@ -140,7 +146,7 @@ impl Door {
                     ground = changed?;
                     continue;
                 }
-                done = self.work(ground_now.clone(), visitor, call, until) => done?,
+                done = self.work(ground_now.clone(), visitor, turn, call, until) => done?,
             };
             let allowed = Decision::Allowed {
                 by: DecidedBy::Rules,
@@ -187,17 +193,21 @@ impl Door {
         self: &Arc<Self>,
         ground: Arc<Ground>,
         visitor: &Visitor,
+        turn: &Arc<Turn<()>>,
         call: &Arc<Call>,
         until: Instant,
     ) -> Result<Done, End> {
         let late = |_| End::Refused(Reason::TookTooLong);
-        let turn = timeout_at(until, self.at_work.clone().acquire_owned());
-        let turn = turn.await.map_err(late)?;
+        // Its own calls come one after the other, and wait here. So it never stands twice in the line of all agents.
+        let turn = timeout_at(until, turn.clone().lock_owned()).await;
+        let turn = turn.map_err(late)?;
+        let thread = timeout_at(until, self.at_work.clone().acquire_owned());
+        let thread = thread.await.map_err(late)?;
         let (door, visitor, call) = (self.clone(), *visitor, call.clone());
         let work = blocking(move || {
             // Until the end of the work, also if nobody waits for it any more.
-            let _turn = turn;
-            (door.work)(&ground, &visitor, &call)
+            let _taken = (turn, thread);
+            (door.work)(&ground, &visitor, &call, until)
         });
         match timeout_at(until, work).await.map_err(late)? {
             Ok(done) => Ok(done?),
@@ -211,39 +221,60 @@ impl Door {
         let written = self.journal.record(AuditEntry { decision, ..entry }).await;
         match written {
             Ok(_) => why.into(),
-            Err(NotWritten) => Reason::Stopped.into(),
+            Err(not) => not.into(),
         }
     }
 
-    /// Thousands of them have one entry together. It is written for the first one, and gets their number a minute later.
-    async fn refuse_many(&self, entry: AuditEntry, over: TooMany) -> Result<(), AgentError> {
-        let Some(until) = over.counted_until else {
-            return Ok(());
-        };
+    /// Thousands of them have one entry together. It is written for the first one, and gets their number a minute later. If
+    /// the log takes nothing then, the number waits for it.
+    async fn refuse_many(&self, entry: AuditEntry, until: Instant) -> Result<(), AgentError> {
         let client = entry.client;
         let decision = |times| Decision::Refused(Reason::TooManyCalls { times });
-        let first = AuditEntry {
+        let entry = AuditEntry {
             decision: decision(1),
             ..entry
         };
-        let written = self.journal.record(first).await;
+        let written = self.journal.record(entry.clone()).await;
+        let counted = u32::from(written != Err(NotWritten::Lost));
         let (limits, journal) = (self.limits.clone(), self.journal.clone());
         let mut shared = self.shared.clone();
         self.on.spawn(async move {
-            // A runtime that ends takes the number with it, and not the other way round.
             tokio::select! {
                 () = sleep_until(until) => {}
                 () = is_over(&mut shared) => {}
             }
-            let times = limits.counted(client);
-            if let (Ok(first), 2..) = (written, times) {
-                let end = Conclusion {
-                    class: None,
-                    decision: decision(times),
-                    took: Duration::ZERO,
+            let mut times = 0;
+            loop {
+                // A runtime that ends takes the number with it, and not the other way round.
+                let is_last = tokio::select! {
+                    biased;
+                    () = is_over(&mut shared) => true,
+                    () = journal.works() => false,
                 };
-                // Who hears of it if that fails is for the journal.
-                let _ = journal.conclude(first, end).await;
+                times += limits.counted(client);
+                if times <= counted {
+                    return;
+                }
+                let end = match written {
+                    Ok(first) => {
+                        let end = Conclusion {
+                            class: None,
+                            decision: decision(times),
+                            took: Duration::ZERO,
+                        };
+                        journal.conclude(first, end).await
+                    }
+                    Err(_) => {
+                        let others = AuditEntry {
+                            decision: decision(times - counted),
+                            ..entry.clone()
+                        };
+                        journal.record(others).await.map(drop)
+                    }
+                };
+                if is_last || journal.is_closed() || end != Err(NotWritten::Lost) {
+                    return;
+                }
             }
         });
         written.map(drop).map_err(AgentError::from)
@@ -282,13 +313,14 @@ impl From<Reason> for End {
 }
 
 impl From<NotWritten> for End {
-    fn from(NotWritten: NotWritten) -> Self {
+    fn from(_: NotWritten) -> Self {
         Self::NotWritten
     }
 }
 
+/// It hears nothing else, whatever else there was to say: that would be something which the log does not know of.
 impl From<NotWritten> for AgentError {
-    fn from(NotWritten: NotWritten) -> Self {
+    fn from(_: NotWritten) -> Self {
         Reason::Stopped.into()
     }
 }
@@ -318,22 +350,32 @@ fn texts(call: &Call) -> &[Hidden<String>] {
     }
 }
 
-/// What the log says about a call before anything is done. Of a tab it has the name that the human reads, if the agent may
-/// know of it.
+/// What the log says about a call before anything is done. Of a tab it has the name that the agent gets, if it may know of
+/// the tab.
 fn entry(client: &Client, call: &Call, snapshot: &Snapshot) -> AuditEntry {
+    let noted = |texts: &[Hidden<String>], source: SourceId| {
+        let source = snapshot.source(source);
+        let names = source.map_or_else(NameRule::default, |source| source.masks().names().clone());
+        let masked = texts.iter().map(|text| text_for_agent(text, &names));
+        Noted::of(&masked.collect::<Vec<_>>())
+    };
+    let written = |source| match asks_too_much(call) {
+        true => Noted::lengths(texts(call).iter().map(|text| text.as_str())),
+        false => noted(texts(call), source),
+    };
     let name = |tab: &SharedTab| {
-        let work = tab.work.as_ref().ok()?;
-        work.tab.name().map(|name| beginning(name, MOST_TEXT))
+        let name = tab.work.as_ref().ok()?.tab.whole_name()?;
+        Some(noted(&[name], tab.source))
     };
     let (asked, source) = match call {
         Call::WorkspaceContext => (Request::WorkspaceContext, None),
         Call::SourcesList => (Request::SourcesList, None),
-        Call::SchemaSearch { source, text } => {
-            let text = beginning(text, MOST_TEXT);
+        Call::SchemaSearch { source, .. } => {
+            let text = written(*source);
             (Request::SchemaSearch { text }, Some(*source))
         }
-        Call::SchemaDescribe { source, names } => {
-            let names = beginnings(names);
+        Call::SchemaDescribe { source, .. } => {
+            let names = written(*source);
             (Request::SchemaDescribe { names }, Some(*source))
         }
         Call::TabRead { tab, .. } => {
@@ -360,22 +402,6 @@ fn entry(client: &Client, call: &Call, snapshot: &Snapshot) -> AuditEntry {
         decision: Decision::NotAnswered,
         took: Duration::ZERO,
     }
-}
-
-/// All of them, unless the agent asks too much.
-fn beginnings(names: &[Hidden<String>]) -> Vec<Hidden<String>> {
-    let mut left = MOST_TEXT;
-    let names = names.iter().take(MOST_NAMES).map(|name| {
-        let name = beginning(name, left);
-        left -= length_in_json(&name);
-        name
-    });
-    names.collect()
-}
-
-fn beginning(text: &Hidden<String>, most: usize) -> Hidden<String> {
-    let fits: String = text.chars().take(fitting(text, most)).collect();
-    fits.into()
 }
 
 #[cfg(test)]

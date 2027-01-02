@@ -1,13 +1,16 @@
 //! Each step of the door, with work that does what the test wants. What the real work gives is in `tests/runtime/agents`.
 
+mod written;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 
 use tandem_core::{
     Actor, AgentMode, AuditLog, ClientId, Code, Command, Effect, Environment, FoundColumns,
-    MaskList, PasswordState, PostgresConfig, Reply, Source, SourceChange, SourceConfig, SourceId,
-    StorageState, StoreError, Stored, TabId, Timestamp, TlsMode, Workspace,
+    MaskList, PasswordChange, PasswordState, PostgresConfig, Reply, RunId, RunLimits, RunTarget,
+    Source, SourceChange, SourceConfig, SourceId, StorageState, StoreError, Stored, TabId,
+    Timestamp, TlsMode, Workspace,
 };
 use tandem_policy::Gate;
 use tokio::task::{JoinHandle, yield_now};
@@ -17,8 +20,8 @@ use super::super::answer::{Draft, Flag};
 use super::super::limits::{A_MINUTE, AT_ONCE};
 use super::super::new_token;
 use super::*;
-use crate::Ids;
 use crate::agent::journal::AGAIN;
+use crate::{Catalogs, Ids};
 
 /// Agents see this one.
 const OPEN: SourceId = SourceId::new(1);
@@ -132,6 +135,8 @@ struct House {
     visitor: Visitor,
     /// How often the work was begun.
     begun: Arc<AtomicUsize>,
+    /// Somebody answers when the workspace asks for the masked columns.
+    finds: bool,
     _closing: watch::Sender<bool>,
 }
 
@@ -163,11 +168,18 @@ fn yes() -> Result<Done, Reason> {
 
 impl House {
     fn new(work: impl Fn(&Ground) -> Result<Done, Reason> + Send + Sync + 'static) -> Self {
+        Self::doing(move |ground, _, _| work(ground))
+    }
+
+    /// The work also hears for whom it is, and when it has to end.
+    fn doing(
+        work: impl Fn(&Ground, &Visitor, Instant) -> Result<Done, Reason> + Send + Sync + 'static,
+    ) -> Self {
         let begun = Arc::new(AtomicUsize::new(0));
         let counted = begun.clone();
-        let work = move |ground: &Ground, _: &Visitor, _: &Call| {
+        let work = move |ground: &Ground, visitor: &Visitor, _: &Call, until: Instant| {
             counted.fetch_add(1, Ordering::SeqCst);
-            work(ground)
+            work(ground, visitor, until)
         };
         let (shared, seen) = watch::channel(None);
         let log = Arc::new(Log::default());
@@ -192,6 +204,7 @@ impl House {
                 token: token::hash(&Secret::new("")),
             },
             begun,
+            finds: true,
             _closing: closing,
         };
         let (token, hash) = new_token().unwrap();
@@ -216,6 +229,9 @@ impl House {
             let Effect::FindMasked { source, order } = effect else {
                 continue;
             };
+            if !self.finds {
+                continue;
+            }
             let list = MaskList {
                 at: Timestamp::from_micros(0),
                 masked: Vec::new(),
@@ -245,9 +261,47 @@ impl House {
         self.press(Command::PauseAgents { pause });
     }
 
+    fn another_agent(&mut self) -> Visitor {
+        let (token, hash) = new_token().unwrap();
+        self.press(Command::AddClient {
+            name: "another agent".into(),
+            token: hash,
+        });
+        self.door.identify(&token).unwrap()
+    }
+
+    fn tab(&mut self, source: SourceId, text: &str) -> TabId {
+        let open = Command::OpenTab {
+            source,
+            title: None,
+            text: text.into(),
+        };
+        match self.press(open) {
+            Reply::TabOpened { tab, .. } => tab,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn run(&mut self, tab: TabId) -> RunId {
+        let run = Command::RunTab {
+            tab,
+            revision: self.workspace.tab(tab).unwrap().revision,
+            target: RunTarget::All,
+            limits: RunLimits::default(),
+            reason: None,
+        };
+        match self.press(run) {
+            Reply::RunStarted(run) => run,
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn call(&self, call: Call) -> JoinHandle<Result<Answer, AgentError>> {
-        let pass = self.door.clone().pass(self.visitor, call);
-        tokio::spawn(pass)
+        self.call_by(self.visitor, call)
+    }
+
+    fn call_by(&self, visitor: Visitor, call: Call) -> JoinHandle<Result<Answer, AgentError>> {
+        tokio::spawn(self.door.clone().pass(visitor, call))
     }
 
     async fn gets(&self, call: Call) -> Result<String, Code> {
@@ -481,6 +535,132 @@ async fn an_answer_is_made_again_when_its_rules_change() {
     }
 }
 
+/// What the log is asked for at two places, and the human can do something while either of them waits.
+async fn while_it_waits(
+    house: &mut House,
+    before_the_work: bool,
+    call: Call,
+    change: impl FnOnce(&mut House),
+) -> Result<String, Code> {
+    let log = house.log.clone();
+    let mood = match before_the_work {
+        true => &log.record,
+        false => &log.conclude,
+    };
+    let open = Log::hold(mood);
+    let answer = house.call(call);
+    log.reached().await;
+    change(house);
+    drop(open);
+    let answer = answer.await.unwrap();
+    answer
+        .map(|answer| answer.as_json().to_owned())
+        .map_err(|error| error.code)
+}
+
+fn the_tabs(ground: &Ground, visitor: &Visitor, _: Instant) -> Result<Done, Reason> {
+    let mut draft = Draft::new();
+    let tabs: Vec<_> = ground.snapshot.tabs(visitor.client).collect();
+    draft.list("tabs", &tabs, |tab| tab.id.into(), "");
+    draft.finish()
+}
+
+/// Its name and what was selected in it would leave with the others.
+#[tokio::test(start_paused = true)]
+async fn a_tab_that_the_human_takes_away_meanwhile_is_not_in_the_answer() {
+    let take_away: [fn(&mut House, TabId); 2] = [
+        |house, tab| {
+            house.press(Command::CloseTab { tab });
+        },
+        |house, tab| {
+            house.press(Command::SetTabSource { tab, source: OFF });
+        },
+    ];
+    for change in take_away {
+        for before_the_work in [true, false] {
+            let mut house = House::doing(the_tabs);
+            let stays = house.tab(OPEN, "SELECT 1");
+            let goes = house.tab(OPEN, "SELECT 2");
+            let all = house.gets(Call::WorkspaceContext).await.unwrap();
+            assert!(all.contains(&goes.to_string()), "{all}");
+            let change = |house: &mut House| change(house, goes);
+            let call = Call::WorkspaceContext;
+            let answer = while_it_waits(&mut house, before_the_work, call, change).await;
+            assert_eq!(answer, Ok(format!(r#"{{"tabs":["{stays}"]}}"#)));
+        }
+    }
+}
+
+/// The human works all the time, and that must not hold up an answer that shows nothing it should not.
+#[tokio::test(start_paused = true)]
+async fn typing_and_opening_a_tab_do_not_hold_up_an_answer() {
+    let mut house = House::doing(the_tabs);
+    let tab = house.tab(OPEN, "SELECT 1");
+    let change = |house: &mut House| {
+        house.tab(OPEN, "SELECT 2");
+        house.press(Command::RenameTab {
+            tab,
+            title: Some("another name".into()),
+        });
+    };
+    let answer = while_it_waits(&mut house, false, Call::WorkspaceContext, change).await;
+    assert_eq!(answer, Ok(format!(r#"{{"tabs":["{tab}"]}}"#)));
+    assert_eq!(house.begun(), 1);
+}
+
+/// What was masked with the old list, and what was made for the source as it was, does not leave.
+#[tokio::test(start_paused = true)]
+async fn an_answer_is_made_again_when_its_source_or_its_masked_columns_are_others() {
+    let changes: [fn(&mut House); 2] = [
+        |house| {
+            house.press(Command::FindMasked { source: OPEN });
+        },
+        |house| {
+            let source = house.workspace.source(OPEN).unwrap().clone();
+            house.press(Command::ChangeSource {
+                source: OPEN,
+                name: "another name".into(),
+                environment: source.environment,
+                config: source.config.clone(),
+                password: PasswordChange::Keep,
+            });
+        },
+    ];
+    for change in changes {
+        let mut house = House::new(|_| yes());
+        let answer = while_it_waits(&mut house, false, search(OPEN), change).await;
+        assert_eq!((answer, house.begun()), (Ok(YES.into()), 2));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn before_the_masked_columns_are_known_nothing_is_looked_for() {
+    let mut house = House::new(|_| yes());
+    house.mode(AgentMode::Off);
+    house.finds = false;
+    house.mode(AgentMode::Draft);
+    let describe = Call::SchemaDescribe {
+        source: OPEN,
+        names: vec!["orders".into()],
+    };
+    for call in [search(OPEN), describe] {
+        let not_known = Err(AgentError::from(Reason::ColumnsNotKnown).code);
+        assert_eq!(house.gets(call).await, not_known);
+    }
+    assert_eq!(house.begun(), 0);
+    let decisions = house.log.decisions();
+    assert_eq!(
+        decisions,
+        [
+            refused(Reason::ColumnsNotKnown),
+            refused(Reason::ColumnsNotKnown)
+        ]
+    );
+    house.finds = true;
+    house.press(Command::FindMasked { source: OPEN });
+    assert_eq!(house.gets(search(OPEN)).await, Ok(YES.into()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn nobody_makes_an_answer_again_for_ever() {
     let mut house = House::new(|_| yes());
@@ -512,14 +692,65 @@ async fn a_fault_of_ours_is_said_to_be_one() {
     assert_eq!(house.log.decisions(), [Decision::NotAnswered]);
 }
 
-/// Agents have two threads, and a call that gave up still has its own until the work is over.
+/// The first call that begins waits until the test lets go of the other end, and all others are done at once.
+fn the_first_hangs() -> (House, mpsc::Sender<()>) {
+    let (finish, waits) = mpsc::channel::<()>();
+    let waits = Mutex::new(Some(waits));
+    let house = House::new(move |_| {
+        let waits = waits.lock().unwrap().take();
+        if let Some(waits) = waits {
+            let _ = waits.recv();
+        }
+        yes()
+    });
+    (house, finish)
+}
+
+/// Lets time go by until all of them have their answers. Slowly, because what the calls write down in between has a limit
+/// too, and a thread that needs real time.
+async fn until_finished(calls: &[JoinHandle<Result<Answer, AgentError>>]) {
+    while !calls.iter().all(JoinHandle::is_finished) {
+        advance(SECOND / 100).await;
+        thread::sleep(SECOND / 1_000);
+    }
+}
+
+/// A call that gave up still has its thread until the work is over.
 #[tokio::test(start_paused = true)]
-async fn work_that_hangs_takes_no_more_than_two_threads() {
+async fn work_that_hangs_takes_one_thread_however_often_its_agent_calls() {
+    let (mut house, finish) = the_first_hangs();
+    let other = house.another_agent();
+    let calls: Vec<_> = (0..AT_ONCE).map(|_| house.call(search(OPEN))).collect();
+    until(|| house.begun() == 1).await;
+    let answer = house.call_by(other, search(OPEN)).await.unwrap().unwrap();
+    assert_eq!(answer.as_json(), YES, "another agent does not notice");
+    assert_eq!(house.begun(), 2);
+
+    let began = Instant::now();
+    until_finished(&calls).await;
+    assert!(began.elapsed() < DEADLINE + SECOND);
+    for call in calls {
+        assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
+    }
+    // Hours later the thread is still taken, and it is still the thread of this one.
+    advance(SECOND * 3_600).await;
+    let late = [house.call(search(OPEN))];
+    until_finished(&late).await;
+    for call in late {
+        assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
+    }
+    assert_eq!(house.begun(), 2);
+    drop(finish);
+    assert_eq!(house.gets(search(OPEN)).await, Ok(YES.into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_agents_together_take_no_more_than_two_threads() {
     let (finish, waits) = mpsc::channel::<()>();
     let waits = Mutex::new(Some(waits));
     let hang = Arc::new(Mutex::new(()));
     let held = hang.clone();
-    let house = House::new(move |_| {
+    let mut house = House::new(move |_| {
         // The first one waits for the test, and the second one for the first.
         let _one_after_the_other = held.lock();
         if let Some(waits) = waits.lock().unwrap().take() {
@@ -527,21 +758,56 @@ async fn work_that_hangs_takes_no_more_than_two_threads() {
         }
         yes()
     });
-    let calls: Vec<_> = (0..2 * AT_WORK).map(|_| house.call(search(OPEN))).collect();
+    let agents: Vec<_> = (0..2 * AT_WORK).map(|_| house.another_agent()).collect();
+    let agents = agents.into_iter();
+    let calls: Vec<_> = agents
+        .map(|agent| house.call_by(agent, search(OPEN)))
+        .collect();
     until(|| house.begun() == AT_WORK).await;
-    let began = Instant::now();
-    // Slowly, because what the calls write down in between has a limit too, and a thread that needs real time.
-    while !calls.iter().all(JoinHandle::is_finished) {
-        advance(SECOND / 100).await;
-        thread::sleep(SECOND / 1_000);
-    }
-    assert!(began.elapsed() < DEADLINE + SECOND);
+    until_finished(&calls).await;
     for call in calls {
         assert_eq!(call.await.unwrap().unwrap_err().code, Code::Timeout);
     }
     assert_eq!(house.begun(), AT_WORK);
     drop(finish);
     assert_eq!(house.gets(search(OPEN)).await, Ok(YES.into()));
+}
+
+/// Half of what there is would look like all of it.
+#[tokio::test]
+async fn a_search_that_runs_out_of_time_finds_nothing_and_says_so() {
+    let house = House::new(|_| yes());
+    let snapshot = house.workspace.snapshot();
+    let source = snapshot.source(OPEN).unwrap();
+    let (work, _) = tokio::sync::mpsc::unbounded_channel();
+    let catalogs = Catalogs::new(&Handle::current(), work);
+    let look = |until| catalogs.search_for_agent(source, "o", until).err();
+    assert_eq!(look(Instant::now()), Some(Reason::TookTooLong));
+    assert_eq!(look(Instant::now() + DEADLINE), None);
+}
+
+/// It is the same moment, also for a call that had to wait for its turn.
+#[tokio::test(start_paused = true)]
+async fn work_hears_when_nobody_waits_for_it_any_more() {
+    let moments = Arc::new(Mutex::new(Vec::new()));
+    let (finish, waits) = mpsc::channel::<()>();
+    let (waits, kept) = (Mutex::new(Some(waits)), moments.clone());
+    let house = House::doing(move |_, _, until| {
+        kept.lock().unwrap().push(until);
+        if let Some(waits) = waits.lock().unwrap().take() {
+            let _ = waits.recv();
+        }
+        yes()
+    });
+    let began = Instant::now();
+    let calls = [house.call(search(OPEN)), house.call(search(OPEN))];
+    until(|| house.begun() == 1).await;
+    advance(SECOND).await;
+    drop(finish);
+    for call in calls {
+        call.await.unwrap().unwrap();
+    }
+    assert_eq!(*moments.lock().unwrap(), [began + DEADLINE; 2]);
 }
 
 /// Otherwise an agent that hangs up could have any number of calls at work.

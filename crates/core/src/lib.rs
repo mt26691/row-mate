@@ -32,7 +32,9 @@ mod tab;
 mod time;
 mod workspace;
 
-pub use audit::{AuditEntry, AuditLog, Conclusion, DecidedBy, Decision, Request, Sent};
+pub use audit::{
+    AuditEntry, AuditLog, Conclusion, DecidedBy, Decision, Masked, Noted, Request, Sent,
+};
 pub use characters::{is_hidden, read_as};
 pub use client::{
     AgentStore, AgentsState, Caller, Client, ComesBack, Forgotten, StoredAgents, Strangers,

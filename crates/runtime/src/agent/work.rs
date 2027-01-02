@@ -6,6 +6,7 @@ mod tabs;
 
 use tandem_core::{AgentMode, Environment, Hidden, NameRule, Reason, SharedSource};
 use tandem_policy::text_for_agent;
+use tokio::time::Instant;
 
 use super::answer::{Content, Done, Draft, Flag};
 use super::ground::Ground;
@@ -17,12 +18,15 @@ pub(super) fn answer(
     ground: &Ground,
     visitor: &Visitor,
     call: &Call,
+    until: Instant,
 ) -> Result<Done, Reason> {
     match call {
         Call::SourcesList => sources(ground),
         Call::WorkspaceContext => tabs::context(ground, visitor),
         Call::TabRead { tab, from } => tabs::read(ground, visitor, *tab, *from),
-        Call::SchemaSearch { source, text } => search::search(catalogs, ground, *source, text),
+        Call::SchemaSearch { source, text } => {
+            search::search(catalogs, ground, *source, text, until)
+        }
         // T317 reads the rows, and what stands in the catalog about a table.
         Call::SchemaDescribe { .. } | Call::ResultRead { .. } => Err(Reason::NotBuilt),
     }

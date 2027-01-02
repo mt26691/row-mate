@@ -89,7 +89,8 @@ impl Draft {
         self.put("text", part);
     }
 
-    fn leaves_out(&mut self, what: &'static str, many: usize, how: &'static str) {
+    /// Nothing if it is none.
+    pub fn leaves_out(&mut self, what: &'static str, many: usize, how: &'static str) {
         if many > 0 {
             self.left_out.push(Content::object([
                 ("what", what.into()),
@@ -124,7 +125,7 @@ pub(in crate::agent) fn length_in_json(text: &str) -> usize {
 }
 
 /// How many characters of this text take no more bytes than that in JSON.
-pub(in crate::agent) fn fitting(text: &str, room: usize) -> usize {
+fn fitting(text: &str, room: usize) -> usize {
     let mut left = room;
     let fits = text.chars().take_while(|sign| {
         let rest = left.checked_sub(in_json(*sign));

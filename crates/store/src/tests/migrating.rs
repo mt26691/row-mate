@@ -358,7 +358,8 @@ fn a_file_from_before_there_were_agents_goes_on_and_does_not_go_back() {
     assert_eq!(place.open().unwrap().agents(), Ok(connected));
 }
 
-/// That version wrote one row for a call, with its end. Such a row still says what was done.
+/// That version had one row for a call, with its end. Such a row still says what was done. No agent could call then, so what
+/// it asked and what was masked have the form of now.
 #[test]
 fn a_file_from_before_answers_had_a_place_of_their_own_keeps_its_calls() {
     let one = ClientId::new(5);
@@ -369,8 +370,9 @@ fn a_file_from_before_answers_had_a_place_of_their_own_keeps_its_calls() {
     let back = r#"DROP TABLE agent_answer; PRAGMA user_version = 4;
         INSERT INTO agent_call (at, client, name, asked, source, decision, took) VALUES
         (1, 5, 'one', '"WorkspaceContext"', NULL, '{"Refused":"Paused"}', 90),
-        (2, 5, 'one', '{"SchemaSearch":{"text":"orders"}}', 1,
-            '{"Allowed":{"by":"Rules","sent":{"rows_loaded":0,"rows":0,"things":3,"masked":["email"]}}}', 77);"#;
+        (2, 5, 'one', '{"SchemaSearch":{"text":{"texts":["orders"],"all":1,"characters":6}}}', 1,
+            '{"Allowed":{"by":"Rules","sent":{"rows_loaded":0,"rows":0,"things":3,
+                "masked":{"texts":["email"],"all":1,"characters":5}}}}', 77);"#;
     let undone = old.database.write(|data| data.execute_batch(back));
     undone.unwrap();
     drop(old);
@@ -386,7 +388,7 @@ fn a_file_from_before_answers_had_a_place_of_their_own_keeps_its_calls() {
     let Decision::Allowed { sent, .. } = &search.decision else {
         panic!("{calls:?}");
     };
-    assert_eq!((sent.things, sent.masked.len()), (3, 1));
+    assert_eq!((sent.things, sent.masked.all()), (3, 1));
     assert_eq!(search.took, Duration::from_micros(77));
 
     let number = store.record(&call(one, 3)).unwrap();

@@ -3,13 +3,15 @@
 
 use std::sync::Arc;
 
-use tandem_core::{AgentsState, Client, Reason, SharedSource, Snapshot};
+use tandem_core::{AgentsState, Client, Reason, SharedSource, Snapshot, SourceId, TabId};
 
 use super::{Call, Visitor};
 
 pub(super) struct Ground {
     pub snapshot: Arc<Snapshot>,
     sources: Vec<SharedSource>,
+    /// Those that the answer tells of, if it is about all that there are. A call about one tab finds that one again or ends.
+    tabs: Vec<(TabId, SourceId)>,
 }
 
 /// Why this is no client. If the clients could not be read, it may well be one.
@@ -65,7 +67,22 @@ impl Ground {
             Some(source) => vec![source.clone()],
             None => snapshot.sources().to_vec(),
         };
-        Ok(Self { snapshot, sources })
+        let tabs = match call {
+            Call::WorkspaceContext => {
+                let tabs = snapshot.tabs(client);
+                tabs.map(|tab| (tab.id, tab.source)).collect()
+            }
+            Call::SourcesList
+            | Call::SchemaSearch { .. }
+            | Call::SchemaDescribe { .. }
+            | Call::TabRead { .. }
+            | Call::ResultRead { .. } => Vec::new(),
+        };
+        Ok(Self {
+            snapshot,
+            sources,
+            tabs,
+        })
     }
 
     /// Everything that is asked in front of a call, asked again. The new one if an answer has to be made anew for it.
@@ -81,6 +98,8 @@ impl Ground {
         let mut both = self.sources.iter().zip(&now.sources);
         let is_the_same = self.sources.len() == now.sources.len()
             && both.all(|(before, now)| now.is_unchanged_in(before));
-        Ok((!is_the_same).then_some(now))
+        // One that came meanwhile changes nothing about what the others said.
+        let are_there = self.tabs.iter().all(|tab| now.tabs.contains(tab));
+        Ok((!is_the_same || !are_there).then_some(now))
     }
 }

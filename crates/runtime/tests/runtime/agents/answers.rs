@@ -1,19 +1,22 @@
 //! What agents get for a call that comes through, and that it has nothing in it which the human has not shared.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tandem_core::{
-    Actor, AgentMode, AuditEntry, Code, Command, Decision, Effect, Environment, FoundColumns,
-    MaskList, PasswordChange, PasswordState, PostgresConfig, Reason, RunId, Selection,
-    SourceChange, SourceConfig, SourceId, TabId, TextRange, Timestamp,
+    AgentMode, AuditEntry, Code, Command, Decision, Environment, PasswordChange, PasswordState,
+    PostgresConfig, Reason, RunId, Selection, SourceConfig, SourceId, TabId, TextRange,
 };
-use tandem_policy::Gate;
 use tandem_runtime::{AgentError, Call, CatalogScope, Visitor};
-use tandem_testkit::connector_api::Schema;
+use tandem_testkit::connector_api::{
+    Function, Partition, Partitions, RelationRef, Schema, TypeKind, UserType,
+};
 use tandem_testkit::{FakeConnector, schema_list, script, table};
 
-use crate::support::{App, FakeStore, MARKER, config, stored};
+use tokio::time::sleep;
+
+use crate::support::{App, FakeStore, MARKER, config, let_see, stored};
 
 const ONE: SourceId = SourceId::new(1);
 /// Agents may not know of it, and everything in it is called like the marker.
@@ -24,41 +27,6 @@ const NEVER: u64 = 4_000_000;
 const MOST: usize = 16 * 1024;
 
 impl App {
-    /// Agents see this source from now on, and it has no masked columns. Nothing reads them before T314, so this says what
-    /// the runtime would.
-    pub fn show(&mut self, source: SourceId) {
-        let effects = self.decide(open(source));
-        self.runtime.as_mut().unwrap().carry_out(effects);
-    }
-
-    /// Agents know of it, and what the runtime should do about it is left to the test.
-    fn decide(&mut self, command: Command) -> Vec<Effect> {
-        let envelope = self.ids.envelope(Actor::Human, command);
-        let applied = self.workspace.apply(envelope, &Gate).unwrap();
-        let mut others = Vec::new();
-        for effect in applied.effects {
-            let Effect::FindMasked { source, order } = effect else {
-                others.push(effect);
-                continue;
-            };
-            let list = MaskList {
-                at: Timestamp::from_micros(0),
-                masked: Vec::new(),
-                tables: [].into(),
-            };
-            let change = SourceChange::MaskedColumns {
-                order: order.number,
-                found: Ok(FoundColumns::new(&order, list)),
-            };
-            let source = source.id;
-            let change = Command::SourceChanged { source, change };
-            let envelope = self.ids.envelope(Actor::System, change);
-            self.workspace.apply(envelope, &Gate).unwrap();
-        }
-        self.runtime().publish(self.workspace.snapshot());
-        others
-    }
-
     pub async fn ask(&self, visitor: &Visitor, call: Call) -> Result<Value, AgentError> {
         let answer = self.runtime().agent_view().call(visitor, call).await?;
         let length = answer.as_json().len();
@@ -69,14 +37,6 @@ impl App {
     async fn log(&self, visitor: &Visitor) -> Vec<AuditEntry> {
         let log = self.runtime().last_calls(visitor.client(), 1_000).await;
         log.unwrap()
-    }
-}
-
-fn open(source: SourceId) -> Command {
-    Command::SetAgentMode {
-        source,
-        mode: AgentMode::Draft,
-        for_production: false,
     }
 }
 
@@ -283,7 +243,7 @@ async fn read_catalog(app: &mut App, fake: &FakeConnector, schemas: Vec<Schema>)
     for schema in &schemas {
         catalogs.read_again(&source, CatalogScope::Schema(schema.name.clone()));
     }
-    app.listen_for(std::time::Duration::from_secs(60)).await;
+    app.listen_for(Duration::from_secs(60)).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -320,6 +280,119 @@ async fn a_search_finds_tables_and_columns_and_says_where_it_did_not_look() {
     assert_eq!(found["found"][0]["kind"], "table");
 }
 
+/// Everything that has a name is called like this, and something harmless stands before and after it.
+fn called(secret: &str) -> Vec<Schema> {
+    let mut all = ["kunden", secret, "orders", "parts"].map(|name| {
+        let mut one = table("public", name, &[("id", "bigint"), (secret, "text")]);
+        one.partitions = (name == "parts").then(|| Partitions {
+            by: Vec::new(),
+            all: vec![Partition {
+                relation: RelationRef {
+                    number: None,
+                    schema: Some("public".into()),
+                    name: secret.into(),
+                },
+                bound: "DEFAULT".into(),
+                rows: None,
+                partitions: None,
+            }],
+        });
+        one
+    });
+    all.sort_by(|one, other| one.relation.name.cmp(&other.relation.name));
+    let mut public = Schema::new("public");
+    public.relations = all.into_iter().map(Arc::new).collect();
+    public.functions = Ok(vec![Function {
+        name: secret.into(),
+        arguments: String::new(),
+        returns: None,
+        comment: None,
+        extension: None,
+    }]);
+    public.types = Ok(vec![UserType {
+        name: secret.into(),
+        kind: TypeKind::Enum,
+        comment: None,
+        extension: None,
+    }]);
+    let mut theirs = Schema::new(secret);
+    theirs.relations = vec![Arc::new(table(secret, "things", &[("id", "bigint")]))];
+    vec![public, theirs]
+}
+
+/// Otherwise an agent could ask for it, one letter after the other, and see in how much is found whether it is right.
+#[tokio::test(start_paused = true)]
+async fn what_is_masked_in_a_name_changes_nothing_about_what_is_found() {
+    let secrets = ["anna@example.com", "zoe@example.org"];
+    let mut heard = Vec::new();
+    for secret in secrets {
+        let (mut app, fake) = house();
+        let me = app.visitor();
+        read_catalog(&mut app, &fake, called(secret)).await;
+        let pieces = secrets.iter().flat_map(|one| {
+            let begins = (1..=one.len()).map(|end| one[..end].to_owned());
+            begins.chain((0..one.len()).map(|start| one[start..].to_owned()))
+        });
+        let others =
+            ["", "kund", "masked", "[masked", "things", "id", "orders.id"].map(str::to_owned);
+        let pieces: Vec<_> = pieces.chain(others).collect();
+        let mut answers = Vec::new();
+        for (number, piece) in pieces.into_iter().enumerate() {
+            if number % 40 == 39 {
+                sleep(Duration::from_secs(61)).await;
+            }
+            for text in [
+                piece.clone(),
+                format!("{piece}.things"),
+                format!("parts.{piece}"),
+            ] {
+                let found = app.ask(&me, search(ONE, &text)).await;
+                let found = found.unwrap_or_else(|error| panic!("{text}: {error:?}"));
+                assert!(!found.to_string().contains("example"), "{text}: {found}");
+                answers.push((text, found));
+            }
+        }
+        heard.push(answers);
+    }
+    let [anna, zoe] = &heard[..] else {
+        panic!("there are two");
+    };
+    for ((text, one), (_, other)) in anna.iter().zip(zoe) {
+        assert_eq!(one, other, "{text}");
+    }
+    let found = |text: &str| {
+        let (_, found) = anna.iter().find(|(one, _)| one == text).unwrap();
+        found["found"].as_array().unwrap().len()
+    };
+    assert_eq!((found("kund"), found("example.com")), (1, 0));
+    assert!(found("masked") > 5, "it finds what it can read");
+}
+
+/// Each word costs a look at every name.
+#[tokio::test(start_paused = true)]
+async fn ten_words_count_and_the_answer_says_that_there_were_more() {
+    let (mut app, fake) = house();
+    let me = app.visitor();
+    read_catalog(&mut app, &fake, vec![shop("")]).await;
+    let words = ["o", "r", "d", "e", "rs", "or", "rd", "de", "er", "ord"].join(" ");
+    for (text, left_out) in [
+        (words.clone(), None),
+        (format!("{words} O \"ORD\" r {words}"), None),
+        (format!("{words} zq hunter zq"), Some(2)),
+    ] {
+        let found = app.ask(&me, search(ONE, &text)).await.unwrap();
+        assert_eq!(found["found"][0]["name"], "orders", "{text}");
+        let missing = left_out.map(|count| {
+            json!([{
+                "what": "words of the text",
+                "count": count,
+                "how": "Only the first ten count. Search for fewer words.",
+            }])
+        });
+        assert_eq!(found.get("left_out"), missing.as_ref(), "{text}");
+    }
+}
+
 /// The catalog hears of a new address a moment later than agents can.
 #[tokio::test(start_paused = true)]
 async fn nothing_of_the_old_database_is_found_at_a_new_address() {
@@ -339,7 +412,7 @@ async fn nothing_of_the_old_database_is_found_at_a_new_address() {
         }),
         password: PasswordChange::Keep,
     });
-    let _not_yet = app.decide(open(ONE));
+    let _not_yet = app.decide(let_see(ONE));
     let found = app.ask(&me, search(ONE, "orders")).await.unwrap();
     assert_eq!(found["found"], json!([]));
 }
