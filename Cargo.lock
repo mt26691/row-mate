@@ -7927,6 +7927,7 @@ dependencies = [
  "async-trait",
  "proptest",
  "serde",
+ "serde_json",
  "tandem-connector-api",
  "tandem-testkit",
  "thiserror 2.0.30",

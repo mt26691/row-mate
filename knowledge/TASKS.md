@@ -932,10 +932,14 @@ Screens: `logs`, `log-states`, `log-tab`, `log-source`. A read is in architectur
 - **Done when:** the fake and the stand-in for the API, asked by the real `gcloud`, give the same for each case: 2,500 entries of which 1,200 have one timestamp; short and empty pages; a page that comes late; `[]` with exit code 1; ten entries and then a quota error, so a whole array with exit code 1; a filter that Google refuses; an expired login; silence from the start and after the first page, which lasts until the test ends it; an entry that is no entry. The filter is accepted as an argument and from the input. A test can ask how many requests were made and with which filter, limit and bucket.
 - **Careful:** it needs no reader for filters. It knows the range and the bound that we add, and takes entries by them. What it does not know is a fault of the test. The real `gcloud` runs only as in T2004, and the endpoint for logging joins the list of those that must be on this machine.
 
-**T2202 · Entries are read out of a stream** · `todo`
+**T2202 · Entries are read out of a stream** · `review`
 `connector-gcloud`, module `entries` · LOG-5 · after T2001
 - **Done when:** the same bytes, cut at any place, give the same entries, each as soon as its last byte is there. Something that is JSON and no entry comes out raw, and the ones after it are right. Random bytes and 100,000 open brackets neither panic nor fill the stack. The message comes from `textPayload`, then from the usual fields of `jsonPayload`, then from `protoPayload`, else from the first fields. The service is the first of `service_name`, `container_name`, `function_name` and `module_id` in the labels of the resource, otherwise its type. The JSON of an entry keeps every field and every digit, because it is what the human copies.
 - **Careful:** a timestamp has up to nine digits, and the grid keeps six. Keep its text, because paging needs it exactly. Whole numbers above 2^53 arrive whole, so do not read them as a float. An entry may be 16 MiB† at most; a larger one is named and skipped.
+- **Decided here:** an entry is an object with a time in `timestamp`. What lacks that comes raw. The JSON is without the space that gcloud writes around names and values, up to a quarter of it, so whoever shows or copies it lays it out. The usual fields are `message`, `msg`, `log` and `event`, in small letters or capitals. An audit log says what was called, on what, and what went wrong. An entry without any payload, as in the log of requests of Cloud Run, says method, status and address of its `httpRequest`.
+- **For T2205:** compare `time.moment`, send `time.text`. What came raw or was too large has neither, so it can come again with the next page.
+- **For T2209:** `End` says whether the list was closed. Whether the call worked, only the exit code says.
+- **For T2216:** the picture shows the name of a first field dim. In `message` it is plain text, `capture_id: cap_5`.
 
 **T2203 · The filter is read as a language** · `review`
 `connector-gcloud`, module `language` · LOG-2, LOG-3 · after T2001

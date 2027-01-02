@@ -46,3 +46,12 @@ What nobody says, and what the code does about it:
 | May a string go over a line break? | Yes. If not, Google refuses the filter. |
 | Which numbers are there? | Digits with a fraction and an exponent, and a `-` directly behind a comparison. Everything else has no colour. |
 | Is another space than that of ASCII a space? | No, it is a letter, except around the whole filter. |
+
+## What it writes
+
+Added on 2027-01-02 for T2202, with gcloud 594.0.0 and its own printer for JSON, called with invented entries.
+
+- Each entry comes in one go, two spaces to the right, and the comma behind it only with the next one. `[]` stands in one line. So an entry is whole with its last bracket, and there is no need to wait for the comma. (source, `core/resource/json_printer.py`, and tested)
+- It is UTF-8. Letters such as `ế`, U+2028 and U+007F come as they are, control characters as `\u0001`. So a line break in the output is never part of a text. (tested)
+- An entry has about 256 KiB at most, one of an audit log 512 KiB. (said, by Google's page "Quotas and limits") Even if each byte of it were written as `\u0001`, it would stay far below our limit of 16 MiB.
+- `serde_json` 1.0.158 finds the end of a `RawValue` in a loop, without a limit for the depth, and does not read its numbers. (source, `ignore_value` in `de.rs`, and tested with 100,000 brackets) The feature `raw_value` was already on in the app, through GPUI.
