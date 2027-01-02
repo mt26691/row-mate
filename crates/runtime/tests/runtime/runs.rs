@@ -176,11 +176,12 @@ async fn another_run_ends_the_paused_one_and_takes_its_session() {
     let first = app.run_this(tab, RunTarget::All, RunLimits::rows(10));
     app.until_paused(first, 10).await;
     let second = app.run_this(tab, RunTarget::All, RunLimits::rows(20));
+    assert_eq!(app.rows(first), 10, "until there are others");
+    app.until_paused(second, 20).await;
     assert!(
         app.runtime().results().rows(first).is_none(),
         "nobody sees them any more"
     );
-    app.until_paused(second, 20).await;
     assert_eq!(app.times_finished(first), 1);
     assert_eq!(app.end(first), Some(AT_LIMIT));
     assert_eq!((fake.connections(), fake.cancels()), (1, 0));

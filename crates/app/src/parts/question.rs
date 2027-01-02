@@ -32,6 +32,13 @@ pub(crate) struct Focus {
 }
 
 impl Focus {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            around: cx.focus_handle(),
+            first: cx.focus_handle(),
+        }
+    }
+
     /// A press on words or on the veil would leave nobody with the focus, and the next keys would be lost.
     fn keep(self) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
         move |_, window, cx| {
@@ -83,7 +90,7 @@ impl Question {
         }
     }
 
-    /// For the one that comes when the window closes. All others cover a tab.
+    /// For the one that comes before the window closes. All others cover a tab.
     pub fn over_the_window(mut self) -> Self {
         self.edge = px(0.);
         self

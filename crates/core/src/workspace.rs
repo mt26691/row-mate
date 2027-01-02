@@ -13,10 +13,11 @@ use crate::naming::named_by;
 use crate::senders::may_send;
 use crate::{
     Actor, Applied, ClientId, ClosedTab, ComesBack, Command, CommandId, Effect, Envelope, Event,
-    GroupName, Layout, Look, MaskedColumns, NoRun, PasswordQuestion, PasswordState, PolicyGate,
-    Rejection, Removal, Reply, ResultCheck, Revision, Run, RunId, RunState, SessionState, SetAside,
-    Source, SourceId, StorageState, StoreError, Stored, StoredAgents, StoredSources,
-    StoredWorkspace, Strangers, Tab, TabId, Tally, Timestamp, UnreadableSource, WorkspaceId,
+    Forgotten, GroupName, Layout, Look, MaskedColumns, NoRun, PasswordQuestion, PasswordState,
+    PolicyGate, Rejection, Removal, Reply, ResultCheck, Revision, Run, RunId, RunState,
+    SessionState, SetAside, Source, SourceId, StorageState, StoreError, Stored, StoredAgents,
+    StoredSources, StoredWorkspace, Strangers, Tab, TabId, Tally, Timestamp, UnreadableSource,
+    WorkspaceId,
 };
 
 /// All state that matters, in one plain value on the UI thread.
@@ -52,8 +53,11 @@ pub struct Workspace {
     as_stored: BTreeSet<TabId>,
     storage: StorageState,
     set_aside: Option<SetAside>,
-    /// All of this session. One that its tab no longer names is over or about to be, and then its rows are gone.
+    /// All of this session. One that its tab no longer names is over or about to be, and then its rows are gone, unless
+    /// they are in `before`.
     runs: BTreeMap<RunId, Arc<Run>>,
+    /// The run whose rows a tab still shows, because its newest one has brought nothing that could take their place.
+    before: BTreeMap<TabId, RunId>,
     /// What the runtime was told to save last, or what it has read.
     saved: Arc<StoredWorkspace>,
     /// An error if it could not be read. Then it stays one until the next start, or what is stored would be overwritten.
@@ -64,6 +68,8 @@ pub struct Workspace {
     /// What is open in one of those and closed now. Kept, because finding it takes long if thousands of columns are masked,
     /// and each key that is pressed meanwhile would wait for it.
     comes_back: Vec<ComesBack>,
+    /// The same for what was opened or named.
+    forgotten: Vec<Forgotten>,
     agent_storage: StorageState,
     /// No client any more, and still named by a tab or a call. Nobody else may get these ids.
     old_clients: BTreeSet<ClientId>,
@@ -79,8 +85,9 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Starts with what was stored. A password that was held for a session ended with that. One whose saving was cut off
-    /// by the end of the app can be there, so it is looked for when it is needed.
+    /// Starts with what was stored. A password that was held for a session ended with that. So did one that was still on
+    /// its way to the keychain: what is there can be the one before it, for another server or role. So it is not read, and
+    /// the human is asked once more.
     ///
     /// Nothing that a damaged file can say is refused: a layout that does not fit the tabs is made to fit.
     pub fn new(stored: impl Into<Stored>) -> Self {
@@ -104,8 +111,9 @@ impl Workspace {
         } = sources;
         let sources = readable.into_iter().map(|mut source| {
             source.password = match source.password {
-                PasswordState::InKeychain | PasswordState::Saving => PasswordState::InKeychain,
+                PasswordState::InKeychain => PasswordState::InKeychain,
                 PasswordState::NotGiven
+                | PasswordState::Saving
                 | PasswordState::OnlyThisSession
                 | PasswordState::OnlyThisSessionByChoice => PasswordState::NotGiven,
             };
@@ -153,10 +161,12 @@ impl Workspace {
             storage: StorageState::default(),
             set_aside,
             runs: BTreeMap::new(),
+            before: BTreeMap::new(),
             saved: Arc::default(),
             agents,
             on_disk,
             comes_back: Vec::new(),
+            forgotten: Vec::new(),
             agent_storage: StorageState::default(),
             old_clients,
             last_calls,
@@ -192,7 +202,11 @@ impl Workspace {
             return Err(Rejection::NotAllowed);
         }
         self.admit(&actor)?;
-        let for_all = (self.agents_state(), self.comes_back.clone());
+        let for_all = (
+            self.agents_state(),
+            self.comes_back.clone(),
+            self.forgotten.clone(),
+        );
         let mut applied = self.carry_out(id, actor, at, command, gate)?;
         self.let_go_of_old_looks();
         if let Some(agents) = self.agents_to_save()
@@ -202,7 +216,10 @@ impl Workspace {
             self.compare_with_disk();
             applied.effects.push(Effect::SaveAgents(agents));
         }
-        if self.agents_state() != for_all.0 || self.comes_back != for_all.1 {
+        if self.agents_state() != for_all.0
+            || self.comes_back != for_all.1
+            || self.forgotten != for_all.2
+        {
             note(&mut applied, Event::AgentsChanged);
         }
         if !self.is_as_saved() {
@@ -469,6 +486,12 @@ impl Workspace {
         self.runs.get(&id)
     }
 
+    /// An earlier run of this tab whose rows are still there to be seen, because the newest one has had no answer from
+    /// the server: it waits for it, could not connect, or was not sent. Nobody loses rows to a run that brings none.
+    pub fn rows_before(&self, tab: TabId) -> Option<&Arc<Run>> {
+        self.run(*self.before.get(&tab)?)
+    }
+
     fn to_save(&self) -> StoredWorkspace {
         StoredWorkspace {
             id: self.id,
@@ -506,11 +529,11 @@ impl Workspace {
 /// A tab from an earlier session. It names itself again, because another version may have read its text in another way.
 fn restored(tab: &mut Arc<Tab>) {
     let from_text = named_by(&tab.text);
-    if tab.run.is_some() || tab.from_text != from_text {
+    let no_run = tab.no_run_after(NoRun::Restarted);
+    if tab.run.is_some() || tab.no_run != no_run || tab.from_text != from_text {
         let tab = Arc::make_mut(tab);
-        if tab.run.take().is_some() {
-            tab.no_run = NoRun::Restarted;
-        }
+        tab.run = None;
+        tab.no_run = no_run;
         tab.from_text = from_text;
     }
 }

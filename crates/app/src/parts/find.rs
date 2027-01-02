@@ -39,7 +39,7 @@ pub fn words(typed: &str) -> Vec<String> {
 }
 
 /// Small letters without accents. `đ` is a letter of its own and no `d` with an accent, but nobody types it here.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.chars().flat_map(plain_letters).collect()
 }
 

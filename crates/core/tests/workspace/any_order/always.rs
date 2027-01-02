@@ -499,7 +499,7 @@ impl Done<'_> {
 }
 
 /// What a password is for.
-fn login(source: &Source) -> (&str, u16, &str) {
+pub fn login(source: &Source) -> (&str, u16, &str) {
     let SourceConfig::Postgres(config) = &source.config;
     (&config.host, config.port, &config.role)
 }
@@ -509,12 +509,16 @@ fn clients(workspace: &Workspace) -> Vec<Client> {
     clients.map(|client| Client::clone(client)).collect()
 }
 
+/// What the disk does not have.
+type Missing = (Vec<ComesBack>, Vec<Forgotten>);
+
 /// Everything about agents that is not about a source.
-fn agents(workspace: &Workspace) -> (Vec<Client>, AgentsState, bool, Vec<ComesBack>) {
+fn agents(workspace: &Workspace) -> (Vec<Client>, AgentsState, bool, Missing) {
     let paused = workspace.are_agents_paused();
     let state = workspace.agents_state();
     let comes_back = workspace.comes_back().to_vec();
-    (clients(workspace), state, paused, comes_back)
+    let forgotten = workspace.is_forgotten().to_vec();
+    (clients(workspace), state, paused, (comes_back, forgotten))
 }
 
 /// What the human has decided about agents and a source, and what they get of it.

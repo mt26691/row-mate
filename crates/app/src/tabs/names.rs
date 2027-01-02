@@ -15,6 +15,14 @@ pub struct Name {
     pub source: Option<SharedString>,
 }
 
+impl Name {
+    /// The end of the text that tells it from another tab on the same source.
+    pub fn number(&self) -> Option<&str> {
+        let number = self.text.strip_prefix(&*self.alone)?;
+        (!number.is_empty()).then_some(number)
+    }
+}
+
 /// Of every open tab. Two that would read the same get their source behind the name, or a number if that is the same
 /// too. The number follows the age of the tabs and not their place, so moving a tab gives no other one a new name.
 pub fn of_open(workspace: &Workspace) -> HashMap<TabId, Name> {

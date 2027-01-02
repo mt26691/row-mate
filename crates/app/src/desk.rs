@@ -18,11 +18,15 @@
 //!
 //! Nothing here waits, so nothing stands between a key press and the paint.
 
+mod on_disk;
+
 use gpui_kit::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
-use std::{path::PathBuf, time::Duration};
+use on_disk::SourcesOnDisk;
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tandem_core::{
-    Actor, Applied, Command, Envelope, Event, Layout, PolicyGate, Rejection, Reply, Side, SourceId,
-    Stored, TabId, Workspace,
+    Actor, Applied, Command, Envelope, Event, Layout, PasswordChange, PolicyGate, Rejection,
+    Removal, Reply, Side, Source, SourceChange, SourceId, Stored, StoredWorkspace, Tab, TabId,
+    Workspace,
 };
 use tandem_runtime::{Answers, Ids, Runtime};
 
@@ -83,6 +87,9 @@ pub struct Desk {
     ids: Ids,
     gate: Box<dyn PolicyGate>,
     account: Account,
+    /// What the disk has of the tabs until something is saved: only what could be read from it.
+    read: Arc<StoredWorkspace>,
+    sources: SourcesOnDisk,
     _listening: Task<()>,
 }
 
@@ -99,14 +106,17 @@ impl Desk {
             gate,
             account,
         } = wiring;
+        let read = Arc::new(stored.workspace.clone());
         let workspace = Workspace::new(stored);
         runtime.publish(workspace.snapshot());
         cx.new(|cx| Self {
+            sources: SourcesOnDisk::new(workspace.sources()),
             workspace,
             runtime,
             ids,
             gate,
             account,
+            read,
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -153,6 +163,67 @@ impl Desk {
         &self.runtime
     }
 
+    /// The tabs with a text or a name that the disk does not have. First the open ones in their order, then those that
+    /// somebody could open again. What is lost with an empty text or with a caret is not worth a question.
+    pub fn unsaved_tabs(&self) -> Vec<Arc<Tab>> {
+        let saved = self.runtime.saved_tabs();
+        let saved = saved.as_ref().unwrap_or(&self.read);
+        let closed = saved.closed.iter().map(|closed| &closed.tab);
+        let saved: HashMap<_, _> = saved
+            .tabs
+            .iter()
+            .chain(closed)
+            .map(|tab| (tab.id, tab))
+            .collect();
+        let closed = self.workspace.closed_tabs().iter();
+        let all = self.workspace.tabs().iter();
+        all.chain(closed.map(|closed| &closed.tab))
+            .filter(|tab| {
+                let saved = saved.get(&tab.id);
+                let has_text = saved.is_some_and(|saved| saved.text == tab.text);
+                let has_name = saved.is_some_and(|saved| saved.title == tab.title);
+                (!has_text && tab.text.len() > 0) || (!has_name && tab.title.is_some())
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The sources of which the disk does not have what somebody typed or chose, because it has refused that or has not
+    /// answered yet.
+    pub fn unsaved_sources(&self) -> Vec<Arc<Source>> {
+        let goes = |source: &Source| {
+            let removal = self.workspace.removal(source.id);
+            removal == Some(Removal::UnderWay)
+        };
+        let all = self.workspace.sources();
+        all.filter(|source| !self.sources.has(source) && !goes(source))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the disk has not answered yet about some source. When it has, [`Event::StorageChanged`] says so.
+    pub fn is_saving_sources(&self) -> bool {
+        self.sources.is_at_work()
+    }
+
+    /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form.
+    pub fn save_sources_again(&mut self, cx: &mut Context<Self>) {
+        for source in self.unsaved_sources() {
+            if self.sources.is_at_work_on(source.id) {
+                continue;
+            }
+            let again = Command::ChangeSource {
+                source: source.id,
+                name: source.name.clone(),
+                environment: source.environment,
+                config: source.config.clone(),
+                password: PasswordChange::Keep,
+            };
+            // Refused only while the source is being removed.
+            let _ = self.send(again, cx);
+        }
+    }
+
     /// Where a person finds the password of this source in the keychain, if Tandem could not delete it.
     pub fn account(&self, source: SourceId) -> String {
         (self.account)(source)
@@ -169,11 +240,23 @@ impl Desk {
     }
 
     fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
+        // Also if the workspace does not know the source any more.
+        if let Command::SourceChanged {
+            source,
+            change: SourceChange::Saved(saved),
+        } = envelope.command
+        {
+            self.sources.has_answered(source, saved);
+            if !self.sources.is_at_work() {
+                cx.emit(Event::StorageChanged);
+            }
+        }
         let Applied {
             reply,
             events,
             effects,
         } = self.workspace.apply(envelope, &*self.gate)?;
+        self.sources.is_asked(&effects);
         self.runtime.carry_out(effects);
         self.runtime.publish(self.workspace.snapshot());
         for event in events {

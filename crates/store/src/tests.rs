@@ -4,6 +4,7 @@
 mod audit;
 mod data_folder;
 mod going_on;
+mod logins;
 mod migrating;
 mod passwords;
 mod saved_agents;
@@ -134,6 +135,11 @@ fn source(number: u64) -> Source {
         password: PasswordState::Saving,
         group: None,
     }
+}
+
+/// Where every [`source`] leads, and whom its password is for.
+fn login() -> SourceConfig {
+    source(7).config
 }
 
 /// Runs a test that is marked as ignored in a process of its own, with [`folder`] as its data folder.

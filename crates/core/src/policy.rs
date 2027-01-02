@@ -72,6 +72,10 @@ impl GivenFor {
     fn is_still(&self, source: &Source) -> bool {
         self.environment == source.environment && self.config.is_same_database(&source.config)
     }
+
+    fn is_about_the_same_as(&self, other: &Self) -> bool {
+        self.environment == other.environment && self.config.is_same_database(&other.config)
+    }
 }
 
 /// So that a new table is not missed: its columns are only masked if their names say something.
@@ -146,6 +150,23 @@ impl SourcePolicy {
                 || other.shares_work && !self.shares_work
                 || !Arc::ptr_eq(&self.masks, &other.masks)
                     && self.masks.hide_more_than(&other.masks))
+    }
+
+    /// Whether all that the human has decided here would hold after the next start, if that finds `stored` and the source of
+    /// now. What Tandem has found out by itself, it finds out again.
+    pub(crate) fn is_decided_in(&self, stored: &Self) -> bool {
+        let given = (&self.given_for, &stored.given_for);
+        let closes = matches!(given, (Some(now), Some(then)) if !now.is_about_the_same_as(then));
+        let closed = closes.then(|| {
+            let mut closed = stored.clone();
+            closed.close();
+            closed
+        });
+        let stored = closed.as_ref().unwrap_or(stored);
+        self.mode == stored.mode
+            && self.for_production == stored.for_production
+            && self.shares_work == stored.shares_work
+            && self.masks.are_decided_in(&stored.masks)
     }
 
     /// For another database, whose columns can have the numbers and names of the old ones. What hides something stays.

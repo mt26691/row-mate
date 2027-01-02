@@ -19,122 +19,122 @@ Mockup: shown in `design/mockups.html`? What is missing is listed under [Needs a
 
 | Id | Feature | Phase | Source | Mockup |
 | --- | --- | --- | --- | --- |
-| SRC-1 | Add and test a PostgreSQL source | 1 | brief | part |
-| SRC-2 | Change, copy and remove a source | 1 | inferred: passwords rotate, hosts move | no |
-| SRC-3 | Keep sessions usable | 1 | inferred: laptop sleep, ADR 6 | part |
-| SRC-4 | Mark environments | 1 | brief | part |
-| SRC-5 | Show how far a replica is behind | 1 | inferred: production is read through a replica | no |
-| SRC-6 | Give the agent its own role | 2 | brief | part |
-| SRC-7 | SSH tunnel | 4 | brief | no |
+| SRC-1 | Add and test a PostgreSQL source | 1 | brief | yes |
+| SRC-2 | Change, copy and remove a source | 1 | inferred: passwords rotate, hosts move | yes |
+| SRC-3 | Keep sessions usable | 1 | inferred: laptop sleep, ADR 6 | yes |
+| SRC-4 | Mark environments | 1 | brief | yes |
+| SRC-5 | Show how far a replica is behind | 1 | inferred: production is read through a replica | yes |
+| SRC-6 | Give the agent its own role | 2 | brief | yes |
+| SRC-7 | SSH tunnel | 4 | brief | part |
 | SRC-8 | Put sources into groups | 1 | the user, 2027-01-01 | yes |
-| SCH-1 | Browse the schema | 1 | brief | part |
-| SCH-2 | Object details and definition | 1 | inferred: daily use in DataGrip | no |
+| SCH-1 | Browse the schema | 1 | brief | yes |
+| SCH-2 | Object details and definition | 1 | inferred: daily use in DataGrip | yes |
 | SCH-3 | Open a table's rows | 1 | inferred: the usual first step | yes |
 | EDIT-1 | Write SQL | 1 | brief | part |
-| EDIT-2 | Completion | 1 | brief | part |
+| EDIT-2 | Completion | 1 | brief | yes |
 | EDIT-3 | Show which statement runs | 1 | brief | yes |
-| EDIT-4 | Parameters | 1 | brief | part |
-| EDIT-5 | Errors where they happened | 1 | brief | part |
+| EDIT-4 | Parameters | 1 | brief | yes |
+| EDIT-5 | Errors where they happened | 1 | brief | yes |
 | EDIT-6 | Vietnamese everywhere | 1 | brief | yes |
-| TAB-1 | Manage tabs | 1 | inferred: what is created gets renamed, moved, closed | part |
-| TAB-2 | Never lose typed text | 1 | inferred: architecture 11 | no |
-| TAB-3 | Earlier versions of a tab | 2 | inferred: reversing many agent edits | no |
-| TAB-4 | Keep agent tabs manageable | 2 | inferred: the agent opens tabs but cannot close them | no |
-| TAB-5 | One workspace per incident | 3 | inferred: title bar menu in the mockup | part |
-| RUN-1 | Run and cancel | 1 | brief | part |
-| RUN-2 | Row limit and "Load more" | 1 | brief | part |
-| RUN-3 | Run several statements | 1 | inferred: pasted scripts | no |
-| RUN-4 | Your own writes | 1 | brief | no |
-| RUN-5 | Warn before a dangerous statement | 1 | brief | no |
-| RUN-6 | Runs lost in a crash | 1 | inferred: architecture 11 | no |
-| RUN-7 | Commit with unknown outcome | 1 | inferred: architecture 6 | no |
+| TAB-1 | Manage tabs | 1 | inferred: what is created gets renamed, moved, closed | yes |
+| TAB-2 | Never lose typed text | 1 | inferred: architecture 11 | yes |
+| TAB-3 | Earlier versions of a tab | 2 | inferred: reversing many agent edits | yes |
+| TAB-4 | Keep agent tabs manageable | 2 | inferred: the agent opens tabs but cannot close them | yes |
+| TAB-5 | One workspace per incident | 3 | inferred: title bar menu in the mockup | yes |
+| RUN-1 | Run and cancel | 1 | brief | yes |
+| RUN-2 | Row limit and "Load more" | 1 | brief | yes |
+| RUN-3 | Run several statements | 1 | inferred: pasted scripts | yes |
+| RUN-4 | Your own writes | 1 | brief | yes |
+| RUN-5 | Warn before a dangerous statement | 1 | brief | yes |
+| RUN-6 | Runs lost in a crash | 1 | inferred: architecture 11 | yes |
+| RUN-7 | Commit with unknown outcome | 1 | inferred: architecture 6 | yes |
 | GRID-1 | Show rows truthfully | 1 | brief | yes |
-| GRID-2 | Sort, filter and find | 1 | brief | part |
-| GRID-3 | Arrange and find columns | 1 | brief | no |
-| GRID-4 | Select, copy, add up | 1 | brief | part |
-| GRID-5 | Look at one value or one row | 1 | brief | no |
-| GRID-6 | Follow foreign keys | 1 | brief | part |
-| GRID-7 | Keep, pin and reload results | 1 | brief | part |
+| GRID-2 | Sort, filter and find | 1 | brief | yes |
+| GRID-3 | Arrange and find columns | 1 | brief | yes |
+| GRID-4 | Select, copy, add up | 1 | brief | yes |
+| GRID-5 | Look at one value or one row | 1 | brief | yes |
+| GRID-6 | Follow foreign keys | 1 | brief | yes |
+| GRID-7 | Keep, pin and reload results | 1 | brief | yes |
 | GRID-8 | Export | 1 | brief | part |
 | GRID-9 | Raw | 1 | brief, meaning inferred | part |
-| GRID-10 | Column summary | 2 | inferred: only the agent has `result_profile` | no |
-| GRID-11 | Chart | 4 | brief, layout only (C2) | part |
-| GRID-12 | Edit rows in the grid | 4 | brief | no |
-| PLAN-1 | Explain as text | 1 | brief (C1) | part |
-| PLAN-2 | Plan view | 4 | brief | no |
+| GRID-10 | Column summary | 2 | inferred: only the agent has `result_profile` | part |
+| GRID-11 | Chart | 4 | brief, layout only (C2) | yes |
+| GRID-12 | Edit rows in the grid | 4 | brief | yes |
+| PLAN-1 | Explain as text | 1 | brief (C1) | yes |
+| PLAN-2 | Plan view | 4 | brief | yes |
 | LIB-1 | History | 1 | brief | part |
 | LIB-2 | Saved queries | 1 | brief | part |
-| LIB-3 | Starter queries | 1 | inferred: "who blocks whom" at night | no |
-| LIB-4 | Open and save .sql files | 1 | inferred: scripts from another client | no |
-| AGT-1 | Connect an agent | 2 | brief | part |
-| AGT-2 | Manage connected agents | 2 | inferred: tokens are created, so they are revoked | no |
-| AGT-3 | MCP server state | 2 | inferred: architecture 13 | part |
-| AGT-4 | Agent modes | 2 | brief | part |
-| AGT-5 | Pause agents | 2 | brief | part |
+| LIB-3 | Starter queries | 1 | inferred: "who blocks whom" at night | yes |
+| LIB-4 | Open and save .sql files | 1 | inferred: scripts from another client | yes |
+| AGT-1 | Connect an agent | 2 | brief | yes |
+| AGT-2 | Manage connected agents | 2 | inferred: tokens are created, so they are revoked | yes |
+| AGT-3 | MCP server state | 2 | inferred: architecture 13 | yes |
+| AGT-4 | Agent modes | 2 | brief | yes |
+| AGT-5 | Pause agents | 2 | brief | yes |
 | AGT-6 | Follow and reveal | 2 | brief | yes |
 | AGT-7 | See who did what | 2 | brief | yes |
-| AGT-8 | Agent edits and proposals | 2 | brief | part |
-| AGT-9 | Agent runs | 2 | brief | part |
-| AGT-10 | The agent arranges a result | 2 | brief | no |
-| AGT-11 | Send to agent | 2 | brief | part |
-| AGT-12 | What the agent can read | 2 | brief | n/a |
-| AGT-13 | Activity | 2 | brief | part |
-| APR-1 | Approve, edit or reject a write | 2 | brief | part |
-| APR-2 | Several requests and expiry | 2 | inferred: no document says how long a request lives | part |
-| APR-3 | Commit or roll back | 2 | brief | part |
+| AGT-8 | Agent edits and proposals | 2 | brief | yes |
+| AGT-9 | Agent runs | 2 | brief | yes |
+| AGT-10 | The agent arranges a result | 2 | brief | yes |
+| AGT-11 | Send to agent | 2 | brief | yes |
+| AGT-12 | What the agent can read | 2 | brief | yes |
+| AGT-13 | Activity | 2 | brief | yes |
+| APR-1 | Approve, edit or reject a write | 2 | brief | yes |
+| APR-2 | Several requests and expiry | 2 | inferred: no document says how long a request lives | yes |
+| APR-3 | Commit or roll back | 2 | brief | yes |
 | APR-4 | Statements that cannot be rolled back | 2 | brief | yes |
-| APR-5 | Approve a masked read | 2 | brief (C4) | no |
-| APR-6 | How an approved write ends | 2 | inferred: every step can fail | no |
-| SAFE-1 | Masking rules | 2 | brief | part |
-| SAFE-2 | Untrusted content | 2 | brief | n/a |
-| SAFE-3 | Audit log and daily review | 2 | brief, review inferred from "what did it do yesterday?" | no |
-| SAFE-4 | Allow a function for agents | 2 | inferred: the check refuses what it does not know | no |
-| NOTE-1 | Notes | 2 | brief (C3) | part |
-| NOTE-2 | Incident summary | 3 | inferred: incidents end in a report | no |
-| LOG-1 | Add a Google Cloud source | 3 | brief | no |
-| LOG-2 | Write and run a filter | 3 | brief | part |
-| LOG-3 | Time range | 3 | brief | part |
-| LOG-4 | Histogram | 3 | brief | part |
-| LOG-5 | Entries, details and older entries | 3 | brief | part |
-| LOG-6 | Filter from a field or a trace | 3 | brief | part |
-| LOG-7 | Entries around this one | 3 | inferred: common in log explorers | no |
-| LOG-8 | Follow new entries | 3 | brief | part |
-| LOG-9 | Request budget | 3 | brief | part |
-| LOG-10 | Login and gcloud problems | 3 | brief | part |
-| LOG-11 | Take logs elsewhere | 3 | inferred: colleagues use the console | no |
-| GCP-1 | Choose a Google account and project | 1, G1 | user, 2027-01-01 | no |
-| GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | no |
-| GCP-3 | Make sources from them | 1, G1 | user, 2027-01-01 | no |
-| GCP-4 | How an instance is reached | 1, G1 | inferred: AlloyDB mostly has private addresses only | no |
-| GCP-5 | Look again | 1, G1 | user, 2027-01-01 ("sync") | no |
-| GCP-6 | When Google says no | 1, G1 | inferred: every call can be refused | no |
+| APR-5 | Approve a masked read | 2 | brief (C4) | yes |
+| APR-6 | How an approved write ends | 2 | inferred: every step can fail | yes |
+| SAFE-1 | Masking rules | 2 | brief | yes |
+| SAFE-2 | Untrusted content | 2 | brief | yes |
+| SAFE-3 | Audit log and daily review | 2 | brief, review inferred from "what did it do yesterday?" | yes |
+| SAFE-4 | Allow a function for agents | 2 | inferred: the check refuses what it does not know | yes |
+| NOTE-1 | Notes | 2 | brief (C3) | yes |
+| NOTE-2 | Incident summary | 3 | inferred: incidents end in a report | yes |
+| LOG-1 | Add a Google Cloud source | 3 | brief | yes |
+| LOG-2 | Write and run a filter | 3 | brief | yes |
+| LOG-3 | Time range | 3 | brief | yes |
+| LOG-4 | Histogram | 3 | brief | yes |
+| LOG-5 | Entries, details and older entries | 3 | brief | yes |
+| LOG-6 | Filter from a field or a trace | 3 | brief | yes |
+| LOG-7 | Entries around this one | 3 | inferred: common in log explorers | yes |
+| LOG-8 | Follow new entries | 3 | brief | yes |
+| LOG-9 | Request budget | 3 | brief | yes |
+| LOG-10 | Login and gcloud problems | 3 | brief | yes |
+| LOG-11 | Take logs elsewhere | 3 | inferred: colleagues use the console | yes |
+| GCP-1 | Choose a Google account and project | 1, G1 | user, 2027-01-01 | yes |
+| GCP-2 | See which databases a project has | 1, G1 | user, 2027-01-01 | yes |
+| GCP-3 | Make sources from them | 1, G1 | user, 2027-01-01 | yes |
+| GCP-4 | How an instance is reached | 1, G1 | inferred: AlloyDB mostly has private addresses only | yes |
+| GCP-5 | Look again | 1, G1 | user, 2027-01-01 ("sync") | yes |
+| GCP-6 | When Google says no | 1, G1 | inferred: every call can be refused | yes |
 | GCP-7 | Google's proxy, started by Tandem | 1, G2 | inferred: it brings certificates and sign-in without a token in Tandem | no |
 | GCP-8 | Sign in with the Google account | 1, G2 | inferred: many AlloyDB users have no password | no |
-| BQ-1 | Add a BigQuery source | 1, B1 | user, 2027-01-01 | no |
-| BQ-2 | Browse datasets and tables | 1, B1 | user, 2027-01-01 | no |
-| BQ-3 | Look at a table for free | 1, B1 | inferred: Enter on a table is the first step, and `SELECT *` pays for the whole table | no |
-| BQ-4 | See what a statement will read | 1, B1 | user, 2027-01-01 | no |
-| BQ-5 | Stop an expensive run | 1, B1 | user, 2027-01-01 | no |
-| BQ-6 | Run and cancel in BigQuery | 1, B1 | user, 2027-01-01 | no |
-| BQ-7 | More rows, also after a restart | 1, B1 | inferred: BigQuery keeps a paid result for a day | no |
-| BQ-8 | Show BigQuery's values truthfully | 1, B1 | inferred: GRID-1, and `bq` changes some values | no |
-| BQ-9 | Write GoogleSQL | 1, B1 | inferred: it is not PostgreSQL's language | no |
-| BQ-10 | When BigQuery says no | 1, B1 | inferred: every call can be refused | no |
-| BQ-11 | Keep agents out of BigQuery | 1, B1 | inferred: masking has no proof there | no |
+| BQ-1 | Add a BigQuery source | 1, B1 | user, 2027-01-01 | yes |
+| BQ-2 | Browse datasets and tables | 1, B1 | user, 2027-01-01 | yes |
+| BQ-3 | Look at a table for free | 1, B1 | inferred: Enter on a table is the first step, and `SELECT *` pays for the whole table | yes |
+| BQ-4 | See what a statement will read | 1, B1 | user, 2027-01-01 | yes |
+| BQ-5 | Stop an expensive run | 1, B1 | user, 2027-01-01 | yes |
+| BQ-6 | Run and cancel in BigQuery | 1, B1 | user, 2027-01-01 | yes |
+| BQ-7 | More rows, also after a restart | 1, B1 | inferred: BigQuery keeps a paid result for a day | yes |
+| BQ-8 | Show BigQuery's values truthfully | 1, B1 | inferred: GRID-1, and `bq` changes some values | yes |
+| BQ-9 | Write GoogleSQL | 1, B1 | inferred: it is not PostgreSQL's language | yes |
+| BQ-10 | When BigQuery says no | 1, B1 | inferred: every call can be refused | yes |
+| BQ-11 | Keep agents out of BigQuery | 1, B1 | inferred: masking has no proof there | yes |
 | BQ-12 | Parameters for BigQuery | 1, B2 | inferred: EDIT-4 | no |
 | BQ-13 | The agent drafts, you run | 2, B2 | inferred: the safe half of working together | no |
-| PIV-1 | Pivot rules | 3 | brief | no |
-| PIV-2 | From a log entry to rows | 3 | brief | part |
-| PIV-3 | From a cell to logs | 3 | brief, by time inferred | part |
+| PIV-1 | Pivot rules | 3 | brief | yes |
+| PIV-2 | From a log entry to rows | 3 | brief | yes |
+| PIV-3 | From a cell to logs | 3 | brief, by time inferred | yes |
 | APP-1 | Window, panels and split | 1 | brief | part |
 | APP-2 | Palette and search | 1 | brief | yes |
-| APP-3 | Shortcuts and keymaps | 1 | brief | no |
-| APP-4 | Settings, appearance, time zone | 1 | brief, one time zone inferred | part |
-| APP-5 | Trouble with our own storage | 1 | inferred: architecture 13 | no |
-| APP-6 | Diagnostics | 1 | inferred: there is no telemetry | no |
+| APP-3 | Shortcuts and keymaps | 1 | brief | yes |
+| APP-4 | Settings, appearance, time zone | 1 | brief, one time zone inferred | yes |
+| APP-5 | Trouble with our own storage | 1 | inferred: architecture 13 | yes |
+| APP-6 | Diagnostics | 1 | inferred: there is no telemetry | yes |
 | APP-7 | Accessibility | 1 | brief | yes |
-| APP-8 | Notifications | 2 | inferred: the user is in the terminal while an approval waits | no |
-| APP-9 | Install and update | 4 | brief | no |
+| APP-8 | Notifications | 2 | inferred: the user is in the terminal while an approval waits | yes |
+| APP-9 | Install and update | 4 | brief | yes |
 | APP-10 | User guide | 4 | brief | n/a |
 
 ## Sources
@@ -204,7 +204,7 @@ Host, port, user, key file or SSH agent, or an alias from `~/.ssh/config`. Moves
 
 Schemas, tables, views, functions, types, columns, keys and indexes, with row estimates and comments.
 
-- **Rules:** Read per schema when first opened, then cached, with its age and Refresh. Typing filters. System schemas are hidden at first. Partitions fold into one row under their parent. After DDL here, or an error "does not exist"†, the schema is read again.
+- **Rules:** Read per schema when first opened, then cached, with its age and Refresh. Typing filters. System schemas are folded at first, in one row behind the others. Partitions fold into one row under their parent. After DDL here, or an error "does not exist"†, the schema is read again.
 - **Fails:** A schema without privileges is dimmed with the reason.
 - **Agent:** `schema_search`, same cache.
 - **Check:** With 5,000 tables, one of them with 400 partitions: one row for the partitions, and filtering within 100 ms†.
@@ -312,7 +312,7 @@ A named set of tabs, notes and layout, so last week's incident reopens as it was
 ### RUN-1 Run and cancel (Phase 1)
 
 - **Rules:** One active run per tab. Running a tab where an agent read is active cancels that read†. A run keeps its exact text, values, source, author, times, rows and error. Cancel drops the connection after 5 s, but asks first if a transaction is open. Human runs have no time limit unless the source sets one†.
-- **Fails:** Connection lost: rows so far stay, marked partial, and Run reconnects (C9).
+- **Fails:** Connection lost: rows so far stay, marked partial, and Run reconnects (C9). A run that gets no answer from the server leaves the rows of an earlier one, which say so.
 - **Keys:** ⌘↩; ⌘. cancels in the focused tab (C10).
 - **Check:** Cancel `SELECT pg_sleep(60)`: over within 1 s, also on the server.
 
@@ -1199,77 +1199,27 @@ The four in `README.md` stay open; question 1 decides the phase of SRC-7. New:
 
 ## Needs a screen or state
 
-For the designer: what the mockups do not show yet.
+For the designer: what the mockups do not show yet. Everything else in this document is drawn, and `design/DESIGN.md` says under "Find a screen" where. Whoever builds one of the states below before it is drawn takes what stands behind it.
 
 **Phase 1**
 
-- APP-1: the whole window, and the source form, without anything about agents
-- SRC-1: failed test with the field marked; keychain refused
-- SRC-2: source menu; question before removing; tab whose source is gone
-- SRC-3: new session, settings lost; session limit reached
-- SRC-4, SRC-5: write refused by "Read-only for me"; replica delay in status and results bar
-- SCH-1, SCH-2: filtered tree, folded partitions, schema without privileges; details as card and as tab
-- EDIT-1, EDIT-2: find and replace bar; completion while the catalog loads
-- EDIT-4, EDIT-5: value missing, NULL, wrong type; plain sentence for a common error
-- TAB-1, TAB-2: closing or quitting with an open transaction; restored tab without its result
-- RUN-1, RUN-2: "Checking" and "Cancelling…"; "Load more" while the cursor is open; stopped at the memory cap
-- RUN-3: several results in one tab, one failed
-- RUN-4: your transaction open, open for long, and aborted after an error
-- RUN-5: the warning
-- RUN-6, RUN-7: lost run; `outcome_unknown` before and after the server answered
-- GRID-2 to GRID-6: filter on a partial result, no loaded row matches, find; column list; copy-as menu; value viewer; single row; referring tables
-- GRID-7: pinned result; result no longer in memory, and the variant for a write
-- GRID-8, GRID-9, PLAN-1: export choice, progress and failure; notices; plan as text
-- LIB-1 to LIB-4: history with search; saved query with unsaved changes; starter folder; file refused
-- APP-3 to APP-6: shortcut list; settings; storage banner and damaged file; diagnostics preview
+- EDIT-1: several cursors. As the editor of GPUI Kit draws them.
+- GRID-8: export of a write's result. As `export` Choose, with All rows off.
+- LIB-1: question before deleting the whole history. As `activity-notes` Delete old audit entries.
+- LIB-2: renaming a saved query in its place. As a tab, in `tab-states`.
+- APP-1: History and Saved when the tree is longer than the window. The tree scrolls, both headings stay below it.
 
 **Phase 2**
 
-- SRC-6: script by mode; test that finds readable masked columns
-- RUN-5: the warning when the agent changed the statement you are about to run
-- TAB-3, TAB-4: versions with comparison; cleanup of agent tabs
-- AGT-1 to AGT-3: first call arrived, no call, token no longer shown, note that tab text is not masked; list of agents, revoke, blocked attempts; MCP port taken, server off
-- AGT-4: mode menu; switch for writes on production
-- AGT-5: approval card while paused
-- AGT-8: outdated proposal; two proposals; undo refused
-- AGT-9: queued; refused by mode, with "Run it yourself"
-- AGT-10, AGT-11: agent's view offered, and the way back; handed-over list
-- AGT-13: failed and refused calls; filter; "since you last looked"; tab closed
-- APR-1: card with parameters; card without an estimate
-- APR-2: several requests, one blocked by the open transaction, one expired
-- APR-3: far more rows than expected; no before-and-after values
-- APR-5: card for a masked read
-- APR-6: one card for each ending
-- SAFE-1: add, unmask with its warning, masked through a view
-- SAFE-4: the refused run with its way out, the question with a definition, the list in the source's settings
-- SAFE-3: audit log with a day's counts; export warning; not writable, agents stopped
-- NOTE-1: "Only for this run"; row not in this result; edit and delete
-- GRID-10, APP-8: column summary; notification texts
+- GRID-10: summary of a log field, when there are logs. As that of a column, in `working-together`.
 
 **Phase 3**
 
-- LOG-1, LOG-10: source form; gcloud not found, no permission, unknown project, no answer
-- LOG-2, LOG-3: filter error, severity menu; time picker, "Range set in filter"
-- LOG-4, LOG-5: hatched part; field as column, "Load older", unreadable entry
-- LOG-6, LOG-7: a trace; entries around one entry
-- LOG-8, LOG-9: new entries while scrolled; following stopped; budget used up, for you and for the agent
-- LOG-11: copy and export menu
-- PIV-1 to PIV-3: rule editor with a trial, broken rule; wrong type, no rows; logs around a time
-- TAB-5, NOTE-2: workspace menu and the question when switching; summary preview
+- GRID-9: Raw for logs, with the entry and the composed filter. As `grid-tools` Raw.
 
 **Phase 4**
 
-- SRC-7: SSH fields, changed host key
-- GRID-11, GRID-12: chart; pending edits, row changed meanwhile
-- PLAN-2, APP-9: plan tree; update ready, update failed
-
-**Google Cloud, G1**
-
-- GCP-1: entry where a source is added; account and project with filter; typing an id while the list loads or is refused
-- GCP-2: list with clusters, instances and what cannot be opened; one kind refused beside one that works; region without an answer; nothing found
-- GCP-3, GCP-4: role and password for all rows, and for one; databases to tick; suggested environment with its reason; trying the addresses, none answers; certificate not checked; some added, some not
-- GCP-5: New, Gone, New address, Now primary; "could not be checked"; nothing changed; mark on a source that is gone
-- GCP-6: one state for each case
+- SRC-7: where a trusted host key is forgotten. A line beside the SSH fields.
 
 **Google Cloud, G2**
 
@@ -1277,13 +1227,7 @@ For the designer: what the mockups do not show yet.
 
 **BigQuery, B1**
 
-- BQ-1: source form with limits and price; test that half works
-- BQ-2, BQ-3: daily tables as one row, folded and unfolded; nested columns; preview with its bar; view without a preview
-- BQ-4: checking, "Reads", "at most", "cannot say", from the cache, error found before the run
-- BQ-5: the question with its button; refused above the second limit; refused by BigQuery; billed afterwards
-- BQ-6, BQ-7: the states of a run; cancelled with what it cost; not a `SELECT`; network lost; rows to load after a restart, and no longer there
-- BQ-8: column marked "to the second"; nested values in cell and viewer; lost field
-- BQ-10, BQ-11: the sentences; mode menu that stays Off, with the reason
+- GRID-9, LIB-1: Raw with job id, region and bytes; a run in the history with the bytes billed. As `grid-tools` Raw and `history`.
 
 **BigQuery, B2**
 

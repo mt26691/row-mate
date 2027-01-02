@@ -17,6 +17,7 @@
 mod agents;
 mod audit;
 mod database;
+mod entry;
 mod folder;
 mod keychain;
 mod migrations;

@@ -154,6 +154,20 @@ pub enum ComesBack {
     Source(SourceId),
 }
 
+/// Something else that the human has decided about agents, and that the next start would not know, because it is not saved.
+/// It opens nothing, so this is work that is lost and no danger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Forgotten {
+    /// It was connected, and its token would be nobody's.
+    Client(Hidden<String>),
+    /// It has this name now.
+    Name(Hidden<String>),
+    /// Agents were paused, and are not any more.
+    Resume,
+    /// What agents may do with it, or a rule for its columns.
+    Source(SourceId),
+}
+
 impl StoredAgents {
     /// What is closed here and open in `stored`, which is what the next start would find.
     pub(crate) fn what_comes_back(&self, stored: &Self) -> Vec<ComesBack> {
@@ -173,6 +187,27 @@ impl StoredAgents {
         clients
             .chain(paused.then_some(ComesBack::AllOfThem))
             .chain(sources.map(|(source, _)| ComesBack::Source(*source)))
+            .collect()
+    }
+
+    /// What else was decided here and is not in `stored`. The same source can be in both lists.
+    pub(crate) fn what_is_forgotten(&self, stored: &Self) -> Vec<Forgotten> {
+        let clients = self.clients.values().filter_map(|now| {
+            let name = now.name.clone();
+            match stored.clients.get(&now.id) {
+                None => Some(Forgotten::Client(name)),
+                Some(then) => (then.name != name).then_some(Forgotten::Name(name)),
+            }
+        });
+        let first = SourcePolicy::at_first();
+        let sources = self.policies.iter().filter(|(source, now)| {
+            let then = stored.policies.get(source);
+            !now.is_decided_in(then.map_or(&first, |then| then))
+        });
+        let resumed = stored.paused && !self.paused;
+        clients
+            .chain(resumed.then_some(Forgotten::Resume))
+            .chain(sources.map(|(source, _)| Forgotten::Source(*source)))
             .collect()
     }
 }

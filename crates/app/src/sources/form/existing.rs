@@ -2,7 +2,7 @@
 //!
 //! The password itself never comes here. The form only knows whether there is one, and for which login it is.
 
-use super::{Field, SourceForm};
+use super::{Field, SourceForm, names_production};
 use crate::strings::form as text;
 use gpui_kit::{App, Context, FocusHandle, Window};
 use std::sync::Arc;
@@ -17,6 +17,36 @@ pub(super) struct OtherLogin {
     pub was: String,
     /// The server is the same.
     pub only_role: bool,
+}
+
+/// The source that the form was filled from, as far as it says what the environment is.
+pub(super) struct Before {
+    environment: Environment,
+    /// Its name says "prod", and whoever chose the environment knew that.
+    label: bool,
+    host: bool,
+}
+
+impl Before {
+    /// What it was, or production if the label or the host says so now and did not before. Nothing leaves production by
+    /// itself.
+    pub fn or_production(
+        &self,
+        label: bool,
+        host: bool,
+    ) -> (Option<Environment>, Option<&'static str>) {
+        let was = self.environment;
+        let because = match was {
+            Environment::Production => None,
+            _ if label && !self.label => Some(text::BY_LABEL),
+            _ if host && !self.host => Some(text::BY_HOST),
+            _ => None,
+        };
+        (
+            Some(because.map_or(was, |_| Environment::Production)),
+            because,
+        )
+    }
 }
 
 /// What there is to know after the changes were saved.
@@ -40,12 +70,12 @@ impl SourceForm {
     pub fn copy(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
         self.fill_from(source, window, cx);
         self.is_copy = true;
-        self.group = source.group.clone();
         self.own.remove(&Field::Label);
         self.propose_label(Some(&text::copy_of(source.name.trim())), window, cx);
         self.own.insert(Field::Label);
         let label = self.inputs[&Field::Label].clone();
         label.update(cx, |label, cx| label.select_all(window, cx));
+        self.is_at_first(cx);
     }
 
     fn fill_from(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,13 +90,25 @@ impl SourceForm {
         ] {
             self.set(field, value, window, cx);
         }
-        self.is_all_chosen(source.environment, config);
+        self.is_all_chosen(source.environment, config, cx);
+        self.set_group(source.group.clone(), window, cx);
     }
 
-    /// From now on nothing in here follows something else, such as the label the host. Only TLS does, if it is what
-    /// Tandem proposes: who goes from this computer to another host with it would send everything in the open.
-    pub(super) fn is_all_chosen(&mut self, environment: Environment, config: &PostgresConfig) {
-        self.environment = Some(environment);
+    /// From now on nothing in here follows something else, such as the label the host. Two things do. TLS, if it is what
+    /// Tandem proposes: who goes from this computer to another host with it would send everything in the open. And the
+    /// environment, if the source turns into one of production.
+    pub(super) fn is_all_chosen(
+        &mut self,
+        environment: Environment,
+        config: &PostgresConfig,
+        cx: &App,
+    ) {
+        self.environment = None;
+        self.before = Some(Before {
+            environment,
+            label: names_production(&self.value(Field::Label, cx)),
+            host: names_production(&config.host),
+        });
         self.authority = config.authority.clone();
         let proposed = TlsMode::at_first(&config.host) == config.tls && self.authority.is_none();
         self.tls = (!proposed).then_some(config.tls);
@@ -102,6 +144,7 @@ impl SourceForm {
             || self.password(cx).is_some()
             || self.will_forget(cx)
             || self.value(Field::Label, cx) != old.name.trim()
+            || self.has_other_group(old.group.as_ref(), cx)
             || self.chosen_environment(cx).0 != Some(old.environment)
             || self.config(cx).as_ref() != Some(config)
     }

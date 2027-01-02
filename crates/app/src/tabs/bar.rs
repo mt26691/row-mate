@@ -13,7 +13,7 @@ use super::{
 use crate::{
     commands::tabs as commands,
     parts,
-    strings::{form, tabs as text},
+    strings::tabs as text,
     theme::{
         self,
         tokens::{self, Color, Palette},
@@ -110,6 +110,8 @@ pub struct Item {
     place: Place,
     id: ElementId,
     name: SharedString,
+    /// The end of the name that is never cut, because another tab would read the same without it.
+    number: Option<SharedString>,
     source: Option<SharedString>,
     icon: Option<IconName>,
     mark: Option<Mark>,
@@ -131,6 +133,7 @@ impl Tabs {
                 id,
                 says: name.clone(),
                 name,
+                number: None,
                 source: None,
                 icon,
                 mark: None,
@@ -141,16 +144,11 @@ impl Tabs {
                 Place::Start | Place::Nothing => {
                     plain("tab-start".into(), text::START.into(), None)
                 }
-                Place::Form(id) => {
-                    let source = self.source_of(id, cx);
-                    let name = source.and_then(|source| names::source_name(workspace, source));
-                    let name = name.unwrap_or(form::NEW.into());
-                    plain(
-                        ("tab-form", id.number()).into(),
-                        name,
-                        Some(IconName::Database),
-                    )
-                }
+                Place::Form(id) => plain(
+                    ("tab-form", id.number()).into(),
+                    self.name_of_form(id, cx),
+                    Some(IconName::Database),
+                ),
                 Place::Tab(tab) => {
                     let name = self.names.get(&tab);
                     let source = workspace.tab(tab).map(|tab| tab.source);
@@ -165,6 +163,7 @@ impl Tabs {
                         id: ("tab", tab.number()).into(),
                         says: text::read_out(&shown, mark.map(Mark::word), source).into(),
                         name: shown,
+                        number: name.and_then(|name| Some(name.number()?.to_owned().into())),
                         source: name.and_then(|name| name.source.clone()),
                         icon: Some(IconName::Table2),
                         mark,
@@ -341,8 +340,14 @@ impl Bar {
         let width = f32::from(room.size.width) - NEW;
         let row = fit::row(&wishes, width.max(0.), button);
         self.bounds = room;
-        self.places = items.iter().map(|item| item.place).collect();
         let top = items.iter().position(|item| item.on_top);
+        // If nobody has turned the wheel since. Its name can grow with every letter of the text.
+        let stays = self.row.as_ref().is_some_and(|before| {
+            let place = top.map(|top| items[top].place);
+            let was_at = self.places.iter().position(|one| Some(*one) == place);
+            was_at.is_some_and(|at| (before.shows(at, self.gone) - self.gone).abs() < f32::EPSILON)
+        });
+        self.places = items.iter().map(|item| item.place).collect();
         let wanted = (top.map(|top| items[top].place), renamed);
         let same_room = self.row.as_ref().is_some_and(|before| {
             (before.room - row.room).abs() < f32::EPSILON && before.tabs.len() == row.tabs.len()
@@ -353,7 +358,7 @@ impl Bar {
         });
         // Afterwards the wheel can take it out of sight again.
         self.gone = match field.filter(|_| self.wanted.1 != renamed).or(top) {
-            Some(at) if self.wanted != wanted || !same_room => row.shows(at, self.gone),
+            Some(at) if self.wanted != wanted || !same_room || stays => row.shows(at, self.gone),
             _ => row.held(self.gone),
         };
         self.wanted = wanted;
@@ -641,13 +646,23 @@ impl Bar {
                 })
                 .child(mark.word())
         });
+        let number = item.number.clone();
+        let end = number.as_ref().map_or(0, |number| number.len());
+        let cut = SharedString::from(name[..name.len() - end].to_owned());
         drawn
             .child(
-                div()
+                h_flex()
                     .min_w_0()
                     .max_w(px(NAME))
-                    .truncate()
-                    .child(name.clone()),
+                    .child(div().min_w_0().truncate().child(cut))
+                    .children(number.map(|number| {
+                        div()
+                            .id("tab-number")
+                            .test_support()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(number)
+                    })),
             )
             .children(source.clone().map(|source| {
                 div()
@@ -675,6 +690,8 @@ impl Bar {
             .when_some(tab, |drawn, tab| {
                 let tabs = self.tabs.clone();
                 let ghost = (name, item.icon, width);
+                let menu = tabs.upgrade().map(|tabs| tabs.read(cx).menu.is_some());
+                let has_menu = menu.unwrap_or_default();
                 drawn
                     .on_mouse_down(
                         MouseButton::Right,
@@ -683,7 +700,10 @@ impl Bar {
                             cx.emit(BarEvent::Menu(tab, event.position));
                         }),
                     )
-                    .tooltip(move |window, cx| tip(&tabs, tab, window, cx))
+                    // It would lie over the menu, which opens where the mouse is.
+                    .when(!has_menu, |drawn| {
+                        drawn.tooltip(move |window, cx| tip(&tabs, tab, window, cx))
+                    })
                     .on_drag(Dragged(tab), move |_, offset, _, cx| {
                         let (name, icon, width) = ghost.clone();
                         cx.new(|_| Ghost {

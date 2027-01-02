@@ -3,6 +3,15 @@
 
 use tandem_connector_api::{Partitions, Schema, SchemaList};
 
+/// What kind of thing the server looked for when it did not find a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sought {
+    Relation,
+    Function,
+    /// A table is one too, because each of its rows has a type of its name.
+    Type,
+}
+
 /// Something that a statement named and the server did not find.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
@@ -11,7 +20,8 @@ pub struct Missing {
     pub name: String,
     /// Where the server looked, as far as we have read it: the schema that is written, or those of the path.
     pub not_in: Vec<String>,
-    /// Every other schema that we have read and that has a table, view, partition, function or type of this name.
+    /// Every other schema that we have read and that has one of this name. What is something else has no place in the
+    /// statement there.
     pub is_in: Vec<String>,
 }
 
@@ -41,6 +51,7 @@ pub(super) fn schemas_of(statement: &str, at: Option<usize>, list: &SchemaList) 
 }
 
 pub(super) fn missing(
+    sought: Sought,
     statement: &str,
     at: usize,
     path: &[String],
@@ -52,10 +63,10 @@ pub(super) fn missing(
     let looked = schema.as_ref().map_or(path, std::slice::from_ref);
     let (mut not_in, mut is_in) = (Vec::new(), Vec::new());
     for one in known {
-        if has(one, &name) {
-            is_in.push(one.name.clone());
-        } else if looked.contains(&one.name) {
-            not_in.push(one.name.clone());
+        match has(one, sought, &name) {
+            Some(true) => is_in.push(one.name.clone()),
+            Some(false) if looked.contains(&one.name) => not_in.push(one.name.clone()),
+            _ => {}
         }
     }
     Some(Missing {
@@ -66,17 +77,28 @@ pub(super) fn missing(
     })
 }
 
-fn has(schema: &Schema, name: &str) -> bool {
+/// `None` if it has none that we know of, and a part of it could not be read.
+fn has(schema: &Schema, sought: Sought, name: &str) -> Option<bool> {
+    Some(match sought {
+        Sought::Relation => has_relation(schema, name),
+        Sought::Function => {
+            let functions = schema.functions.as_ref().ok()?;
+            functions.iter().any(|one| one.name == name)
+        }
+        Sought::Type => {
+            has_relation(schema, name) || {
+                let types = schema.types.as_ref().ok()?;
+                types.iter().any(|one| one.name == name)
+            }
+        }
+    })
+}
+
+fn has_relation(schema: &Schema, name: &str) -> bool {
     let relations = &schema.relations;
-    let functions = schema.functions.iter().flatten();
-    let types = schema.types.iter().flatten();
     relations
         .binary_search_by(|one| one.relation.name.as_str().cmp(name))
         .is_ok()
-        || functions
-            .map(|one| &one.name)
-            .chain(types.map(|one| &one.name))
-            .any(|one| one == name)
         || relations
             .iter()
             .any(|one| has_partition(one.partitions.as_ref(), &schema.name, name))
@@ -146,8 +168,8 @@ fn word(text: &str) -> Option<(String, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use tandem_connector_api::{Partition, RelationRef, TypeKind, UserType};
-    use tandem_testkit::{schema_list, table};
+    use tandem_connector_api::{Function, Partition, RelationRef, TypeKind, UserType};
+    use tandem_testkit::{database_error, schema_list, table};
 
     use super::*;
 
@@ -255,10 +277,19 @@ mod tests {
             comment: None,
             extension: None,
         }]);
+        let function = |name: &str| Function {
+            name: name.into(),
+            arguments: "int8".into(),
+            returns: None,
+            comment: None,
+            extension: None,
+        };
+        public.functions = Ok(vec![function("refund")]);
         let path = ["public".to_owned(), "gone".to_owned()];
-        let look = |statement: &str| {
+        let look = |sought: Sought, statement: &str| {
             let at = statement.find('^').unwrap();
-            let found = missing(&statement.replace('^', ""), at, &path, &[&billing, &public]);
+            let statement = statement.replace('^', "");
+            let found = missing(sought, &statement, at, &path, &[&billing, &public]);
             let found = found.unwrap();
             (found.schema, found.name, found.not_in, found.is_in)
         };
@@ -269,33 +300,73 @@ mod tests {
                 .map(|one| (*one).to_owned())
                 .collect::<Vec<_>>()
         };
-        for (statement, expected) in [
+        use Sought::{Function as F, Relation as R, Type as T};
+        for (sought, statement, expected) in [
             (
+                R,
                 "FROM ^Settlements",
                 (None, "settlements", &["public"][..], &["billing"][..]),
             ),
-            ("FROM ^order_notes", (None, "order_notes", &["public"], &[])),
             (
+                R,
+                "FROM ^order_notes",
+                (None, "order_notes", &["public"], &[]),
+            ),
+            (
+                R,
                 "FROM ^billing.orders",
                 (some("billing"), "orders", &["billing"], &["public"]),
             ),
             (
+                R,
                 "FROM ^nowhere.orders",
                 (some("nowhere"), "orders", &[], &["public"]),
             ),
+            (R, "FROM ^new", (None, "new", &[], &["public"])),
+            // In a schema that nobody has read.
+            (R, "FROM ^old", (None, "old", &["public"], &[])),
+            // There is one of this name, but it is something else.
             (
+                R,
+                "FROM ^billing.refund",
+                (some("billing"), "refund", &["billing"], &[]),
+            ),
+            (R, "FROM ^state", (None, "state", &["public"], &[])),
+            (F, "SELECT ^orders(1)", (None, "orders", &["public"], &[])),
+            (F, "SELECT ^state(1)", (None, "state", &["public"], &[])),
+            (
+                F,
+                "SELECT ^billing.refund(1)",
+                (some("billing"), "refund", &["billing"], &["public"]),
+            ),
+            (T, "SELECT 1::^refund", (None, "refund", &["public"], &[])),
+            (
+                T,
                 "SELECT 1::^state",
                 (None, "state", &["public"], &["billing"]),
             ),
-            ("FROM ^new", (None, "new", &[], &["public"])),
-            // In a schema that nobody has read.
-            ("FROM ^old", (None, "old", &["public"], &[])),
+            (
+                T,
+                "SELECT NULL::^settlements",
+                (None, "settlements", &["public"], &["billing"]),
+            ),
         ] {
             let (schema, name, not_in, is_in) = expected;
             let expected = (schema, name.to_owned(), names(not_in), names(is_in));
-            assert_eq!(look(statement), expected, "{statement}");
+            assert_eq!(look(sought, statement), expected, "{statement}");
         }
-        assert_eq!(missing("SELECT 1", 7, &path, &[&public]), None);
-        assert_eq!(missing("SELECT 1", 70, &path, &[&public]), None);
+        assert_eq!(missing(R, "SELECT 1", 7, &path, &[&public]), None);
+        assert_eq!(missing(R, "SELECT 1", 70, &path, &[&public]), None);
+
+        // What could not be read is not said to be without it.
+        let broken = || Box::new(database_error("XX000", "broken"));
+        public.functions = Err(broken());
+        public.types = Err(broken());
+        for (sought, statement) in [(F, "f()"), (T, "f")] {
+            let found = missing(sought, statement, 0, &path, &[&public]).unwrap();
+            assert!(found.not_in.is_empty() && found.is_in.is_empty());
+        }
+        let orders = missing(T, "orders", 0, &path, &[&public]).unwrap();
+        assert_eq!(orders.is_in, ["public"], "what was read is known");
     }
 }

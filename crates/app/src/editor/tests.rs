@@ -4,7 +4,7 @@
 use super::*;
 use crate::support::{Given, Opened};
 use gpui_kit::{
-    Bounds, ElementInputHandler, Pixels, TestAppContext,
+    Bounds, Keystroke, Pixels, TestAppContext,
     test::{TestInput, TestWindowExt},
 };
 use std::ops::Range;
@@ -195,8 +195,7 @@ impl Opening {
 }
 
 fn input<'a>(state: Entity<EditorState>, window: &'a mut Window, cx: &mut App) -> TestInput<'a> {
-    let bounds = state.read(cx).input_bounds();
-    TestInput::new(ElementInputHandler::new(bounds, state), window)
+    TestInput::new(typing::Typing::into(state, cx).unwrap(), window)
 }
 
 #[gpui_kit::test]
@@ -237,6 +236,43 @@ fn run_sends_the_letters_that_are_still_composed_once(cx: &mut TestAppContext) {
     tab.commit(cx, " cậu'");
     assert_eq!(tab.text(cx), sent);
     drop(gate);
+}
+
+/// GPUI lets nobody at the handler that is in place, except through a key that brings a text with it.
+#[gpui_kit::test]
+fn a_sign_that_comes_with_its_word_is_typed_over_as_if_it_came_alone(cx: &mut TestAppContext) {
+    for (opening, word, typed) in [
+        ("'", "Hằng'", "'Hằng'"),
+        ("\"", "tên khách\"", "\"tên khách\""),
+        ("(", "số)", "(số)"),
+        ("", "tổng(", "tổng()"),
+        // What nothing stands behind stays, and an apostrophe inside a word closes nothing.
+        ("", "Hằng'", "Hằng'"),
+        ("'", "Hằng", "'Hằng'"),
+    ] {
+        let tab = Opening::with("", cx);
+        let write = |text: &str, cx: &mut TestAppContext| {
+            tab.act(cx, |window, cx| {
+                let key = Keystroke {
+                    key_char: Some(text.to_owned()),
+                    ..Keystroke::default()
+                };
+                window.dispatch_keystroke(key, cx);
+            });
+        };
+        write(opening, cx);
+        let syllable = word.trim_end_matches(|sign: char| !sign.is_alphabetic());
+        tab.compose(cx, syllable);
+        write(word, cx);
+        assert_eq!(tab.text(cx), typed);
+        // The cursor stands behind what was typed, and not inside.
+        write("x", cx);
+        let (before, after) = match typed.strip_suffix(word) {
+            Some(before) => (before, ""),
+            None => typed.split_once(word).unwrap(),
+        };
+        assert_eq!(tab.text(cx), format!("{before}{word}x{after}"));
+    }
 }
 
 #[gpui_kit::test]

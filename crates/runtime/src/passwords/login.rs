@@ -169,6 +169,11 @@ impl State {
         }
     }
 
+    /// `None` if nobody has used the source since the start.
+    pub fn place(&self) -> Option<&SourceConfig> {
+        self.place.as_ref()
+    }
+
     pub fn number(&mut self) -> u64 {
         self.next += 1;
         self.next
@@ -416,8 +421,7 @@ impl State {
     // ------------------------------------------------------------ the keychain
 
     pub fn is_in_keychain(&self, source: &Source) -> bool {
-        let stored = [PasswordState::InKeychain, PasswordState::Saving];
-        stored.contains(&source.password) && !self.keychain_is_out
+        source.password == PasswordState::InKeychain && !self.keychain_is_out
     }
 
     /// Somebody removed it there, and whoever looks at the source should know.

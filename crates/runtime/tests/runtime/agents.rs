@@ -242,9 +242,9 @@ async fn what_was_revoked_is_named_until_the_disk_has_it() {
 
     // It goes on trying, and the human can ask for it.
     let full = StorageState::NotSaved(StoreError::DiskFull);
-    assert_eq!(app.runtime().save_again().await, full);
+    assert_eq!(app.runtime().save_agents_again().await, full);
     store.set_disk(Mood::Works);
-    assert_eq!(app.runtime().save_again().await, StorageState::Works);
+    assert_eq!(app.runtime().save_agents_again().await, StorageState::Works);
     app.until(|app| app.workspace.agents_state() == AgentsState::Allowed)
         .await;
     assert!(app.workspace.comes_back().is_empty());
@@ -270,7 +270,7 @@ async fn what_was_decided_before_somebody_asks_is_saved_if_the_answer_is_good() 
         assert!(app.workspace.comes_back().is_empty());
         store.set_disk(mood);
         app.press(Command::ClientRevoked { client });
-        assert_eq!(app.runtime().save_again().await, answer);
+        assert_eq!(app.runtime().save_agents_again().await, answer);
         let stored = store.agents.lock().unwrap().last().cloned().unwrap();
         let is_saved = answer == StorageState::Works;
         assert_eq!(stored.clients.is_empty(), is_saved);

@@ -4,10 +4,14 @@
 //! | --- | --- |
 //! | `fit` | what has room beside what |
 //! | `place` | where the window opens, and where it was |
-//! | `storage` | the line that says that nothing is being saved, and the question before quitting |
+//! | `storage` | the line that says that nothing is being saved |
+//! | `leaving` | the questions before quitting |
+//! | `agents` | what the disk does not have of the decisions about agents, in words |
 //! | `opening` | what stands in the window until the data is there, and if it never comes |
 
+mod agents;
 pub mod fit;
+mod leaving;
 mod opening;
 mod place;
 mod storage;
@@ -24,22 +28,23 @@ use crate::{
 };
 use fit::Fit;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Size,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
-    WindowDecorations, WindowOptions,
+    AnyElement, AnyWindowHandle, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle,
+    Focusable, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    Pixels, Render, Size, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    WeakEntity, Window, WindowDecorations, WindowOptions,
     base::ResizeHandle,
     component::{TitleBar, h_flex, tooltip::Tooltip, v_flex},
     div, point,
     prelude::FluentBuilder,
     px, relative, size,
 };
+use leaving::{Leaving, Next};
 use std::{
     pin::Pin,
     task::{self, Poll, Waker},
     time::Duration,
 };
-use storage::{Leaving, Storage};
+use storage::Storage;
 use tandem_core::{Event, Layout, WindowPlace};
 use theme::tokens;
 
@@ -105,7 +110,7 @@ struct Parts {
     sidebar: Entity<Sidebar>,
     tabs: Entity<Tabs>,
     status: Entity<Status>,
-    /// Somebody wants to quit, and something would come back with the next start.
+    /// Somebody wants to quit, and something of theirs would be lost.
     leaving: Option<Leaving>,
     /// The person wants to see the sidebar although there is no room for it. Then it lies over the left side.
     called: bool,
@@ -113,7 +118,7 @@ struct Parts {
     centre: FocusHandle,
     /// Of the edge of the sidebar.
     edge: FocusHandle,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 /// Where the sidebar is, and how wide.
@@ -144,6 +149,28 @@ impl Parts {
     fn layout<'a>(&self, cx: &'a App) -> &'a Layout {
         self.desk.read(cx).workspace().layout()
     }
+}
+
+/// For what comes from outside of the window, such as the menu.
+struct Open(AnyWindowHandle, WeakEntity<Shell>);
+
+impl Global for Open {}
+
+/// Somebody wants to quit, wherever they said so. Asks them first if something would be lost.
+pub(crate) fn quit(cx: &mut App) {
+    // With a key it is the window that says so, and nothing else gets at it until it is done.
+    cx.defer(|cx| {
+        let open = cx.try_global::<Open>();
+        let Some((window, shell)) = open.map(|Open(window, shell)| (*window, shell.clone())) else {
+            return cx.quit();
+        };
+        let closes = window.update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.close(window, cx))
+        });
+        if !matches!(closes, Ok(Ok(()))) {
+            cx.quit();
+        }
+    });
 }
 
 /// What is left to do when the window is there.
@@ -186,6 +213,7 @@ impl Shell {
             let may_go = this.update(cx, |shell, cx| shell.may_go(window, cx));
             may_go.unwrap_or(true)
         });
+        cx.set_global(Open(window.window_handle(), shell.downgrade()));
         shell.focus_handle(cx).focus(window, cx);
         shell.update(cx, |shell, cx| shell.wait(Box::pin(wiring), window, cx));
         shell
@@ -240,7 +268,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.inside = match wiring {
-            Ok(wiring) => Inside::Work(Box::new(self.parts(wiring, window, cx))),
+            Ok(wiring) => Inside::Work(self.parts(wiring, window, cx).into()),
             Err(why) => Inside::Refused {
                 why,
                 quit: cx.focus_handle(),
@@ -253,18 +281,19 @@ impl Shell {
     fn parts(&self, wiring: Wiring, window: &mut Window, cx: &mut Context<Self>) -> Parts {
         let desk = Desk::new(wiring, cx);
         let tabs = cx.new(|cx| Tabs::new(desk.clone(), window, cx));
+        let storage = cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx));
         let centre = cx.focus_handle();
         let events = [
-            cx.subscribe_in(&desk, window, |shell, _, event, window, cx| match event {
-                Event::LayoutChanged => shell.follow(window, cx),
-                Event::AgentsChanged | Event::StorageChanged => shell.follow_leaving(window, cx),
-                _ => {}
+            cx.subscribe_in(&desk, window, |shell, _, event, window, cx| {
+                if matches!(event, Event::LayoutChanged) {
+                    shell.follow(window, cx);
+                }
             }),
             cx.on_focus_in(&centre, window, |shell, window, cx| {
                 let Inside::Work(parts) = &mut shell.inside else {
                     return;
                 };
-                if let Some(leaving) = &parts.leaving {
+                if let Some(leaving) = parts.leaving.as_ref().filter(|leaving| leaving.asks()) {
                     return leaving.take_focus(window, cx);
                 }
                 parts.called = false;
@@ -274,9 +303,12 @@ impl Shell {
                 }
                 cx.notify();
             }),
+            cx.observe_in(&storage, window, |shell, _, window, cx| {
+                shell.follow_leaving(window, cx);
+            }),
         ];
         Parts {
-            storage: cx.new(|cx| Storage::new(desk.clone(), tabs.clone(), window, cx)),
+            storage,
             sidebar: cx.new(|cx| Sidebar::new(desk.clone(), tabs.clone(), window, cx)),
             status: cx.new(|cx| Status::new(desk.clone(), tabs.clone(), cx)),
             tabs,
@@ -383,21 +415,25 @@ impl Shell {
 
     // ------------------------------------------------------------ quitting
 
-    /// Whether the window may go. If not, the human is asked. What ends the app from outside, such as a signal, asks nobody.
+    /// Whether the window may go now. If not, everything is being saved, and then it goes by itself or the human is asked.
+    /// What ends the app from outside, such as a signal, asks nobody.
     fn may_go(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Inside::Work(parts) = &mut self.inside else {
             return true;
         };
         if parts.leaving.is_none() {
-            parts.leaving = Leaving::ask(&parts.desk, window, cx);
-            cx.notify();
+            parts.leaving = Leaving::of(&parts.desk, &parts.storage, &parts.tabs, window, cx);
         }
-        parts.leaving.is_none()
+        let may_go = parts.leaving.is_none();
+        // About a form there is nothing to wait for.
+        self.follow_leaving(window, cx);
+        may_go
     }
 
-    fn quit(&mut self, _: &commands::Quit, window: &mut Window, cx: &mut Context<Self>) {
+    /// The app ends with its window.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_go(window, cx) {
-            cx.quit();
+            window.remove_window();
         }
     }
 
@@ -405,23 +441,34 @@ impl Shell {
         let Inside::Work(parts) = &mut self.inside else {
             return;
         };
-        let leaving = parts.leaving.take();
-        if leaving.is_some_and(|leaving| !leaving.give_back(window, cx)) {
-            self.focus_handle(cx).focus(window, cx);
+        if let Some(leaving) = parts.leaving.take() {
+            leaving.give_back(window, cx);
         }
         cx.notify();
     }
 
-    /// What is asked about can change, and once it is saved there is nothing to ask.
+    /// What was typed into the forms of sources may be lost.
+    fn let_forms_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Inside::Work(parts) = &mut self.inside
+            && let Some(leaving) = &mut parts.leaving
+        {
+            leaving.let_forms_go(window, cx);
+        }
+        self.follow_leaving(window, cx);
+    }
+
     fn follow_leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Inside::Work(parts) = &self.inside else {
+        let Inside::Work(parts) = &mut self.inside else {
             return;
         };
-        if parts.leaving.is_none() {
+        let Some(leaving) = &mut parts.leaving else {
             return;
-        }
-        if storage::not_saved(parts.desk.read(cx).workspace()).is_empty() {
-            self.stay(window, cx);
+        };
+        match leaving.next(cx) {
+            Next::Wait => {}
+            Next::Save => leaving.save(window, cx),
+            Next::Ask => leaving.ask(window, cx),
+            Next::Go => window.remove_window(),
         }
         cx.notify();
     }
@@ -582,15 +629,10 @@ impl Render for Shell {
             .text_color(palette.text)
             .text_size(tokens::size::UI)
             .line_height(relative(tokens::line::UI))
-            .on_action(cx.listener(Self::quit))
             .child(
                 TitleBar::new()
                     // Its own button asks nobody.
-                    .on_close_window(cx.listener(|shell, _, window, cx| {
-                        if shell.may_go(window, cx) {
-                            window.remove_window();
-                        }
-                    }))
+                    .on_close_window(cx.listener(|shell, _, window, cx| shell.close(window, cx)))
                     .h(TITLE_BAR)
                     .bg(palette.chrome)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(text::TITLE)),
@@ -603,13 +645,9 @@ impl Render for Shell {
                     shell.child(opening::refused(why, &self.focus, quit, palette, cx))
                 }
                 Inside::Work(parts) => {
-                    let leaving = parts.leaving.as_ref().map(|leaving| {
-                        let this = cx.weak_entity();
-                        let stay = move |window: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |shell, cx| shell.stay(window, cx));
-                        };
-                        leaving.draw(parts.desk.read(cx).workspace(), stay, palette)
-                    });
+                    let leaving = parts.leaving.as_ref().filter(|leaving| leaving.asks());
+                    let this = cx.weak_entity();
+                    let leaving = leaving.and_then(|leaving| leaving.draw(&this, palette, cx));
                     let shell = match leaving.is_some() {
                         // No key does anything to what lies below.
                         true => shell,

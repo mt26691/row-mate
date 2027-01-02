@@ -9,7 +9,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-use super::keychain::{Errand, Found};
+use super::keychain::{Errand, Found, GivenFor};
 use super::login::{AfterTyping, Login, NotConnected, Turn, Using};
 use crate::Pending;
 use crate::guard::{Broke, guard};
@@ -73,7 +73,7 @@ impl Ticket {
                     () = self.login.when(|login| login.is_outdated(turn.version).then_some(())) => {
                         return Tried::Outdated;
                     }
-                    found = read(&self.errands) => found,
+                    found = self.read() => found,
                 };
                 match found {
                     Ok(Some(password)) => Some(password),
@@ -97,11 +97,22 @@ impl Ticket {
         }
     }
 
+    async fn read(&self) -> Found {
+        let (answer, answered) = oneshot::channel();
+        let login = self.source.config.clone();
+        let _ = self.errands.send(Errand::Read(login, answer));
+        answered.await.unwrap_or(Err(StoreError::KeychainRefused))
+    }
+
     fn connected(&self, turn: &Turn, sent: Option<Secret>) {
         tracing::info!(source = %self.source.id, "connected");
         self.login.change(|login| {
             let errand = match login.connected(self.number, turn, sent) {
-                Some(AfterTyping::Save(save, password)) => Errand::Save(save, password),
+                Some(AfterTyping::Save(save, password)) => Errand::Save {
+                    save,
+                    given_for: GivenFor::Known(self.source.config.clone()),
+                    password,
+                },
                 Some(AfterTyping::Forget) => Errand::Forget,
                 None => return,
             };
@@ -109,12 +120,6 @@ impl Ticket {
             let _ = self.errands.send(errand);
         });
     }
-}
-
-async fn read(errands: &UnboundedSender<Errand>) -> Found {
-    let (answer, answered) = oneshot::channel();
-    let _ = errands.send(Errand::Read(answer));
-    answered.await.unwrap_or(Err(StoreError::KeychainRefused))
 }
 
 enum Tried {

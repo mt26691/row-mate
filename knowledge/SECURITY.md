@@ -161,7 +161,7 @@ It is found as well if it is written with `%40` or `\u0040`, in letters that onl
 - Comments on tables and columns reach the agent. They are meant to, but one can hold a value.
 - Someone with the right to change types could change one in the moment between the check and the run.
 - The conditions inside a view do not count as a use, so the rows a view shows can depend on a masked column. Only who may create views can arrange that.
-- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped, a line names what could come back, and quitting asks. If Tandem could not read what was there and the human starts over, all of that counts as what could come back.
+- Revoking, pausing, lowering a mode and masking count at once, and reach the disk a moment later. If Tandem is killed in that moment, the next start finds the state before. While the disk refuses it, agents are stopped and a line names what could come back. Quitting waits for the disk and asks if it does not take it. If Tandem could not read what was there and the human starts over, all of that counts as what could come back.
 - **Not everything that ends Tandem can ask.** A signal, and on a Mac Quit in the menu of the Dock, logging out and shutting down: GPUI has no `applicationShouldTerminate`. Tandem then tries to save once more, for 2 s at most. If the disk refuses, an agent that was revoked can come back with the next start.
 - Somebody who drops an unmasked column and adds another one with the same name in its place, while no agent mode was on, gets one that Tandem takes for the old one.
 
@@ -198,6 +198,8 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 ## Secrets and logs
 
 - Passwords live in the OS keychain. The token of an agent is shown once and kept nowhere: the file has its SHA-256, and nobody can guess 256 random bits. Types that hold one of them print as `[secret]`.
+- **A password goes only to the host, port and role that it was given for.** The keychain has one entry for each source, and **the entry itself says for which login its password is.** Whoever reads it names the login that he wants it for, and a password of another login counts as not there. This is one rule in one place, `store/src/entry.rs`. So our own file decides nothing here: an older copy that comes back, or a host that somebody has written into it, gets no password, and Tandem asks once. The record of the source only says whether there is one to look for: after the keychain has confirmed it, and no longer once the source leads elsewhere. So an app that ends halfway also asks once more. Tests with random orders, ends of the app and older files look for a server that got one of another.
+- Database, TLS and certificate authority are not part of the login. Whoever can write our file can still turn TLS off for the same host.
 - **A copy of our file is as old as it is.** Who goes back to `tandem-version-N.db`, or to a backup, also gets back the agents that were revoked since, and what they were allowed to do.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
 - gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.

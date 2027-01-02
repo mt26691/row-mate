@@ -47,8 +47,9 @@ fn world(in_keychain: Option<&str>) -> (Door, Arc<FakeStore>, App) {
         None => PasswordState::NotGiven,
     };
     let store = Arc::new(FakeStore::holding(stored(ID.number(), state)));
-    let password = in_keychain.map(|password| (ID, Secret::new(password)));
-    store.passwords.lock().unwrap().extend(password);
+    if let Some(password) = in_keychain {
+        store.put_password(ID, password);
+    }
     let app = App::with(Arc::new(door.clone()), store.clone());
     (door, store, app)
 }
@@ -403,8 +404,7 @@ async fn a_stored_password_that_is_wrong_is_tried_once() {
     assert_eq!(door.passwords(HERE), [some("old")]);
 
     // The human has repaired it with another program.
-    let repaired = Secret::new("right");
-    store.passwords.lock().unwrap().insert(ID, repaired);
+    store.put_password(ID, "right");
     app.answer(ID, PasswordAnswer::AskKeychainAgain);
     app.all_end(&runs, &ALL).await;
 }
@@ -431,11 +431,7 @@ async fn asking_the_keychain_again_forgets_what_worked_before() {
     let run = app.runs(1);
     app.all_end(&run, &ALL).await;
     door.demand(HERE, "new");
-    store
-        .passwords
-        .lock()
-        .unwrap()
-        .insert(ID, Secret::new("new"));
+    store.put_password(ID, "new");
     let run = app.runs(1);
     app.until_asked(ID).await;
     app.answer(ID, PasswordAnswer::AskKeychainAgain);
@@ -682,6 +678,40 @@ async fn a_password_that_the_keychain_keeps_goes_nowhere() {
     assert!(!app.workspace.has_left_password(ID));
 }
 
+/// The keychain may ask the human before it lets go of the old one, and the question for the new one does not wait for
+/// that. Until then the old one is still there, and nobody looks at it.
+#[tokio::test(start_paused = true)]
+async fn the_old_password_is_not_read_while_the_keychain_still_has_it() {
+    let (door, store, mut app) = world(Some("right"));
+    door.demand(ELSEWHERE, "other");
+    // As long as the keychain holds a thread, no time passes here.
+    door.fake.on_connect(script());
+    let human = Arc::new(Lock::default());
+    store.set_keychain(Mood::WaitsFor(human.clone()));
+    app.press(change(ELSEWHERE, PasswordChange::Keep));
+    let run = app.runs(1);
+    app.until_asked(ID).await;
+    human.reached().await;
+    assert_eq!(store.stored_password(ID), Some(Secret::new("right")));
+    let on_disk = store.stored(ID).unwrap();
+    assert_eq!(on_disk.password, PasswordState::NotGiven);
+    app.answer(ID, PasswordAnswer::AskKeychainAgain);
+    app.until_asked(ID).await;
+    let source = app.workspace.source(ID).unwrap().clone();
+    let config = source.config.clone();
+    let tested = app.runtime().test_change(source, config).await;
+    assert!(tested.is_err());
+    assert_eq!(door.passwords(ELSEWHERE), [None, None, None]);
+
+    human.open();
+    app.answer(ID, kept("other"));
+    app.all_end(&run, &ALL).await;
+    app.until(|app| app.password(ID) == PasswordState::InKeychain)
+        .await;
+    assert_eq!(store.stored_password(ID), Some(Secret::new("other")));
+    assert_eq!(*store.asked.lock().unwrap(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_new_password_for_another_host_replaces_the_old_one() {
     let (door, store, mut app) = world(Some("right"));
@@ -790,15 +820,22 @@ async fn a_test_brings_no_forgotten_password_back() {
         change(ELSEWHERE, PasswordChange::Keep),
         change(ELSEWHERE, PasswordChange::New(Secret::new("other"))),
     ];
-    for command in commands {
+    // Also if nobody has used the source since the start.
+    for (command, used) in commands.iter().flat_map(|one| [(one, true), (one, false)]) {
         let (door, _, mut app) = world(Some("right"));
-        let run = app.runs(1);
-        app.all_end(&run, &ALL).await;
+        if used {
+            let run = app.runs(1);
+            app.all_end(&run, &ALL).await;
+        }
         let as_opened: Arc<Source> = app.workspace.source(ID).unwrap().clone();
-        app.press(command);
+        app.press(command.clone());
         let tested = app.runtime().test_change(as_opened, config()).await;
         assert!(tested.is_err());
-        assert_eq!(door.came().last().unwrap().password, None);
+        assert_eq!(
+            door.came().last().unwrap().password,
+            None,
+            "{command:?}, {used}"
+        );
     }
 }
 

@@ -3,6 +3,7 @@
 mod address;
 mod changing;
 mod found;
+mod leaving;
 mod removing;
 mod saving;
 mod testing;
@@ -178,6 +179,8 @@ fn a_source_is_added_with_the_keyboard_alone_and_without_a_test(cx: &mut TestApp
         );
         tab_to("form-label", window, cx);
         window.input("orders-dev", cx);
+        window.press("tab", cx);
+        assert!(has_focus(window, "group"), "which may stay empty");
         window.press("tab", cx);
         window.press("right", cx);
         window.press("right", cx);

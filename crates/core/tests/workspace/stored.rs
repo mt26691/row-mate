@@ -97,6 +97,26 @@ fn a_tab_that_had_run_says_why_it_has_no_rows() {
     assert!(after.run(run).is_none());
 }
 
+/// "The text is back. Run again." would ask the human to run nothing.
+#[test]
+fn a_tab_without_any_text_does_not_speak_of_what_had_run() {
+    for blank in ["", " \n\t"] {
+        let (mut desk, tab) = Desk::with_tab("SELECT 1");
+        let run = desk.started(tab);
+        desk.finish(run, RunEnd::Succeeded(Extent::All), tally(3))
+            .unwrap();
+        let revision = desk.tab(tab).unwrap().revision;
+        let saved = desk
+            .human(edit_tab(tab, revision, vec![edit(0, 8, blank)]))
+            .unwrap();
+        let after = desk.restarted(&saved);
+        assert_eq!(after.tabs()[0].no_run, NoRun::Never, "{blank:?}");
+        desk.human(Command::CloseTab { tab }).unwrap();
+        desk.human(Command::ReopenTab { tab }).unwrap();
+        assert_eq!(desk.tab(tab).unwrap().no_run, NoRun::Never, "{blank:?}");
+    }
+}
+
 /// What was typed in the last half second is lost after a crash, and an agent may have read it. If its number came
 /// again for another text, the agent would change or run something that it has never seen.
 #[test]

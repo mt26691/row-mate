@@ -5,9 +5,9 @@ use std::sync::Arc;
 use super::{Workspace, done, note};
 use crate::{
     Actor, AgentMode, AgentsState, Applied, Caller, Client, ClientId, ColumnRef, ComesBack,
-    CommandId, Effect, Environment, Event, FoundColumns, GivenFor, Hidden, KnownTables, MaskWish,
-    MaskedColumns, Reason, Rejection, Reply, RunError, SourceConfig, SourceId, SourcePolicy,
-    StorageState, StoredAgents, Strangers, Timestamp, TokenHash,
+    CommandId, Effect, Environment, Event, Forgotten, FoundColumns, GivenFor, Hidden, KnownTables,
+    MaskWish, MaskedColumns, Reason, Rejection, Reply, RunError, SourceConfig, SourceId,
+    SourcePolicy, StorageState, StoredAgents, Strangers, Timestamp, TokenHash,
 };
 
 impl Workspace {
@@ -46,6 +46,12 @@ impl Workspace {
         &self.comes_back
     }
 
+    /// What else the human has decided about agents and would have to decide again if the app ended now. A source that is
+    /// in [`comes_back`](Self::comes_back) is not in here too.
+    pub fn is_forgotten(&self) -> &[Forgotten] {
+        &self.forgotten
+    }
+
     /// To be called whenever `agents` or `on_disk` has changed.
     pub(super) fn compare_with_disk(&mut self) {
         let Ok(now) = &self.agents else {
@@ -68,7 +74,22 @@ impl Workspace {
             ComesBack::AllOfThem => 3,
             ComesBack::Source(_) => 4,
         });
+        let mut forgotten = Vec::new();
+        let on_disk = self.on_disk.iter().flatten();
+        for one in on_disk.flat_map(|then| now.what_is_forgotten(then)) {
+            let waits = match &one {
+                // It is saved after its source, and if that is refused, the source is named.
+                Forgotten::Source(source) => {
+                    self.not_stored.contains(source) || all.contains(&ComesBack::Source(*source))
+                }
+                _ => false,
+            };
+            if !waits && !forgotten.contains(&one) {
+                forgotten.push(one);
+            }
+        }
         self.comes_back = all;
+        self.forgotten = forgotten;
     }
 
     pub fn agents_state(&self) -> AgentsState {

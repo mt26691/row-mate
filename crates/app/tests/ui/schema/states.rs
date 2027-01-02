@@ -32,6 +32,18 @@ fn nothing_connects_until_somebody_opens_a_source(cx: &mut TestAppContext) {
     assert_eq!(opened.connector.catalogs(), [CatalogScope::Schemas]);
 }
 
+/// It would say so beside a question for the password, and later beside rows.
+#[gpui_kit::test]
+fn a_run_connects_and_then_nobody_says_that_nothing_does(cx: &mut TestAppContext) {
+    let given = shop().tab(1, "orders", "SELECT 1");
+    given.connector.demand_password("right");
+    let opened = given.open(cx);
+    assert!(there(&opened, "schema-foot", cx));
+    opened.click("editor-run", cx);
+    assert!(there(&opened, "password-question", cx));
+    assert!(!there(&opened, "schema-foot", cx));
+}
+
 #[gpui_kit::test]
 fn while_it_is_read_it_says_what_it_reads_and_then_what_came(cx: &mut TestAppContext) {
     let (given, list, tables) = (shop(), Gate::new(), Gate::new());

@@ -411,5 +411,7 @@ fn open(language: &dyn Language, relation: &RelationRef) -> String {
         "{text} is not a read"
     );
     assert!(text.ends_with(';'), "{text} has no semicolon");
+    let name = language.name(relation);
+    assert!(text.contains(&name), "{text} writes {name} in another way");
     statement.to_owned()
 }

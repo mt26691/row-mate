@@ -49,6 +49,8 @@ pub(crate) struct Progress {
     /// Of the one that leads to the question for a password.
     password: FocusHandle,
     failure: Entity<Failure>,
+    /// Below this stand the rows of the run before, so it takes no more room than it needs.
+    above_rows: bool,
     _events: [Subscription; 2],
 }
 
@@ -101,10 +103,18 @@ impl Progress {
             cancel: cx.focus_handle(),
             run: cx.focus_handle(),
             password: cx.focus_handle(),
+            above_rows: false,
             _events: events,
         };
         progress.follow(window, cx);
         progress
+    }
+
+    pub fn stand_above_rows(&mut self, above: bool, cx: &mut Context<Self>) {
+        if above != self.above_rows {
+            self.above_rows = above;
+            cx.notify();
+        }
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,24 +253,25 @@ impl Asked {
         })
     }
 
-    fn says(&self, source: &str, workspace: &Workspace) -> Said {
+    /// `None` behind the question. It says all of it, and covers only some of what stands below it.
+    fn says(&self, source: &str, workspace: &Workspace) -> Option<Said> {
         let more = match self {
-            Self::Here => password::NOTHING_SENT.to_owned(),
+            Self::Here => return None,
             Self::In(tab) => tabs::name(*tab, workspace)
                 .map(|tab| password::asked_in(&tab))
                 .unwrap_or_default(),
             Self::ForSchema => password::ASKED_ELSEWHERE.to_owned(),
             Self::Answered => {
-                return Said {
+                return Some(Said {
                     title: words::CONNECTING.to_owned(),
                     more: password::answered(source),
-                };
+                });
             }
         };
-        Said {
+        Some(Said {
             title: password::waiting(source),
             more,
-        }
+        })
     }
 }
 
@@ -305,7 +316,7 @@ impl Render for Progress {
             // Below rows it is only as high as it has to be.
             return region
                 .when(
-                    !run.is_some_and(|run| errors::has_rows_above(run)),
+                    !self.above_rows && !run.is_some_and(|run| errors::has_rows_above(run)),
                     |region| region.h_full(),
                 )
                 .child(self.failure.clone())
@@ -318,8 +329,8 @@ impl Render for Progress {
             true => None,
             false => self.without_source(workspace, run),
         };
-        let Said { title, more } = match run {
-            _ if let Some(said) = without_source => said,
+        let said = match run {
+            _ if let Some(said) = without_source => Some(said),
             None => {
                 let tab = workspace.tab(self.tab);
                 let source = tab.and_then(|tab| workspace.source(tab.source));
@@ -327,11 +338,11 @@ impl Render for Progress {
                 let works =
                     |tab: &Arc<Tab>| tab.run.is_some() || workspace.session(tab.id).is_some();
                 let connected = workspace.tabs().iter().any(works);
-                no_result(
+                Some(no_result(
                     tab.map_or(NoRun::Never, |tab| tab.no_run),
                     source.as_deref().unwrap_or(words::THE_SOURCE),
                     connected,
-                )
+                ))
             }
             Some(run) => {
                 let source = workspace.source(run.source);
@@ -341,13 +352,22 @@ impl Render for Progress {
                 let since = self.since.as_ref();
                 match Asked::about(workspace, run) {
                     Some(asked) => asked.says(source, workspace),
-                    None => words::of(
+                    None => Some(words::of(
                         run,
                         source,
                         since.map_or(Duration::ZERO, |since| now - since.at),
-                    ),
+                    )),
                 }
             }
+        };
+        let region = region
+            .when(!self.above_rows, |region| region.h_full())
+            .child(match works {
+                true => parts::running_line(palette),
+                false => div().flex_none().h(px(2.)),
+            });
+        let Some(Said { title, more }) = said else {
+            return region.into_any_element();
         };
         let (title, more) = (SharedString::from(title), SharedString::from(more));
         // A screen reader reads a status whenever it changes, and the time changes ten times a second.
@@ -355,21 +375,21 @@ impl Render for Progress {
         let to_password = self.to_password(cx);
         let offers = run.is_some_and(|run| offers_cancel(workspace, run));
         let runs = self.offers_run(cx);
+        let words = match self.above_rows {
+            // As an error stands there.
+            true => v_flex().items_start().px(px(12.)).pt(px(10.)).pb(px(12.)),
+            false => v_flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .p(px(16.))
+                .text_center(),
+        };
         region
-            .h_full()
-            .child(match works {
-                true => parts::running_line(palette),
-                false => div().flex_none().h(px(2.)),
-            })
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .justify_center()
+                words
                     .gap(px(10.))
-                    .p(px(16.))
-                    .text_center()
                     .text_size(tokens::size::BODY)
                     .child(
                         div()

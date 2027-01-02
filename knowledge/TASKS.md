@@ -411,7 +411,7 @@ thrown away · removes a risk of AGT-8 · before T401
 
 ## S2 Tabs that survive, and a schema to browse
 
-`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211`
+`T201 → T202 | T203 | T204 | T210 | T212 → T205 | T206 | T214 → T207 | T208 | T209 → T213 → T211 → T216`
 
 Beside it, in an engineer's place that is free: `T303 → T313`, described in S3. They need no screen, their expected answers exist, and the agent waits for nothing longer. They are merged with S3.
 
@@ -471,6 +471,8 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T209, the keychain:** `Saving` becomes `InKeychain`, or `OnlyThisSession` if the keychain refused or the source itself could not be saved; `StorePassword` tries again. If `has_left_password`, the keychain kept a password that nobody reads any more: say so, with the entry to delete. It ends when another one is stored or the source is removed.
 - **For T209, removing:** send `RemoveSource` with `leave_password: false`. While `removal` is `UnderWay` every command about the source is `TooLate`. `Failed(KeychainRefused)` means that nothing has changed, and only then offer `leave_password: true`. After `Failed` with an error of the disk the password is already gone from the keychain, and the state of the source says so. On a Linux without a keychain every removal is refused first, also of a source that never had a password there; say then that nothing can be left behind, if its state is `NotGiven` and `has_left_password` is false.
 - **A crash** between the keychain and the disk leaves a source without its password, never the other way round; it then asks. Two entries can stay that nobody reads: one of the old host, if the crash comes before the keychain has let go of it, and a typed one that was stored a moment before its source said so. Both go with the next password that is stored, or with the source.
+- **Repaired in T215:** this was not true for a password on its way. `Saving` on the disk counted as `InKeychain` at the next start, so an end while the keychain asked sent the password of the old host to the new one. Now only `InKeychain` does, which the keychain has confirmed for the login in that record. Whoever ends the app in those seconds types the password once more. `core` (`any_order`) and `runtime` (`restarts.rs`, with the real runtime) end the app at any step of random orders and look who got what. Since T218 the entry itself says for which login it is, so an older record cannot be wrong about it either.
+- **Nobody waits for the keychain to let go of an old password,** because it can ask the human first. The question for the new one comes before that, and until then nothing reads the entry. A test that looks into the keychain waits until the keychain itself says so.
 - **Shown against the real servers** in `desktop/tests/connections.rs`, because `runtime` may not know the connector: 15 to 19 count their connections in `pg_stat_activity` and say which role came, and the difficult server says which password was taken.
 - **Not in here:** the 10 idle minutes of ADR 6, and a check before use whether an idle connection still lives (SRC-3, S7).
 
@@ -480,7 +482,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **Built:** one read-only transaction per reading, which sees one moment. Tables come in pieces of 100, 200, 400 and then 500, functions and types at the end. What vanishes or is damaged while we read costs at most the expressions of its own table. A table that somebody has to himself is not waited for. Measured in `facts/postgres.md`: the first tables after 40 to 90 ms, 5,000 after 0.6 to 1.0 s.
 - **Changed on the way:** `quote_name` in `language/name.rs` quotes only where it is needed, and `build` uses it. `run` says `DoesNotExist` too. `check_catalog` has two new rules: a column has the type name that a result has, and a reading that was cancelled never ends as a whole one.
 - **For T205:** `DoesNotExist` comes only if the missing name stands in the statement. It does not come for a name that is missing inside a function, a setting, or an operator without a fitting type, so none of these reads a schema again. The catalog has a session of its own, so the temporary tables of a tab are never in it. `/* could not be read */` in place of a default, condition or bound means that somebody had the table to himself or that it is damaged, and no field says so. A later reading has it. A table that gets an earlier name while we read again is missing until the next reading. In a `SQL_ASCII` database, one name that is not UTF-8 makes its schema fail with the text of the server.
-- **For T207:** `⌘C` on a name has the rule of `build`, which `app` reaches only through `Language`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Sequences are left out.
+- **For T207:** `⌘C` on a name has the rule of `build`, which is `Language::name`. `rows` of a table with partitions is `None` as long as one of them was never counted. A partition whose parent is in another schema stands only under that parent. Tables that inherit are tables like others. Sequences are left out.
 - **For SCH-2 (S11) and whoever shows a definition:** a default with `CASE` has several lines. An expression in an index stands in parentheses, one in a partition key does not. An exclusion constraint is only among the indexes. An identity column is `Counter`, a `serial` is an expression with `nextval`.
 
 **T205 · The catalog is cached and searched** · `done`
@@ -514,7 +516,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T207:** `Tabs::open` takes only a source. Send `OpenTab` with title and text through `Tabs::open_with`, which also goes there. `Tabs::turn_to` brings an unchanged tab forward with the focus. Then the words `HOW_TO_OPEN` in `strings/tabs.rs` can speak of a table. `tabs::find` finds without accents, and `Findable` says where, for the tree too. The menu of a row is `parts::menu::OpenMenu`, and its key the kit's `ShowContextMenu`.
 - **For T213:** `Editor::choose_source` lists all sources in the order of `Workspace::sources`, without groups. A source that is removed leaves its tabs with the button "Choose a source", and `T209` can rely on that. `⌘G` is free, and a field that gives a name in its place is `tabs::rename`.
 
-**T207 · The schema tree opens a table** · `review` · **UI**
+**T207 · The schema tree opens a table** · `done` · **UI**
 `app`, module `schema` · SCH-1, SCH-3 · after T205
 - **Done when:** typing filters, and Enter opens and runs the table. An unchanged tab comes forward instead of a second one. Loading, empty, partial and failed schemas look different.
 - **The look of every row** is in `solo`, Every kind of row, also at 200 px; the words and the order are in `design/DESIGN.md`, Schema tree. What an extension brought stands in one row at the end of its schema.
@@ -526,7 +528,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T213:** a group is a row above `List::source` in `rows::all` and `rows::found`, with a `Key` and a `What` of its own. Then the sources are on level 2, and `level` counts from `Below`, while `step` stays as it is because a group does not push its sources in. `place` of a source counts within its group. `place.rs` keeps every parent at the top while you scroll, so leave the group out there. `Turned` is forgotten at the end, and the fold of a group is part of the layout. In a filter, `found` has no groups yet, and `DESIGN.md` wants those with a match, open and without a number. `rebuild` keeps the row under the hand where it was, whatever you add. The menu of a source is `sidebar/menu.rs`, and the foot has room for Undo in `schema/foot.rs`, above all else there.
 - **For T209:** the entries Edit, Duplicate and Remove go into `sidebar/menu.rs`, which is an `impl Tree` with `desk` and `tabs` at hand. A source that is being removed has a ring in its row and no menu.
 - **For T211:** `proof/s2.rs` finds a table by typing and opens it on 15 to 19, with the names that are hard, and types one with Unikey. Sources are `role:treeitem` now. A key that answers to something the one before has changed by an event goes into a line of its own, `key escape secondary-1` too.
-- **For SCH-2:** Enter on a function or type does nothing yet. `schema::says::written` takes the quoted name out of `Language::build`, because `app` has no other way to one. It stops working when `build` adds more than a semicolon. A method of `Language` for a name would be better.
+- **For SCH-2:** Enter on a function or type does nothing yet. `Language::name` writes a name with its schema and quotes.
 
 **T208 · Panels, split and window return as they were** · `done` · **UI**
 `app`, modules `shell` and `tabs`, and the start in `desktop` · APP-1, APP-5 · after T203, T206
@@ -558,9 +560,16 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T211:** the test of `proof/s2.rs` covers the form, the question, a removal and a restart. There is no keychain on that display, so every removal is refused first. To try a real one see `facts/store.md`.
 - **To look at on a Mac:** the dialogs of the keychain at the first use, at a change and at a removal; the name of the app for passwords in the line about an entry that stayed; `⌫` on a row.
 
-**T213 · Sources stand in groups** · `todo` · **UI**
-`app`, modules `sidebar` and `sources` · SRC-8 · after T207, T209
+**T213 · Sources stand in groups** · `done` · **UI**
+`app`, modules `groups`, `schema` and `sources` · SRC-8 · after T207, T209
 - **Done when:** a source gets a group in the form, with `⌘G`, from the menu and by dragging. Groups fold and stay folded after a restart. Renaming, joining and ungrouping change all their sources or none, and Undo brings back exactly what was there. A folded group says what its sources need. Who uses no groups sees no difference. A source with PROD keeps its mark and its safety in every group.
+- **Where it is:** `groups/` has the order for every list of sources and the field that chooses a group, in the form and over the tree. `schema/group.rs` is the row of a group, its name, its menu and Undo, `schema/drag.rs` moves a source with the mouse, `sources/form/group.rs` is the field of the form. A new list of sources takes `groups::in_order`.
+- **Decided on the way, not in the mockups:** Undo is also offered after a plain new name and after one source was moved, and the foot says what happened. Something that a folded group says and the design does not have is "removing". A group cannot be changed while one of its sources is being removed, and the foot says so. Leaving the field of a name with the mouse keeps a new name, but puts nothing together: that needs Enter. Undo after a move folds the group again that had unfolded for it.
+- **The keys:** `⇧F6` stays the command of a tab, and the tree answers it only on the row of a group. `⌘G` and `⌘Z` of the tree are free while somebody types, so the editor can still have `⌘G` for "find next".
+- **Without groups nothing differs:** ten pictures of the tree, its filter and its faults in both themes are the same as before, pixel for pixel. The form has one field more, and the menu of a source one entry, as the design wants.
+- **For T211:** the test of `proof/s2.rs` covers the form, `⌘G`, dragging, a restart, putting two groups together and Undo. `tree` there says what a person sees of the groups.
+- **For T2013:** the mark "1 gone" of a folded group is not there, because nothing in `core` says so yet. It is one more `Need` in `schema/rows.rs`.
+- **To look at on a Mac:** `⌘G` and `⌘Z` in the tree, and what hangs at the mouse while a source is dragged.
 
 **T210 · A second start brings the first window forward** · `done`
 `desktop`, `run_with` in `app` · APP-1 · after T201
@@ -585,7 +594,64 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
-**T211 · Proof of S2** · `todo` · **UI**
+**T215 · Quitting loses no text, and S2 looks as it was designed** · `done` · **UI**
+`app`, modules `shell`, `sources`, `status`, `parts`, `theme`, and one method of `runtime` · TAB-2, APP-5, SRC-1, SRC-2 · after T213
+- **Quitting:** `shell/leaving.rs` has the questions, `shell/storage.rs` what the disk says, `shell/mod.rs` every way there, and `Desk::unsaved_tabs` says which texts and names the disk does not have. It compares with `Runtime::saved_tabs`, the last state that the disk took. A caret, a place in the bar or an emptied text asks nobody. A closed tab counts, because it can be opened again. `Desk::unsaved_sources` does the same for sources and compares with what the disk took of them (`desk/on_disk.rs`). `Workspace::is_saved` is not enough for that: it says "saved" until the disk has answered, and "not saved" also if only our note about the password was refused.
+- **The window goes only if the disk has everything at that moment.** An answer of the disk can be older than the last letter, so after it `Leaving::next` looks again and saves once more. `tests/ui/leaving/newest.rs` plays random orders with a disk that works once and fails again; `FROM` and `SEEDS` play others.
+- **Decided on the way:** quitting tries to save first, also if nobody knows of any trouble yet: a disk can have become full with the last letter. The human is asked when that fails or takes longer than 0.3 s. A form of a source with something typed asks first, when quitting and with `⌘W` (`sources/leave.rs`, `tabs/forms.rs`).
+- **Production:** a copy or a change whose label or host newly reads as production preselects it (SRC-4), see `sources/form/existing.rs`.
+- **Not in here:** "Save as a file…" in the question (LIB-4). On a Mac, Quit in the menu of the Dock and logging out end the app without a question, see `facts/gpui-kit.md`.
+- **For T301:** what else would be lost goes into `Leaving`. Its `of` decides whether there is anything to ask, and `next` whether the app may go by itself.
+
+**T211 · Proof of S2** · `done` · **UI**
+`desktop`, and what the walk found in `app`, `core` and `connector-api` · all of S2 · after every other task of S2
+- **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
+- **Where:** `proof/s2.rs` has one test or more per check, and the table at its top names the ordinary tests that prove what a display shows no better. New here: a monitor that is gone (APP-1, on a display of its own without a window manager), 5,000 tables with 400 partitions on 15 to 19 (SCH-1, SCH-3), and the colours of SQL as pixels in both themes.
+- **Repaired:** a tooltip lay over the menu of a tab. Two cut tabs of one name lost the number that tells them apart. The tab on top slid out of view when its name grew. A tab without any text said "Run again" after a restart. `Language::name` writes the name of a table with its quotes, so nobody cuts it out of a statement any more.
+- **Measured:** on Linux, 4 cores that were busy with other builds (load 16 to 20). The release is 90 MB, 66 MB without its symbols and 25 MB packed. In 11 starts with priority its window was there after 191 to 275 ms and its first picture after 580 to 656 ms, as in S1. Without priority it took 2.2 to 3.9 s on the same busy machine. The proof of S2 takes 11 minutes there, without the builds.
+- **For the design:** the smallest window is 1240 × 680, so 1024 px cannot be reached. The number of a tab can go to another tab when one to its left takes the name.
+- **For T308 and later proofs:** on a busy machine the display has a window before the app knows it. Whoever presses a key right after the start waits for "window open" in the log.
+- **Not tested here:** macOS with its monitors, its keychain and its input methods, Wayland, and the width of the sidebar in the release build. That needs no idle machine: see "measuring" in `facts/cargo.md`.
+
+**T216 · What the walk through S2 found is repaired** · `done` · **UI**
+`core`, `runtime`, and in `app` the modules `grid`, `editor`, `schema` and `errors` · RUN-1, GRID-1, EDIT-3, SCH-1, SCH-3, SRC-8 · after T211
+- **Done when:** each point has a test that failed before. A run without an answer from the server leaves the rows that were there. `'Hằng'` is right with Unikey. What is found after "Read public too" is chosen. `+` begins in the group of the selected row. A second click opens only what the first one chose. A hint below an error names a table only where the error is about a table.
+- **How:** `Workspace::rows_before` is the run whose rows stay, see architecture 10. `Catalogs::missing` takes `Sought`, which says what the server looked for. A type is also looked for among the tables, because each one is a type.
+- **Changed for brackets too:** who types `(` behind a composed word gets `)`, as without an input method.
+- **Also in here, a part of T215:** a tooltip in the tree says only what its row does not, and never lies over a message. Ligatures are off in the tree, in its foot, in tooltips and in errors. Nothing stands behind the question for a password. Menus have the edge `line-strong`, blue buttons are bold, and what stands in an empty field is `text-3`.
+- **For every field:** `parts::field` and not the kit's `Input::new`, which in dark mixes a ground of its own and takes none from a theme. The fields in `sources`, `tabs` and `groups` do not use it yet.
+- **For T209:** the keychain is still chosen in the question for a password after it has refused.
+- **Left for S7, with RUN-6:** after a crash a tab does not say that its statement was still running. For a statement that reads this is harmless.
+- **Left for S7, with SRC-3:** "Close 1 idle session" counts a connection that the server has ended while its tab was idle. Nobody hears of that before the next run. `Session` in `connector-api` needs a method that waits for the end, as `closed` in `connector-postgres/src/connect/way.rs` does for a helper program, and `Seat` in `runtime` has to wait for it between two runs and tell `SessionChanged`.
+- **Not tested:** the quotes on a Mac.
+
+**T217 · The system schemas can be opened** · `todo` · **UI**
+`app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
+- **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
+
+**T218 · The keychain says for whom a password is** · `done`
+`store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.
+- **Done when:** a password is handed out for the host, port and role that it was given for and for no other, whatever our own file says. An older copy of the file, and the one from before an update, lead to one question. The random orders in `restarts.rs` bring back any file that there ever was.
+- **How:** an entry is one line, `{"host":"db.example.com","port":5432,"role":"reader","password":"…"}`. `store/src/entry.rs` writes it and is the only place that decides whether it fits. `password` and `save_password` take the login, so nobody can forget to name one.
+- **An entry without a login,** as Tandem wrote it until now, belongs to nobody. Whoever tried a version before this one types each password once more.
+- **Two copies of one data folder** share their entries. If they lead to different hosts, each asks again after the other one has stored its password.
+- **For T2012 and T2013:** an instance that got another address keeps its password only if somebody takes it along. How is in [ADR 9](adr/0009-instance-by-name.md). It is work in `runtime/src/passwords/`, which neither of the two names yet.
+- **For a fake keychain in a test:** keep the login beside the password and ask `is_same_login`. Otherwise the test shows something that the real one does not do.
+- **Not told:** if the entry is for another login and the keychain refuses to let go of it, "Forget the password" does not say that one was left behind. Removing the source still says so.
+- **Not tested:** the keychains of macOS and Windows. Their limits are in `facts/store.md`.
+
+**T219 · A promise about time measures our time** · `todo`
+tests of `runtime` and `connector-postgres` · after S2. `filtering_5_000_tables_takes_under_100_ms` and `a_shorter_limit…` failed for five people on a busy machine and passed alone.
+- **Done when:** a test that promises a time counts what its own thread has computed and not what it waited for a core. The limits stay as they are.
+
+**T220 · What the last review of S2 found** · `todo` · **UI**
+`app`, modules `desk` and `shell`; `runtime`, module `disk` · TAB-2, SRC-8 · after T215
+- **Done when:**
+  - A refused group of a source that this version cannot read is named when quitting and saved again like any other. The store of the tests asks the disk for such sources too, or nobody notices.
+  - A password that was entered for a source that the disk refused is stored together with the source when there is room again.
+  - Two rules are held by a test that fails without them: `has.group == source.group` in `desk/on_disk.rs`, and the clock of 300 ms in `shell/leaving.rs` that tells the window.
+  - `in_any_order_nothing_goes_that_nobody_gave_up` passes with `FROM=5000 SEEDS=80`: its player looks whether the window is still open after each step.
+  - Saving a source that hangs does not say "Trying…" for longer than a text does.
 
 ## G1 The databases of a Google Cloud project
 
@@ -677,6 +743,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 
 **T2012 · Two looks are compared** · `todo`
 `core` · GCP-5 · after T2008
+- **The password does not follow by itself:** since T218 its entry names the old address. ADR 9 says how `runtime` takes it along.
 - **Done when:** a table has each kind of change in the order of the design, and these: missing and not asked for is "could not be checked"; the same name with another id is gone and new, never a new address; an address typed by hand is not ticked; a new certificate authority at the same address is a change of its own. After applying everything, the same comparison finds nothing.
 
 **T2013 · Look again** · `todo` · **UI**
@@ -713,11 +780,10 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **For T315:** it also needs `connector-api` and `testkit`. It carries out `Effect::CheckResult`, and the first check inside `StartRun`; `cannot_check` in `effects.rs` stands for both. `CheckResult` can come while the run is still going on.
 - **For T317:** the rows are in `HumanResults`, which stays on the thread of the interface. `AgentView` needs a way of its own to them.
 - **For T318:** rules that could not be read are read again only by a restart. `StartAgentsOver` begins without them, for a human who has seen what that means; it is refused while there is something to lose. `Workspace::strangers` counts wrong tokens, and `in_the_minute_before` says whether ten came in a minute. `Workspace::comes_back` says what the human has closed and the disk has not taken, also while it is being saved. The line about our storage and the question before quitting show it already.
-- **Once S2 is on `main`:** whoever quits before the disk has answered is not asked yet, because `shell/storage.rs` looks only at what has failed (`not_saved`). `Leaving` of T215 waits 0.3 s for the disk and asks then. It has to do that too if `Workspace::comes_back` has something. `Runtime::save_again` is the answer to wait for: if it is good, all that was decided before is saved. `⌘Q` without an active window takes the same way then.
+- **Quitting asks about it too,** since S2 is here: `Leaving` of T215 counts what the disk does not have of a client, a mode or a rule like a text, waits 0.3 s for the disk, tries again every 5 s and lets nothing go without it. `Workspace::comes_back` names what would be open again, `Workspace::is_forgotten` the rest: a new agent, another name, agents that may go on, rules that allow more. `Runtime::save_agents_again` asks the disk; `save_again` is about the tabs alone, because each answer is the state of one of them. What a search has found out by itself is no decision and keeps nobody.
 - **For T401:** pausing, revoking and lowering a mode do not stop runs yet, because agents have none before S5.
 - **Cost of `Snapshot`:** 0.5 ms in a debug build for 60 tabs, one with 1 MB of text, and 1,000 older runs. Without an agent, nothing is copied.
 - **Cost of the masked columns,** optimised: applying a new list takes 0.02 ms for 2,000 columns and 0.2 ms for 20,000. Preparing it takes 1.3 ms and 96 ms on another thread. Masking one more by hand takes 0.2 ms and 2.8 ms on the thread of the interface. Since then, each new list is also compared with what may be on the disk: 0.1 ms and 0.7 ms more in a debug build.
-- **Found in review:** quitting asked nothing so far, also not while tabs are not saved. It asks now if something would be open to agents again. A human who only has unsaved text is told by the line and not asked.
 
 **T302 · Values are masked by rule, by origin and by content** · `review`
 `policy` · SAFE-1 · after T301
@@ -1112,6 +1178,7 @@ Mode Read is added. What "asks" in `SECURITY.md` is refused until S8, with "the 
 **T706 · What may have happened is written down first** · `todo`
 `store`, `runtime` · RUN-6 · after T701
 - **Done when:** the record of a write is on disk before the write is sent, and the transaction id before `COMMIT`. Killing the app in the four cases of RUN-6 gives messages that match the data. If our storage is broken, the human can still write, and the banner says what is missing.
+- **Also for reads:** after a crash a tab says that its statement was still running. Until then it says the same as after quitting.
 
 **T707 · Tests can cut a connection at an exact message** · `todo`
 `testkit` · RUN-7, SRC-3, later APR-6 · after T701

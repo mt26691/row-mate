@@ -103,11 +103,7 @@ async fn nothing_waits_while_the_keychain_asks_the_human() {
 async fn a_stored_password_is_taken_from_the_keychain() {
     let (fake, source) = (demanding(), stored(7, PasswordState::InKeychain));
     let store = Arc::new(FakeStore::holding(source.clone()));
-    store
-        .passwords
-        .lock()
-        .unwrap()
-        .insert(source.id, Secret::new("right"));
+    store.put_password(source.id, "right");
     let mut app = app(&fake, &store);
     assert_eq!(run_in(&mut app, source.id).await, ALL);
     assert_eq!(*store.asked.lock().unwrap(), 1);

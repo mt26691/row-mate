@@ -56,6 +56,10 @@ impl Disk {
         }
     }
 
+    pub fn source(&self, id: SourceId) -> Option<&Source> {
+        self.readable.get(&id)
+    }
+
     pub fn is_going(&self, source: SourceId) -> bool {
         self.going.contains(&source)
     }
@@ -179,6 +183,8 @@ pub struct Slow {
     pub answers: VecDeque<(SourceId, bool)>,
     /// The last one of which everything was saved.
     pub saved: Arc<StoredAgents>,
+    /// Since the start.
+    pub has_saved_agents: bool,
 }
 
 /// First who is connected, and then one policy after the other.
@@ -199,6 +205,7 @@ impl Slow {
             tabs: None,
             agents: None,
             answers: VecDeque::new(),
+            has_saved_agents: false,
         }
     }
 
@@ -290,6 +297,7 @@ impl Slow {
                     (job.next, job.refused) = (0, false);
                 } else {
                     self.saved = job.agents.clone();
+                    self.has_saved_agents = true;
                     self.agents = None;
                 }
             }

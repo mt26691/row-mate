@@ -4,13 +4,10 @@
 //! server, which is in any language.
 
 use super::foreign;
-use crate::{
-    schema::says::written,
-    strings::{errors as text, form::Words},
-};
+use crate::strings::{errors as text, form::Words};
 use std::slice::from_ref;
 use tandem_core::{DatabaseError, RelationRef, Run, RunEnd, RunError, RunState, Source, Timestamp};
-use tandem_runtime::{CatalogView, Known, Missing, Reading, Runtime};
+use tandem_runtime::{CatalogView, Known, Missing, Reading, Runtime, Sought};
 
 /// What the schema says about it by now.
 pub(super) enum Looked {
@@ -21,16 +18,8 @@ pub(super) enum Looked {
     Said(Words),
 }
 
-/// A name that the server did not find, and what kind of thing it looked for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Relation,
-    Function,
-    Type,
-}
-
 pub(super) fn look(run: &Run, source: &Source, runtime: &Runtime) -> Looked {
-    let Some((kind, error)) = not_found(run) else {
+    let Some((sought, error)) = not_found(run) else {
         return Looked::Nothing;
     };
     let view = runtime.catalogs().view(source);
@@ -39,13 +28,13 @@ pub(super) fn look(run: &Run, source: &Source, runtime: &Runtime) -> Looked {
     }
     let (Some(at), Some(statement)) = (error.position, run.statement) else {
         // The code of a type is also that of a setting or a role, and those stand in no function or view.
-        return match kind {
-            Kind::Relation | Kind::Function => Looked::Said(text::no_place(is_new(&view, run))),
-            Kind::Type => Looked::Nothing,
+        return match sought {
+            Sought::Relation | Sought::Function => Looked::Said(text::no_place(is_new(&view, run))),
+            Sought::Type => Looked::Nothing,
         };
     };
     let statement = run.text.slice(statement).to_string();
-    let missing = runtime.catalogs().missing(source, &statement, at);
+    let missing = runtime.catalogs().missing(source, sought, &statement, at);
     let words = missing.and_then(|missing| {
         let write = |schema: &str, name: &str| {
             let name = RelationRef {
@@ -53,9 +42,9 @@ pub(super) fn look(run: &Run, source: &Source, runtime: &Runtime) -> Looked {
                 schema: Some(schema.into()),
                 name: name.into(),
             };
-            written(&name, &*runtime.language(&source.config))
+            runtime.language(&source.config).name(&name)
         };
-        said(kind, run, &view, missing, write)
+        said(sought, run, &view, missing, write)
     });
     words.map_or(Looked::Nothing, Looked::Said)
 }
@@ -65,18 +54,18 @@ pub(super) fn is_about_a_name(run: &Run) -> bool {
     not_found(run).is_some()
 }
 
-fn not_found(run: &Run) -> Option<(Kind, &DatabaseError)> {
+fn not_found(run: &Run) -> Option<(Sought, &DatabaseError)> {
     let RunState::Finished(RunEnd::Failed(RunError::Database(error))) = &run.state else {
         return None;
     };
     // Not for a column, because nobody looks for one in other tables.
-    let kind = match &*error.code {
-        "42P01" => Kind::Relation,
-        "42883" => Kind::Function,
-        "42704" => Kind::Type,
+    let sought = match &*error.code {
+        "42P01" => Sought::Relation,
+        "42883" => Sought::Function,
+        "42704" => Sought::Type,
         _ => return None,
     };
-    Some((kind, error))
+    Some((sought, error))
 }
 
 /// What was read before the run says nothing about now, and it may be that reading it again failed.
@@ -99,7 +88,7 @@ fn is_being_read(view: &CatalogView) -> bool {
 }
 
 fn said(
-    kind: Kind,
+    sought: Sought,
     run: &Run,
     view: &CatalogView,
     missing: Missing,
@@ -136,7 +125,7 @@ fn said(
         return Some(text::no_such_schema(&foreign::name(schema)));
     }
     // The functions of the server itself are not read, and one of them may have this name.
-    if kind == Kind::Function && schema.is_none() {
+    if sought == Sought::Function && schema.is_none() {
         return None;
     }
     not_in.retain(|one| {

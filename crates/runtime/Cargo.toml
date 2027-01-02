@@ -26,4 +26,6 @@ unicode-normalization.workspace = true
 
 [dev-dependencies]
 tandem-testkit.workspace = true
+
+proptest.workspace = true
 tracing-subscriber.workspace = true

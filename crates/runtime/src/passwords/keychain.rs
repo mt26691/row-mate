@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use tandem_core::{PasswordState, Secret, SourceChange, SourceStore, StoreError};
+use tandem_core::{PasswordState, Secret, SourceChange, SourceConfig, SourceStore, StoreError};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 
@@ -16,13 +16,26 @@ use crate::news::News;
 pub(super) type Found = Result<Option<Secret>, StoreError>;
 
 pub(super) enum Errand {
-    Read(oneshot::Sender<Found>),
-    /// With the number of the order, because only the newest one counts.
-    Save(u64, Secret),
+    /// The one that was given for this login.
+    Read(SourceConfig, oneshot::Sender<Found>),
+    Save {
+        /// The number of the order, because only the newest one counts.
+        save: u64,
+        given_for: GivenFor,
+        password: Secret,
+    },
     Forget,
     RemoveSource {
         leave_password: bool,
     },
+}
+
+/// The login of a password. It is settled when the password is given: the source can lead somewhere else by the time the
+/// keychain gets to it.
+pub(super) enum GivenFor {
+    Known(SourceConfig),
+    /// Nobody has used this source yet, so only the disk knows where it leads.
+    AsStored(oneshot::Receiver<Option<SourceConfig>>),
 }
 
 pub(super) struct Keychain {
@@ -39,16 +52,20 @@ impl Keychain {
         while let Some(errand) = errands.recv().await {
             match errand {
                 // Whoever wanted it may be gone, and the human should not be asked for nothing.
-                Errand::Read(answer) if answer.is_closed() => {}
-                Errand::Read(answer) => {
+                Errand::Read(_, answer) if answer.is_closed() => {}
+                Errand::Read(login, answer) => {
                     let id = self.login.id;
-                    let found = self.ask(move |store| store.password(id)).await;
+                    let found = self.ask(move |store| store.password(id, &login)).await;
                     if let Ok(Some(_)) = &found {
                         self.login.change(|login| login.may_be_stored = true);
                     }
                     let _ = answer.send(found);
                 }
-                Errand::Save(save, password) => self.save(save, password).await,
+                Errand::Save {
+                    save,
+                    given_for,
+                    password,
+                } => self.save(save, given_for, password).await,
                 Errand::Forget => {
                     // First the source that no longer says that there is one.
                     self.disk.is_as_saved(self.login.id).await;
@@ -64,18 +81,25 @@ impl Keychain {
         }
     }
 
-    async fn save(&self, save: u64, password: Secret) {
+    async fn save(&self, save: u64, given_for: GivenFor, password: Secret) {
         let id = self.login.id;
+        let given_for = match given_for {
+            GivenFor::Known(login) => Some(login),
+            GivenFor::AsStored(answer) => answer.await.ok().flatten(),
+        };
         // A password whose source is not on the disk would be one that nobody knows of after the next start.
         let has_source = self.disk.is_as_saved(id).await;
         if !self.login.look(|login| login.is_newest(save)) {
             return;
         }
-        let stored = has_source
-            && self
-                .ask(move |store| store.save_password(id, &password))
-                .await
-                .is_ok();
+        let stored = match given_for.filter(|_| has_source) {
+            Some(login) => {
+                let save =
+                    move |store: &dyn SourceStore| store.save_password(id, &login, &password);
+                self.ask(save).await.is_ok()
+            }
+            None => false,
+        };
         let state = if stored {
             PasswordState::InKeychain
         } else {

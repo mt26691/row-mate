@@ -4,6 +4,7 @@
 mod agents;
 mod always;
 mod disk;
+mod keychain;
 mod steps;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,7 @@ use tandem_core::*;
 use self::agents::Agents;
 use self::always::{Done, groups, is_over, stage};
 use self::disk::{Disk, Meant, Part, Slow};
+use self::keychain::{Keychain, login_of};
 use self::steps::{Pick, Step, What, steps};
 use crate::desk::{
     CLIENT, FIRST_ID, add_source, agents as stored_agents, config, edit, edit_tab, run_tab,
@@ -31,6 +33,10 @@ struct World {
     slow: Slow,
     /// New ones that nobody has reported as saved.
     not_stored: BTreeSet<SourceId>,
+    /// Of every source that there ever was.
+    keychain: BTreeMap<SourceId, Keychain>,
+    /// What the file says of these is from before the last end of the app, and the keychain knows better.
+    older: BTreeSet<SourceId>,
     now: i64,
     next: u64,
     /// Ids that created something which is still there, and those of agents that were revoked.
@@ -63,9 +69,14 @@ impl World {
             group: GroupName::new("prod").ok(),
             why: Unreadable::Config,
         };
+        let first = Source {
+            password: PasswordState::InKeychain,
+            ..source(1)
+        };
+        let keychain = [(first.id, Keychain::holding(&first))].into();
         let stored = Stored {
             sources: StoredSources {
-                readable: vec![source(1)],
+                readable: vec![first],
                 unreadable: vec![unreadable],
             },
             agents: Ok(stored_agents(AgentMode::Draft)),
@@ -83,6 +94,8 @@ impl World {
             slow: Slow::new(disk.clone()),
             disk,
             not_stored: BTreeSet::new(),
+            keychain,
+            older: BTreeSet::new(),
             now: 0,
             next: FIRST_ID,
             used: [1, 2, CLIENT.number()].into(),
@@ -103,6 +116,15 @@ impl World {
     fn source(&self, pick: &Pick) -> SourceId {
         let known: Vec<_> = groups(&self.workspace).into_keys().collect();
         one_of(pick, &known, &known).unwrap_or(SourceId::new(9_999))
+    }
+
+    /// One of those with something to do or to say, if there are any.
+    fn busy(&self, pick: &Pick, is_busy: impl Fn(&Keychain) -> bool) -> SourceId {
+        let known: Vec<_> = groups(&self.workspace).into_keys().collect();
+        let busy = known.iter().copied();
+        let busy = busy.filter(|source| self.keychain.get(source).is_some_and(&is_busy));
+        let busy: Vec<_> = busy.collect();
+        one_of(pick, &busy, &known).unwrap_or(SourceId::new(9_999))
     }
 
     fn tab(&self, pick: &Pick) -> TabId {
@@ -135,7 +157,7 @@ impl World {
         Revision::new(if old { now - 1 } else { now })
     }
 
-    /// `None` for a new start.
+    /// `None` if it is nothing that the workspace is told.
     fn command(&self, what: &What) -> Option<Command> {
         let change = |source: &Pick, change| Command::SourceChanged {
             source: self.source(source),
@@ -143,7 +165,7 @@ impl World {
         };
         let title = |title: &Option<&str>| title.map(|title| title.to_owned().into());
         Some(match what {
-            What::Restart { .. } => return None,
+            What::Restart { .. } | What::Keychain { .. } => return None,
             What::AddSource { password, group } => {
                 let mut command = add_source(password.then_some("pass"));
                 if let Command::AddSource { group: into, .. } = &mut command {
@@ -188,7 +210,15 @@ impl World {
                 answer: answer.clone(),
             },
             What::PasswordIs { source, now } => change(source, SourceChange::Password(*now)),
-            What::HasForgotten { source } => change(source, SourceChange::Forgotten),
+            What::Hear { source } => {
+                let source = self.busy(source, |one| one.next_news().is_some());
+                let news = self.keychain.get(&source).and_then(Keychain::next_news);
+                Command::SourceChanged {
+                    source,
+                    // If there is none, one that says nothing new.
+                    change: news.cloned().unwrap_or(SourceChange::Forgotten),
+                }
+            }
             What::LeftPassword { source } => change(source, SourceChange::PasswordLeftBehind),
             What::IsSaved => {
                 let (source, saved) = self.slow.answers.front().copied()?;
@@ -210,7 +240,6 @@ impl World {
                 source: self.source(source),
                 leave_password: *leave_password,
             },
-            What::Removed { source, result } => change(source, SourceChange::Removed(*result)),
             What::CatalogChanged { source } => Command::CatalogChanged {
                 source: self.source(source),
             },
@@ -406,11 +435,7 @@ impl World {
             self.slow.works(*part, *does);
         }
         let Some(command) = self.command(&step.what) else {
-            // Otherwise there is no answer that could be heard.
-            if let What::Restart { clean, readable } = step.what {
-                self.restart(clean, readable);
-            }
-            return;
+            return self.without_a_command(&step.what);
         };
         self.now += step.wait;
         self.next += 1;
@@ -443,6 +468,13 @@ impl World {
         let not_stored = self.not_stored.clone();
         let result = self.workspace.apply(envelope.clone(), &self.gate());
         assert_eq!(may, result != Err(Rejection::NotAllowed));
+        if let (What::Hear { .. }, Command::SourceChanged { source, .. }) =
+            (&step.what, &envelope.command)
+            && may
+            && let Some(keychain) = self.keychain.get_mut(source)
+        {
+            keychain.told();
+        }
         match &result {
             Ok(applied) => {
                 self.seen.insert(format!("{called} works"));
@@ -482,6 +514,7 @@ impl World {
         }
         self.check_disk();
         self.check_what_comes_back();
+        self.check_passwords();
         self.note_transitions(&before);
     }
 
@@ -492,6 +525,59 @@ impl World {
         };
         self.disk.take(envelope, applied, &meant);
         self.slow.take(envelope, applied, &meant);
+        self.passwords_go_on(&envelope.command, applied);
+    }
+
+    fn without_a_command(&mut self, what: &What) {
+        if let What::Keychain {
+            source,
+            agrees,
+            disk_works,
+        } = what
+        {
+            let source = self.busy(source, Keychain::has_work);
+            if let Some(keychain) = self.keychain.get_mut(&source) {
+                keychain.work(*agrees, *disk_works);
+            }
+            self.check_passwords();
+        }
+        // Otherwise there is no answer that could be heard.
+        if let What::Restart { clean, readable } = *what {
+            self.restart(clean, readable);
+        }
+    }
+
+    /// The runtime carries out what it was told, and has said before what it has said.
+    fn passwords_go_on(&mut self, command: &Command, applied: &Applied) {
+        for effect in &applied.effects {
+            let source = match effect {
+                Effect::SaveSource(source) => source.id,
+                Effect::SavePassword { source, .. }
+                | Effect::StorePassword { source }
+                | Effect::ForgetPassword { source, .. }
+                | Effect::RemoveSource { source, .. } => *source,
+                _ => continue,
+            };
+            let keychain = self.keychain.entry(source).or_default();
+            keychain.take(effect);
+            if let Effect::SavePassword { .. } | Effect::StorePassword { .. } = effect {
+                keychain.save(login_of(self.workspace.source(source).unwrap()));
+            }
+        }
+        let Command::SourceChanged { source, change } = command else {
+            return;
+        };
+        let keychain = self.keychain.entry(*source).or_default();
+        match change {
+            // The server has taken what was typed.
+            SourceChange::Password(PasswordState::Saving) => {
+                keychain.save(login_of(self.workspace.source(*source).unwrap()));
+            }
+            SourceChange::Password(PasswordState::OnlyThisSessionByChoice) => keychain.take_out(),
+            // Nobody works for it any more. An entry that was left stays.
+            SourceChange::Removed(Ok(())) => keychain.restart(),
+            _ => {}
+        }
     }
 
     fn remember(&mut self, envelope: &Envelope, applied: &Applied) {
@@ -601,7 +687,12 @@ impl World {
                 .tab(run.tab)
                 .is_some_and(|tab| tab.run == Some(id));
             let ends = matches!(run.state, RunState::Cancelling(_));
-            assert!(shown || ends || run.evicted, "{id} keeps rows for nobody");
+            let before = workspace.rows_before(run.tab);
+            let stays = before.is_some_and(|before| before.id == id);
+            assert!(
+                shown || stays || ends || run.evicted,
+                "{id} keeps rows for nobody"
+            );
             assert!(shown || ends || is_over(run), "{id} goes on for nobody");
             assert_eq!(run.finished_at.is_some(), is_over(run));
             let started = matches!(
@@ -609,6 +700,27 @@ impl World {
                 RunState::Running | RunState::Streaming | RunState::Paused { .. }
             );
             assert!(!started || run.started_at.is_some());
+        }
+        self.check_rows_before();
+    }
+
+    /// Rows of an earlier run are only there while the newest one has neither rows nor an answer of the server.
+    fn check_rows_before(&self) {
+        let workspace = &self.workspace;
+        for &id in &self.runs {
+            let tab = workspace.run(id).unwrap().tab;
+            let Some(before) = workspace.rows_before(tab) else {
+                continue;
+            };
+            assert!(is_over(before) && !before.evicted && before.tally.rows > 0);
+            let newest = workspace.tab(tab).and_then(|tab| tab.run);
+            let newest = workspace.run(newest.unwrap()).unwrap();
+            assert!(newest.id != before.id && newest.source == before.source);
+            let answered = matches!(
+                newest.state,
+                RunState::Finished(RunEnd::Succeeded(_) | RunEnd::Failed(RunError::Database(_)))
+            );
+            assert!(!answered && (newest.tally.rows == 0 || newest.evicted));
         }
     }
 
@@ -673,7 +785,8 @@ impl World {
             let password = match source.password {
                 // Nobody saves that any more, or the keychain has not answered yet.
                 _ if gone || state == Some(PasswordState::Saving) => PasswordState::NotGiven,
-                PasswordState::Saving | PasswordState::InKeychain => PasswordState::InKeychain,
+                PasswordState::InKeychain => PasswordState::InKeychain,
+                // Also one that was on its way there. What the keychain has can be for another server.
                 _ => PasswordState::NotGiven,
             };
             Source {
@@ -689,6 +802,7 @@ impl World {
         let tabs = now.tabs().iter().map(|tab| Tab {
             run: None,
             no_run: match tab.run {
+                _ if tab.text.to_string().trim().is_empty() => NoRun::Never,
                 Some(_) => NoRun::Restarted,
                 None => tab.no_run,
             },
@@ -713,6 +827,24 @@ impl World {
         }
     }
 
+    /// Who reads that there is a password must not be asked for it: now, and if the app ended in this moment. This also
+    /// keeps a password from everybody else, before the keychain has to. An older copy of the file says more than is
+    /// true, and then only the keychain does it: see `restarts.rs` of `runtime`.
+    fn check_passwords(&self) {
+        let after_a_start = Workspace::new(self.disk.stored());
+        for source in self.workspace.sources().chain(after_a_start.sources()) {
+            if self.older.contains(&source.id) {
+                continue;
+            }
+            let keychain = self.keychain.get(&source.id);
+            let is_his = keychain.and_then(|one| one.hands_it_out_for(&login_of(source)));
+            if source.password == PasswordState::InKeychain {
+                let id = source.id;
+                assert_ne!(is_his, Some(false), "{id} has the one of somebody else");
+            }
+        }
+    }
+
     /// The app ends. Whatever was not written down at that moment is lost, unless somebody waits for it.
     fn restart(&mut self, clean: bool, readable: bool) {
         self.seen.insert("Restart".into());
@@ -728,8 +860,17 @@ impl World {
                 self.send(Command::SourceChanged { source, change });
             }
         }
+        if clean && self.slow.has_saved_agents {
+            self.send(Command::AgentsSaved(self.slow.saved.clone()));
+            assert_eq!(self.workspace.comes_back(), []);
+            assert_eq!(self.workspace.is_forgotten(), []);
+        }
         let Meant { mut said, texts } = self.slow.disk.meant();
         let mut stored = self.slow.disk.stored();
+        let sources = stored.sources.readable.iter();
+        let older = sources.filter(|source| self.disk.source(source.id) != Some(*source));
+        self.older.extend(older.map(|source| source.id));
+        self.keychain.values_mut().for_each(Keychain::restart);
         if !readable {
             // And it stays like that until the human starts over.
             stored.agents = Err(StoreError::NotReadable);
@@ -770,17 +911,23 @@ impl World {
             self.check_masks(source);
         }
         self.check_disk();
+        self.check_passwords();
     }
 
-    /// What the human has closed has to be named for as long as the next start would open it again.
+    /// What the human has closed has to be named for as long as the next start would open it again, and everything else
+    /// that they have decided for as long as it would not know it.
     fn check_what_comes_back(&mut self) {
         let now = &self.workspace;
-        let comes_back = now.comes_back();
+        let (comes_back, forgotten) = (now.comes_back(), now.is_forgotten());
         let kinds = comes_back.iter().map(first_word);
         self.seen
             .extend(kinds.map(|kind| format!("{kind} comes back")));
+        let kinds = forgotten.iter().map(first_word);
+        self.seen
+            .extend(kinds.map(|kind| format!("{kind} is forgotten")));
         if self.disk.agents().is_none() {
-            assert!(comes_back.is_empty(), "the human could close nothing");
+            let all = (comes_back, forgotten);
+            assert_eq!(all, (&[][..], &[][..]), "the human could decide nothing");
             return;
         }
         if self.slow.disk.agents().is_none() {
@@ -806,6 +953,37 @@ impl World {
             if !is_going && next.agent_mode(source) > now.agent_mode(source) {
                 let named = ComesBack::Source(source);
                 assert!(comes_back.contains(&named), "{named:?} in {comes_back:?}");
+            }
+        }
+        self.check_what_is_forgotten(&next);
+    }
+
+    fn check_what_is_forgotten(&self, next: &Workspace) {
+        let now = &self.workspace;
+        let forgotten = now.is_forgotten();
+        for client in now.clients() {
+            let named = match next.client(client.id) {
+                None => Forgotten::Client(client.name.clone()),
+                Some(then) if then.name != client.name => Forgotten::Name(client.name.clone()),
+                Some(_) => continue,
+            };
+            assert!(forgotten.contains(&named), "{named:?} in {forgotten:?}");
+        }
+        if !now.are_agents_paused() && next.are_agents_paused() {
+            assert!(forgotten.contains(&Forgotten::Resume));
+        }
+        for source in now.sources() {
+            let id = source.id;
+            let is_going = now.removal(id) == Some(Removal::UnderWay);
+            // If the disk does not have the source of now, or nobody has heard that it does, that is what the human is
+            // asked about.
+            let about = |one: &Source| (one.environment, one.config.clone());
+            let is_known = next.source(id).map(|one| about(one)) == Some(about(source))
+                && !self.not_stored.contains(&id);
+            if !is_going && is_known && !knows_all(&next.policy(id), &now.policy(id)) {
+                let is_named = forgotten.contains(&Forgotten::Source(id))
+                    || now.comes_back().contains(&ComesBack::Source(id));
+                assert!(is_named, "{id} in {forgotten:?}");
             }
         }
     }
@@ -894,6 +1072,17 @@ fn one_of<T: Copy>(pick: &Pick, newest: &[T], all: &[T]) -> Option<T> {
 fn first_word(of: &impl std::fmt::Debug) -> String {
     let all = format!("{of:?}");
     all.split(['(', ' ']).next().unwrap().to_owned()
+}
+
+/// Whether the next start knows what the human has said. What Tandem has found out is not their word.
+fn knows_all(next: &SourcePolicy, now: &SourcePolicy) -> bool {
+    let of = |one: &SourcePolicy| (one.mode, one.for_production, one.shares_work);
+    let mut theirs = now.masks.columns();
+    of(next) == of(now)
+        && theirs.all(|one| {
+            matches!(one.rule, MaskRule::HadName { .. })
+                || next.masks.rule(&one.column) == Some(&one.rule)
+        })
 }
 
 fn play(steps: &[Step]) -> World {
@@ -1013,6 +1202,10 @@ fn the_steps_get_everywhere() {
         "OldToken comes back",
         "AllOfThem comes back",
         "Source comes back",
+        "Client is forgotten",
+        "Name is forgotten",
+        "Resume is forgotten",
+        "Source is forgotten",
     ];
     let works = senders::ALL
         .iter()

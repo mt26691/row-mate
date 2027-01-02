@@ -34,7 +34,8 @@ mod workspace;
 pub use audit::{AuditEntry, AuditLog, DecidedBy, Decision, Request, Sent};
 pub use characters::{is_hidden, read_as};
 pub use client::{
-    AgentStore, AgentsState, Caller, Client, ComesBack, StoredAgents, Strangers, TokenHash,
+    AgentStore, AgentsState, Caller, Client, ComesBack, Forgotten, StoredAgents, Strangers,
+    TokenHash,
 };
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,

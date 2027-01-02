@@ -531,6 +531,7 @@ impl Render for Failure {
             .min_h_0()
             .text_size(tokens::size::BODY)
             .line_height(relative(tokens::line::UI))
+            .font_features(theme::no_ligatures())
             .child(self.words(shown, window, cx))
             .child(self.buttons(shown, cx))
             // A new id for each run, so that the same error is read again when it comes again.

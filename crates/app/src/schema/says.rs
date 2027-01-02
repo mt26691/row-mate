@@ -1,6 +1,7 @@
 //! What a row says: at its right end, to a screen reader, in its tooltip, and to the clipboard.
 
 use super::{
+    group::what,
     key::Part,
     rows::{
         Branch, Count, End, Mark, Row, What, count_tables, function, is_in_key, leads_to, user_type,
@@ -10,6 +11,7 @@ use crate::{
     errors::foreign,
     parts::hidden::written_out,
     strings::{
+        groups::says as group_says,
         numbers::count,
         removing,
         schema::{self as text, says},
@@ -17,11 +19,9 @@ use crate::{
     },
     tabs::ago,
 };
-use gpui_kit::SharedString;
+use gpui_kit::{SharedString, TextLayout};
 use tandem_core::{Hidden, RelationRef};
-use tandem_runtime::{
-    Index, Key, KeyKind, KeyPart, Language, Relation, RelationKind, Schema, StatementWish,
-};
+use tandem_runtime::{Index, Key, KeyKind, KeyPart, Language, Relation, RelationKind, Schema};
 
 /// So much of a comment, which a person can have written as a whole page.
 const COMMENT: usize = 400;
@@ -53,7 +53,10 @@ impl AtEnd {
 pub(super) fn at_end(row: &Row, filtering: bool) -> AtEnd {
     match &row.what {
         What::Source(_, Mark::Removing) => AtEnd::Whole(REMOVING.into()),
-        What::Source(..) | What::Quiet(..) | What::Message(..) | What::Unusable(_) => {
+        // While something is filtered, it would be the number of those that were found.
+        What::Group(_) if filtering => AtEnd::Nothing,
+        What::Group(group) => AtEnd::whole(count(group.sources as u64)),
+        What::Source(..) | What::Quiet(..) | What::Message(..) | What::Unusable(..) => {
             AtEnd::Nothing
         }
         What::Schema(schema) => schema_end(schema.end).map_or(AtEnd::Nothing, AtEnd::whole),
@@ -157,7 +160,7 @@ fn index(index: &Index) -> String {
 // ------------------------------------------------------------ for a screen reader
 
 /// Without its level and its place, which the row has as such. Names are never cut here.
-pub(super) fn read_out(row: &Row, is_lost: bool) -> String {
+pub(super) fn read_out(row: &Row, is_lost: bool, filtering: bool) -> String {
     let name = row.name();
     match &row.what {
         What::Source(source, mark) => {
@@ -208,7 +211,13 @@ pub(super) fn read_out(row: &Row, is_lost: bool) -> String {
         What::Type(..) => says::user_type(&name),
         What::Quiet(_, words) => words.to_string(),
         What::Message(_, message) => message.says(),
-        What::Unusable(_) => removing::warning(&name),
+        What::Unusable(..) => removing::warning(&name),
+        What::Group(group) => {
+            let says = group_says::group(&name, (!filtering).then_some(group.sources));
+            let needs = group.needs.iter();
+            let needs = needs.map(|(source, need)| format!(", {source}, {}", what(*need)));
+            std::iter::once(says).chain(needs).collect()
+        }
     }
 }
 
@@ -223,26 +232,68 @@ fn kind(relation: &Relation) -> &'static str {
 
 // ------------------------------------------------------------ the tooltip
 
-/// The whole name, what may be cut, and what somebody has written about it. Empty for our own words.
-pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
+/// What there was room for in a row, as it was drawn.
+pub(super) struct Seen {
+    pub name: Shown,
+    pub end: Shown,
+}
+
+impl Seen {
+    pub const ALL: Self = Self {
+        name: Shown::All,
+        end: Shown::All,
+    };
+}
+
+pub(super) enum Shown {
+    All,
+    Nothing,
+    /// As much of these words as the layout has. Nobody may ask before they are on the screen.
+    As(SharedString, TextLayout),
+}
+
+impl Shown {
+    fn is_whole(&self) -> bool {
+        match self {
+            Self::All => true,
+            Self::Nothing => false,
+            Self::As(words, drawn) => drawn.text() == words.as_ref(),
+        }
+    }
+}
+
+/// What the row does not say: a name that is cut, what its number counts, and what somebody has written about it. Empty
+/// if that is nothing.
+pub(super) fn tip(row: &Row, branch: Option<&Branch>, seen: &Seen, filtering: bool) -> Vec<String> {
     let name = row.name().to_string();
+    let cut_name = (!seen.name.is_whole()).then(|| name.clone());
+    let is_whole = cut_name.is_none() && seen.end.is_whole();
+    let all_if = |says_more: bool| match says_more || !is_whole {
+        true => vec![read_out(row, false, false)],
+        false => Vec::new(),
+    };
     let mut comment: Option<&Hidden<String>> = None;
     let mut lines = match &row.what {
         What::Folder(..)
         | What::Part(..)
         | What::Quiet(..)
         | What::Message(..)
-        | What::Unusable(_) => Vec::new(),
+        | What::Unusable(..) => Vec::new(),
+        What::Group(group) => {
+            let needs = group.needs.iter();
+            let needs = needs.map(|(source, need)| format!("{source}: {}", what(*need)));
+            cut_name.into_iter().chain(needs).collect()
+        }
         What::Source(..) => {
             let known = branch.and_then(|branch| branch.view.schemas.known.as_ref());
             let age = known.map(|known| text::age(ago(known.at)));
-            std::iter::once(name).chain(age).collect()
+            cut_name.into_iter().chain(age).collect()
         }
         What::Schema(schema) => {
             let mut all = branch.into_iter().flat_map(Branch::schemas);
             let info = all.find(|one| one.name == schema.name);
             comment = info.and_then(|info| info.comment.as_ref());
-            vec![read_out(row, false)]
+            all_if(matches!(schema.end, End::Tables(_)))
         }
         What::Extension(schema, extension) => {
             let holds = match extension.found {
@@ -253,24 +304,17 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
         }
         What::Relation(relation, _) => {
             comment = relation.comment.as_ref();
-            vec![read_out(row, false)]
+            // Both kinds of table have the same icon.
+            all_if(relation.rows.is_some() || relation.kind == RelationKind::ForeignTable)
         }
         What::Column(relation, at) => {
             comment = relation.columns[*at].comment.as_ref();
-            let AtEnd::Soft(end) = at_end(row, false) else {
-                return vec![name];
-            };
-            vec![name, end.to_string()]
+            name_and_end(row, name, is_whole)
         }
-        What::Key(..) | What::Index(..) => {
-            let AtEnd::Soft(end) = at_end(row, false) else {
-                return vec![name];
-            };
-            vec![name, end.to_string()]
-        }
+        What::Key(..) | What::Index(..) => name_and_end(row, name, is_whole),
         What::Partition(partition) => {
             vec![
-                read_out(row, false),
+                read_out(row, false, false),
                 foreign::short(&partition.bound, COMMENT),
             ]
         }
@@ -278,19 +322,29 @@ pub(super) fn tip(row: &Row, branch: Option<&Branch>) -> Vec<String> {
             let function = function(schema, *at);
             comment = function.comment.as_ref();
             let returns = function.returns.as_deref().map(written_out);
-            vec![text::signature(
-                &name,
-                &written_out(&function.arguments),
-                returns.as_deref(),
-            )]
+            // While something is filtered, the word "function" stands where it says what it takes.
+            let says_more = returns.is_some() || filtering || !is_whole;
+            let all = says_more.then(|| {
+                let takes = written_out(&function.arguments);
+                text::signature(&name, &takes, returns.as_deref())
+            });
+            all.into_iter().collect()
         }
         What::Type(schema, at) => {
             comment = user_type(schema, *at).comment.as_ref();
-            vec![read_out(row, false)]
+            all_if(false)
         }
     };
     lines.extend(comment.map(|comment| foreign::short(comment, COMMENT)));
     lines
+}
+
+fn name_and_end(row: &Row, name: String, is_whole: bool) -> Vec<String> {
+    match at_end(row, false) {
+        _ if is_whole => Vec::new(),
+        AtEnd::Soft(end) => vec![name, end.to_string()],
+        _ => vec![name],
+    }
 }
 
 /// What an extension brought into this schema: tables, views, functions and types.
@@ -321,14 +375,14 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
             schema: schema.map(Into::into),
             name: name.into(),
         };
-        written(&relation, language)
+        language.name(&relation)
     };
     Some(match &row.what {
         What::Source(source, _) => (*source.name).clone(),
         What::Schema(schema) => of(None, &schema.name),
         What::Extension(_, extension) => extension.name.clone(),
-        What::Relation(relation, _) => written(&relation.relation, language),
-        What::Partition(partition) => written(&partition.relation, language),
+        What::Relation(relation, _) => language.name(&relation.relation),
+        What::Partition(partition) => language.name(&partition.relation),
         What::Column(relation, at) => of(None, &relation.columns[*at].name),
         What::Key(relation, at) => of(None, &relation.keys[*at].name),
         What::Index(relation, at) => {
@@ -337,20 +391,13 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
         }
         What::Function(schema, at) => of(Some(&schema.name), &function(schema, *at).name),
         What::Type(schema, at) => of(Some(&schema.name), &user_type(schema, *at).name),
-        What::Folder(..)
+        What::Group(_)
+        | What::Folder(..)
         | What::Part(..)
         | What::Quiet(..)
         | What::Message(..)
-        | What::Unusable(_) => return None,
+        | What::Unusable(..) => return None,
     })
-}
-
-/// The language writes names only inside of statements, and this is the one that it writes.
-pub(crate) fn written(name: &RelationRef, language: &dyn Language) -> String {
-    let statement = language.build(&StatementWish::OpenTable(name.clone()));
-    let before = "SELECT * FROM ";
-    let name = statement.strip_prefix(before).unwrap_or(&statement);
-    name.strip_suffix(';').unwrap_or(name).to_owned()
 }
 
 /// `public, 41 tables`

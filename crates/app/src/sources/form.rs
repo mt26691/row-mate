@@ -2,6 +2,7 @@
 //! what is special about a source that is there already is in `existing`.
 
 mod existing;
+mod group;
 mod view;
 
 use super::{
@@ -10,12 +11,14 @@ use super::{
     found::Found,
     rows::paste_password,
 };
-use crate::{desk::Desk, strings::form as text};
+use crate::{desk::Desk, groups, strings::form as text};
+use existing::Before;
 use gpui_kit::{
     App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     PathPromptOptions, Subscription, Task, Window,
     component::input::{InputEvent, InputState},
 };
+use group::GroupField;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -50,8 +53,12 @@ pub struct SourceForm {
     inputs: BTreeMap<Field, Entity<InputState>>,
     /// What the human typed. All others follow the address, and an address that names nothing empties them.
     own: BTreeSet<Field>,
-    /// Chosen by the human. Until then it follows host and label.
+    /// Chosen by the human in this form. Until then it follows host and label.
     environment: Option<Environment>,
+    /// What it was filled from, if that is a source.
+    before: Option<Before>,
+    /// Of a source that is not added yet: what was in the form before the human did anything.
+    at_first: Option<Filled>,
     /// Chosen by the human or named by an address. Until then it follows the host.
     tls: Option<TlsMode>,
     authority: Option<PathBuf>,
@@ -67,8 +74,7 @@ pub struct SourceForm {
     was_saved: bool,
     /// Not added yet, and filled from another source.
     is_copy: bool,
-    /// Of the source that is copied.
-    group: Option<GroupName>,
+    group: GroupField,
     /// The human has been told that the password is for another login than the one in the form.
     elsewhere: bool,
     /// Saving forgets the password.
@@ -121,6 +127,17 @@ enum Test {
     Failed(Option<Field>, Problem),
 }
 
+/// All that the human can have put into the form, apart from the password.
+#[derive(PartialEq)]
+struct Filled {
+    fields: Vec<String>,
+    environment: Option<Environment>,
+    tls: TlsMode,
+    authority: Option<PathBuf>,
+    /// `None` if the name cannot be one.
+    group: Option<Option<GroupName>>,
+}
+
 /// What a test was about, and where the focus was when it began.
 struct Asked {
     config: PostgresConfig,
@@ -154,6 +171,7 @@ impl SourceForm {
                 };
                 if about {
                     form.keep_focus(window, cx);
+                    form.follow_group(window, cx);
                     cx.notify();
                 }
             }),
@@ -190,12 +208,15 @@ impl SourceForm {
                 },
             ));
         }
-        Self {
+        let group = GroupField::new(&desk, window, cx);
+        let mut form = Self {
             desk,
             found,
             inputs,
             own: BTreeSet::new(),
             environment: None,
+            before: None,
+            at_first: None,
             tls: None,
             authority: None,
             problems: BTreeMap::new(),
@@ -205,7 +226,7 @@ impl SourceForm {
             was_added: false,
             was_saved: false,
             is_copy: false,
-            group: None,
+            group,
             elsewhere: false,
             forgets: false,
             has_forgotten: false,
@@ -226,7 +247,9 @@ impl SourceForm {
                 hide: cx.focus_handle(),
             },
             _subscriptions: subscriptions,
-        }
+        };
+        form.is_at_first(cx);
+        form
     }
 
     /// The source that this form changes. `None` until it is added.
@@ -250,6 +273,34 @@ impl SourceForm {
     }
 
     // What is in the fields.
+
+    /// What is in the form now came from Tandem, and nobody would miss it. Call it after you have filled something in.
+    fn is_at_first(&mut self, cx: &App) {
+        self.at_first = Some(self.filled(cx));
+    }
+
+    fn filled(&self, cx: &App) -> Filled {
+        let typed = Field::TYPED.into_iter();
+        let typed = typed.filter(|field| *field != Field::Password);
+        Filled {
+            fields: typed.map(|field| self.value(field, cx)).collect(),
+            environment: self.chosen_environment(cx).0,
+            tls: self.tls_mode(cx),
+            authority: self.authority.clone(),
+            group: self.chosen_group(cx),
+        }
+    }
+
+    /// Whether something that the human did is lost if the form goes now.
+    pub fn would_lose(&self, cx: &App) -> bool {
+        // An address with a password in it is in no field until it is read.
+        let reads = matches!(self.address, Address::Reading { .. });
+        let differs = match self.source {
+            Some(_) => self.is_changed(cx),
+            None => self.password(cx).is_some() || self.at_first.as_ref() != Some(&self.filled(cx)),
+        };
+        reads || differs
+    }
 
     /// As it stands there, without spaces around it, which nobody sees. Not for the password, where they count.
     fn value(&self, field: Field, cx: &App) -> String {
@@ -302,8 +353,10 @@ impl SourceForm {
             return (self.environment, None);
         }
         let host = self.value(Field::Host, cx);
-        let names_production = |name: &str| name.to_lowercase().contains("prod");
         let label = names_production(&self.value(Field::Label, cx));
+        if let Some(before) = &self.before {
+            return before.or_production(label, names_production(&host));
+        }
         if label && self.is_own(Field::Label, cx) {
             (Some(Environment::Production), Some(text::BY_LABEL))
         } else if names_production(&host) {
@@ -812,6 +865,9 @@ impl SourceForm {
         {
             return;
         }
+        let Ok(group) = self.written_group(window, cx) else {
+            return;
+        };
         let knew = self.elsewhere || self.password(cx).is_some();
         self.look_at_login(cx);
         if self.elsewhere && !knew {
@@ -843,12 +899,16 @@ impl SourceForm {
                 environment,
                 config,
                 password: self.password(cx),
-                group: self.group.clone(),
+                group: group.clone(),
             },
         };
         match self.desk.update(cx, |desk, cx| desk.send(command, cx)) {
             Ok(reply) => {
                 if let Reply::SourceAdded(id) = reply {
+                    if let Some(group) = &group {
+                        self.desk
+                            .update(cx, |desk, cx| groups::unfold(desk, group, cx));
+                    }
                     self.source = Some(id);
                     self.was_added = true;
                     self.buttons.open.focus(window, cx);
@@ -861,6 +921,9 @@ impl SourceForm {
                         // It is off now, and a disabled button hears no key.
                         self.buttons.test.focus(window, cx);
                     }
+                }
+                if let Some(source) = self.source {
+                    self.save_group(source, group, window, cx);
                 }
                 self.is_saved_as_it_is(environment, &saved, window, cx);
             }
@@ -886,8 +949,8 @@ impl SourceForm {
         for field in [Field::Password, Field::Address] {
             self.set(field, "", window, cx);
         }
-        self.is_all_chosen(environment, config);
-        (self.is_copy, self.group) = (false, None);
+        self.is_all_chosen(environment, config, cx);
+        self.is_copy = false;
         (self.elsewhere, self.forgets) = (false, false);
         self.left.clear();
         self.problems.clear();
@@ -919,6 +982,10 @@ impl Focusable for SourceForm {
         };
         self.inputs[&first].focus_handle(cx)
     }
+}
+
+fn names_production(name: &str) -> bool {
+    name.to_lowercase().contains("prod")
 }
 
 fn port(text: &str) -> Option<u16> {

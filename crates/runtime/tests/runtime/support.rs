@@ -10,7 +10,7 @@ use tandem_core::{
     TlsMode, Workspace, WorkspaceId, WorkspaceStore,
 };
 use tandem_policy::Gate;
-use tandem_runtime::{Answers, Ids, Parts, Runtime};
+use tandem_runtime::{Answers, DataStore, Ids, Parts, Runtime};
 use tandem_testkit::FakeConnector;
 use tandem_testkit::connector_api::Connector;
 use tokio::runtime::Handle;
@@ -69,6 +69,11 @@ impl App {
     }
 
     pub fn on(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<FakeStore>) -> Self {
+        Self::over(handle, connector, store)
+    }
+
+    /// With a store that is more than the fake.
+    pub fn over(handle: &Handle, connector: Arc<dyn Connector>, store: Arc<dyn DataStore>) -> Self {
         let mut sources = store.sources().unwrap().readable;
         if sources.is_empty() {
             sources.push(stored(1, PasswordState::NotGiven));
@@ -270,7 +275,8 @@ pub fn selection(from: usize, to: usize) -> RunTarget {
 #[derive(Default)]
 pub struct FakeStore {
     pub sources: Mutex<BTreeMap<SourceId, Source>>,
-    pub passwords: Mutex<BTreeMap<SourceId, Secret>>,
+    /// Each with the login that it was given for, as in the real one.
+    pub passwords: Mutex<BTreeMap<SourceId, (SourceConfig, Secret)>>,
     pub disk: Mutex<Mood>,
     pub keychain: Mutex<Mood>,
     /// How often the keychain was asked for a password.
@@ -300,6 +306,8 @@ pub enum Mood {
     Refuses,
     IsFull,
     Panics,
+    /// It has written everything when it says that it has not. Only for tabs and layout.
+    FailsAfterwards,
     /// Does not answer before somebody opens it, and then it works.
     WaitsFor(Arc<Lock>),
 }
@@ -308,7 +316,7 @@ impl Mood {
     fn act(mood: &Mutex<Self>, error: StoreError) -> Result<(), StoreError> {
         let mood = mood.lock().unwrap().clone();
         match mood {
-            Self::Works => Ok(()),
+            Self::Works | Self::FailsAfterwards => Ok(()),
             Self::Refuses => Err(error),
             Self::IsFull => Err(StoreError::DiskFull),
             Self::Panics => panic!("the store panics, as the test asked, and says {MARKER}"),
@@ -379,8 +387,17 @@ impl FakeStore {
         self.history.lock().unwrap().push((sources, passwords));
     }
 
+    /// Whoever it was given for.
     pub fn stored_password(&self, source: SourceId) -> Option<Secret> {
-        self.passwords.lock().unwrap().get(&source).cloned()
+        let passwords = self.passwords.lock().unwrap();
+        passwords.get(&source).map(|(_, password)| password.clone())
+    }
+
+    /// For where the stored source leads, and without a word to anybody.
+    pub fn put_password(&self, source: SourceId, password: &str) {
+        let login = self.stored(source).unwrap().config;
+        let entry = (login, Secret::new(password));
+        self.passwords.lock().unwrap().insert(source, entry);
     }
 }
 
@@ -407,20 +424,29 @@ impl SourceStore for FakeStore {
         Ok(())
     }
 
-    fn save_password(&self, source: SourceId, password: &Secret) -> Result<(), StoreError> {
+    fn save_password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+        password: &Secret,
+    ) -> Result<(), StoreError> {
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
-        self.passwords
-            .lock()
-            .unwrap()
-            .insert(source, password.clone());
+        let entry = (login.clone(), password.clone());
+        self.passwords.lock().unwrap().insert(source, entry);
         self.remember();
         Ok(())
     }
 
-    fn password(&self, source: SourceId) -> Result<Option<Secret>, StoreError> {
+    fn password(
+        &self,
+        source: SourceId,
+        login: &SourceConfig,
+    ) -> Result<Option<Secret>, StoreError> {
         *self.asked.lock().unwrap() += 1;
         Mood::act(&self.keychain, StoreError::KeychainRefused)?;
-        Ok(self.stored_password(source))
+        let found = self.passwords.lock().unwrap().get(&source).cloned();
+        let found = found.filter(|(given_for, _)| given_for.is_same_login(login));
+        Ok(found.map(|(_, password)| password))
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
@@ -471,7 +497,10 @@ impl WorkspaceStore for FakeStore {
                 .unwrap()
                 .push((Instant::now(), now.clone()));
         }
-        Ok(())
+        match *self.disk.lock().unwrap() {
+            Mood::FailsAfterwards => Err(StoreError::NotWritable),
+            _ => Ok(()),
+        }
     }
 }
 

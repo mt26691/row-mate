@@ -61,10 +61,7 @@ impl Unreadable {
         Self {
             desk,
             buttons,
-            focus: Focus {
-                around: cx.focus_handle(),
-                first: cx.focus_handle(),
-            },
+            focus: Focus::new(cx),
             _events: events,
         }
     }

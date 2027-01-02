@@ -2,11 +2,12 @@
 
 use super::{
     Tree,
+    group::needs,
     key::{Key, Part},
     message::Message,
-    place::{Heights, ROW},
+    place::{HEADING, Heights, ROW},
     rows::{Mark, Row, What},
-    says::{self, AtEnd},
+    says::{self, AtEnd, Seen, Shown},
 };
 use crate::{
     parts,
@@ -20,7 +21,7 @@ use crate::{
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt,
     assets::IconName,
     base::ElementExt,
     component::{ActiveTheme, h_flex, v_flex},
@@ -67,13 +68,23 @@ impl Tree {
         let Some(row) = self.rows.get(at) else {
             return div().into_any_element();
         };
-        match &row.what {
-            What::Message(_, message) => self.draw_message(at, row, message, look, cx),
-            _ => self.draw_line(at, row, look, cx),
-        }
+        let element = match (&row.what, &self.rename) {
+            (What::Message(_, message), _) => self.draw_message(row, message, look, cx),
+            (What::Group(group), Some(rename)) if group.name.is_same(&rename.group) => {
+                self.draw_rename(row, rename, look, cx)
+            }
+            (What::Group(_) | What::Unusable(_, true), _) => div()
+                .w_full()
+                .border_t_1()
+                .border_color(theme::palette(cx).line)
+                .child(self.draw_line(row, HEADING - px(1.), look, cx))
+                .into_any_element(),
+            _ => self.draw_line(row, ROW, look, cx),
+        };
+        self.with_target(at, element, cx)
     }
 
-    fn draw_line(&self, at: usize, row: &Row, look: Look, cx: &Context<Self>) -> AnyElement {
+    fn draw_line(&self, row: &Row, height: Pixels, look: Look, cx: &Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let key = row.key();
         let id = match look.stuck {
@@ -90,7 +101,7 @@ impl Tree {
             })
             .test_support()
             .w_full()
-            .h(ROW)
+            .h(height)
             .pl(step(row.step) - px(LINE))
             .pr(px(12. - LINE))
             .gap(px(6.))
@@ -106,38 +117,59 @@ impl Tree {
             .when(!look.selected, |line| {
                 line.hover(|style| style.bg(palette.hover))
             });
-        let line = match quiet {
-            true => line.child(div().min_w_0().truncate().child(row.name())),
-            false => line
-                .children(self.arrow(at, row, cx))
+        let (line, seen) = if quiet {
+            let words = div().min_w_0().truncate().child(row.name());
+            (line.child(words), Seen::ALL)
+        } else {
+            let (name, name_as_drawn) = name(row, cx);
+            let (end, end_as_drawn) = match &row.what {
+                What::Group(group) if !group.needs.is_empty() => {
+                    (needs(group, palette), Shown::All)
+                }
+                _ => end(says::at_end(row, look.filtering), look.narrow, palette),
+            };
+            let line = line
+                .children(self.arrow(row, cx))
                 .children(icon(row, palette))
-                .child(name(row, cx))
+                .child(name)
                 .children(production(row, palette))
-                .children(end(says::at_end(row, look.filtering), look.narrow, palette)),
+                .children(end);
+            let seen = Seen {
+                name: name_as_drawn,
+                end: end_as_drawn,
+            };
+            (line, seen)
         };
-        line.on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |tree, event: &MouseDownEvent, window, cx| {
-                window.prevent_default();
-                tree.pressed(at, window, cx);
-                tree.open_menu(at, event.position, window, cx);
-            }),
-        )
-        .on_click(cx.listener(move |tree, event: &ClickEvent, window, cx| {
-            tree.clicked(at, event, window, cx);
-        }))
-        // It would lie over the menu, which opens where the mouse is.
-        .when(self.menu.is_none(), |line| {
-            let tree = cx.entity();
-            line.tooltip(move |window, cx| {
-                let lines = tree.read(cx).tip(&key);
-                parts::tip("schema-tip", lines, window, cx)
+        let line = line.when(self.is_held(row, cx), |line| line.opacity(0.5));
+        self.with_drag(line, row, cx)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let key = key.clone();
+                    move |tree, event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        if let Some(at) = tree.pressed(&key, window, cx) {
+                            tree.open_menu(at, event.position, window, cx);
+                        }
+                    }
+                }),
+            )
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |tree, event: &ClickEvent, window, cx| tree.clicked(&key, event, window, cx)
+            }))
+            // It would lie over the menu, which opens where the mouse is.
+            .when(self.menu.is_none(), |line| {
+                let tree = cx.entity();
+                line.tooltip(move |window, cx| {
+                    let lines = tree.read(cx).tip(&key, &seen);
+                    parts::tip("schema-tip", lines, window, cx)
+                })
             })
-        })
-        .into_any_element()
+            .into_any_element()
     }
 
-    fn accessible(
+    pub(super) fn accessible(
         &self,
         line: gpui_kit::Stateful<Div>,
         row: &Row,
@@ -145,7 +177,7 @@ impl Tree {
     ) -> gpui_kit::Stateful<Div> {
         let is_lost = self.branch_of(row).is_some_and(|branch| branch.is_lost());
         line.role(Role::TreeItem)
-            .aria_label(says::read_out(row, is_lost))
+            .aria_label(says::read_out(row, is_lost, look.filtering))
             .aria_level(row.level)
             .aria_position_in_set(row.place.0)
             .aria_size_of_set(row.place.1)
@@ -155,7 +187,7 @@ impl Tree {
     }
 
     /// The place before the name. Free if there is nothing to unfold, and not there for a column.
-    fn arrow(&self, at: usize, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
+    fn arrow(&self, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
         if matches!(row.what, What::Column(..)) {
             return None;
         }
@@ -167,20 +199,22 @@ impl Tree {
             true => IconName::ChevronDown,
             false => IconName::ChevronRight,
         };
+        let key = row.key();
         let arrow = place
             .id("arrow")
             // Easier to hit than what is seen.
             .child(
                 div()
-                    .id(SharedString::from(format!("arrow/{}", row.key().path())))
+                    .id(SharedString::from(format!("arrow/{}", key.path())))
                     .test_support()
                     .m(px(-5.))
                     .p(px(5.))
                     .child(parts::small(icon).text_color(theme::palette(cx).text_3))
                     .on_click(cx.listener(move |tree, _, window, cx| {
                         cx.stop_propagation();
-                        tree.pressed(at, window, cx);
-                        tree.fold(at, cx);
+                        if let Some(at) = tree.pressed(&key, window, cx) {
+                            tree.fold(at, cx);
+                        }
                     })),
             );
         Some(arrow.into_any_element())
@@ -188,7 +222,6 @@ impl Tree {
 
     fn draw_message(
         &self,
-        at: usize,
         row: &Row,
         message: &Message,
         look: Look,
@@ -246,7 +279,9 @@ impl Tree {
                     .mt(px(4.))
                     .children(self.draw_buttons(&key.path(), &message.buttons, cx)),
             )
-            .on_click(cx.listener(move |tree, _, window, cx| tree.pressed(at, window, cx)));
+            .on_click(cx.listener(move |tree, _, window, cx| {
+                tree.pressed(&key, window, cx);
+            }));
         element.into_any_element()
     }
 }
@@ -299,12 +334,13 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
         What::Part(_, Part::KeysAndIndexes) => small(IconName::Hash),
         What::Function(..) => function(),
         What::Type(..) => small(IconName::Braces),
-        What::Unusable(_) => Some(
+        What::Unusable(..) => Some(
             parts::small(IconName::TriangleAlert)
                 .text_color(palette.warning)
                 .into_any_element(),
         ),
-        What::Column(..)
+        What::Group(_)
+        | What::Column(..)
         | What::Key(..)
         | What::Index(..)
         | What::Partition(_)
@@ -313,23 +349,28 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
     }
 }
 
-fn name(row: &Row, cx: &App) -> Div {
+fn name(row: &Row, cx: &App) -> (Div, Shown) {
     let name = row.name();
     let marks: Vec<_> = marks_as_drawn(row);
     let words = parts::bold(&name, &marks);
+    let shown = Shown::As(name, words.layout().clone());
     let place = div().min_w(px(24.)).whitespace_nowrap().overflow_hidden();
-    match &row.what {
+    let place = match &row.what {
         What::Folder(..) | What::Part(..) | What::Extension(..) => place.text_ellipsis(),
         // Its table stands above it, and the end tells it from the others.
         What::Partition(_) => place.text_ellipsis_start(),
         _ => place.text_ellipsis_middle(),
     }
+    .when(matches!(row.what, What::Group(_)), |place| {
+        place.font_weight(FontWeight::SEMIBOLD)
+    })
     .when(matches!(row.what, What::Column(..)), |place| {
         place
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(tokens::size::META)
     })
-    .child(words)
+    .child(words);
+    (place, shown)
 }
 
 /// Behind the name of a source.
@@ -365,29 +406,29 @@ fn marks_as_drawn(row: &Row) -> Vec<std::ops::Range<usize>> {
 /// at the same time, and a name that does not quite fit has dots in it.
 const SOFT: f32 = 1e8;
 
-fn end(end: AtEnd, narrow: bool, palette: &Palette) -> Option<AnyElement> {
+fn end(end: AtEnd, narrow: bool, palette: &Palette) -> (Option<AnyElement>, Shown) {
     let place = div()
         .ml_auto()
         .whitespace_nowrap()
         .text_size(tokens::size::META)
         .text_color(palette.text_3);
-    let soft = |place: Div, words: SharedString| {
-        place
-            .flex_shrink(SOFT)
-            .min_w(px(40.))
-            .overflow_hidden()
-            .text_ellipsis()
-            .text_right()
-            .child(words)
-    };
-    Some(
-        match end {
-            AtEnd::Nothing => return None,
-            AtEnd::Word(_) | AtEnd::SoftWord(_) if narrow => return None,
-            AtEnd::Whole(words) => place.flex_none().child(words),
-            AtEnd::Word(word) => place.flex_none().child(word),
-            AtEnd::Soft(words) | AtEnd::SoftWord(words) => soft(place, words),
+    let (place, shown) = match end {
+        AtEnd::Nothing => return (None, Shown::All),
+        AtEnd::Word(_) | AtEnd::SoftWord(_) if narrow => return (None, Shown::Nothing),
+        AtEnd::Whole(words) => (place.flex_none().child(words), Shown::All),
+        AtEnd::Word(word) => (place.flex_none().child(word), Shown::All),
+        AtEnd::Soft(words) | AtEnd::SoftWord(words) => {
+            let drawn = StyledText::new(words.clone());
+            let shown = Shown::As(words, drawn.layout().clone());
+            let place = place
+                .flex_shrink(SOFT)
+                .min_w(px(40.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_right()
+                .child(drawn);
+            (place, shown)
         }
-        .into_any_element(),
-    )
+    };
+    (Some(place.into_any_element()), shown)
 }

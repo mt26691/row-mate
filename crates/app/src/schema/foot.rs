@@ -6,6 +6,7 @@ use super::{
     rows::{Branch, What},
 };
 use crate::{
+    commands::schema::CONTEXT,
     errors::foreign,
     strings::{form::Words, removing, schema as text},
     tabs::ago,
@@ -84,6 +85,9 @@ impl Tree {
                 ..Foot::default()
             });
         }
+        if let Some(foot) = self.foot_of_groups() {
+            return Some(foot);
+        }
         if self.is_filtering() {
             return self.foot_of_filter();
         }
@@ -115,7 +119,9 @@ impl Tree {
         if let Some(branch) = branch.filter(|branch| branch.is_lost()) {
             return Some(lost(branch, selected.and_then(|row| row.schema())));
         }
-        let nothing = self.turned.is_empty() && self.branches.iter().all(Branch::was_never_opened);
+        let nothing = self.turned.is_empty()
+            && !self.has_run
+            && self.branches.iter().all(Branch::was_never_opened);
         nothing.then(|| Foot {
             text: vec![text::NOTHING_CONNECTS.into()],
             ..Foot::default()
@@ -129,6 +135,8 @@ impl Tree {
         let says: Vec<_> = title.chain(words).collect();
         v_flex()
             .id("schema-foot")
+            // For the keys of what its button does.
+            .key_context(CONTEXT)
             .role(Role::Note)
             .aria_label(says.join(" "))
             .test_support()

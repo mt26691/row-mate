@@ -242,6 +242,14 @@ impl Masks {
         Self::sorted(names, rules)
     }
 
+    /// Whether every rule that the human has made here holds there too. Whatever they want ends in a rule, so nothing else
+    /// has to be compared. What a search has added, renamed or dropped is not theirs.
+    pub(crate) fn are_decided_in(&self, other: &Self) -> bool {
+        let is_theirs = |one: &&Arc<ColumnRule>| !matches!(one.rule, MaskRule::HadName { .. });
+        let mut theirs = self.rules.iter().filter(is_theirs);
+        self.names == other.names && theirs.all(|one| other.rule(&one.column) == Some(&one.rule))
+    }
+
     /// Of two for the same column, the last one counts.
     fn sorted(names: NameRule, mut rules: Vec<Arc<ColumnRule>>) -> Self {
         rules.reverse();

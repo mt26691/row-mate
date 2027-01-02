@@ -186,10 +186,16 @@ impl Tree {
         filter.search = None;
         let once_more = std::mem::take(&mut filter.once_more);
         let early = filter.early.take().filter(|_| !filter.moved);
+        // Nothing was found until somebody read another schema. The tree may have chosen a row since, but not the person.
+        let moved = filter.moved;
+        let has_hit = self.rows.iter().any(is_hit);
+        let was_on_none = !moved || matches!(self.selected_key(), None | Some(Key::Nothing));
         self.rebuild(cx);
         if let Some(early) = early {
             self.select_first_hit(cx);
             self.catch_up(early, cx);
+        } else if !has_hit && was_on_none && self.rows.iter().any(is_hit) {
+            self.select_first_hit(cx);
         }
         if typed {
             self.say_found_later(cx);
@@ -228,12 +234,6 @@ impl Tree {
     }
 
     fn select_first_hit(&mut self, cx: &mut Context<Self>) {
-        let is_hit = |row: &Row| {
-            matches!(
-                row.what,
-                What::Relation(..) | What::Function(..) | What::Type(..) | What::Extension(..)
-            )
-        };
         let first = self.rows.iter().position(is_hit);
         self.place.list.scroll_to(gpui_kit::ListOffset::default());
         self.select(first, cx);
@@ -273,19 +273,28 @@ impl Tree {
             return;
         };
         let had_focus = filter.field.focus_handle(cx).is_focused(window);
+        let mut goes_into = None;
         let goes_to = match (filter.moved, self.selected) {
             (true, Some(at)) => {
                 let way = rows::way_to(&self.rows, at);
                 let key = self.rows.get(at).map(Row::key);
+                let mut group = None;
                 for key in way {
-                    self.turned.set(&key, true);
+                    match &key {
+                        Key::Group(_) => group = Some(key),
+                        _ => self.turned.set(&key, true),
+                    }
                 }
+                goes_into = group;
                 key
             }
             _ => None,
         };
         let before = filter.before.clone();
         self.filter = None;
+        if let Some(Key::Group(group)) = goes_into {
+            self.change_folds(|folded| folded.retain(|one| one.key() != group), cx);
+        }
         self.rebuild(cx);
         // What was selected last may have been the sentence that nothing was found.
         let goes_to = goes_to.filter(|key| self.at(key).is_some()).or(before);
@@ -402,6 +411,13 @@ impl Tree {
             buttons: std::iter::once(clear).chain(not_read.button()).collect(),
         }
     }
+}
+
+fn is_hit(row: &Row) -> bool {
+    matches!(
+        row.what,
+        What::Relation(..) | What::Function(..) | What::Type(..) | What::Extension(..)
+    )
 }
 
 impl NotRead {

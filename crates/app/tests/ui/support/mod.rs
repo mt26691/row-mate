@@ -14,8 +14,9 @@ mod store;
 pub use store::MemoryStore;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Entity, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, Render, TestAppContext, VisualTestContext, Window, test::TestWindowExt,
+    AnyWindowHandle, App, AppContext, Decorations, ElementId, Entity, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, Render, TestAppContext, Tiling, VisualTestContext, Window,
+    test::TestWindowExt,
 };
 use std::{
     cell::Cell,
@@ -28,9 +29,9 @@ use tandem_app::{
     shell::{Shell, window_options},
 };
 use tandem_core::{
-    ClosedTab, Command, Environment, Layout, NoRun, PasswordState, PostgresConfig, Rejection,
-    Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, StoreError, Stored,
-    StoredAgents, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
+    ClosedTab, Command, Environment, GroupName, Layout, NoRun, PasswordState, PostgresConfig,
+    Rejection, Reply, Revision, RunId, SetAside, Side, Source, SourceConfig, SourceId, StoreError,
+    Stored, StoredAgents, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
     UnreadableSource, WindowPlace,
 };
 use tandem_runtime::{Ids, Parts, Runtime};
@@ -80,6 +81,17 @@ impl Given {
             password: PasswordState::NotGiven,
             group: None,
         });
+        self
+    }
+
+    /// The source that was given last stands in this group.
+    pub fn in_group(mut self, group: &str) -> Self {
+        let group = Some(GroupName::new(group).unwrap());
+        let last = SourceId::new(self.next_source().number() - 1);
+        match self.unreadable.last_mut().filter(|one| one.id == last) {
+            Some(source) => source.group = group,
+            None => self.sources.last_mut().unwrap().group = group,
+        }
         self
     }
 
@@ -349,6 +361,16 @@ impl Opened {
         result
     }
 
+    /// So many steps of the runtime and no more, and the interface hears nothing of it yet. This is how something comes
+    /// between the beginning of a save and its end.
+    pub fn begin(&self, steps: usize) {
+        self.tokio.block_on(async {
+            for _ in 0..steps {
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+
     /// As if the human had pulled at the edge of the window.
     pub fn resize(&self, cx: &mut TestAppContext, width: f32, height: f32) {
         let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height));
@@ -378,7 +400,16 @@ impl Opened {
         lets_go
     }
 
+    /// As on a desktop that leaves the title bar with its buttons to us.
+    pub fn draw_own_buttons(&self, cx: &mut TestAppContext) {
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        cx.simulate_window_decorations_change(self.window, client);
+    }
+
     pub fn is_open(&self, cx: &mut TestAppContext) -> bool {
+        self.settle(cx);
         cx.update_window(self.window, |_, _, _| ()).is_ok()
     }
 

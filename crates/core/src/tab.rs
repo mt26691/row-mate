@@ -60,6 +60,18 @@ impl Tab {
     pub fn name(&self) -> Option<&Hidden<String>> {
         self.title.as_ref().or(self.from_text.as_ref())
     }
+
+    /// Why this tab has no rows, now that the app has ended or the tab was closed. Without any text there is nothing
+    /// that could run again, so nobody is told to.
+    pub(crate) fn no_run_after(&self, why: NoRun) -> NoRun {
+        if self.text.chars().all(char::is_whitespace) {
+            NoRun::Never
+        } else if self.run.is_some() {
+            why
+        } else {
+            self.no_run
+        }
+    }
 }
 
 /// A tab that can be reopened, with everything in [`Tab`] but the rows of its run.

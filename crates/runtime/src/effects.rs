@@ -21,16 +21,14 @@ use crate::passwords::Passwords;
 use crate::results::{Memory, Rows, Store, report};
 use crate::run::{Job, Order};
 use crate::runtime::{DataStore, no_answer};
-use crate::saving::{Ask, Saving};
+use crate::saving::{Ask, OnDisk, Saving};
 use crate::sessions::Seat;
 
 pub(crate) enum Work {
     /// With the place for the rows if it has some.
     Effect(Effect, Option<Arc<Rows>>),
-    SaveAgain {
-        tabs: oneshot::Sender<StorageState>,
-        agents: oneshot::Sender<StorageState>,
-    },
+    SaveAgain(oneshot::Sender<StorageState>),
+    SaveAgentsAgain(oneshot::Sender<StorageState>),
     /// A part of the catalog of a source.
     Read(Wish),
     /// For a test of a source that is being changed. In the order of the effects, because it must not bring back one that
@@ -71,11 +69,15 @@ impl Effects {
         store: Arc<dyn DataStore>,
         memory: Arc<Memory>,
         catalogs: Catalogs,
+        on_disk: watch::Sender<OnDisk<StoredWorkspace>>,
     ) -> Self {
         let (workspaces, asked) = mpsc::unbounded_channel();
-        let save_workspaces = tokio::spawn(Saving::new(store.clone()).work(asked, reply.clone()));
+        let saving = Saving::new(store.clone(), Some(on_disk));
+        let save_workspaces = tokio::spawn(saving.work(asked, reply.clone()));
         let (agents, asked) = mpsc::unbounded_channel();
-        let save_agents = tokio::spawn(Saving::new(store.clone()).work(asked, reply.clone()));
+        // The workspace itself knows what the disk has of these.
+        let saving = Saving::new(store.clone(), None);
+        let save_agents = tokio::spawn(saving.work(asked, reply.clone()));
         let (disk, save_sources) = Disk::new(store.clone(), reply.clone());
         let (news, tell_news) = News::new(reply.clone());
         let (evicted, heard) = mpsc::unbounded_channel();
@@ -118,9 +120,11 @@ impl Effects {
                 work = asked.recv() => match work {
                     Some(Work::Effect(effect, rows)) => self.start(effect, rows),
                     // The helpers listen for as long as this exists.
-                    Some(Work::SaveAgain { tabs, agents }) => {
-                        let _ = self.workspaces.send(Ask::TryAgain(tabs));
-                        let _ = self.agents.send(Ask::TryAgain(agents));
+                    Some(Work::SaveAgain(answer)) => {
+                        let _ = self.workspaces.send(Ask::TryAgain(answer));
+                    }
+                    Some(Work::SaveAgentsAgain(answer)) => {
+                        let _ = self.agents.send(Ask::TryAgain(answer));
                     }
                     Some(Work::Read(wish)) => self.read(wish),
                     Some(Work::FindPassword { of, to, answer }) => {

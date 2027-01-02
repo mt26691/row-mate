@@ -7,8 +7,8 @@ use tandem_connector_api::{
 };
 use tandem_core::{
     Actor, AgentStore, AuditEntry, AuditLog, ClientId, ConnectCause, ConnectError, Effect, Secret,
-    Snapshot, Source, SourceConfig, SourceStore, StorageState, StoreError, TabText, Timestamp,
-    WorkspaceStore,
+    Snapshot, Source, SourceConfig, SourceStore, StorageState, StoreError, StoredWorkspace,
+    TabText, Timestamp, WorkspaceStore,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
@@ -20,6 +20,7 @@ use crate::connectors::{Connectors, Kind};
 use crate::effects::{Effects, Work};
 use crate::guard::{Broke, blocking, guard};
 use crate::results::{MEMORY_CAP, Memory, sweep};
+use crate::saving::OnDisk;
 use crate::{Answers, HumanResults, Ids, Pending, answers};
 
 /// A form waits this long for a connector that does not know when to stop. Connectors have limits of their own, which
@@ -53,6 +54,7 @@ pub struct Runtime {
     /// For what somebody wants to read once. Everything that is written goes through the effects, and they hold the store
     /// until the end. If this did too, it would stay locked after that.
     store: Weak<dyn DataStore>,
+    on_disk: watch::Receiver<OnDisk<StoredWorkspace>>,
     /// One text at a time is searched for statements. Of those that wait, only the newest is still wanted.
     splitting: Arc<Semaphore>,
     closer: Closer,
@@ -81,8 +83,9 @@ impl Runtime {
         let results = HumanResults::new(memory.clone());
         let catalogs = Catalogs::new(on, work.clone());
         let for_effects = catalogs.clone();
+        let (saved, on_disk) = watch::channel(None);
         on.spawn(async move {
-            let effects = Effects::new(reply, all, store, memory, for_effects);
+            let effects = Effects::new(reply, all, store, memory, for_effects, saved);
             effects.carry_out(waiting, end.closing.subscribe()).await;
             end.closed.send_replace(true);
         });
@@ -94,6 +97,7 @@ impl Runtime {
             catalogs,
             shared: watch::Sender::new(None),
             store: to_read,
+            on_disk,
             splitting: Arc::new(Semaphore::new(1)),
             closer,
         };
@@ -130,22 +134,31 @@ impl Runtime {
     }
 
     /// For a human who has made room on the disk and does not want to wait for the next try, which comes by itself a few
-    /// seconds after each error. Tries the tabs and what the human has decided about agents, and says if one of them is
-    /// still not saved. That also arrives as [`StorageChanged`](tandem_core::Command::StorageChanged) and as
-    /// [`AgentStorageChanged`](tandem_core::Command::AgentStorageChanged) if it is news. Dropping the answer stops nothing.
+    /// seconds after each error. Says what came of it, which also arrives as
+    /// [`StorageChanged`](tandem_core::Command::StorageChanged) if it is news. Dropping the answer stops nothing.
     pub fn save_again(&self) -> Pending<StorageState> {
+        self.ask_disk(Work::SaveAgain)
+    }
+
+    /// The same for what the human has decided about agents, which arrives as
+    /// [`AgentStorageChanged`](tandem_core::Command::AgentStorageChanged).
+    pub fn save_agents_again(&self) -> Pending<StorageState> {
+        self.ask_disk(Work::SaveAgentsAgain)
+    }
+
+    fn ask_disk(&self, work: fn(oneshot::Sender<StorageState>) -> Work) -> Pending<StorageState> {
         let broken = || StorageState::NotSaved(StoreError::NotWritable);
-        let (tabs, tabs_answered) = oneshot::channel();
-        let (agents, agents_answered) = oneshot::channel();
-        let _ = self.work.send(Work::SaveAgain { tabs, agents });
+        let (answer, answered) = oneshot::channel();
+        let _ = self.work.send(work(answer));
         Pending::start(&self.on, broken, async move {
-            let tabs = tabs_answered.await.unwrap_or_else(|_| broken());
-            let agents = agents_answered.await.unwrap_or_else(|_| broken());
-            match tabs {
-                StorageState::NotSaved(_) => tabs,
-                StorageState::Works => agents,
-            }
+            answered.await.unwrap_or_else(|_| broken())
         })
+    }
+
+    /// The last state of the tabs that the disk took. What the human has done since then is lost if the program ends and
+    /// cannot save it. `None` if nothing was saved since the start: then the disk has what was read from it.
+    pub fn saved_tabs(&self) -> Option<Arc<StoredWorkspace>> {
+        self.on_disk.borrow().clone()
     }
 
     /// What this agent has called last, the newest first and no more than `most`. After the end, nothing can be read.

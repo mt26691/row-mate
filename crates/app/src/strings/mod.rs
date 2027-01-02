@@ -6,6 +6,7 @@ pub mod editor;
 pub mod errors;
 pub mod form;
 pub mod grid;
+pub mod groups;
 pub mod numbers;
 pub mod password;
 pub mod progress;

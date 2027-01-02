@@ -767,9 +767,9 @@ fn a_mask_that_outlived_its_name_comes_back_open_and_one_that_has_it_does_not() 
     assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
 }
 
-/// What only opens something is lost with the app, and that does no harm.
+/// What only opens something is lost with the app. That is work, and no danger.
 #[test]
-fn what_was_opened_and_not_saved_is_no_reason_to_ask() {
+fn what_was_opened_and_not_saved_does_not_come_back() {
     let mut desk = Desk::with_agent();
     let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
     desk.system(failed).unwrap();
@@ -785,6 +785,31 @@ fn what_was_opened_and_not_saved_is_no_reason_to_ask() {
         token: None,
     })
     .unwrap();
+    assert_eq!(desk.comes_back(), []);
+    let lost = [Forgotten::Name("renamed".into()), Forgotten::Source(ONE)];
+    assert_eq!(desk.is_forgotten(), lost);
+}
+
+/// The next search finds out again that the column has another name.
+#[test]
+fn a_rule_that_follows_its_column_is_no_new_decision() {
+    let mut desk = Desk::with_agent();
+    let mask = desk.human(Command::SetMasks {
+        source: ONE,
+        columns: vec![(column(1, 1, "note"), MaskWish::Mask)],
+        seen: vec![],
+    });
+    let agents = saved(&mask.unwrap()).clone();
+    desk.system(Command::AgentsSaved(agents)).unwrap();
+    let remark = column(1, 1, "remark");
+    let found = MaskedColumn {
+        why: desk.policy(ONE).masks.reason(&remark).into_iter().collect(),
+        column: remark,
+    };
+    let applied = desk.columns_are_known(ONE, vec![found]);
+    let policies = &saved(&applied).policies;
+    assert_eq!(policies[&ONE].masks.columns().count(), 2, "by both names");
+    assert_eq!(desk.is_forgotten(), []);
     assert_eq!(desk.comes_back(), []);
 }
 
@@ -1025,4 +1050,88 @@ fn what_was_allowed_under_another_label_does_not_come_back_after_a_crash() {
         desk.human(change(next, config())).unwrap();
         assert_eq!(desk.agent_mode(ONE), AgentMode::Off, "{next:?}");
     }
+}
+
+/// The same for what opens something or only names it. Nobody is in danger, and still the human would have to do it again.
+#[test]
+fn what_else_was_decided_and_not_saved_is_named_until_it_is() {
+    let add = Command::AddClient {
+        name: "another".into(),
+        token: TokenHash::new([9; 32]),
+    };
+    let rename = Command::ChangeClient {
+        client: CLIENT,
+        name: "renamed".into(),
+        token: None,
+    };
+    let pause = |pause| Command::PauseAgents { pause };
+    let mode = |mode| set_mode(1, mode, false);
+    for (before, command, named) in [
+        (None, add, Forgotten::Client("another".into())),
+        (None, rename, Forgotten::Name("renamed".into())),
+        (Some(pause(true)), pause(false), Forgotten::Resume),
+        (
+            Some(mode(AgentMode::Off)),
+            mode(AgentMode::Draft),
+            Forgotten::Source(ONE),
+        ),
+    ] {
+        let mut desk = Desk::with_agent();
+        if let Some(before) = before {
+            let before = desk.human(before).unwrap();
+            let before = saved(&before).clone();
+            desk.system(Command::AgentsSaved(before)).unwrap();
+        }
+        assert_eq!(desk.is_forgotten(), []);
+        let decided = desk.human(command).unwrap();
+        assert!(decided.events.contains(&Event::AgentsChanged));
+        assert_eq!(desk.is_forgotten(), [named.clone()]);
+        assert_eq!(desk.comes_back(), []);
+
+        let failed = Command::AgentStorageChanged(StorageState::NotSaved(StoreError::DiskFull));
+        desk.system(failed).unwrap();
+        assert_eq!(desk.is_forgotten(), [named]);
+
+        let agents = saved(&decided).clone();
+        let is_saved = desk.system(Command::AgentsSaved(agents)).unwrap();
+        assert!(is_saved.events.contains(&Event::AgentsChanged));
+        assert_eq!(desk.is_forgotten(), []);
+    }
+}
+
+/// One line for a source, and the one that says more.
+#[test]
+fn a_source_that_agents_see_less_of_is_not_named_twice() {
+    let mut desk = Desk::with_agent();
+    desk.human(set_mode(1, AgentMode::Off, false)).unwrap();
+    assert_eq!(desk.comes_back(), [ComesBack::Source(ONE)]);
+    assert_eq!(desk.is_forgotten(), []);
+}
+
+/// The next start finds the rules of the source under its old label, and does not trust those that open something.
+#[test]
+fn a_column_that_is_shown_is_shown_no_more_if_only_the_new_label_is_saved() {
+    let mut desk = Desk::with_agent();
+    let show = desk.human(Command::SetMasks {
+        source: ONE,
+        columns: vec![(column(1, 1, "email"), MaskWish::Show)],
+        seen: vec![],
+    });
+    let agents = saved(&show.unwrap()).clone();
+    desk.system(Command::AgentsSaved(agents)).unwrap();
+    assert_eq!(desk.is_forgotten(), []);
+    let off = desk.human(set_mode(1, AgentMode::Off, false)).unwrap();
+    desk.system(Command::AgentsSaved(saved(&off).clone()))
+        .unwrap();
+    let Source { name, config, .. } = source(1);
+    desk.human(Command::ChangeSource {
+        source: ONE,
+        name,
+        environment: Environment::Production,
+        config,
+        password: PasswordChange::Keep,
+    })
+    .unwrap();
+    assert_eq!(desk.is_forgotten(), [Forgotten::Source(ONE)]);
+    assert_eq!(desk.comes_back(), []);
 }

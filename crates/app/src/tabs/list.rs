@@ -1,13 +1,12 @@
 //! All open and closed tabs under each other, with a field that finds one of them.
 
-use super::{
-    Mark, Tabs, ago,
-    find::{self, Findable},
-    how, names, newest_run,
-};
+use super::{Mark, Tabs, ago, how, names, newest_run};
 use crate::{
     commands::tabs as commands,
-    parts,
+    parts::{
+        self,
+        find::{self, Findable},
+    },
     strings::{
         ENTER, ESC,
         progress::Said,

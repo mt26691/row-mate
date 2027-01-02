@@ -7994,6 +7994,7 @@ dependencies = [
  "arrow",
  "async-trait",
  "getrandom 0.4.4",
+ "proptest",
  "serde",
  "serde_json",
  "sha2",

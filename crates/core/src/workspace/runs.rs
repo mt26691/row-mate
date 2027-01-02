@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use super::{Workspace, done, note, tab_mut};
 use crate::{
-    Applied, CancelReason, Effect, Event, Extent, Progress, Rejection, Reply, Run, RunEnd, RunId,
-    RunState, RunTarget, SessionState, Tally, TextRange, Timestamp,
+    Applied, CancelReason, Effect, Event, Extent, Progress, Rejection, Reply, Run, RunEnd,
+    RunError, RunId, RunState, RunTarget, SessionState, TabId, Tally, TextRange, Timestamp,
 };
 
 impl Workspace {
-    /// A tab has one active run and shows the rows of its newest one. So this waits for nothing: it is refused while
-    /// another run works, and it ends one that is only paused.
+    /// A tab has one active run. So this waits for nothing: it is refused while another run works, and it ends one that
+    /// is only paused. Rows that are there stay until this run has an answer, see [`Self::rows_before`].
     pub(super) fn run_tab(&mut self, mut run: Run) -> Result<Applied, Rejection> {
         let target = match run.target {
             RunTarget::AtCursor(at) => TextRange::new(at, at),
@@ -31,12 +31,14 @@ impl Workspace {
 
         let mut applied = done(None, None);
         if let Some(before) = before {
-            self.let_go(
-                before,
-                CancelReason::RunByHuman,
-                run.created_at,
-                &mut applied,
-            );
+            let (reason, at) = (CancelReason::RunByHuman, run.created_at);
+            // One without rows leaves those alone that are still there from the run before it.
+            if self.run(before).is_some_and(|run| has_rows(run)) {
+                self.stop(before, reason, at, &mut applied);
+                self.before.insert(run.tab, before);
+            } else {
+                self.let_go(before, reason, at, &mut applied);
+            }
         }
         self.behind.remove(&run.tab);
         // If only the password is another one now, the runtime could not know it by itself.
@@ -64,6 +66,15 @@ impl Workspace {
         self.stop(id, reason, at, applied);
         if let Some(run) = self.runs.get_mut(&id)
             && is_over(run)
+        {
+            drop_rows(run, applied);
+        }
+    }
+
+    /// The rows that this tab still showed of an earlier run go.
+    pub(super) fn let_go_of_rows_before(&mut self, tab: TabId, applied: &mut Applied) {
+        if let Some(before) = self.before.remove(&tab)
+            && let Some(run) = self.runs.get_mut(&before)
         {
             drop_rows(run, applied);
         }
@@ -137,7 +148,12 @@ impl Workspace {
         let before = known(run);
         run.learn(progress, at);
         let event = (known(run) != before).then(|| changed(run));
-        Ok(done(event, None))
+        let (tab, has_rows) = (run.tab, has_rows(run));
+        let mut applied = done(event, None);
+        if has_rows && self.shows(tab, id) {
+            self.let_go_of_rows_before(tab, &mut applied);
+        }
+        Ok(applied)
     }
 
     pub(super) fn run_finished(
@@ -149,12 +165,15 @@ impl Workspace {
     ) -> Result<Applied, Rejection> {
         let run = Arc::make_mut(self.active_run_mut(id)?);
         run.tally = run.tally.or_more(tally);
+        let answered = has_rows(run) || is_answer(&end);
         run.finish(end, at);
+        let tab = run.tab;
         let mut applied = done([changed(run)], None);
-        let shown = self.tabs.iter().any(|tab| tab.run == Some(id));
-        if let Some(run) = self.runs.get_mut(&id)
-            && !shown
-        {
+        if self.shows(tab, id) {
+            if answered {
+                self.let_go_of_rows_before(tab, &mut applied);
+            }
+        } else if let Some(run) = self.runs.get_mut(&id) {
             drop_rows(run, &mut applied);
         }
         Ok(applied)
@@ -166,7 +185,14 @@ impl Workspace {
             return Ok(done(None, None));
         }
         Arc::make_mut(run).evicted = true;
-        Ok(done([changed(run)], None))
+        let applied = done([changed(run)], None);
+        self.before.retain(|_, before| *before != id);
+        Ok(applied)
+    }
+
+    /// Whether this is the newest run of the tab.
+    fn shows(&self, tab: TabId, run: RunId) -> bool {
+        self.tab(tab).is_some_and(|tab| tab.run == Some(run))
     }
 
     fn active_run_mut(&mut self, id: RunId) -> Result<&mut Arc<Run>, Rejection> {
@@ -181,6 +207,26 @@ impl Workspace {
 
 fn is_over(run: &Run) -> bool {
     matches!(run.state, RunState::Finished(_))
+}
+
+fn has_rows(run: &Run) -> bool {
+    run.tally.rows > 0 && !run.evicted
+}
+
+/// Whether the server said something about the statement. Otherwise nothing is known that the earlier rows could
+/// contradict.
+fn is_answer(end: &RunEnd) -> bool {
+    match end {
+        RunEnd::Succeeded(_) | RunEnd::Failed(RunError::Database(_)) => true,
+        RunEnd::Failed(
+            RunError::Connect(_)
+            | RunError::ConnectionLost
+            | RunError::Refused(_)
+            | RunError::Broken,
+        )
+        | RunEnd::Cancelled(_)
+        | RunEnd::Abandoned(_) => false,
+    }
 }
 
 fn drop_rows(run: &mut Arc<Run>, applied: &mut Applied) {

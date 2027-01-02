@@ -14,6 +14,7 @@ mod passwords;
 mod questions;
 mod removing;
 mod reports;
+mod restarts;
 mod runs;
 mod saving;
 mod sessions;

@@ -209,6 +209,15 @@ fn app_1_what_a_crash_leaves_is_in_nobodys_way() {
 }
 
 /// It still waits for its server when the next one starts.
+/// A form that is filled in and not saved asks first. By keyboard, because the driver gets no answer from an app that has
+/// ended.
+fn quit_without_saving(app: &mut App) {
+    app.press("ctrl+q");
+    app.until("id:quit-all-the-same");
+    app.press("shift+Tab");
+    app.press("Return");
+}
+
 #[test]
 #[ignore = "run scripts/prove.sh"]
 fn app_1_a_start_right_after_quitting_is_a_new_one() {
@@ -221,7 +230,7 @@ fn app_1_a_start_right_after_quitting_is_a_new_one() {
     );
     first.drive("click id:form-test");
     let _guest = server.guests.recv_timeout(Duration::from_secs(30)).unwrap();
-    first.press("ctrl+q");
+    quit_without_saving(&mut first);
     let mut next = App::start_in(&home, |_| {});
     next.until("id:sidebar");
     assert!(first.end().success(), "{}", first.stderr());
@@ -388,7 +397,7 @@ fn a_server_that_does_not_answer_holds_up_no_end_and_is_let_go() {
         let started = Instant::now();
         match signal {
             true => app.terminate(),
-            false => app.press("ctrl+q"),
+            false => quit_without_saving(&mut app),
         }
         assert!(app.end().success(), "{}", app.stderr());
         assert!(started.elapsed() < END, "{:?}", started.elapsed());

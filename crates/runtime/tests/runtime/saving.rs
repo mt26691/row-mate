@@ -225,6 +225,35 @@ async fn the_human_can_ask_for_another_try_and_hears_what_came_of_it() {
     assert_eq!(store.last_text(), "more");
 }
 
+/// The interface names the tabs that are not in it before the human quits, so it must not say more than the disk has.
+#[tokio::test(start_paused = true)]
+async fn only_what_the_disk_took_counts_as_saved() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    let saved = |app: &App| {
+        let saved = app.runtime().saved_tabs();
+        saved.map(|saved| saved.tabs[0].text.to_string())
+    };
+    sleep(ms(1)).await;
+    assert_eq!(saved(&app), None, "the start only asks the disk");
+    app.types("first");
+    sleep(ms(499)).await;
+    assert_eq!(saved(&app), None);
+    sleep(ms(2)).await;
+    assert_eq!(saved(&app).as_deref(), Some("first"));
+
+    store.set_disk(Mood::IsFull);
+    app.types("second");
+    sleep(ms(7_000)).await;
+    assert_eq!(app.runtime().save_again().await, FULL);
+    assert_eq!(saved(&app).as_deref(), Some("first"));
+
+    store.set_disk(Mood::Works);
+    assert_eq!(app.runtime().save_again().await, StorageState::Works);
+    let now = saved(&app);
+    assert_eq!(now.as_deref(), Some("second"), "as soon as it says so");
+}
+
 #[tokio::test]
 async fn a_store_that_panics_is_trouble_like_any_other() {
     let store = Arc::new(FakeStore::default());
@@ -279,6 +308,54 @@ async fn a_disk_that_does_not_answer_is_told_and_holds_up_nobody() {
     }
     assert_eq!(store.last_text(), "key 9999");
     assert_eq!(app.storage().await, [NOT_WRITABLE, StorageState::Works]);
+}
+
+/// No second try can begin before the first one ends. Whoever asks for it meanwhile is told what is known when patience
+/// ends, and not when the disk answers, which can be never.
+#[tokio::test]
+async fn who_asks_for_a_try_while_one_hangs_gets_an_answer_too() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    assert_eq!(app.runtime().save_again().await, StorageState::Works);
+    let lock = Arc::new(Lock::default());
+    let _open = OpenInTheEnd(lock.clone());
+    store.set_disk(Mood::WaitsFor(lock.clone()));
+    app.types("typed");
+    let start = Instant::now();
+    lock.reached().await;
+    for _ in 0..2 {
+        let both = [app.runtime().save_again(), app.runtime().save_again()];
+        for again in both {
+            assert_eq!(timeout(ms(20_000), again).await, Ok(NOT_WRITABLE));
+        }
+    }
+    assert!(start.elapsed() < ms(8_000), "{:?}", start.elapsed());
+
+    store.set_disk(Mood::Works);
+    lock.open();
+    while app.runtime().save_again().await != StorageState::Works {
+        assert!(start.elapsed() < ms(12_000), "the disk works again");
+    }
+    assert_eq!(store.last_text(), "typed");
+}
+
+/// Then the file does not hold what it held after the last save that worked, and only who reads it again knows that.
+#[tokio::test(start_paused = true)]
+async fn an_error_after_the_text_was_written_does_not_stay_for_ever() {
+    let store = Arc::new(FakeStore::default());
+    let mut app = app(&store);
+    app.types("first");
+    sleep(ms(501)).await;
+    store.set_disk(Mood::FailsAfterwards);
+    app.types("second");
+    sleep(ms(501)).await;
+    assert_eq!(app.storage().await, [NOT_WRITABLE]);
+    assert_eq!(store.last_text(), "second", "it got there");
+    store.set_disk(Mood::Works);
+    app.types("third");
+    assert_eq!(app.runtime().save_again().await, StorageState::Works);
+    assert_eq!(store.last_text(), "third");
+    assert!(!*store.misled.lock().unwrap());
 }
 
 #[derive(Clone, Copy, Debug)]

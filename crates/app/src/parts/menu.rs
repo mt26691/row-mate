@@ -7,8 +7,9 @@ use crate::{
     theme::{self, tokens},
 };
 use gpui_kit::{
-    Anchored, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement,
-    ParentElement, Pixels, Point, SharedString, Styled, Subscription, Window, anchored,
+    Anchored, AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Subscription,
+    Window, anchored,
     component::{
         h_flex,
         menu::{PopupMenu, PopupMenuItem},
@@ -63,8 +64,23 @@ impl OpenMenu {
         let menu = anchored()
             .when_some(self.at, Anchored::position)
             .snap_to_window_with_margin(px(8.))
-            .child(self.menu.clone());
+            .child(div().relative().child(self.menu.clone()).child(Edge));
         deferred(menu).with_priority(1).into_any_element()
+    }
+}
+
+/// The kit draws its own line around a menu, and in dark it can hardly be seen. This one lies over it.
+#[derive(IntoElement)]
+struct Edge;
+
+impl RenderOnce for Edge {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset(px(-1.))
+            .border_1()
+            .border_color(theme::palette(cx).line_strong)
+            .rounded(tokens::radius::CARD)
     }
 }
 
@@ -82,6 +98,26 @@ pub(crate) fn entry(label: impl Into<SharedString>, command: &'static Command) -
     .accessibility_label(label)
 }
 
+/// An entry with quiet words at its end, such as how old something is.
+pub(crate) fn with_end(label: impl Into<SharedString>, end: Option<String>) -> PopupMenuItem {
+    let (label, end) = (label.into(), end.map(SharedString::from));
+    let says = match &end {
+        Some(end) => format!("{label}, {end}").into(),
+        None => label.clone(),
+    };
+    PopupMenuItem::element(move |_, cx| {
+        line()
+            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .children(end.clone().map(|end| {
+                div()
+                    .text_size(tokens::size::META)
+                    .text_color(theme::palette(cx).text_3)
+                    .child(end)
+            }))
+    })
+    .accessibility_label(says)
+}
+
 /// The content of an entry, in the sizes of the design.
 pub(crate) fn line() -> gpui_kit::Div {
     h_flex()
@@ -90,6 +126,23 @@ pub(crate) fn line() -> gpui_kit::Div {
         .gap(px(8.))
         .text_size(tokens::size::BODY)
         .line_height(relative(1.5))
+}
+
+/// The name of the entries below it, up to the next one. Nobody can choose it, and the arrow keys go past it.
+pub(crate) fn heading(name: impl Into<SharedString>) -> PopupMenuItem {
+    let name = name.into();
+    PopupMenuItem::element({
+        let name = name.clone();
+        move |_, cx| {
+            line()
+                .text_size(tokens::size::META)
+                .text_color(theme::palette(cx).text_2)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(div().min_w_0().truncate().child(name.clone()))
+        }
+    })
+    .accessibility_label(name)
+    .disabled(true)
 }
 
 /// Words at the foot that nobody can choose.

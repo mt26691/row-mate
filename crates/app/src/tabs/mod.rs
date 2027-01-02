@@ -24,7 +24,6 @@
 
 mod bar;
 mod cover;
-mod find;
 mod fit;
 mod forms;
 mod list;
@@ -174,6 +173,14 @@ impl Tabs {
     /// Of the side that the person works on.
     fn top(&self, cx: &App) -> Place {
         self.top_of(self.side(cx), cx)
+    }
+
+    /// The tab that the person has before them. `None` if that is something else, such as a form.
+    pub(crate) fn seen(&self, cx: &App) -> Option<TabId> {
+        match self.top(cx) {
+            Place::Tab(tab) => Some(tab),
+            Place::Form(_) | Place::Start | Place::Nothing => None,
+        }
     }
 
     fn top_of(&self, side: Side, cx: &App) -> Place {
@@ -625,6 +632,7 @@ impl Tabs {
         let Some(side) = side else {
             return;
         };
+        self.remember_field(side, window, cx);
         self.bring_form_up(side, place, cx);
         self.desk.update(cx, |desk, cx| {
             let bring = |layout: &mut Layout| {
@@ -660,8 +668,26 @@ impl Tabs {
         }
     }
 
+    /// Closes it, or asks first if something in it would be lost for good.
     fn close(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        let (top, in_bar) = (self.top(cx), self.in_bar(window, cx).is_some());
+        let in_bar = self.in_bar(window, cx).is_some();
+        if let Place::Form(form) = place
+            && self.ask_to_close(form, in_bar, window, cx)
+        {
+            return;
+        }
+        self.close_now(place, in_bar, window, cx);
+    }
+
+    /// `in_bar` is whether somebody walks along the bar with the keys.
+    fn close_now(
+        &mut self,
+        place: Place,
+        in_bar: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.top(cx);
         match place {
             Place::Tab(tab) => {
                 let command = Command::CloseTab { tab };
@@ -865,6 +891,24 @@ fn how(mark: Mark, run: &Run) -> String {
 /// What a tab is called in the words of another one.
 pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
     Some(names::of(workspace.tab(tab)?, workspace))
+}
+
+/// The same for a source. Nothing tells two of one name apart, here as in the sidebar.
+pub(crate) fn source_in_words(source: SourceId, workspace: &Workspace) -> Option<String> {
+    Some(text::quoted(&names::source_name(workspace, source)?))
+}
+
+/// The same in a sentence, where nobody may take it for another one. The tab may be closed.
+pub(crate) fn in_words(tab: &Tab, workspace: &Workspace) -> String {
+    match names::of_open(workspace).remove(&tab.id) {
+        Some(Name {
+            text: name,
+            source: Some(source),
+            ..
+        }) => text::on_source(&name, &source),
+        Some(name) => text::quoted(&name.text),
+        None => text::which_is_closed(&names::of(tab, workspace)),
+    }
 }
 
 fn newest_run(workspace: &Workspace, tab: TabId) -> Option<&std::sync::Arc<Run>> {

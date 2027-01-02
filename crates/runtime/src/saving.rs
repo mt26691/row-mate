@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tandem_core::{Command, StorageState, StoreError, StoredAgents, StoredWorkspace, WorkspaceId};
 use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
 use crate::answers::Reply;
@@ -99,15 +99,21 @@ pub(crate) enum Ask<T> {
     TryAgain(oneshot::Sender<StorageState>),
 }
 
+/// What the file held after the last time that saving worked. `None` if it has not worked since the start.
+pub(crate) type OnDisk<T> = Option<Arc<T>>;
+
 /// There is one workspace until TAB-5. Two would need one of these each, because only the newest state is kept here.
 pub(crate) struct Saving<T> {
     store: Arc<dyn DataStore>,
     newest: Option<Arc<T>>,
     /// What the file holds. `None` if that is not known, as at the start and after an error.
     stored: Option<Arc<T>>,
+    /// The same for the interface, if it wants to know it, and an error takes nothing back: it changes nothing in the
+    /// file.
+    on_disk: Option<watch::Sender<OnDisk<T>>>,
     /// When to save next.
     due: Option<Instant>,
-    /// Those who get their answer from the next try.
+    /// Those who get their answer from the next try, or when patience with this one ends.
     waiting: Vec<oneshot::Sender<StorageState>>,
     running: Option<Save<T>>,
     state: StorageState,
@@ -127,11 +133,12 @@ struct Save<T> {
 }
 
 impl<T: Saved> Saving<T> {
-    pub fn new(store: Arc<dyn DataStore>) -> Self {
+    pub fn new(store: Arc<dyn DataStore>, on_disk: Option<watch::Sender<OnDisk<T>>>) -> Self {
         Self {
             store,
             newest: None,
             stored: None,
+            on_disk,
             due: T::TRIED_AT_START.then(Instant::now),
             waiting: Vec::new(),
             running: None,
@@ -235,8 +242,11 @@ impl<T: Saved> Saving<T> {
             Ok(()) => {
                 self.state = StorageState::Works;
                 if let Some(saved) = of {
-                    self.stored = Some(saved.clone());
-                    self.untold = T::is_saved(saved);
+                    if let Some(on_disk) = &self.on_disk {
+                        on_disk.send_replace(Some(saved.clone()));
+                    }
+                    self.untold = T::is_saved(saved.clone());
+                    self.stored = Some(saved);
                 }
                 if !self.is_unsaved() && self.waiting.is_empty() {
                     self.due = None;
@@ -262,7 +272,9 @@ impl<T: Saved> Saving<T> {
             return;
         };
         save.late = None;
-        let waiting = take(&mut save.waiting);
+        let mut waiting = take(&mut save.waiting);
+        // The next try cannot begin either.
+        waiting.append(&mut self.waiting);
         tracing::warn!("the disk does not answer");
         self.state = StorageState::NotSaved(StoreError::NotWritable);
         self.answer(waiting);

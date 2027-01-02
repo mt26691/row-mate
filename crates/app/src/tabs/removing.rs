@@ -169,6 +169,10 @@ impl Tabs {
         self.list = None;
         self.removing.drop_question(source);
         let at = self.top(cx);
+        // Who asks for something else has not closed the form.
+        if let Place::Form(form) = at {
+            self.drop_question_of_form(form);
+        }
         self.removing.questions.push(Open {
             source,
             failed,
