@@ -2,9 +2,10 @@
 
 use super::{
     Tree,
+    group::needs,
     key::{Key, Part},
     message::Message,
-    place::{Heights, ROW},
+    place::{HEADING, Heights, ROW},
     rows::{Mark, Row, What},
     says::{self, AtEnd},
 };
@@ -67,13 +68,30 @@ impl Tree {
         let Some(row) = self.rows.get(at) else {
             return div().into_any_element();
         };
-        match &row.what {
-            What::Message(_, message) => self.draw_message(at, row, message, look, cx),
-            _ => self.draw_line(at, row, look, cx),
-        }
+        let element = match (&row.what, &self.rename) {
+            (What::Message(_, message), _) => self.draw_message(at, row, message, look, cx),
+            (What::Group(group), Some(rename)) if group.name.is_same(&rename.group) => {
+                self.draw_rename(row, rename, look, cx)
+            }
+            (What::Group(_) | What::Unusable(_, true), _) => div()
+                .w_full()
+                .border_t_1()
+                .border_color(theme::palette(cx).line)
+                .child(self.draw_line(at, row, HEADING - px(1.), look, cx))
+                .into_any_element(),
+            _ => self.draw_line(at, row, ROW, look, cx),
+        };
+        self.with_target(at, element, cx)
     }
 
-    fn draw_line(&self, at: usize, row: &Row, look: Look, cx: &Context<Self>) -> AnyElement {
+    fn draw_line(
+        &self,
+        at: usize,
+        row: &Row,
+        height: Pixels,
+        look: Look,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let palette = theme::palette(cx);
         let key = row.key();
         let id = match look.stuck {
@@ -90,7 +108,7 @@ impl Tree {
             })
             .test_support()
             .w_full()
-            .h(ROW)
+            .h(height)
             .pl(step(row.step) - px(LINE))
             .pr(px(12. - LINE))
             .gap(px(6.))
@@ -113,31 +131,36 @@ impl Tree {
                 .children(icon(row, palette))
                 .child(name(row, cx))
                 .children(production(row, palette))
-                .children(end(says::at_end(row, look.filtering), look.narrow, palette)),
+                .children(match &row.what {
+                    What::Group(group) if !group.needs.is_empty() => needs(group, palette),
+                    _ => end(says::at_end(row, look.filtering), look.narrow, palette),
+                }),
         };
-        line.on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |tree, event: &MouseDownEvent, window, cx| {
-                window.prevent_default();
-                tree.pressed(at, window, cx);
-                tree.open_menu(at, event.position, window, cx);
-            }),
-        )
-        .on_click(cx.listener(move |tree, event: &ClickEvent, window, cx| {
-            tree.clicked(at, event, window, cx);
-        }))
-        // It would lie over the menu, which opens where the mouse is.
-        .when(self.menu.is_none(), |line| {
-            let tree = cx.entity();
-            line.tooltip(move |window, cx| {
-                let lines = tree.read(cx).tip(&key);
-                parts::tip("schema-tip", lines, window, cx)
+        let line = line.when(self.is_held(row, cx), |line| line.opacity(0.5));
+        self.with_drag(line, row, cx)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |tree, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    tree.pressed(at, window, cx);
+                    tree.open_menu(at, event.position, window, cx);
+                }),
+            )
+            .on_click(cx.listener(move |tree, event: &ClickEvent, window, cx| {
+                tree.clicked(at, event, window, cx);
+            }))
+            // It would lie over the menu, which opens where the mouse is.
+            .when(self.menu.is_none(), |line| {
+                let tree = cx.entity();
+                line.tooltip(move |window, cx| {
+                    let lines = tree.read(cx).tip(&key);
+                    parts::tip("schema-tip", lines, window, cx)
+                })
             })
-        })
-        .into_any_element()
+            .into_any_element()
     }
 
-    fn accessible(
+    pub(super) fn accessible(
         &self,
         line: gpui_kit::Stateful<Div>,
         row: &Row,
@@ -145,7 +168,7 @@ impl Tree {
     ) -> gpui_kit::Stateful<Div> {
         let is_lost = self.branch_of(row).is_some_and(|branch| branch.is_lost());
         line.role(Role::TreeItem)
-            .aria_label(says::read_out(row, is_lost))
+            .aria_label(says::read_out(row, is_lost, look.filtering))
             .aria_level(row.level)
             .aria_position_in_set(row.place.0)
             .aria_size_of_set(row.place.1)
@@ -299,12 +322,13 @@ fn icon(row: &Row, palette: &Palette) -> Option<AnyElement> {
         What::Part(_, Part::KeysAndIndexes) => small(IconName::Hash),
         What::Function(..) => function(),
         What::Type(..) => small(IconName::Braces),
-        What::Unusable(_) => Some(
+        What::Unusable(..) => Some(
             parts::small(IconName::TriangleAlert)
                 .text_color(palette.warning)
                 .into_any_element(),
         ),
-        What::Column(..)
+        What::Group(_)
+        | What::Column(..)
         | What::Key(..)
         | What::Index(..)
         | What::Partition(_)
@@ -324,6 +348,9 @@ fn name(row: &Row, cx: &App) -> Div {
         What::Partition(_) => place.text_ellipsis_start(),
         _ => place.text_ellipsis_middle(),
     }
+    .when(matches!(row.what, What::Group(_)), |place| {
+        place.font_weight(FontWeight::SEMIBOLD)
+    })
     .when(matches!(row.what, What::Column(..)), |place| {
         place
             .font_family(cx.theme().mono_font_family.clone())

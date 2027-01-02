@@ -6,6 +6,7 @@ use super::{
     rows::{Branch, What},
 };
 use crate::{
+    commands::schema::CONTEXT,
     errors::foreign,
     strings::{form::Words, removing, schema as text},
     tabs::ago,
@@ -84,6 +85,9 @@ impl Tree {
                 ..Foot::default()
             });
         }
+        if let Some(foot) = self.foot_of_groups() {
+            return Some(foot);
+        }
         if self.is_filtering() {
             return self.foot_of_filter();
         }
@@ -129,6 +133,8 @@ impl Tree {
         let says: Vec<_> = title.chain(words).collect();
         v_flex()
             .id("schema-foot")
+            // For the keys of what its button does.
+            .key_context(CONTEXT)
             .role(Role::Note)
             .aria_label(says.join(" "))
             .test_support()

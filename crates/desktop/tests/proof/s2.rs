@@ -10,6 +10,7 @@
 //! | APP-5: a damaged file | `app_5_a_damaged_file_is_set_aside_and_the_window_says_where` in `life.rs` |
 //! | SRC-2: a removed source takes its entry out of the keychain, which this display does not have | `a_source_goes_with_its_password_its_runs_and_its_connections` in `runtime` |
 //! | SRC-2: a stored source that this version does not understand | `unreadable.rs` in the tests of `app` |
+//! | SRC-8: every way to change groups, by keyboard and mouse, each with Undo | `groups.rs` in the tests of `app` |
 //! | SCH-1: every state of the tree, every key and the mouse | `schema.rs` in the tests of `app`, and its pictures in the example `look` |
 //! | SCH-1: 5,000 tables in frames of 16 ms | the example `measure` of `app`, with `tree` |
 //! | TAB-2: a power cut in the middle of saving | `going_on.rs` in `store` |
@@ -414,4 +415,105 @@ async fn src_2_and_3_a_source_is_changed_asked_for_its_password_and_removed() {
         app.photograph(&format!("src-2-goes-on-{cell}"));
         app.drive("key ctrl-shift-tab");
     }
+}
+
+/// The tree as a screen reader says it, folded groups with `>`.
+fn tree(app: &mut App) -> Vec<String> {
+    let line = |row: Value| match (label(&row), row["expanded"].as_bool()) {
+        (says, Some(false)) if says.contains(", group, ") => format!("> {says}"),
+        (says, _) => says,
+    };
+    let rows = elements(app, "role:treeitem");
+    rows.into_iter().map(line).collect()
+}
+
+#[tokio::test]
+#[ignore = "run scripts/prove.sh S2"]
+async fn src_8_sources_stand_in_groups_and_none_is_lost() {
+    /// This one is a rehearsal on production, and it is among the harmless ones.
+    const REHEARSAL: &str = "role:treeitem label:\"refund-rehearsal, Production\"";
+    const APART: [&str; 5] = [
+        "checkout_dev",
+        "> prod, group, 1 source",
+        "test, group, 2 sources",
+        "staging-primary",
+        "refund-rehearsal, Production",
+    ];
+    let db = Database::on(18).await;
+    let address = address(&db.login());
+    let home = new_home();
+    let mut app = App::start_in(&home, |_| {});
+
+    // In the form, with the keyboard, and then with the mouse.
+    app.add_source("checkout_dev", &address);
+    app.fill_form("prod-primary", &address);
+    app.drive("click id:form-environment-3");
+    app.drive("click id:group");
+    app.drive("type prod");
+    app.photograph("src-8-form");
+    app.drive("key enter");
+    app.drive("click id:form-save");
+    app.until("id:form-added");
+    app.add_source("staging-primary", &address);
+    app.drive("key secondary-1 home down secondary-g");
+    app.until("id:group-choose");
+    app.drive("type test");
+    app.photograph("src-8-choose");
+    app.drive("key enter");
+    app.until("id:group/test");
+    app.fill_form("refund-rehearsal", &address);
+    app.drive("click id:form-environment-3");
+    app.drive("click id:form-save");
+    app.until("id:form-added");
+    app.drive(&format!("drag {REHEARSAL} to id:group/test"));
+    app.until_says("id:schema-foot", "refund-rehearsal is in test now");
+    app.drive("click id:group/prod");
+    assert_eq!(tree(&mut app), APART);
+    app.photograph("src-8-groups");
+
+    thread::sleep(TYPED_BEFORE);
+    app.signal("KILL");
+    app.end();
+    let mut app = App::start_in(&home, |_| {});
+    app.until("id:group/prod");
+    assert_eq!(tree(&mut app), APART, "the same groups, folded as before");
+    app.until_says("id:schema-foot", "Nothing connects until you open a source");
+
+    for again in [true, false] {
+        app.drive("click id:group/test");
+        app.drive("key shift-f6");
+        app.until("id:group-name");
+        app.drive("type prod");
+        app.until_says("id:group-name-note", "prod exists already.");
+        app.photograph("src-8-exists");
+        app.drive("key enter");
+        app.until_says("id:schema-foot", "“test” is part of “prod” now.");
+        assert_eq!(tree(&mut app), ["checkout_dev", "> prod, group, 3 sources"]);
+        app.photograph("src-8-together");
+        if again {
+            app.drive("key secondary-z");
+            app.until("id:group/test");
+            // The click before the new name has folded it.
+            app.drive("click id:group/test");
+            assert_eq!(tree(&mut app), APART);
+        }
+    }
+
+    thread::sleep(TYPED_BEFORE);
+    app.signal("KILL");
+    app.end();
+    let mut app = App::start_in(&home, |_| {});
+    app.until("id:group/prod");
+    app.drive("click id:group/prod");
+    assert_eq!(
+        tree(&mut app),
+        [
+            "checkout_dev",
+            "prod, group, 3 sources",
+            "prod-primary, Production",
+            "staging-primary",
+            "refund-rehearsal, Production",
+        ]
+    );
+    app.photograph("src-8-one-group");
 }

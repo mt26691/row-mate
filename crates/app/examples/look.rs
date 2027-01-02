@@ -13,6 +13,7 @@
 //! - `six`, `twelve`, `sixty`: so many tabs of an earlier session. `closed`: some that were closed then. All of them
 //!   need `sources`, and nothing of them is stored.
 //! - `split`: two of them stand on the right side. `set-aside`: the file of that session was damaged.
+//! - `groups`: there are six sources, in three groups and without one. `folded`: two of the groups are folded.
 //! - `found`: files of other programs name three more, and one file was ignored.
 //! - `no-host`, `no-port`, `no-trust`, `bad-certificate`, `no-login`, `no-database`, `no-slot`, `no-idea`, `no-answer`: how connecting fails.
 //! - `asks`: the servers want the password `secret`. `remembers`: Tandem has an old one for each of the `sources`.
@@ -74,10 +75,10 @@ use std::{
 use store::MemoryStore;
 use tandem_app::desk::{NoWiring, Trouble, Wiring};
 use tandem_core::{
-    ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, NoRun,
-    PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source, SourceConfig,
-    SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId, TlsMode, Unreadable,
-    UnreadableSource,
+    ClosedTab, ConnectCause, ConnectError, DatabaseCause, DatabaseError, Environment, GroupName,
+    NoRun, PasswordState, PostgresConfig, Revision, RunId, Secret, SetAside, Side, Source,
+    SourceConfig, SourceId, Stored, StoredSources, StoredWorkspace, Tab, TabId, TlsMode,
+    Unreadable, UnreadableSource,
 };
 use tandem_runtime::{
     ColumnKind, FoundSource, FoundSources, Ids, IgnoredFile, IgnoredWhy, Parts, Runtime,
@@ -95,6 +96,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             source(3, "orders-staging", Environment::Staging),
             source(4, "checkout_dev", Environment::Development),
         ],
+        false if asked("groups") => grouped(),
         false => Vec::new(),
     };
     let store = MemoryStore::default();
@@ -233,6 +235,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Names that do not fit, and one in Vietnamese.
+fn grouped() -> Vec<Source> {
+    let all = [
+        ("checkout_dev", Environment::Local, None),
+        ("prod-replica", Environment::Production, Some("prod")),
+        ("prod-primary", Environment::Production, Some("prod")),
+        ("staging-primary", Environment::Staging, Some("test")),
+        ("refund-rehearsal", Environment::Production, Some("test")),
+        (
+            "warehouse_dev",
+            Environment::Development,
+            Some("kho hàng của các đối tác miền Trung"),
+        ),
+    ];
+    let all = all.into_iter().zip(1..);
+    let source = |((name, environment, group), number): ((&str, _, Option<&str>), _)| {
+        let mut source = source(number, name, environment);
+        source.group = group.and_then(|group| GroupName::new(group).ok());
+        source
+    };
+    all.map(source).collect()
+}
+
 /// Tabs as they come back after a restart. The words in their statements say what a run does.
 fn earlier(asked: &impl Fn(&str) -> bool) -> StoredWorkspace {
     const TABS: [(u64, &str, &str); 12] = [
@@ -293,6 +318,12 @@ fn earlier(asked: &impl Fn(&str) -> bool) -> StoredWorkspace {
             Arc::make_mut(&mut stored.tabs[at]).side = Side::Right;
             stored.layout.right = Some(stored.tabs[at].id);
         }
+    }
+    if asked("folded") {
+        let folded = ["prod", "test"].into_iter();
+        stored.layout.folded = folded
+            .filter_map(|name| GroupName::new(name).ok())
+            .collect();
     }
     stored.layout.left = stored.tabs.first().map(|tab| tab.id);
     if asked("closed") {
