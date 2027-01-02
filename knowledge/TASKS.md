@@ -534,7 +534,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For T211:** `proof/s2.rs` compares what a person sees before a kill, after it and after quitting: add to `Seen` what the other tasks bring, such as groups. `App::start_on_a_weak_disk` and `break_disk` make a disk that fails. Without `GPUI_KIT_DRIVER_SIZE` the window has its own size. Several keys in one line of the driver are one moment: a key that needs what the one before has changed by an event goes into the next line.
 - **To look at on a Mac:** the position, also on a second display that is gone; full screen, and quitting from there; "Show the file in Finder"; `⌘\` on keyboards that have no such key.
 
-**T209 · A source is changed, copied or removed** · `review` · **UI**
+**T209 · A source is changed, copied or removed** · `done` · **UI**
 `app`, module `sources` · SRC-2 · after T206
 - **Done when:** removing lists what uses the source, and its keychain entry is gone. A new password applies to the next session. A source whose password Tandem does not have asks for it when it is used, for this session or for the keychain; until then the form of S1 names `~/.pgpass`. A stored source that this version cannot read is listed as such. Today `store` leaves it out and only logs it, so `SourceStore::sources` has to say how many there are.
 - **The password of a changed source:** another host, port or role means that the stored one is forgotten (SRC-2). `core` decides that, and the form says it before Save: the field is empty and asks for the password of the new place. `PasswordChange::Keep` holds for every other change.
