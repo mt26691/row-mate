@@ -617,7 +617,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 `app`, module `schema` · SCH-1 · after T216, before T2011. Found when the design was compared with what is built: they are hidden, and nothing shows them.
 - **Done when:** one folded row "System schemas" stands at the end of every source and holds `information_schema` and `pg_catalog`. `pg_toast` is nowhere, although `is_system` is true for it, so the row goes by the two names. The filter looks in there in the three cases of `DESIGN.md`, and offers "Read them too" only in two of them. `pg_stat_activity` opens from the tree on 15 to 19. What an agent may see of them is decided in T307, not here.
 
-**T218 · The keychain says for whom a password is** · `review`
+**T218 · The keychain says for whom a password is** · `done`
 `store`, module `entry`; `runtime`, module `passwords`; two methods of `SourceStore` in `core` · SRC-2 · after T215. Found in the review of S2: an older copy of `tandem.db` named the old host, and that host got the new password. A backup, a copied folder and `tandem-version-1.db` all do that.
 - **Done when:** a password is handed out for the host, port and role that it was given for and for no other, whatever our own file says. An older copy of the file, and the one from before an update, lead to one question. The random orders in `restarts.rs` bring back any file that there ever was.
 - **How:** an entry is one line, `{"host":"db.example.com","port":5432,"role":"reader","password":"…"}`. `store/src/entry.rs` writes it and is the only place that decides whether it fits. `password` and `save_password` take the login, so nobody can forget to name one.
