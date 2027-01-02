@@ -271,8 +271,15 @@ class Call:
             wait_for_the_end()
         if self.case == 'leaves-a-child':
             # It waits for its child, so ending this one alone leaves a program behind that nobody waits for.
-            child = lock(self.record.path + '.child.lock')
-            subprocess.Popen([sys.executable, os.path.realpath(__file__), '--the-child'], pass_fds=[child.fileno()]).wait()
+            lock_of_child = self.record.path + '.child.locked'
+            child = lock(lock_of_child)
+            runs = subprocess.Popen([sys.executable, os.path.realpath(__file__), '--the-child'], pass_fds=[child.fileno()])
+            # Only now, or a test that sees it ends this one before there is a child.
+            os.rename(lock_of_child, self.record.path + '.child.lock')
+            runs.wait()
+        if is_true(self.setting('disable_command_lazy_loading')):
+            # It loads all of its commands, each time.
+            time.sleep(120)
         if self.case == 'broken-json':
             sys.stdout.write('[\n  {\n    "name": "projects/')
             self.record.end(0)
@@ -399,17 +406,22 @@ class Call:
             self.asks_google(host)
             self.crash('ReadTimeout', "HTTPSConnectionPool(host='%s', port=443): Read timed out. (read timeout=300)" % host)
         self.asks_google(host)
-        refused = self.world.refused(self.command, self.project)
-        off = refused and reason_of(refused) == 'SERVICE_DISABLED'
+        refused = self.world.refused(self.command, self.project, self.payer())
+        off = refused and 'has not been used in project' in message_of(refused)
         # Without this lock, gcloud looks at the error before anything else does, and its own words go through.
         looks = os.environ.get('CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API')
         self.saw_api_off = off and (not looks or is_true(looks))
         if self.saw_api_off and self.may_switch_on(host):
             self.world.switch_on(self.project or '1000', host)
-            refused = self.world.refused(self.command, self.project)
+            refused = self.world.refused(self.command, self.project, self.payer())
         if refused:
             self.refuse(refused)
         return self.look()
+
+    def payer(self):
+        """The project that the request names beside the one that it is about. Without the setting it is the same one."""
+        payer = self.setting('billing/quota_project', 'CURRENT_PROJECT')
+        return None if payer in ('CURRENT_PROJECT', 'CURRENT_PROJECT_WITH_FALLBACK', 'LEGACY') else payer
 
     def look(self):
         if self.command == 'projects list':
@@ -456,8 +468,9 @@ class Call:
 
     def refuse(self, refused):
         code, answer = refused
-        error = answer['error']
-        message = error['message']
+        is_page = isinstance(answer, str)
+        error = {} if is_page else answer['error']
+        message = message_of(refused)
         if self.command == 'sql instances describe' and code == 403 and not self.saw_api_off:
             # Also for an API that is off, if gcloud did not look. So these words do not mean that the instance is gone.
             self.fail('There was no instance found at projects/%s/instances/%s or you are not authorized to access it.'
@@ -466,14 +479,14 @@ class Call:
             self.fail("HttpError accessing <https://%s%s>: response: <{'content-type': 'application/json; charset=UTF-8', "
                       "'status': %d}>, content <%s>%s" % (
                           SERVICES[self.command.split()[0]][0], self.path(), code, json.dumps(answer), CHECK_NETWORK), True)
-        said = '%s: %s' % (error['status'], message)
+        said = '%s: %s' % (error.get('status') or 'HTTPError %d' % code, message)
         # Cloud SQL has words of its own for a list, and they are the same for an API that is off and for a missing permission.
         if self.command == 'sql instances list' and code == 403:
             said = '[%s] does not have permission to access projects instance [%s] (or it may not exist): %s' % (
                 self.account, quote(self.project), message)
         if self.command == 'sql instances list' and code == 404:
             said = 'Projects instance [%s] not found: %s' % (quote(self.project), message)
-        if code in (401, 403, 404) and self.login:
+        if code in (401, 403, 404) and self.login and not is_page:
             dot = '.' if said.endswith('.') else ''
             said = '%s. This command is %s%s' % (said.removesuffix('.'), self.login, dot)
         for detail in error.get('details', []):
@@ -495,8 +508,9 @@ class Call:
         self.record.end(1)
 
 
-def reason_of(refused):
-    return refused[1]['error']['errors'][0]['reason']
+def message_of(refused):
+    """Of an answer that is none of Google's, gcloud shows everything."""
+    return refused[1] if isinstance(refused[1], str) else refused[1]['error']['message']
 
 
 def nobody_there(host, path):
@@ -563,7 +577,11 @@ def main():
     if words == ['--version'] and not options:
         print('\n'.join('%s %s' % part for part in VERSION.items()))
         record.end(0)
-    Call(record, world, words, options).run()
+    try:
+        Call(record, world, words, options).run()
+    except Exception as error:  # noqa: BLE001
+        # Or the test would take a fault of this script for an error of gcloud.
+        fault(record, 'it has a fault: %r' % error)
 
 
 if __name__ == '__main__':

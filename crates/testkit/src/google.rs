@@ -39,6 +39,8 @@ pub enum GoogleCase {
     LoginRefused,
     TooManyRequests,
     Unavailable,
+    /// Somebody in between answers, with a page that has the words of Google in it.
+    Page,
     /// The token is there, and then nobody answers.
     NoNetwork,
     /// Nobody answers already when gcloud wants a token. Its words are those of a login that has expired.

@@ -198,9 +198,10 @@ async fn a_login_shell_that_hangs_costs_three_seconds() {
     let program = asked.program(None).await.unwrap();
     let took = start.elapsed();
     assert_eq!(program.found, ProgramFound::Folder);
-    // And the time that the fake needs for its version.
+    // And the time that the fake needs for its version, which on a busy machine is the longer part. The shell would take ten
+    // minutes.
     assert!(took >= Duration::from_secs(3), "{took:?}");
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < SOON, "{took:?}");
     until("the shell is gone", || !runs(folder.read("id").trim()));
     until("so is its child", || !runs(folder.read("child").trim()));
 

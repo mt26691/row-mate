@@ -2,6 +2,8 @@
 
 Tested with Google Cloud SDK 594.0.0, `alloydb-auth-proxy` 1.19.0 and `cloud-sql-proxy` 2.28.4 on Linux on 2027-01-01, against a local stand-in for the APIs and with an invented login. **No real project was used.** The proxies were built from their source and led through a stand-in for an instance, with real TLS, to a real PostgreSQL 16. What needs a real project or a Mac is the list at the end.
 
+**What "(tested)" says and what it does not.** It means the real gcloud or the real proxy in front of our own server. So it says what gcloud makes of an answer, and never what Google answers. Google's own sentences in this file are from its documentation, from the source of gcloud, or from reports of other people, and where nothing is said they are our guess. Nobody here has seen one of them.
+
 ## In short
 
 - Three calls of gcloud, side by side, find all there is. Each takes 1 to 2 s here, at a load of 13 to 20 on four cores.
@@ -33,6 +35,8 @@ The environment of the child:
   - `show_structured_logs=never`: as `always` or `log`, every warning and error is a line of JSON, without `ERROR:`. (tested)
   - `log_http=false`, `log_http_redact_token=true`, `log_http_show_request_body=false`, `log_http_streaming_body=false`: **otherwise each request stands on standard error, the one for the login with its refresh token, and with the second one off the access token too.** (tested)
   - `print_handled_tracebacks=false`, `print_unhandled_tracebacks=false`, `parse_error_details=true`: more or other text after the error. (tested, the last one made no difference here)
+  - `disable_command_lazy_loading=false`: as `true`, each call first loads all commands that there are, and `gcloud version` takes two minutes. (tested)
+  - `CLOUDSDK_BILLING_QUOTA_PROJECT=CURRENT_PROJECT`: a person or a company can let another project pay, with `billing/quota_project`. That one then goes out with every request as `x-goog-user-project`, also to AlloyDB, and an API that is off there reads like one that is off in ours. (tested) With our value it is as if nobody had set it, for `bq` too. (source) **Limit:** who may not use the project that we name for its quota, and has set another one because of that, gets a refusal from Cloud SQL. (unverified)
   - `lint=none`: with `AddCacheUpdater` every list of ours fails. (tested)
   - `CLOUDSDK_CORE_DRY_RUN=0`, which is no property: with `1` gcloud asks nobody, prints nothing and ends with 0. (tested)
   - Without an effect on our calls: `color_theme`, `interactive_ux_style`, `display_hints`, `format`, `default_format`. `--format=json` wins over the last two. (tested, `default_format` only read in the source)
@@ -46,7 +50,7 @@ Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_
 - `projects list` shows only active projects, and only those where the account has a role. (source) A project can be typed by hand.
 - `gcloud auth list` uses no network and gives `account` and `status`, which is `ACTIVE` for one. (tested)
 - `--account` and `--project` leave the user's configuration as it is. (tested) An account that gcloud does not know: exit code 1, "does not have any valid credentials". (tested)
-- Requests for Cloud SQL name the project in the header `x-goog-user-project`, those for AlloyDB do not. (tested) So Cloud SQL may also need the right to use the project for its quota. (unverified)
+- Requests for Cloud SQL name the project in the header `x-goog-user-project`, those for AlloyDB do not, if nobody has set `billing/quota_project`. (tested) So Cloud SQL may also need the right to use the project for its quota. (unverified)
 - Databases: for Cloud SQL `sql databases list` names them without a login to the server. For a stopped instance the API refuses. **AlloyDB has no such command:** its databases are only known after a login. (source)
 - `sql databases list` needs one call for each instance, so 1 to 2 s each. Asking the server itself after the login is quicker and shows what the role may open.
 
@@ -102,27 +106,34 @@ Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_
 | What happened | Text | Requests, time here |
 | --- | --- | --- |
 | API switched off | `… API has not been used in project P before or it is disabled. Enable it by visiting …`, and a line `reason: SERVICE_DISABLED` | 1, 1.5 s |
-| Permission missing | AlloyDB: `PERMISSION_DENIED: Permission '…' denied …`. Cloud SQL: `[A] does not have permission to access projects instance [P] (or it may not exist)`. Then `reason: IAM_PERMISSION_DENIED` | 1, 1.6 s |
-| Unknown project | `NOT_FOUND: Project P not found.` (the sentence after the status: unverified). The list of Cloud SQL: `Projects instance [P] not found: …`, without a status, and a `:` in P as `%3A` | 1, 1.5 s |
+| Permission missing | AlloyDB: `PERMISSION_DENIED: Permission '…' denied …` and `reason: IAM_PERMISSION_DENIED`. The list of Cloud SQL: `[A] does not have permission to access projects instance [P] (or it may not exist): …`, which gcloud writes for every 403. Behind it `The client is not authorized to make this request.` (public reports) | 1, 1.6 s |
+| Unknown project | AlloyDB: `NOT_FOUND: …`. The list of Cloud SQL: `Projects instance [P] not found: …`, with a `:` in P as `%3A`. **gcloud writes that from the address, for every 404,** also for a page of a company's proxy, so only the sentence behind it counts. Google's sentence is not known, we look for the name of the project in it. Cloud SQL may as well answer as for a missing role | 1, 1.5 s |
 | A name or nothing in the place of a project | `(gcloud) The project property must be set to a valid project ID, …` and the advice to run `gcloud config set project`. A number: AlloyDB's commands refuse it, Cloud SQL's ask Google for it | 0, 0.7 s |
 | An empty `--account=` | As without an account. It does not mean the active one | 0, 0.9 s |
 | Login expired | `There was a problem refreshing your current auth tokens: …invalid_grant…`, or `Reauthentication failed. cannot prompt during non-interactive execution.` | 0, 1 s |
 | No account | `You do not currently have an active account selected.` | 0, 0.9 s |
-| Login refused by the API (401) | `UNAUTHENTICATED: …` | 3, 1.5 to 2 s |
+| Login refused by the API (401) | `UNAUTHENTICATED: …`, Cloud SQL `HTTPError 401: …` | 3, 1.5 to 2 s |
+| A page of somebody in between | `HTTPError 404: <html>…` with the whole page, which can hold any words | 1, 1.5 s |
 | Too many requests (429), not available (503) | `HttpError accessing <…>: response: …` with the JSON | 5, **29 to 35 s** |
 | Nobody answers on the line | `gcloud crashed (ConnectionError): …` | **27 s** |
 | Nobody answers when gcloud wants a new token | `There was a problem refreshing your current auth tokens: HTTPSConnectionPool(…): Max retries exceeded …`, and then "Please run: gcloud auth login" | 0, 1 s |
 | A certificate that gcloud does not trust, as behind a company's proxy | `gcloud crashed (SSLError): …` with advice about `core/custom_ca_certs_file`, or the line above with `SSLError` in it. Both also say "Max retries exceeded", so look for `SSLError` first. (tested with a server of our own) | not measured |
 | A server that says nothing | `gcloud crashed (ReadTimeout): …` | 5 times 300 s (source); with `CLOUDSDK_CORE_HTTP_TIMEOUT=3` 43 s in all (tested) |
 
-- **Cloud SQL says "does not have permission" also when the API is switched off.** Only the line with the `reason`, or the words behind it, tell the two apart. (tested)
+- **The errors of Cloud SQL seem to have no `status`, and then gcloud writes the number of the answer in its place:** `HTTPError 404: The Cloud SQL instance does not exist.` So it stands in reports of other people from 2019 to 2026, of which we have seen excerpts in a search, and Google's documentation lists the error as `INSTANCE_DOES_NOT_EXIST`. With a status it would be `NOT_FOUND: The Cloud SQL instance does not exist.` A real project has shown us neither, so Tandem takes both, and our server can send both. (tested for both: gone, an unknown project, 401, 429, 503, a missing role, an API that is off)
+  - Such an error also has no lines with a `reason`. (tested) Then an API that is off shows only in the sentence `… has not been used in project …`.
+- **Cloud SQL says "does not have permission" also when the API is switched off.** Only the words behind it tell the two apart, and the line with the `reason`, if there is one. (tested)
 - A warning can stand before the error. So we read from `ERROR: ` on. (unverified: none of ours did it)
 - **Without a network gcloud can read like an expired login.** When its token has run out, it fails at the new one and tells the person to log in. (tested) Only `invalid_grant` and `Reauthentication failed` mean an expired login, not "problem refreshing". How often the token has run out is not measured; Google gives them for an hour. (unverified)
-- **`gcloud sql instances describe` has words of its own for a missing permission:** `There was no instance found at projects/P/instances/I or you are not authorized to access it.`, without a `reason`. It is not `NOT_FOUND` and does not mean that the instance is gone. With the second lock below it says the same when the API is switched off. (tested, and read in the source)
-  - Its texts for 429 and 503 are `RESOURCE_EXHAUSTED: …` and `UNAVAILABLE: …`, not `HttpError accessing`. (tested)
+- **`gcloud sql instances describe` has words of its own for a missing permission:** `There was no instance found at projects/P/instances/I or you are not authorized to access it.`, without a `reason`. It is no 404 and does not mean that the instance is gone. With the second lock below it says the same when the API is switched off. (tested, and read in the source)
+  - Its texts for 429 and 503 are `HTTPError 429: …` and `HTTPError 503: …`, or `RESOURCE_EXHAUSTED: …` and `UNAVAILABLE: …` with a status, not `HttpError accessing`. (tested)
 - **A region that does not answer.** AlloyDB: exit code 0, the list without it, and on standard error `WARNING: The following locations were unreachable: projects/P/locations/R`. Cloud SQL: exit code 0, the list without it, **and nothing else**. The API does say it, in `warnings`, but gcloud drops that. (tested)
-  - So whether an instance of Cloud SQL is gone: `gcloud sql instances describe I --project=P`, which fails with `NOT_FOUND`. (tested) What it says while the region is silent is open. (unverified)
-  - **Only Google's own words mean "gone":** a line `ERROR: (gcloud.` with our command, then `NOT_FOUND: `, then the instance with its whole path. "Not found" is also what a shell says about Python, and docker about an image. Cloud SQL's sentence has no name in it, `The Cloud SQL instance does not exist.` (Google's documentation, unverified with a real project), so there the whole answer has to be this sentence, to a command that asked for one instance. Everything else means "could not be checked".
+  - So whether an instance of Cloud SQL is gone: `gcloud sql instances describe I --project=P`, which fails with a 404. What it says while the region is silent is open. (unverified)
+  - **Only Google's own words mean "gone":** a line `ERROR: (gcloud.` with our command, and then
+    - for AlloyDB `NOT_FOUND: ` and a sentence with the whole path of the instance. That Google writes the path into it is our guess. (unverified) If the whole cluster was deleted, Google may name only that one, so the path of the cluster counts too. (unverified) A 404 without a status is not from this API.
+    - for Cloud SQL `HTTPError 404: ` or `NOT_FOUND: ` and exactly `The Cloud SQL instance does not exist.` It has no name in it, so nothing else may stand there, and the command must have asked for one instance.
+
+    "Not found" is also what a shell says about Python, docker about an image, and a proxy about a page. Everything else means "could not be checked".
   - Cloud SQL finds an instance by its name alone. If its `region` is another one than ours, it is another instance. A project cannot have a name twice at the same time.
   - gcloud puts `--cluster` and `--region` into the path of AlloyDB as they are: `--cluster=x/../../other/…` is another place. So each part has to look like a name before it is used.
   - `--log-http` prints the API's answer with the warning to standard error, and the token as `--- Token Redacted ---`. (tested) It is a debugging output; I would not build on it.
@@ -216,6 +227,8 @@ Everything only reads. `P`, `A`, `R`, `C` and `I` as above.
 | How long does each list take? | `time gcloud alloydb instances list --cluster=- --region=- --project=P --format=json --quiet`, and the other lists |
 | Are the fields as described, mainly addresses, TLS, flags, `dnsName`? | The same, and `gcloud sql instances list --project=P --format=json --quiet` |
 | What is said when an API is off or a right is missing? | `gcloud alloydb clusters list --project=ANOTHER --format=json --quiet; echo $?` |
+| **What is said about an instance that is not there?** "Gone" depends on it. It reads nothing and costs nothing | `gcloud sql instances describe tandem-is-not-there --project=P --quiet; echo $?`, then `gcloud alloydb instances describe tandem-is-not-there --cluster=C --region=R --project=P --quiet; echo $?`, and the last one again with `--cluster=tandem-is-not-there` |
+| And about a project that is not there? | `gcloud sql instances list --project=tandem-is-not-there --quiet; echo $?`, and `gcloud alloydb clusters list --project=tandem-is-not-there --quiet; echo $?` |
 | Which roles are enough? | The same with an account that has only `roles/alloydb.viewer`, then `roles/cloudsql.viewer` |
 | Is the private address reached, and how long does silence take? | `nc -vz -G 3 ADDRESS 5432` |
 | Which certificate does AlloyDB show, and is there an authority to give to us? | `openssl s_client -starttls postgres -connect ADDRESS:5432 -showcerts </dev/null` |

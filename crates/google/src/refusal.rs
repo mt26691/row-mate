@@ -29,16 +29,23 @@ impl From<No> for CloudRefusal {
 pub(crate) fn read(words: &str, command: &str, project: Option<&str>) -> Option<No> {
     let error = &error_in(words)?;
     let has = |parts: &[&str]| parts.iter().any(|part| error.contains(part));
+    // A page of somebody in between can hold any words of Google, and gcloud shows all of it.
+    let is_page = is_a_page(error);
+    let google_says = |parts: &[&str]| !is_page && has(parts);
+    // The errors of Cloud SQL have no status, and then gcloud writes the number of the answer in its place.
+    let begins =
+        |number: &str| said_by(command, error).is_some_and(|said| said.starts_with(number));
     let refusal = if has(&["do not currently have an active account"]) {
         CloudRefusal::NoAccount
-    } else if has(&[
+    } else if google_says(&[
         "invalid_grant",
         "Reauthentication failed",
         "does not have any valid credentials",
         "UNAUTHENTICATED",
-    ]) {
+    ]) || begins("HTTPError 401") && !is_page
+    {
         CloudRefusal::LoginExpired
-    } else if has(&["SERVICE_DISABLED", "has not been used in project"]) {
+    } else if google_says(&["SERVICE_DISABLED", "has not been used in project"]) {
         // Cloud SQL puts this behind the words of a missing permission.
         CloudRefusal::ApiOff
     } else if has(&["SSLError"]) {
@@ -55,10 +62,18 @@ pub(crate) fn read(words: &str, command: &str, project: Option<&str>) -> Option<
         "Read timed out",
     ]) {
         CloudRefusal::OutOfReach
-    } else if has(&["RESOURCE_EXHAUSTED", "'status': 429", "'status': '429'"]) {
+    } else if google_says(&["RESOURCE_EXHAUSTED"])
+        || has(&["'status': 429", "'status': '429'"])
+        || begins("HTTPError 429")
+    {
         CloudRefusal::TooManyRequests
-    } else if has(&["UNAVAILABLE", "'status': 50", "'status': '50"]) {
+    } else if google_says(&["UNAVAILABLE"])
+        || has(&["'status': 50", "'status': '50"])
+        || begins("HTTPError 50")
+    {
         CloudRefusal::Unavailable
+    } else if is_page {
+        other(error)
     } else if has(&[
         "PERMISSION_DENIED",
         "does not have permission to access",
@@ -74,21 +89,41 @@ pub(crate) fn read(words: &str, command: &str, project: Option<&str>) -> Option<
     Some(No::Refusal(refusal))
 }
 
-/// "Not found" is also what a shell says about a program. So it has to be this command, with the status of Google's API.
-fn what_is_missing(error: &str, command: &str, project: Option<&str>) -> No {
+/// What gcloud writes behind the name of this command. "Not found" is also what a shell says about a program.
+fn said_by<'a>(command: &str, error: &'a str) -> Option<&'a str> {
     let by = format!("ERROR: (gcloud.{}) ", command.replace(' ', "."));
-    let said = error.strip_prefix(&by).unwrap_or_default();
-    let missing = said.strip_prefix("NOT_FOUND: ");
+    error.strip_prefix(&by)
+}
+
+/// Everything that a browser can show has an end of something in it, and no sentence of Google has.
+fn is_a_page(error: &str) -> bool {
+    error.contains("</") || error.to_ascii_lowercase().contains("<!doctype")
+}
+
+/// Only for what is not a page.
+fn what_is_missing(error: &str, command: &str, project: Option<&str>) -> No {
+    if said_by(command, error).is_none() {
+        return other(error).into();
+    }
+    let said = in_short(error);
+    let missing = said.strip_prefix("NOT_FOUND: ").or_else(|| {
+        // The other APIs send a status, so there this would be somebody else.
+        let missing = said.strip_prefix("HTTPError 404: ");
+        missing.filter(|_| command.starts_with("sql "))
+    });
     if let Some(project) = project {
-        // The list of Cloud SQL has words of gcloud in the place of the status, and the project as in a path.
+        // For the list of Cloud SQL, gcloud writes this from the address alone, whoever has answered, and the project as in
+        // a path. So the sentence behind it counts.
         let in_a_path = project.replace(':', "%3A");
-        let of_the_list = format!("Projects instance [{in_a_path}] not found: ");
-        if said.starts_with(&of_the_list) || missing.is_some_and(|text| is_about(text, project)) {
+        let of_the_list =
+            said.strip_prefix(&format!("Projects instance [{in_a_path}] not found: "));
+        let sentence = of_the_list.or(missing);
+        if sentence.is_some_and(|sentence| is_about(sentence, project)) {
             return CloudRefusal::UnknownProject.into();
         }
     }
     match missing {
-        Some(_) => No::NotFound(in_short(error).into()),
+        Some(_) => No::NotFound(said.into()),
         None => other(error).into(),
     }
 }
@@ -274,6 +309,83 @@ mod tests {
             let no = asked(&words);
             let is_unknown = matches!(no, Some(No::Refusal(CloudRefusal::UnknownProject)));
             assert!(is_unknown, "{words}: {no:?}");
+        }
+    }
+
+    /// A program of the company that looks into every connection, and says what it likes.
+    #[test]
+    fn a_page_is_not_the_word_of_google() {
+        let words = "UNAUTHENTICATED SERVICE_DISABLED PERMISSION_DENIED RESOURCE_EXHAUSTED UNAVAILABLE: API has not been used \
+            in project shop-prod. Project shop-prod not found. The Cloud SQL instance does not exist.";
+        let list = "ERROR: (gcloud.sql.instances.list) ";
+        for (begins, command) in [
+            (
+                "ERROR: (gcloud.sql.instances.describe) HTTPError 404: ",
+                "sql instances describe",
+            ),
+            (
+                "ERROR: (gcloud.alloydb.instances.list) HTTPError 404: ",
+                "alloydb instances list",
+            ),
+            (
+                "ERROR: (gcloud.alloydb.instances.list) HTTPError 401: ",
+                "alloydb instances list",
+            ),
+            (
+                "ERROR: (gcloud.alloydb.instances.list) HTTPError 403: ",
+                "alloydb instances list",
+            ),
+            (
+                &format!("{list}Projects instance [shop-prod] not found: "),
+                "sql instances list",
+            ),
+            (
+                &format!(
+                    "{list}[a@example.com] does not have permission to access projects instance [shop-prod] (or it may not exist): "
+                ),
+                "sql instances list",
+            ),
+        ] {
+            for page in [
+                format!("<html>\n<body>{words}</body></html>"),
+                format!("<!DOCTYPE HTML><p>{words}"),
+            ] {
+                let no = read(&format!("{begins}{page}\n"), command, Some("shop-prod"));
+                let Some(No::Refusal(CloudRefusal::Other { said })) = no else {
+                    panic!("{begins}{page}: {no:?}");
+                };
+                assert!(said.ends_with(&page), "{}", *said);
+            }
+        }
+        // What the number alone says is so, whoever says it.
+        let busy =
+            format!("ERROR: (gcloud.sql.instances.describe) HTTPError 503: <html>{words}</html>");
+        let no = read(&busy, "sql instances describe", Some("shop-prod"));
+        assert!(
+            matches!(no, Some(No::Refusal(CloudRefusal::Unavailable))),
+            "{no:?}"
+        );
+    }
+
+    /// gcloud writes the beginning of the line from the address, whoever has answered, and whatever.
+    #[test]
+    fn a_404_for_the_list_is_about_the_project_only_if_it_says_so() {
+        for (behind, is_unknown) in [
+            ("Project shop-prod not found.", true),
+            ("Project shop-prod-2 not found.", false),
+            ("404 page not found", false),
+            (
+                "{\"message\":\"no Route matched with those values\"}",
+                false,
+            ),
+            ("", false),
+        ] {
+            let words = format!(
+                "ERROR: (gcloud.sql.instances.list) Projects instance [shop-prod] not found: {behind}"
+            );
+            let no = read(&words, "sql instances list", Some("shop-prod"));
+            let says_so = matches!(no, Some(No::Refusal(CloudRefusal::UnknownProject)));
+            assert_eq!(says_so, is_unknown, "{words}: {no:?}");
         }
     }
 

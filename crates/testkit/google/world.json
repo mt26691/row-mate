@@ -144,6 +144,7 @@
       }
     }
   },
+  "sql_errors_have_a_status": false,
   "settings": {},
   "silent": { "alloydb": [], "sql": [] },
   "cases": []

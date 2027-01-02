@@ -113,7 +113,7 @@ impl FakeCloud {
         })))
     }
 
-    /// Without any, everything that needs one is [`CloudRefusal::NoAccount`].
+    /// Without any, the list of them is [`CloudRefusal::NoAccount`], and each one that somebody names has no login.
     pub fn set_accounts(&self, accounts: Vec<CloudAccount>) {
         self.google().accounts = accounts;
     }
@@ -229,7 +229,8 @@ impl Drop for Running<'_> {
 
 impl Google {
     fn login(&self, account: &str) -> Result<(), CloudRefusal> {
-        if self.accounts.is_empty() {
+        // Nobody is meant, and not the one who is active. Whoever is named and not there has no login.
+        if account.is_empty() {
             return Err(CloudRefusal::NoAccount);
         }
         let known = self.accounts.iter().any(|one| *one.name == account);

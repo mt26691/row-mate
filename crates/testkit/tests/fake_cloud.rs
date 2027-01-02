@@ -128,7 +128,8 @@ async fn accounts_and_projects_are_checked_as_google_does() {
 
     fake.set_accounts(Vec::new());
     assert_eq!(fake.accounts().await, Err(CloudRefusal::NoAccount));
-    assert_eq!(fake.projects(LINH).await, Err(CloudRefusal::NoAccount));
+    assert_eq!(fake.projects("").await, Err(CloudRefusal::NoAccount));
+    assert_eq!(fake.projects(LINH).await, Err(CloudRefusal::LoginExpired));
     fake.set_accounts(vec![CloudAccount {
         name: LINH.into(),
         is_active: false,

@@ -58,17 +58,12 @@ fn every_refusal_has_the_words_of_google() {
         (
             ApiOff,
             "reason: SERVICE_DISABLED",
-            "reason: SERVICE_DISABLED",
+            "(or it may not exist): Cloud SQL Admin API has not been used in project shop-prod before",
         ),
         (
             NoPermission,
             "PERMISSION_DENIED: Permission 'alloydb.instances.list' denied",
-            "[linh@example.com] does not have permission to access projects instance [shop-prod] (or it may not exist): Permi",
-        ),
-        (
-            NoPermission,
-            "reason: IAM_PERMISSION_DENIED",
-            "reason: IAM_PERMISSION_DENIED",
+            "[linh@example.com] does not have permission to access projects instance [shop-prod] (or it may not exist): The client is not",
         ),
         (
             UnknownProject,
@@ -85,7 +80,12 @@ fn every_refusal_has_the_words_of_google() {
             "Reauthentication failed. cannot prompt during non-interactive execution.",
             "Reauthentication failed. cannot prompt during non-interactive execution.",
         ),
-        (LoginRefused, "UNAUTHENTICATED: ", "UNAUTHENTICATED: "),
+        (LoginRefused, "UNAUTHENTICATED: ", "HTTPError 401: "),
+        (
+            Page,
+            "HTTPError 404: <!DOCTYPE html>",
+            "Projects instance [shop-prod] not found: <!DOCTYPE html>",
+        ),
         (TooManyRequests, "'status': 429}", "'status': 429}"),
         (Unavailable, "'status': 503}", "'status': 503}"),
         (
@@ -119,6 +119,51 @@ fn every_refusal_has_the_words_of_google() {
         google.works_again();
         assert_eq!(ask(&google, SQL).code, Some(0));
     }
+}
+
+/// Nobody here has seen an error of the real Cloud SQL. Public reports show what gcloud writes when it has no status.
+#[test]
+fn cloud_sql_refuses_in_two_forms() {
+    let google = FakeGoogle::new();
+    let one = "sql instances describe nope --project=shop-prod";
+    let in_both = |words: &str, without: &str, with: &str| {
+        for (has_a_status, expected) in [(false, without), (true, with)] {
+            google.change(|world| world["sql_errors_have_a_status"] = has_a_status.into());
+            let said = ask(&google, words).error;
+            assert!(said.contains(expected), "{has_a_status}: {said}");
+            assert_eq!(said.contains("\n  reason: "), has_a_status, "{said}");
+        }
+    };
+    let gone = "The Cloud SQL instance does not exist. This command is";
+    in_both(
+        one,
+        &format!("ERROR: (gcloud.sql.instances.describe) HTTPError 404: {gone}"),
+        &format!("ERROR: (gcloud.sql.instances.describe) NOT_FOUND: {gone}"),
+    );
+    google.play("sql", GoogleCase::Unavailable);
+    let busy = "The service is currently unavailable.";
+    in_both(
+        one,
+        &format!("(gcloud.sql.instances.describe) HTTPError 503: {busy}"),
+        &format!("(gcloud.sql.instances.describe) UNAVAILABLE: {busy}"),
+    );
+    google.play("sql", GoogleCase::NoPermission);
+    in_both(
+        SQL,
+        "(or it may not exist): The client is not authorized to make this request. This",
+        "(or it may not exist): Permission 'cloudsql.instances.list' denied",
+    );
+    // The other APIs have one.
+    let said = ask(
+        &google,
+        "alloydb instances describe x --cluster=x --region=r --project=shop-prod",
+    );
+    assert!(
+        said.error.contains(
+            ") NOT_FOUND: Resource 'projects/shop-prod/locations/r/clusters/x' was not found"
+        ),
+        "{said:?}"
+    );
 }
 
 /// The trap in asking for a name: without the permission, gcloud says almost the same as for an instance that is gone.
@@ -305,7 +350,8 @@ fn only_alloydb_says_that_a_region_is_silent() {
     );
     let gone = ask(&google, "sql instances describe nope --project=shop-prod");
     assert!(
-        gone.error.contains("NOT_FOUND: The Cloud SQL instance"),
+        gone.error
+            .contains("HTTPError 404: The Cloud SQL instance does not exist."),
         "{gone:?}"
     );
 }

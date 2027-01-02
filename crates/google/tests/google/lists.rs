@@ -341,12 +341,19 @@ async fn cloud_sql_says_how_each_one_can_be_reached_and_checked() {
     );
 }
 
-/// Each line of the table in the facts.
+/// Each line of the table in the facts, and the errors of Cloud SQL in both forms: nobody here has seen a real one.
 #[tokio::test]
 async fn each_reason_is_told_apart() {
+    for has_a_status in [false, true] {
+        let google = FakeGoogle::new();
+        google.change(|world| world["sql_errors_have_a_status"] = has_a_status.into());
+        each_reason(&google, has_a_status).await;
+    }
+}
+
+async fn each_reason(google: &FakeGoogle, has_a_status: bool) {
     use GoogleCase::*;
-    let google = FakeGoogle::new();
-    let asked = asked(&google);
+    let asked = asked(google);
     let denied = |command: &str, host: &str| {
         let said = format!(
             "Permission '{command}' denied on resource '//{host}.googleapis.com/projects/shop-prod' (or it may not exist)."
@@ -369,16 +376,22 @@ async fn each_reason_is_told_apart() {
     ] {
         google.play("", case);
         let of = place("shop-prod");
-        let (projects, alloy, sql) = tokio::join!(
+        let billing = sql("shop-prod", "asia-southeast1", "billing-db");
+        let (projects, alloy, sql, one) = tokio::join!(
             asked.projects(LINH),
             asked.instances(&of, CloudService::AlloyDb),
             asked.instances(&of, CloudService::CloudSql),
+            asked.is_there(LINH, &billing),
         );
         // The fake plays it for `version` too, but gcloud was found before.
         if case != UnknownProject {
             assert_eq!(projects, Err(expected.clone()), "{case:?}");
         }
         assert_eq!(alloy, Err(expected.clone()), "{case:?}");
+        // For one instance gcloud hides what Google has said.
+        if case != ApiOff {
+            assert_eq!(one, Err(expected.clone()), "{case:?}");
+        }
         assert_eq!(sql, Err(expected), "{case:?}");
         google.works_again();
     }
@@ -391,12 +404,41 @@ async fn each_reason_is_told_apart() {
     let alloy = refused("shop-prod", CloudService::AlloyDb).await;
     let expected = denied("alloydb.instances.list", "alloydb");
     assert_eq!(alloy, format!("PERMISSION_DENIED: {expected}"));
-    let sql = refused("shop-prod", CloudService::CloudSql).await;
-    assert!(sql.contains("does not have permission to access projects instance [shop-prod]"));
-    assert!(
-        sql.ends_with(&denied("cloudsql.instances.list", "sqladmin")),
-        "{sql}"
-    );
+    let words = refused("shop-prod", CloudService::CloudSql).await;
+    assert!(words.contains("does not have permission to access projects instance [shop-prod]"));
+    let expected = match has_a_status {
+        true => denied("cloudsql.instances.list", "sqladmin"),
+        false => "The client is not authorized to make this request.".to_owned(),
+    };
+    assert!(words.ends_with(&expected), "{words}");
+
+    google.play("", Page);
+    let main = alloy_main();
+    let of = place("shop-prod");
+    for refusal in [
+        asked
+            .instances(&of, CloudService::AlloyDb)
+            .await
+            .map(|_| ()),
+        asked
+            .instances(&of, CloudService::CloudSql)
+            .await
+            .map(|_| ()),
+        asked.is_there(LINH, &main).await.map(|_| ()),
+        asked
+            .is_there(LINH, &sql("shop-prod", "asia-southeast1", "billing-db"))
+            .await
+            .map(|_| ()),
+    ] {
+        let Err(CloudRefusal::Other { said }) = refusal else {
+            panic!("{refusal:?}");
+        };
+        assert!(
+            said.ends_with("<p>Project shop-prod not found.</p>\n</body></html>"),
+            "{}",
+            *said
+        );
+    }
     google.works_again();
 
     // Somebody else's login, and a project that is typed wrong.
@@ -404,9 +446,29 @@ async fn each_reason_is_told_apart() {
     of.account = "nobody@example.com".into();
     let nobody = asked.instances(&of, CloudService::CloudSql).await;
     assert_eq!(nobody, Err(CloudRefusal::LoginExpired));
-    let nowhere = list(&asked, "nowhere", CloudService::AlloyDb).await;
-    assert_eq!(nowhere, Err(CloudRefusal::UnknownProject));
+    for service in [CloudService::AlloyDb, CloudService::CloudSql] {
+        let nowhere = list(&asked, "nowhere", service).await;
+        assert_eq!(nowhere, Err(CloudRefusal::UnknownProject));
+    }
     assert!(google.switched_on().is_empty());
+}
+
+fn alloy_main() -> InstanceName {
+    alloy("shop-prod", "asia-southeast1", "checkout", "checkout-main")
+}
+
+/// Somebody lets another project pay for what gcloud asks. Then Google looks there whether the API is on.
+#[tokio::test]
+async fn an_api_that_is_off_is_that_of_the_project_that_we_name() {
+    let google = FakeGoogle::new();
+    google.change(|world| world["settings"]["billing/quota_project"] = "shop-staging".into());
+    google.play_in("shop-staging", "", GoogleCase::ApiOff);
+    let asked = asked(&google);
+    for service in [CloudService::AlloyDb, CloudService::CloudSql] {
+        list(&asked, "shop-prod", service).await.unwrap();
+        let off = list(&asked, "shop-staging", service).await;
+        assert_eq!(off, Err(CloudRefusal::ApiOff));
+    }
 }
 
 #[tokio::test]
@@ -676,7 +738,7 @@ async fn whoever_lets_gcloud_act_as_another_account_hears_that_we_did_not() {
         let unknown = list(&asked, "nowhere", CloudService::AlloyDb)
             .await
             .unwrap_err();
-        let plain = "projects/shop-prod' (or it may not exist).";
+        let plain = "The client is not authorized to make this request.";
         match place {
             "nowhere" | "empty" => {
                 assert!(said.ends_with(plain), "{place}: {}", *said);
@@ -729,6 +791,8 @@ async fn what_the_person_lets_gcloud_say_changes_nothing() {
         json!({ "show_structured_logs": "always" }),
         json!({ "show_structured_logs": "always", "log_http": "true", "log_http_redact_token": "false" }),
         json!({ "verbosity": "none", "user_output_enabled": "false" }),
+        // With this one the first answer alone would take two minutes.
+        json!({ "disable_command_lazy_loading": "true" }),
     ] {
         google.change(|world| world["settings"] = settings.clone());
         assert_eq!(everything().await, before, "{settings}");
@@ -737,9 +801,16 @@ async fn what_the_person_lets_gcloud_say_changes_nothing() {
 
 #[tokio::test]
 async fn only_not_found_says_that_an_instance_is_gone() {
+    for has_a_status in [false, true] {
+        let google = FakeGoogle::new();
+        google.change(|world| world["sql_errors_have_a_status"] = has_a_status.into());
+        only_not_found(&google).await;
+    }
+}
+
+async fn only_not_found(google: &FakeGoogle) {
     use GoogleCase::*;
-    let google = FakeGoogle::new();
-    let asked = asked(&google);
+    let asked = asked(google);
     let names = |instance: &str| {
         let region = "asia-southeast1";
         [
@@ -750,6 +821,9 @@ async fn only_not_found_says_that_an_instance_is_gone() {
     for name in names("gone") {
         assert_eq!(asked.is_there(LINH, &name).await, Ok(Presence::NotFound));
     }
+    let with_its_cluster = alloy("shop-prod", "asia-southeast1", "gone", "checkout-main");
+    let answer = asked.is_there(LINH, &with_its_cluster).await;
+    assert_eq!(answer, Ok(Presence::NotFound));
     let [main, billing] = [&names("checkout-main")[0], &names("billing-db")[1]];
     for name in [main, billing] {
         assert_eq!(asked.is_there(LINH, name).await, Ok(Presence::There));
@@ -761,6 +835,7 @@ async fn only_not_found_says_that_an_instance_is_gone() {
             LoginRefused,
             TooManyRequests,
             Unavailable,
+            Page,
             NoNetwork,
             NoNetworkForLogin,
             SilentServer,
@@ -795,6 +870,10 @@ async fn gone_is_only_what_google_calls_by_its_name() {
     let of_alloy = |text: &str| format!("ERROR: (gcloud.alloydb.instances.describe) {text}");
     let of_sql = |text: &str| format!("ERROR: (gcloud.sql.instances.describe) {text}");
     let gone = "NOT_FOUND: The Cloud SQL instance does not exist.";
+    let without_status = "HTTPError 404: The Cloud SQL instance does not exist.";
+    let of_cluster = |of: &str| {
+        format!("NOT_FOUND: Resource 'projects/shop-prod/locations/r1/clusters/{of}' was not found")
+    };
     for (name, words, is_gone) in [
         (
             &main,
@@ -829,11 +908,16 @@ async fn gone_is_only_what_google_calls_by_its_name() {
             )),
             false,
         ),
+        (&main, of_alloy(&of_cluster("c1")), true),
+        (&main, of_alloy(&of_cluster("c1-2")), false),
+        (&main, of_alloy(&of_cluster("c1/backups/b")), false),
+        (&main, of_alloy(&of_cluster("c1/instances/i1-2")), false),
+        // Only a page can look like this, as AlloyDB sends a status.
         (
             &main,
-            of_alloy(
-                "NOT_FOUND: Resource 'projects/shop-prod/locations/r1/clusters/c1' was not found",
-            ),
+            of_alloy(&format!(
+                "HTTPError 404: The requested URL /v1/{path} was not found on this server."
+            )),
             false,
         ),
         (
@@ -853,6 +937,34 @@ async fn gone_is_only_what_google_calls_by_its_name() {
             false,
         ),
         (&billing, of_sql(gone), true),
+        (&billing, of_sql(without_status), true),
+        (
+            &billing,
+            of_sql(&format!(
+                "{without_status} This command is authenticated as {LINH} which is the active"
+            )),
+            true,
+        ),
+        (
+            &billing,
+            of_sql("HTTPError 404: <html>The Cloud SQL instance does not exist.</html>"),
+            false,
+        ),
+        (
+            &billing,
+            of_sql(&format!("{without_status}\nAnd something else.")),
+            false,
+        ),
+        (
+            &billing,
+            of_sql("HTTPError 400: The Cloud SQL instance does not exist."),
+            false,
+        ),
+        (
+            &billing,
+            format!("ERROR: (gcloud.sql.instances.list) {without_status}"),
+            false,
+        ),
         (
             &billing,
             of_sql(&format!(

@@ -149,7 +149,7 @@ const NOBODY_ELSE: [(&str, &str); 8] = [
 
 /// `knowledge/facts/gcp-databases.md` says what each one is for. They hold for one call and win over the configuration of
 /// the person, which stays as it is.
-const ALWAYS: [(&str, &str); 18] = [
+const ALWAYS: [(&str, &str); 20] = [
     ("CLOUDSDK_CORE_DISABLE_PROMPTS", "1"),
     ("CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API", "0"),
     ("CLOUDSDK_CORE_DISABLE_FILE_LOGGING", "1"),
@@ -168,6 +168,10 @@ const ALWAYS: [(&str, &str); 18] = [
     ("CLOUDSDK_CORE_PRINT_HANDLED_TRACEBACKS", "false"),
     ("CLOUDSDK_CORE_PRINT_UNHANDLED_TRACEBACKS", "false"),
     ("CLOUDSDK_CORE_PARSE_ERROR_DETAILS", "true"),
+    // Otherwise "the API is off" can be about a project that the person pays with, and not about the one that we name.
+    ("CLOUDSDK_BILLING_QUOTA_PROJECT", "CURRENT_PROJECT"),
+    // Each call would first load all commands that there are, which takes two minutes.
+    ("CLOUDSDK_CORE_DISABLE_COMMAND_LAZY_LOADING", "false"),
     // For those who write gcloud. With it, every list of ours fails.
     ("CLOUDSDK_CORE_LINT", "none"),
     // It would end well, without an answer and without having asked.

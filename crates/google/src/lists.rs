@@ -205,15 +205,21 @@ fn path_of(name: &InstanceName) -> String {
     }
 }
 
-/// Only a sentence about this very instance. AlloyDB names it. Cloud SQL does not, and its whole answer is one sentence
-/// that it has for nothing else, to a command that asked for one instance only.
+/// Only a sentence about this very instance, or about its cluster, without which there is no instance either. AlloyDB names
+/// what is missing. Cloud SQL does not, and its whole answer is one sentence that it has for nothing else, to a command that
+/// asked for one instance only.
 fn says_gone(said: &str, name: &InstanceName) -> bool {
     match name {
         InstanceName::AlloyDb { .. } => {
-            whole(said, &path_of(name)).any(|(_, after)| !after.starts_with('/'))
+            let path = path_of(name);
+            let cluster = path.split_once("/instances/").map(|(cluster, _)| cluster);
+            let mut missing = [Some(&*path), cluster].into_iter().flatten();
+            missing.any(|path| whole(said, path).any(|(_, after)| !after.starts_with('/')))
         }
         InstanceName::CloudSql { .. } => {
-            said == "NOT_FOUND: The Cloud SQL instance does not exist."
+            // Without a status, gcloud writes the number.
+            let said = ["HTTPError 404: ", "NOT_FOUND: "].map(|status| said.strip_prefix(status));
+            said.contains(&Some("The Cloud SQL instance does not exist."))
         }
     }
 }

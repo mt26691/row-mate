@@ -137,9 +137,28 @@ fn the_real_gcloud_says_the_same() {
             NoNetwork,
             NoNetworkForLogin,
             SilentServer,
+            Page,
         ] {
             let play: Setup = Box::new(move |google| google.play("", case));
             questions.push((format!("{words}: {case:?}"), play, asks(words)));
+            if words.starts_with("sql") {
+                let play: Setup = Box::new(move |google| {
+                    google.change(|world| world["sql_errors_have_a_status"] = true.into());
+                    google.play("", case);
+                });
+                questions.push((
+                    format!("{words}: {case:?} with a status"),
+                    play,
+                    asks(words),
+                ));
+            }
+        }
+        for payer in ["shop-staging", "shop-prod", "CURRENT_PROJECT", "LEGACY", ""] {
+            let pays: Setup = Box::new(move |google| {
+                google.change(|world| world["settings"]["billing/quota_project"] = payer.into());
+                google.play_in("shop-staging", "", ApiOff);
+            });
+            questions.push((format!("{words}: {payer:?} pays"), pays, asks(words)));
         }
         let off = || -> Setup { Box::new(|google| google.play("", ApiOff)) };
         let yes: Ask = Box::new(|google| with_input(bare(google, words), "y\n"));
@@ -162,6 +181,8 @@ fn the_real_gcloud_says_the_same() {
         "alloydb clusters list --project=shop-staging",
         "alloydb instances list --cluster=- --region=- --project=shop-staging",
         "alloydb instances describe nope --cluster=checkout --region=asia-southeast1 --project=shop-prod",
+        "alloydb instances describe checkout-main --cluster=nope --region=asia-southeast1 --project=shop-prod",
+        "sql instances describe billing-db --project=nowhere",
         "sql instances list --project=shop-staging",
         "sql instances list --project=shop-archive-7f3a",
         "sql instances list --project=nowhere",

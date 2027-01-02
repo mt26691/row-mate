@@ -76,6 +76,7 @@ async fn everything(google: &Google) -> Vec<(String, Result<String, CloudRefusal
     for name in [
         alloy("shop-prod", region, "checkout", "checkout-main"),
         alloy("shop-prod", region, "checkout", "gone"),
+        alloy("shop-prod", region, "gone", "checkout-main"),
         alloy("nowhere", region, "checkout", "checkout-main"),
         sql("shop-prod", region, "billing-db"),
         sql("shop-prod", "europe-west1", "billing-db"),
@@ -98,7 +99,7 @@ async fn the_real_gcloud_leads_to_the_same_answers() {
     let mut programs = std::env::split_paths(&folders).map(|folder| folder.join("gcloud"));
     let program: PathBuf = programs.find(|program| program.is_file()).expect("gcloud");
 
-    let cases: [(&str, Setup); 19] = [
+    let cases: [(&str, Setup); 23] = [
         ("an access token in the configuration", |google| {
             let file = google.login_of(SOMEBODY, false).display().to_string();
             set(google, "auth/access_token_file", file);
@@ -126,6 +127,7 @@ async fn the_real_gcloud_leads_to_the_same_answers() {
                 ("print_unhandled_tracebacks", "true"),
                 ("parse_error_details", "false"),
                 ("lint", "AddCacheUpdater"),
+                ("disable_command_lazy_loading", "true"),
                 ("color_theme", "testing"),
                 ("interactive_ux_style", "TESTING"),
                 ("display_hints", "true"),
@@ -164,6 +166,18 @@ async fn the_real_gcloud_leads_to_the_same_answers() {
             google.play("", NoNetworkForLogin)
         }),
         ("SilentServer", |google| google.play("", SilentServer)),
+        ("Page", |google| google.play("", Page)),
+        ("another project pays, and has its API off", |google| {
+            set(google, "billing/quota_project", "shop-staging".into());
+            google.play_in("shop-staging", "", ApiOff);
+        }),
+        ("errors of Cloud SQL with a status", |google| {
+            google.change(|world| world["sql_errors_have_a_status"] = true.into());
+        }),
+        ("Unavailable, with a status", |google| {
+            google.change(|world| world["sql_errors_have_a_status"] = true.into());
+            google.play("sql", Unavailable);
+        }),
     ];
     let mut running = JoinSet::new();
     for (name, setup) in cases {
