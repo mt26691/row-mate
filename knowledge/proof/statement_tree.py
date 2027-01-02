@@ -25,6 +25,12 @@ UNBROKEN = re.compile(rb'(?:[^ \n]|(?<=\\)\n){77}')
 DEPTH, WORK = 200, 400_000
 
 def parse(text):
+    """The queries of a statement."""
+    tree = parse_expression(text)
+    if not isinstance(tree, list) or not tree or any(not isinstance(q, dict) or q[''] != 'QUERY' for q in tree): raise NotUnderstood('rest')
+    return tree
+
+def parse_expression(text):
     """Nodes become dicts with key '' for the type, lists become lists, everything else strings."""
     # The server wraps lines at 78 bytes, at a blank if there is one. Without one it cuts through a name, and what follows could pass for anything.
     if UNBROKEN.search(text.encode()): raise NotUnderstood('a name too long to read')
@@ -64,7 +70,7 @@ def parse(text):
         if t in (')', '}'): raise NotUnderstood('bracket')
         return t
     tree = value(0)
-    if i != len(toks) or not isinstance(tree, list) or not tree or any(not isinstance(q, dict) or q[''] != 'QUERY' for q in tree): raise NotUnderstood('rest')
+    if i != len(toks): raise NotUnderstood('rest')
     return tree
 
 def strange_name(sql):
@@ -737,7 +743,7 @@ class Walk:
     def relation(self, oid):
         name, ok, masked, known = self.cat.rels.get(oid, (f'relation {oid}', False, {}, set())); self.f.relations.add(oid)
         if not ok: self.unknown(f'relation {name}'); return Columns(rest={ODD})
-        if oid in self.cat.attached: self.unknown(f'code of relation {name}')                # it says nothing about where the columns come from
+        if oid in self.cat.attached: self.unknown(f'relation {name} runs code')               # it says nothing about where the columns come from
         cols = {a: {(f'{name}.{c}', k)} for a, (c, k) in self.cat.json.get(oid, {}).items()} | {a: {(c, 'plain')} for a, c in masked.items()}
         if known is None: return Columns({a: taint | {GUESS} for a, taint in cols.items()}, {GUESS})        # names, settings and statements are written by whoever connects
         mine = {GUESS} if oid in self.cat.filled else set(); made = self.cat.computed.get(oid, ())

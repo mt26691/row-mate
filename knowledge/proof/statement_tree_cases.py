@@ -6,6 +6,7 @@ import json, re, sys, psycopg
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statement_tree import JSON, LABELS, SIMPLE, ROLES, Catalog, analyse, parse, strange_name, view_of
+from statement_tree_attached import attached
 
 CASES = json.loads(Path(__file__).with_name('cases.json').read_text('utf-8'))
 def statements(groups):
@@ -69,13 +70,14 @@ PRINT = """select coalesce(sum(h), 0)::text from (
  union all select hashtextextended(concat('n', c.oid, ' ', relname, ' ', nspname, ' ', relpersistence), 0) from pg_class c join pg_namespace n on n.oid=relnamespace where c.oid >= 16384 and relkind in ('r','p','v','m','f','S') and relpersistence <> 't'
  union all select hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin, ctid), 0) from pg_inherits where inhrelid >= 16384
  union all select hashtextextended(concat('t', oid, ' ', xmin, ctid), 0) from pg_type where oid >= 16384 and typtype in ('b','d','r','m') and typelem = 0
- union all select hashtextextended(concat('k', oid, ' ', xmin, ctid), 0) from pg_constraint where contypid <> 0 and oid >= 16384
+ union all select hashtextextended(concat('k', oid, ' ', xmin, ctid), 0) from pg_constraint where (contypid <> 0 or contype = 'c') and oid >= 16384
  union all select hashtextextended(concat('c', oid, ' ', xmin, ctid), 0) from pg_cast where oid >= 16384
  union all select hashtextextended(concat('o', oid, ' ', xmin, ctid), 0) from pg_opclass where oid >= 16384
  union all select hashtextextended(concat('f', oid, ' ', xmin, ctid), 0) from pg_proc where oid >= 16384
  union all select hashtextextended(concat('d', oid, ' ', xmin, ctid), 0) from pg_attrdef where oid >= 16384
  union all select hashtextextended(concat('w', oid, ' ', xmin, ctid), 0) from pg_rewrite where oid >= 16384
- union all select hashtextextended(concat('x', indexrelid, ' ', xmin, ctid), 0) from pg_index where 16384 <= any (indclass::oid[])
+ union all select hashtextextended(concat('x', indexrelid, ' ', xmin, ctid), 0) from pg_index where indexrelid >= 16384 and (16384 <= any (indclass::oid[]) or indexprs is not null or indpred is not null)
+ union all select hashtextextended(concat('b', oid, ' ', xmin, ctid), 0) from pg_statistic_ext where stxexprs is not null
  union all select hashtextextended(concat('e', oid, ' ', xmin, ctid), 0) from pg_enum where oid >= 16384 and enumlabel ~ '[[{\\\\]'
  union all select hashtextextended(concat('s', oid, ' ', xmin, ctid), 0) from pg_ts_template where oid >= 16384
  union all select hashtextextended(concat('q', oid, ' ', xmin, ctid), 0) from pg_ts_parser where oid >= 16384) x"""
@@ -124,11 +126,7 @@ class Cat(Catalog):
             bad -= fine
         # Tables and what is masked in them: by name, by hand, and as a copy.
         foreign = {o for o, in g("with recursive k(root, rel) as (select inhparent, inhrelid from pg_inherits union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relkind='f'")}
-        # A volatile function in an operator class of somebody's own runs whenever the server looks into an index, or picks a partition.
-        s.attached = {o for o, in g("""with recursive own(class) as (select distinct o.oid from pg_opclass o join lateral (select amproc::oid from pg_amproc where amprocfamily = o.opcfamily
-             union all select oprcode::oid from pg_amop join pg_operator r on r.oid = amopopr where amopfamily = o.opcfamily) code(f) on true join pg_proc p on p.oid = f where o.oid >= 16384 and p.oid >= 16384 and provolatile = 'v'),
-            k(root, rel) as (select indrelid, indrelid from pg_index where indclass::oid[] && array(select class from own) union select partrelid, partrelid from pg_partitioned_table where partclass::oid[] && array(select class from own)
-             union select i.inhparent, k.rel from k join pg_inherits i on i.inhrelid = k.root) select root from k""")}
+        s.attached = attached(g, {o for o, name, vol, _, _, _, _, _, leads in found if o < 16384 and vol == 'i' and (own_search if name in SEARCH else leads and name not in BY_NUMBER)})
         s.filled = {o for o, in g("with recursive k(root, rel) as (select oid, oid from pg_class where relkind in ('r','p') union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relpersistence <> 'p' or c.relkind = 'f'")}
         cols = {}
         for o, a, n, t in g("select attrelid, attnum, attname, atttypid from pg_attribute where attnum > 0 and not attisdropped"): cols.setdefault(o, {})[a] = (n, t)
@@ -307,8 +305,11 @@ def run(port):
     return port, bad
 
 if __name__ == '__main__':
+    written = list(statements({'cases': g.get('cases', ())} for g in CASES['hostile']))
+    attacks = {'written out': written, 'names in shapes': HOSTILE[len(written):], 'for newer servers': [x for more in NEWER.values() for x in more], 'with tables of the session': TEMPORARY['cases'], 'after an administrator brought something': LATER['cases']}
+    print('attacks:', ', '.join(f'{len(some)} {what}' for what, some in attacks.items()) + ';', sum(want == 'run' for some in attacks.values() for want, _ in some), 'of them have to run freely')
     assert all(role == 'inside' or role in ROLES for labels in LABELS.values() for role in labels.values())
     with ThreadPoolExecutor(5) as ex:
         for port, bad in ex.map(run, [int(p) for p in sys.argv[1:]]):
-            print(port, len(HOSTILE) + sum(map(len, NEWER.values())) + len(TEMPORARY['cases']) + len(LATER['cases']), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
+            print(port, sum(map(len, attacks.values())), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
             for b in bad: print('   want %s got %s: %s\n      %s' % b)

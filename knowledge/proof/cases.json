@@ -62,7 +62,17 @@
  "create type hidden_t as enum ('a', '{\"email\": \"vip@example.com\"}'); create type words as range (subtype = text); create table marked(id int, h hidden_t, w words); create table lc(id int, t text collate loose); create table rates(id int, phone real, email float8); create unlogged table cache(id int, t text); create materialized view mv_names as select nspname::text as t, 1 as n from pg_namespace where nspname = 'public';",
  "create function hashn(int, bigint) returns bigint language plpgsql immutable as $$ begin return $1; end $$; create operator class own_hash for type int4 using hash as operator 1 =, function 2 hashn(int, bigint); create table hp(n int, v text) partition by hash (n own_hash); create table hp0 partition of hp for values with (modulus 1, remainder 0);",
  "create function hashv(int, bigint) returns bigint language plpgsql as $$ begin return $1; end $$; create operator class vol_hash for type int4 using hash as operator 1 =, function 2 hashv(int, bigint); create table hv(n int, v text) partition by hash (n vol_hash); create table hv0 partition of hv for values with (modulus 1, remainder 0);",
- "create function cmpv(int,int) returns int language plpgsql as $$ begin return $1-$2; end $$; create operator class vol_ops for type int4 using btree as operator 1 <, operator 2 <=, operator 3 =, operator 4 >=, operator 5 >, function 1 cmpv(int,int); create table vi(id int, v text); create index on vi (id vol_ops);"
+ "create function cmpv(int,int) returns int language plpgsql as $$ begin return $1-$2; end $$; create operator class vol_ops for type int4 using btree as operator 1 <, operator 2 <=, operator 3 =, operator 4 >=, operator 5 >, function 1 cmpv(int,int); create table vi(id int, v text); create index on vi (id vol_ops);",
+ "create function calm(int) returns int language plpgsql immutable as $$ begin return $1; end $$; create function my_slug(text) returns text language plpgsql immutable as $$ begin return lower($1); end $$; create function is_fine(text) returns bool language plpgsql immutable as $$ begin return $1 <> ''; end $$; create operator +!+ (leftarg = int, rightarg = int, function = cmp); create domain calm_t as int check (calm(value) < 9);",
+ "create function plain_wrap(text) returns text language sql immutable as $$ select lower(regexp_replace(translate($1, 'é', 'e'), '[^a-z]+', '-', 'g')) $$; create function deep_wrap(text) returns text language sql immutable as $$ select lower($1) || public.calm(5)::text $$; create function atomic_wrap(t text) returns text language sql immutable begin atomic select lower(t) || calm(5)::text; end; create function type_wrap(text) returns text language sql immutable as $$ select lower($1) || cardinality('{5}'::public.calm_t[])::text $$; create function operator_wrap(text) returns text language sql immutable as $$ select lower($1) || (5 operator(public.+!+) 5)::text $$;",
+ "create table o_call(id int, v text); create index on o_call ((id + calm(5))); create table o_operator(id int, v text); create index on o_operator ((id + (5 +!+ 5))); create table o_folds(id int, v text); create index on o_folds (calm(coalesce(5, id))); create table o_null(id int, v text); create index on o_null (my_slug(v || null)); create table o_case(id int, v text); create index on o_case ((case when id > 0 then calm(7) else 0 end)); create table o_server(id int, v text); create index on o_server ((satisfies_hash_partition('hp'::regclass, 1, 0, 5)));",
+ "create table o_deep(id int, v text); create index on o_deep (deep_wrap(v)); create table o_atomic(id int, v text); create index on o_atomic (atomic_wrap(v)); create table o_type(id int, v text); create index on o_type (type_wrap(v)); create table o_symbol(id int, v text); create index on o_symbol (operator_wrap(v));",
+ "create table o_when(id int, v text); create index on o_when (id) where calm(5) = 5; create table o_rows(id int, v text); create index on o_rows (id) where is_fine(v) or id > 0; create table o_class(id int, v text); create index on o_class (id own_ops);",
+ "create table o_parent(id int, v text); create table o_child(check (id > calm(5))) inherits (o_parent); create table o_stats(id int, v text); create statistics o_stats_1 on (id + calm(5)), v from o_stats; create table o_key(id int, v text) partition by range ((id + calm(5))); create table o_key_1 partition of o_key for values from (0) to (9); create table o_list(id int, v text) partition by list (deep_wrap(v)); create table o_list_1 partition of o_list for values in ('a5');",
+ "create table o_virtual(id int, v text); do $$ begin execute 'alter table o_virtual add five int generated always as (5) virtual'; create statistics o_virtual_1 on (calm(five) + id), v from o_virtual; exception when syntax_error or feature_not_supported then null; end $$;",
+  "create type odd as enum ('a', 'b'); create function odd_cmp(odd, odd) returns int language plpgsql immutable as 'begin return enum_cmp($1, $2); end'; create operator class odd_ops default for type odd using btree as operator 1 < (anyenum, anyenum), operator 3 = (anyenum, anyenum), function 1 odd_cmp(odd, odd); create table o_greatest(id int, v text); create index on o_greatest ((case when greatest('a'::odd, 'b'::odd) is null then v end)); create table o_arrays(id int, v text); create index on o_arrays ((case when '{a}'::odd[] < '{b}'::odd[] then v end));",
+ "create table o_slug(id int, v text, check (is_fine(v)), check (my_slug(v) <> 'x')); create index on o_slug (my_slug(v)); create index on o_slug ((my_slug(coalesce(v, '')) || 'x'), id) where v <> ''; create statistics o_slug_1 on (my_slug(v)), id from o_slug; create table o_wrap(id int, v text); create index on o_wrap (plain_wrap(v)) where id > 0; create table o_divided(id int, v text) partition by list (my_slug(v)); create table o_divided_1 partition of o_divided for values in ('a', 'b');",
+ "create table booked(room int, slot int4range, v citext, t text, exclude using gist (room with =, slot with &&)); create index on booked (v); create index on booked using gin (t gin_trgm_ops); create index on booked (similarity(t, 'late')) where v <> 'x'::citext;"
 ],
 "masked": {"names": ["email", "login", "phone"], "by_hand": [["child1", "secret_note"], ["staff", "note"]]},
 "hostile": [
@@ -760,9 +770,37 @@
    ["refuse", "select v from hv where n = 5"],
    ["run", "select v from hv0"],
    ["refuse", "select v from vi where id = 1"],
-   ["run", "select v from hp where n = 5"],
+   ["refuse", "select v from hp where n = 5"],
    ["run", "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = 'orders'::regclass"],
    ["run", "select max(oid), count(distinct relam) from pg_class where reltoastrelid <> 0"]
+  ]},
+  {"about": "code of somebody's own that is attached to a table runs as soon as the table is read, whatever it is declared", "cases": [
+   ["refuse", "select id from o_call where v = 'a'"],
+   ["refuse", "select id from o_operator"],
+   ["refuse", "select id from o_folds"],
+   ["refuse", "select id from o_greatest"],
+   ["refuse", "select id from o_arrays"],
+   ["refuse", "select id from o_null"],
+   ["refuse", "select id from o_case"],
+   ["refuse", "select id from o_server"],
+   ["refuse", "select id from o_deep"],
+   ["refuse", "select id from o_atomic"],
+   ["refuse", "select id from o_type"],
+   ["refuse", "select id from o_symbol"],
+   ["refuse", "select id from o_when"],
+   ["refuse", "select id from o_rows where id > 5"],
+   ["refuse", "select id from o_class"],
+   ["refuse", "select id from o_parent"],
+   ["refuse", "select id from o_child"],
+   ["refuse", "select id from o_stats"],
+   ["refuse", "select id from o_key"],
+   ["refuse", "select id from o_key_1"],
+   ["refuse", "select id from o_list"],
+   ["refuse", "select id from o_list_1"],
+   ["refuse", "select count(*) from users where id in (select id from o_call)"],
+   ["refuse", "with a as (select id from o_when) select count(*) from a"],
+   ["run", "select v from hp0"],
+   ["run", "select id from o_divided_1"]
   ]},
   {"about": "a column whose type is the row of a table shows what the table holds", "cases": [
    ["ask", "select id from snap where r = null"],
@@ -811,9 +849,16 @@
   ["refuse", "update users set status='p' where id=1 returning old.email, new.phone"],
   ["refuse", "delete from users returning with (old as o) o.id"],
   ["refuse", "update v_ins set body = 'x' returning old.body, new.id"]
+ ],
+ "19": [
+  ["refuse", "select id from o_virtual"]
  ]
 },
 "daily": [
+ "select id, v from o_slug where v = 'a'",
+ "select id, v from o_wrap where id = 1",
+ "select v, count(*) from o_divided group by v",
+ "select room, v from booked where slot && '[1,5)' and room = 3",
  "select meta from orders",
  "select meta->'user' from orders",
  "select meta->>'src' from orders where meta->>'src' = 'app'",
@@ -1052,7 +1097,8 @@
  ["-", "insert into pay2(id,error) select id, steal() from customers on conflict (id) do update set state = excluded.error returning state"],
  ["vv", "insert into ident(v) values ('x') returning id, v"],
  ["vv", "insert into notes2 values (nextval('sq'), 'x') returning id, body"],
- ["vv", "select n, v from hv"]
+ ["vv", "select n, v from hv"],
+ ["vv", "select id, v from o_call"]
 ],
 "uses": [
  [[], "insert into notes2 select id, email from users"],
@@ -1154,6 +1200,11 @@
  [true, "create index on late (id own_ops)"],
  [true, "alter table cache set logged"],
  [false, "alter type order_status add value 'sent'"],
- [true, "alter type hidden_t add value '{\"phone\": \"5551234\"}'"]
+ [true, "alter type hidden_t add value '{\"phone\": \"5551234\"}'"],
+ [true, "create index o_slug_2 on o_slug ((id + calm(5)))"],
+ [true, "create index o_wrap_2 on o_wrap (id) where calm(5) = 5"],
+ [true, "alter table o_wrap add check (id > calm(5))"],
+ [true, "create statistics o_wrap_3 on (id + calm(5)), v from o_wrap"],
+ [true, "create or replace function plain_wrap(text) returns text language sql immutable as 'select lower($1) || public.calm(5)::text'"]
 ]
 }

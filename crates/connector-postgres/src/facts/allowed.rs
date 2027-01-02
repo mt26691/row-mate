@@ -131,7 +131,7 @@ pub(super) fn is_function_allowed(signature: &str) -> bool {
 /// code of its own. `satisfies_hash_partition` calls the operator class of a partition key, which can be written in
 /// PL/pgSQL, and `pg_indexam_progress_phasename` the access method. Names and texts are another matter: of the immutable
 /// functions of 15 to 19, none finds an object by one.
-const BY_NUMBER: [&str; 25] = [
+pub(super) const BY_NUMBER: [&str; 25] = [
     "btoidcmp(oid,oid)",
     "btoidvectorcmp(oidvector,oidvector)",
     "hashoid(oid)",
@@ -161,7 +161,7 @@ const BY_NUMBER: [&str; 25] = [
 
 /// Immutable functions that run the parser and the dictionaries of a search configuration. Anybody can change one, also
 /// those that PostgreSQL brings along, but only a superuser can bring new code for it.
-const SEARCH: [&str; 11] = [
+pub(super) const SEARCH: [&str; 11] = [
     "json_to_tsvector",
     "jsonb_to_tsvector",
     "phraseto_tsquery",

@@ -42,7 +42,7 @@ use tokio_postgres::{Error, SimpleQueryMessage};
 use crate::session::PostgresSession;
 pub(crate) use nodes::{Kind, Label, Role};
 pub(crate) use notices::Notices;
-pub(crate) use reader::{NOTHING, Node, Value, read};
+pub(crate) use reader::{NOTHING, Node, Value, read, read_expression};
 
 /// As much as our own parser reads.
 const LONGEST: usize = 1 << 20;

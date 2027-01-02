@@ -8,6 +8,7 @@ use tokio_postgres::{Error, SimpleQueryMessage, SimpleQueryRow};
 use super::allowed::{
     EXTENSIONS, FIRST_OF_USERS, is_function_allowed, is_immutable_allowed, masked_in_catalog,
 };
+use super::attached;
 use super::objects::{
     Check, Column, Defined, Family, Function, Missing, Objects, Operator, Print, Relation, Row,
     Type,
@@ -31,13 +32,15 @@ SELECT coalesce(sum(line), 0), current_setting('server_encoding') = 'UTF8' FROM 
   UNION ALL SELECT hashtextextended(concat('t', oid, ' ', xmin, ctid), 0)
     FROM pg_type WHERE oid >= 16384 AND typtype IN ('b', 'd', 'r', 'm') AND typelem = 0
   UNION ALL SELECT hashtextextended(concat('k', oid, ' ', xmin, ctid), 0)
-    FROM pg_constraint WHERE contypid <> 0 AND oid >= 16384
+    FROM pg_constraint WHERE (contypid <> 0 OR contype = 'c') AND oid >= 16384
   UNION ALL SELECT hashtextextended(concat('c', oid, ' ', xmin, ctid), 0) FROM pg_cast WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('o', oid, ' ', xmin, ctid), 0) FROM pg_opclass WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('f', oid, ' ', xmin, ctid), 0) FROM pg_proc WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('d', oid, ' ', xmin, ctid), 0) FROM pg_attrdef WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('w', oid, ' ', xmin, ctid), 0) FROM pg_rewrite WHERE oid >= 16384
-  UNION ALL SELECT hashtextextended(concat('x', indexrelid, ' ', xmin, ctid), 0) FROM pg_index WHERE 16384 <= ANY (indclass::oid[])
+  UNION ALL SELECT hashtextextended(concat('x', indexrelid, ' ', xmin, ctid), 0) FROM pg_index
+    WHERE indexrelid >= 16384 AND (16384 <= ANY (indclass::oid[]) OR indexprs IS NOT NULL OR indpred IS NOT NULL)
+  UNION ALL SELECT hashtextextended(concat('b', oid, ' ', xmin, ctid), 0) FROM pg_statistic_ext WHERE stxexprs IS NOT NULL
   UNION ALL SELECT hashtextextended(concat('e', oid, ' ', xmin, ctid), 0) FROM pg_enum WHERE oid >= 16384 AND enumlabel ~ '[[{\\\\]'
   UNION ALL SELECT hashtextextended(concat('s', oid, ' ', xmin, ctid), 0) FROM pg_ts_template WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('q', oid, ' ', xmin, ctid), 0) FROM pg_ts_parser WHERE oid >= 16384
@@ -63,7 +66,10 @@ ROLLBACK TO SAVEPOINT tandem_definition;
 RELEASE SAVEPOINT tandem_definition";
 
 /// The rows of each statement.
-async fn ask(session: &PostgresSession, text: &str) -> Result<Vec<Vec<SimpleQueryRow>>, Error> {
+pub(super) async fn ask(
+    session: &PostgresSession,
+    text: &str,
+) -> Result<Vec<Vec<SimpleQueryRow>>, Error> {
     let mut answers = vec![Vec::new()];
     for message in session.client.simple_query(text).await? {
         match message {
@@ -79,21 +85,21 @@ async fn ask(session: &PostgresSession, text: &str) -> Result<Vec<Vec<SimpleQuer
     Ok(answers)
 }
 
-fn text(row: &SimpleQueryRow, at: usize) -> String {
+pub(super) fn text(row: &SimpleQueryRow, at: usize) -> String {
     row.get(at).unwrap_or_default().to_owned()
 }
 
-fn number<N: std::str::FromStr + Default>(row: &SimpleQueryRow, at: usize) -> N {
+pub(super) fn number<N: std::str::FromStr + Default>(row: &SimpleQueryRow, at: usize) -> N {
     let value = row.get(at).and_then(|value| value.parse().ok());
     value.unwrap_or_default()
 }
 
-fn is_true(row: &SimpleQueryRow, at: usize) -> bool {
+pub(super) fn is_true(row: &SimpleQueryRow, at: usize) -> bool {
     row.get(at) == Some("t")
 }
 
 /// How the server writes an array of numbers.
-fn array<N: ToString>(numbers: impl IntoIterator<Item = N>) -> String {
+pub(super) fn array<N: ToString>(numbers: impl IntoIterator<Item = N>) -> String {
     let numbers: Vec<_> = numbers
         .into_iter()
         .map(|number| number.to_string())
@@ -105,6 +111,14 @@ fn array<N: ToString>(numbers: impl IntoIterator<Item = N>) -> String {
 struct ByHand {
     tables: String,
     columns: String,
+}
+
+/// Whether an object belongs to an extension, whichever it is.
+pub(super) fn is_of_extension(catalog: &str, object: &str) -> String {
+    format!(
+        "EXISTS (SELECT FROM pg_depend d WHERE d.classid = '{catalog}'::regclass AND d.objid = {object}
+           AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e')"
+    )
 }
 
 /// Whether an object belongs to an extension that we know. Good enough for what only a superuser can create.
@@ -369,6 +383,7 @@ impl Objects {
             below,
             by_hand,
             definitions,
+            attached,
             ..,
         ] = &answers[..]
         else {
@@ -391,8 +406,9 @@ impl Objects {
             let rows = below.iter().filter(|row| is_true(row, at));
             rows.map(|row| number(row, 0)).collect()
         };
-        let (with_foreign, with_guesses, with_own_code) =
+        let (with_foreign, with_guesses, mut with_own_code) =
             (has_below(1), has_below(2), has_below(3));
+        with_own_code.extend(attached::that_run(session, attached).await?);
 
         let mut questions = Vec::new();
         let mut new_families: BTreeMap<u32, Family> = BTreeMap::new();
@@ -626,10 +642,13 @@ FROM every JOIN pg_constraint k ON k.contypid = every.number AND k.contype = 'c'
 
 /// The relations, their columns, which are generated from which, and then for those that somebody created: which ones
 /// share their columns; which have a part on another server, one that is no permanent table, or one with an index or a
-/// partition key that runs a volatile function of the user's own; what is masked by hand; and how columns are generated.
+/// partition key whose operator class runs a function of the user's own; what is masked by hand; how columns are
+/// generated; and what else is attached to them.
 fn relations(numbers: &str, of_users: &str, by_hand: &ByHand) -> String {
     let ByHand { tables, columns } = by_hand;
     let related_to_family = related("family.member");
+    let is_of_extension = is_of_extension("pg_proc", "f.oid");
+    let attached = attached::expressions(of_users);
     let family = format!(
         "WITH RECURSIVE family(asked, member) AS (
   SELECT number, number FROM unnest({of_users}::oid[]) number
@@ -660,7 +679,7 @@ SELECT below.asked, bool_or(c.relkind = 'f'), bool_or(c.relkind = 'f' OR c.relpe
     ) used(class) JOIN pg_opclass o ON o.oid = used.class AND o.oid >= 16384 CROSS JOIN LATERAL (
         SELECT amproc::oid FROM pg_amproc WHERE amprocfamily = o.opcfamily
       UNION ALL SELECT r.oprcode FROM pg_amop JOIN pg_operator r ON r.oid = amopopr WHERE amopfamily = o.opcfamily
-    ) code(function) JOIN pg_proc f ON f.oid = code.function AND f.oid >= 16384 AND f.provolatile = 'v'))
+    ) code(function) JOIN pg_proc f ON f.oid = code.function AND f.oid >= 16384 AND NOT {is_of_extension}))
 FROM below JOIN pg_class c ON c.oid = below.member GROUP BY below.asked;
 {family}
 SELECT DISTINCT family.asked, a.attname
@@ -678,6 +697,7 @@ different AS (
 )
 SELECT d.asked, d.member, d.member::regclass, part.name, part.expression
 FROM different d CROSS JOIN LATERAL unnest(d.names, d.expressions) WITH ORDINALITY part(name, expression, at)
-ORDER BY d.asked, d.member, part.at"
+ORDER BY d.asked, d.member, part.at;
+{attached}"
     )
 }

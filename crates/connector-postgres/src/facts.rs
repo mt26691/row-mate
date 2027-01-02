@@ -25,6 +25,7 @@
 )]
 
 mod allowed;
+mod attached;
 mod constants;
 mod loading;
 mod marks;

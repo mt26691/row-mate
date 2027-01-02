@@ -129,14 +129,10 @@ impl fmt::Debug for Value<'_> {
 ///
 /// A long text takes a while, so call it away from the threads that serve connections.
 pub(crate) fn read(text: &str) -> Result<Vec<Node<'_>>, Doubt> {
-    if is_cut(text.as_bytes()) {
-        return Err(Doubt::Cut);
-    }
-    let mut reader = Reader { text, at: 0 };
-    let Value::List(queries) = reader.value(0)? else {
+    let Value::List(queries) = read_all(text)? else {
         return Err(Doubt::Shape);
     };
-    if reader.token()?.is_some() || queries.is_empty() {
+    if queries.is_empty() {
         return Err(Doubt::Shape);
     }
     let queries = queries.into_iter().map(|query| match query {
@@ -144,6 +140,31 @@ pub(crate) fn read(text: &str) -> Result<Vec<Node<'_>>, Doubt> {
         _ => Err(Doubt::Shape),
     });
     queries.collect()
+}
+
+/// An expression as a catalog keeps it, or a list of them.
+pub(crate) fn read_expression(text: &str) -> Result<Vec<Node<'_>>, Doubt> {
+    let values = match read_all(text)? {
+        Value::List(values) => values,
+        one => vec![one],
+    };
+    let nodes = values.into_iter().map(|value| match value {
+        Value::Node(node) => Ok(node),
+        _ => Err(Doubt::Shape),
+    });
+    nodes.collect()
+}
+
+fn read_all(text: &str) -> Result<Value<'_>, Doubt> {
+    if is_cut(text.as_bytes()) {
+        return Err(Doubt::Cut);
+    }
+    let mut reader = Reader { text, at: 0 };
+    let value = reader.value(0)?;
+    if reader.token()?.is_some() {
+        return Err(Doubt::Shape);
+    }
+    Ok(value)
 }
 
 /// Whether the server may have cut through a name.

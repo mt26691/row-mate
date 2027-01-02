@@ -115,6 +115,16 @@ The basis of ADR 3. Proof in `../proof/`.
 - Inside a read-only transaction, code ran that the statement does not name: row-level policies, domain checks, a user's default operator class in `ORDER BY`, and a remote view behind a foreign table, which could write. (tested; 19 refused the write)
 - So did a user's cast to JSON inside `to_json`, `json_agg` and `row_to_json`, a user's operator class inside `greatest`, and a domain's check inside `record_in`, `array_in` and `domain_in`, whose argument names the type. (tested)
 - So does code that somebody attached to a table. The hash function of a partition key runs when the server picks the partitions for `WHERE n = 5`, the compare function of an index when it looks into it, and a function in the condition of an index already while it plans. PostgreSQL insists on immutable functions in the condition of an index, and on nothing in an operator class. (tested on 15, 19)
+- **What reading a table runs of what is attached to it.** Every function in these tests said so in a notice, was replaced after the table was made, and was read by a new session. (tested on 15, 19)
+  - A call without a column, such as `calm(5)`, runs while the server plans, whatever the statement asks for: in the expression and in the condition of an index, in extended statistics, in a partition key, and in a check of a table that inherits. Also if it only loses its column on the way: `calm(coalesce(5, id))`, `slug(v || NULL)`.
+  - With `constraint_exclusion = on`, which the owner of a database can set for everybody, also in the checks of the table itself, and a partition that is read directly runs the key of its parent.
+  - A simple SQL function is written into the expression, so `calm(5)` inside of it runs too, and so does the check of a domain in `'{5}'::small[]`.
+  - `greatest('a'::odd, 'b'::odd)` and `'{a}'::odd[] < '{b}'::odd[]` call the compare function of the default operator class that somebody made for the enum `odd`. Nothing in the expression names it.
+  - The condition of an index becomes the "Recheck Cond" of a bitmap scan if the statement implies it in another way, and is then tried on every row of a page that did not fit into `work_mem`.
+  - Apart from such a condition, a call with a column, for example `slug(title)` in PL/pgSQL, ran in none of these places.
+  - A virtual column is replaced with what computes it. 18 refuses it in indexes and statistics; 19 allows it in statistics, where `calm(five)` then ran with `five` as `GENERATED ALWAYS AS (5) VIRTUAL`.
+- `citext` brings SQL functions named `replace`, `translate`, `split_part`, `strpos` and `regexp_replace`. Whoever looks for the names of foreign functions in a text finds these. (tested, 19)
+- Asking which of 5,000 functions of the user's own an expression leads to took 0.23 s the first time and 66 ms afterwards. (measured with `psql`, 19)
 - Every role sees `application_name` of every session in `pg_stat_activity`. `query` and `state` it sees only of its own. (tested on 15, 19)
 - An error of class 42 can come from a trigger (`USING ERRCODE = 'insufficient_privilege'`) or from text that a function runs, with row values in its message. (tested, all)
 - An unqualified `CREATE FUNCTION` with `pg_catalog` first in `search_path` creates it in `pg_catalog`. (tested on 15, 18, 19)
