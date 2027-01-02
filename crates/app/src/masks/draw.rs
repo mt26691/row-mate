@@ -2,7 +2,7 @@
 
 use super::{
     known::{Known, Row, Which},
-    page::{Page, PageEvent, Progress},
+    page::{Page, PageEvent, Progress, SLOWLY},
     words,
 };
 use crate::{
@@ -395,7 +395,12 @@ impl Page {
             .ghost()
             .accessibility_label(text::act_on(row.act(), &whole))
             .tab_stop(false)
-            .on_click(cx.listener(move |page, _: &ClickEvent, _, cx| page.act(at, cx)));
+            .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
+                // The row would take it too and read itself out, over what became of it.
+                cx.stop_propagation();
+                page.list.focus(window, cx);
+                page.act(at, cx);
+            }));
         h_flex()
             .id(("masks-row", at))
             .role(Role::ListBoxOption)
@@ -528,6 +533,7 @@ impl Render for Page {
             // The tabs close it in this moment.
             return div().into_any_element();
         };
+        self.clock = Some(parts::draw_again_in(SLOWLY, cx));
         let known = self.known(cx);
         let edge = match source.environment {
             Environment::Production => palette.production.into(),

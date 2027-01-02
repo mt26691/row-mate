@@ -1,8 +1,9 @@
 //! Connecting an agent, as a person sees it. Here and not in `tests/ui`, because only the runtime can say that an agent has
 //! called.
 
+use super::Kind;
 use crate::{
-    strings::agents as text,
+    strings::{agents as text, storage::may_not_know},
     support::{Given, Opened, has_focus},
 };
 use gpui_kit::{ClipboardItem, ElementId, TestAppContext, test::TestWindowExt};
@@ -12,7 +13,8 @@ use std::{
 };
 use tandem_core::{
     AgentMode, Caller, CheckOrder, Client, ClientId, Command, Environment, FoundColumns, MaskList,
-    SourceChange, SourceId, StorageState, StoreError, Timestamp, TokenHash,
+    PasswordChange, SourceChange, SourceConfig, SourceId, StorageState, StoreError, Timestamp,
+    TokenHash,
 };
 
 const PRODUCTION: SourceId = SourceId::new(1);
@@ -20,6 +22,8 @@ const STAGING: SourceId = SourceId::new(2);
 const STATE: &str = "agents-state";
 const COPY: &str = "agents-copy";
 const AGAIN: &str = "agents-new-token";
+/// How a command begins that takes the place of another entry.
+const REPLACES: &str = "claude mcp remove tandem -s local; claude mcp add ";
 /// What stands there before an agent is connected.
 const OURS: &str = "what was copied before";
 
@@ -221,6 +225,80 @@ fn a_name_is_needed_and_no_two_agents_have_the_same(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx), OURS);
 }
 
+/// Otherwise the title bar has two agents that nobody can tell apart.
+#[gpui_kit::test]
+fn a_name_that_looks_like_another_is_that_one(cx: &mut TestAppContext) {
+    for (there_is, pasted) in [
+        ("Claude Code", "claude  code"),
+        ("Claude Code", "Claude\u{a0}Code"),
+        (
+            "\u{110}\u{1ed1}i so\u{e1}t",
+            "\u{110}o\u{302}\u{301}i soa\u{301}t",
+        ),
+    ] {
+        let opened = page(given().agents(&[there_is]), cx);
+        paste_name(&opened, pasted, cx);
+        opened.press("enter", cx);
+        let (what, then) = text::name_taken();
+        assert_says(&opened, "agents-problem", &format!("{what} {then}"), cx);
+        opened.close_window(cx);
+    }
+    let opened = page(given(), cx);
+    paste_name(&opened, " \u{110}o\u{302}\u{301}i\u{2003} soa\u{301}t ", cx);
+    opened.press("enter", cx);
+    let name = clients(&opened, cx)[0].name.clone();
+    assert_eq!(name.as_str(), "\u{110}\u{1ed1}i so\u{e1}t");
+}
+
+#[gpui_kit::test]
+fn a_name_that_nobody_can_read_to_its_end_is_refused(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    paste_name(&opened, &"\u{1ed1}".repeat(61), cx);
+    opened.press("enter", cx);
+    let (what, then) = text::name_too_long(60);
+    assert_says(&opened, "agents-problem", &format!("{what} {then}"), cx);
+    assert_eq!(clipboard(cx), "\u{1ed1}".repeat(61), "there is no token");
+    paste_name(&opened, &"\u{1ed1}".repeat(60), cx);
+    opened.press("enter", cx);
+    assert_eq!(clients(&opened, cx).len(), 1);
+}
+
+fn paste_name(opened: &Opened, name: &str, cx: &mut TestAppContext) {
+    cx.write_to_clipboard(ClipboardItem::new_string(name.into()));
+    opened.look(cx, |window, cx| window.press("ctrl-a", cx));
+    opened.press("secondary-v", cx);
+}
+
+/// The name of our server is taken there, so without this the command fails in the folder of the first one.
+#[gpui_kit::test]
+fn a_second_agent_says_what_becomes_of_the_first_one_in_its_folder(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    assert!(!there(&opened, "agents-one-in-a-folder", cx));
+    let shown = says(&opened, "agents-command", cx).unwrap();
+    assert!(shown.starts_with("claude mcp add "), "{shown}");
+    opened.close_window(cx);
+
+    let opened = page(given().agents(&["Claude Code"]), cx);
+    assert_says(&opened, "agents-one-in-a-folder", text::ONE_IN_A_FOLDER, cx);
+    let shown = says(&opened, "agents-command", cx).unwrap();
+    assert!(shown.starts_with(REPLACES), "{shown}");
+    opened.click(COPY, cx);
+    let copied = clipboard(cx);
+    assert!(copied.starts_with(REPLACES) && !copied.contains('\n'));
+    assert_says(&opened, "agents-removes", &plain(text::REMOVES_FIRST), cx);
+}
+
+/// The entry of `tandem` may be the one of an agent that works.
+#[test]
+fn nobody_is_told_to_remove_an_entry_by_hand() {
+    for kind in [Kind::ClaudeCode, Kind::Address, Kind::Program] {
+        let steps = [text::when_silent(kind), text::when_strange(kind)];
+        for step in steps.as_flattened() {
+            assert!(!step.contains("mcp remove"), "{step}");
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn an_agent_that_cannot_be_added_gets_no_token(cx: &mut TestAppContext) {
     let opened = page(given().agents_not_readable(), cx);
@@ -250,8 +328,7 @@ fn the_full_token_can_be_copied_once_and_is_nowhere_else(cx: &mut TestAppContext
     assert_eq!(
         copied,
         format!(
-            "claude mcp add --transport http tandem http://127.0.0.1:7433/mcp{}--header \"Authorization: Bearer {token}\"",
-            if cfg!(windows) { " " } else { " \\\n  " }
+            "claude mcp add --transport http tandem http://127.0.0.1:7433/mcp --header \"Authorization: Bearer {token}\""
         )
     );
 
@@ -283,7 +360,7 @@ fn a_new_token_ends_the_old_one_and_takes_its_entry_away(cx: &mut TestAppContext
     opened.click(AGAIN, cx);
     let again = clipboard(cx);
     assert_ne!(token_in(&again), first);
-    assert!(again.starts_with("claude mcp remove tandem\nclaude mcp add "));
+    assert!(again.starts_with(REPLACES), "{again}");
     let after = clients(&opened, cx);
     assert_eq!((after.len(), after[0].id), (1, before[0].id));
     assert_ne!(after[0].token, before[0].token);
@@ -309,6 +386,24 @@ fn on_a_full_disk_the_agent_is_named_until_it_is_saved(cx: &mut TestAppContext) 
         "{way}"
     );
     assert_says(&opened, STATE, text::STOPPED, cx);
+}
+
+/// Nothing of it was ever saved. So nobody can say that the old token would work.
+#[gpui_kit::test]
+fn a_new_token_of_an_agent_that_was_never_saved_says_what_is_sure(cx: &mut TestAppContext) {
+    let opened = page(given(), cx);
+    opened.store.fill_disk(true);
+    opened.click(COPY, cx);
+    opened.settle(cx);
+    opened.click(AGAIN, cx);
+    opened.settle(cx);
+    let (what, then) = may_not_know("Claude Code");
+    let says = says(&opened, "storage-says", cx).unwrap();
+    assert!(says.contains(&what) && says.contains(&then), "{says}");
+    assert!(
+        !says.contains("more decision"),
+        "it is one and the same: {says}"
+    );
 }
 
 #[gpui_kit::test]
@@ -385,10 +480,7 @@ fn two_minutes_without_a_call_say_what_to_check(cx: &mut TestAppContext) {
     assert_says(&opened, "agents-title", "No call from Claude Code yet", cx);
     assert_says(&opened, "agents-waiting", "Still waiting, 2:13", cx);
     let first = says(&opened, ("agents-check", 0_usize), cx).unwrap();
-    assert!(
-        first.contains("claude mcp list should show tandem"),
-        "{first}"
-    );
+    assert!(first.starts_with("Run claude mcp list "), "{first}");
     for at in 1..3_usize {
         assert!(there(&opened, ("agents-check", at), cx));
     }
@@ -412,11 +504,8 @@ fn a_call_with_an_unknown_token_changes_what_to_check(cx: &mut TestAppContext) {
     a_stranger_calls(&opened, cx);
     let stranger = "A program called with a token that Tandem does not know, just now.";
     assert_says(&opened, "agents-stranger", stranger, cx);
-    let first = says(&opened, ("agents-check", 0_usize), cx).unwrap();
-    assert!(
-        first.contains("claude mcp remove tandem removes it"),
-        "{first}"
-    );
+    let second = says(&opened, ("agents-check", 1_usize), cx).unwrap();
+    assert!(second.contains("Make a new token"), "{second}");
 }
 
 #[gpui_kit::test]
@@ -554,6 +643,43 @@ fn the_question_goes_with_its_source_and_with_its_page(cx: &mut TestAppContext) 
     }
 }
 
+/// A yes would be for a server or a role that the person has not seen in the question.
+#[gpui_kit::test]
+fn the_question_goes_when_its_source_is_another_one_now(cx: &mut TestAppContext) {
+    for what in ["environment", "host", "role", "name"] {
+        let opened = page(given(), cx);
+        opened.click(("agents-turn", 1_u64), cx);
+        let source = opened.desk.read_with(cx, |desk, _| {
+            let source = desk.workspace().source(PRODUCTION).unwrap();
+            source.as_ref().clone()
+        });
+        let SourceConfig::Postgres(mut config) = source.config;
+        let (mut name, mut environment) = (source.name, source.environment);
+        match what {
+            "environment" => environment = Environment::Staging,
+            "host" => config.host = "other.example.com".into(),
+            "role" => config.role = "admin".into(),
+            _ => name = "prod-replica-2".into(),
+        }
+        let change = Command::ChangeSource {
+            source: PRODUCTION,
+            name,
+            environment,
+            config: SourceConfig::Postgres(config),
+            password: PasswordChange::Keep,
+        };
+        opened.send(cx, change).unwrap();
+        opened.settle(cx);
+        assert_eq!(
+            there(&opened, "agents-question", cx),
+            what == "name",
+            "{what}"
+        );
+        assert_eq!(mode(&opened, PRODUCTION, cx), AgentMode::Off);
+        opened.close_window(cx);
+    }
+}
+
 #[gpui_kit::test]
 fn what_agents_get_of_a_source_is_said_as_it_is(cx: &mut TestAppContext) {
     let opened = page(given(), cx);
@@ -564,10 +690,7 @@ fn what_agents_get_of_a_source_is_said_as_it_is(cx: &mut TestAppContext) {
         assert_eq!(mode(opened, STAGING, cx), AgentMode::Draft, "nobody asks");
         assert_eq!(says(opened, gets, cx).as_deref(), Some(text::NOT_READ_YET));
         columns_are_read(opened, STAGING, cx);
-        assert_eq!(
-            says(opened, gets, cx).as_deref(),
-            Some(text::SEE_WHAT_YOU_SEE)
-        );
+        assert_eq!(says(opened, gets, cx).as_deref(), Some(text::SEE_YOUR_WORK));
         let hide = Command::SetSharing {
             source: STAGING,
             shares_work: false,
@@ -596,18 +719,22 @@ fn without_the_columns_agents_get_nothing_and_somebody_can_try_again(cx: &mut Te
     });
     assert_eq!(
         says(&opened, gets, cx).as_deref(),
-        Some(text::SEE_WHAT_YOU_SEE)
+        Some(text::SEE_YOUR_WORK)
     );
     assert!(!there(&opened, ("agents-read-again", 2_u64), cx));
 }
 
 #[gpui_kit::test]
-fn what_an_administrator_has_to_run_can_be_copied(cx: &mut TestAppContext) {
+fn what_an_administrator_has_to_run_is_for_what_agents_see(cx: &mut TestAppContext) {
     let opened = page(given(), cx);
     assert_says(&opened, "agents-log-means", &plain(text::LOG_MEANS), cx);
+    assert!(
+        !there(&opened, "agents-grants", cx),
+        "nothing is asked there"
+    );
+    opened.click(("agents-turn", 2_u64), cx);
     opened.click("agents-copy-grants", cx);
-    let expected =
-        "-- prod-replica, staging-primary\nGRANT SET ON PARAMETER log_min_messages TO \"tester\";";
+    let expected = "-- staging-primary\nGRANT SET ON PARAMETER log_min_messages TO \"tester\";";
     assert_eq!(clipboard(cx), expected);
     assert_says(&opened, "agents-grants", expected, cx);
 }

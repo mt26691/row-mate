@@ -14,8 +14,8 @@ const PRODUCTION: SourceId = SourceId::new(2);
 
 const OFF: &str = "Off. They do not know this source, chosen";
 const TURN_OFF: &str = "Off. They do not know this source";
-const DRAFT: &str = "Draft. See what you see, run nothing, chosen";
-const TURN_TO_DRAFT: &str = "Draft. See what you see, run nothing";
+const DRAFT: &str = "Draft. See your tabs and results, run nothing, chosen";
+const TURN_TO_DRAFT: &str = "Draft. See your tabs and results, run nothing";
 
 fn given() -> Given {
     Given::new()

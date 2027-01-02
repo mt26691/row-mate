@@ -511,7 +511,7 @@ The results panel is drawn on `states`. The other panels use these words.
 | Allowing it | Allow price_with_tax(numeric) for agents? Claude Code can then use it in reads without asking you. | Allow price_with_tax(numeric) / Do not allow |
 | Allowed functions | Ended on 30 December, its definition changed | Take back · Allow again… |
 | Unmasking | Show the real values of customers.email_verified to agents? · Its 3 copies are unmasked with it | Unmask email_verified · Unmask email and its 3 copies / Keep it masked |
-| Mode, S3 | Off: They do not know this source · Draft: See what you see, run nothing · Hide my tabs and results | |
+| Mode, S3 | Off: They do not know this source · Draft: See your tabs and results, run nothing · Hide my tabs and results | |
 | Draft on production | **Let agents see prod-replica?** Every agent, from now on. They run nothing. They see: | Let agents see it / Masked columns… / Keep it off |
 | Off again | **Agents no longer see prod-replica.** What they have received cannot be taken back. | |
 | Above the rows | Agents: 1 column masked · every column masked · checking · not shared · paused · stopped | |
@@ -871,7 +871,7 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 **Off and Draft.**
 
 - **Every source starts at Off,** also a new one, a copy, and all that existed before the first agent. Connecting an agent shows it nothing.
-- Draft says what it does now: "See what you see, run nothing". With S4 it becomes "Writes SQL in tabs. You press Run."
+- Draft says what it does now: "See your tabs and results, run nothing". With S4 it becomes "Writes SQL in tabs. You press Run."
 - On production Draft asks, once for each source. Elsewhere it holds at once. If a source is relabelled as production, its mode goes back to Off.
 - Going to Off never asks and holds from the next call. "masked for agents" and the word above the rows go too.
 - "Hide my tabs and results" leaves only the schema. It gets the name "Agents see only what I send them" when sending exists (S10).
@@ -890,7 +890,7 @@ Screens `first-agent` and `first-agent-states`. In S3 an agent reads what you lo
 - An agent exists once its command was copied. Leaving the page before that leaves nothing behind.
 - The full token is copied once, by you. Afterwards the button is "Make a new token", also after 2 minutes without a call.
 - A revoked token, an old one and a wrong one are the same to Tandem. It says "a token that Tandem does not know" and never guesses whose it was.
-- Two terminals with one token cannot be told apart. The page says so and does not pretend to notice.
+- One folder has one agent, because the server is always called `tandem` there. The page says that the next one takes its place. Two terminals with one token cannot be told apart. The page says so and does not pretend to notice.
 
 **Stopping.** Pause is in the title bar from the first connected agent on and stays on after a restart. Off, Revoke and the switch of the server work as well. None of them touches your own work.
 

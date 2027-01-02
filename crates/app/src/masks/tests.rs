@@ -196,7 +196,8 @@ fn answer(
         };
         let found = answer.clone().map(|(masked, tables)| {
             let list = MaskList {
-                at: ago(Duration::ZERO),
+                // The clock of the wall does not move with that of a test.
+                at: ago(MINUTE),
                 masked,
                 tables,
             };
@@ -216,6 +217,11 @@ fn answer(
         }
     }
     panic!("nobody looks for its columns");
+}
+
+/// The list of the schemas comes first, then what is in each. The runtime tells of both, but not twice in one moment.
+fn read_schemas(opened: &Opened, cx: &mut TestAppContext) {
+    opened.pass(cx, Duration::from_millis(100));
 }
 
 /// The page is open and has this list.
@@ -304,6 +310,7 @@ fn a_source_without_a_masked_column_says_so(cx: &mut TestAppContext) {
     let opened = page_with(given(), Vec::new(), tables(), cx);
     assert_says(&opened, "masks-none", text::NONE_MASKED, cx);
     opened.click("masks-look-in-all", cx);
+    read_schemas(&opened, cx);
     assert_eq!(rows(&opened, cx).len(), 9);
     assert_focus(&opened, "masks-filter", cx);
 }
@@ -465,6 +472,7 @@ fn a_question_that_is_answered_already_goes(cx: &mut TestAppContext) {
 fn a_column_that_nobody_has_masked_is_masked_without_a_question(cx: &mut TestAppContext) {
     let opened = page(cx);
     opened.click("masks-another", cx);
+    read_schemas(&opened, cx);
     assert_focus(&opened, "masks-filter", cx);
     write(&opened, "note", cx);
     assert_says(&opened, "masks-count", "1 of 9 columns", cx);
@@ -484,6 +492,7 @@ fn what_is_not_found_among_the_masked_ones_is_looked_for_in_all(cx: &mut TestApp
     write(&opened, "note", cx);
     assert_says(&opened, "masks-none", &text::none_found("note"), cx);
     opened.click("masks-look-in-all", cx);
+    read_schemas(&opened, cx);
     row_of(&opened, "public.customers.note", cx);
 }
 
@@ -534,6 +543,7 @@ fn one_column_of_5_000_tables_is_found(cx: &mut TestAppContext) {
     assert_says(&opened, "masks-count", "5,000 columns", cx);
     assert!(rows(&opened, cx).len() < 60, "only what is seen is drawn");
     opened.click("masks-another", cx);
+    read_schemas(&opened, cx);
     assert_says(&opened, "masks-count", "15,000 columns", cx);
     write(&opened, "4711 total", cx);
     assert_eq!(rows(&opened, cx).len(), 1);
@@ -564,6 +574,7 @@ fn a_new_table_is_shown_with_what_is_masked_in_it_until_somebody_has_looked(
     assert_says(&opened, "masks-new", &news, cx);
 
     opened.click("masks-look-at-new", cx);
+    read_schemas(&opened, cx);
     let expected = ["public.staff.id", "public.staff.raw"];
     let rows = rows(&opened, cx);
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -628,6 +639,5 @@ fn production_keeps_its_edge(cx: &mut TestAppContext) {
         .listens(7433);
     let opened = page_with(given, list(), tables(), cx);
     assert_says(&opened, "masks-environment", "Production", cx);
-    opened.pass(cx, MINUTE);
     assert_says(&opened, "masks-checked", &text::checked(MINUTE), cx);
 }

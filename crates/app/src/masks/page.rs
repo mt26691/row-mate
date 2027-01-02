@@ -27,7 +27,7 @@ use tandem_runtime::{CatalogScope, CatalogView, Reading};
 /// How long nobody types before a screen reader says what was found.
 const PAUSE: Duration = Duration::from_millis(700);
 /// How often the words about a time are looked at again.
-const SLOWLY: Duration = Duration::from_secs(30);
+pub(super) const SLOWLY: Duration = Duration::from_secs(30);
 
 pub(crate) struct Page {
     pub(super) desk: Entity<Desk>,
@@ -59,7 +59,8 @@ pub(crate) struct Page {
     /// What a screen reader says, and its number: an id that is new makes it read.
     pub(super) told: (usize, SharedString),
     pause: Option<Task<()>>,
-    _clock: Task<()>,
+    /// Draws the page again, as long as somebody sees it.
+    pub(super) clock: Option<Task<()>>,
     _events: [Subscription; 3],
 }
 
@@ -153,14 +154,6 @@ impl Page {
                 }
             }),
         ];
-        let clock = cx.spawn(async move |page, cx| {
-            loop {
-                cx.background_executor().timer(SLOWLY).await;
-                if page.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        });
         let mut page = Self {
             desk,
             source,
@@ -182,7 +175,7 @@ impl Page {
             problem: None,
             told: (0, SharedString::default()),
             pause: None,
-            _clock: clock,
+            clock: None,
             _events: events,
         };
         page.check_if_old(cx);

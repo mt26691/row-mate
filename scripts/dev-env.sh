@@ -1,6 +1,7 @@
 #!/bin/bash
 # dev-env.sh [check|pg|ui|all] — what the tests need on a Linux machine without a screen. Run as root, safe to repeat.
-#   check  cargo-deny, for scripts/check.sh, and looks for the python3 that the fake gcloud needs. Neither root nor Linux.
+#   check  cargo-deny, for scripts/check.sh, and looks for the python3 that the fake gcloud needs and for zsh, the shell of
+#          every Mac, in which the commands are tried that people copy. Neither root nor Linux, if both are there.
 #   pg  PostgreSQL 15 to 19 on 127.0.0.1:5515 to 5519, user postgres, no password. Throwaway data only. And one on 5520
 #       on which a connection can fail in many ways, see dev-pg.sh.
 #   ui  libraries and a virtual display for building, driving and photographing the app.
@@ -10,6 +11,7 @@ D=${TANDEM_DEV:-/opt/tandem-dev}; HERE=$(cd "$(dirname "$0")" && pwd); WHAT=${1:
 if [ "$WHAT" = check ] || [ "$WHAT" = all ]; then
   # Not installed here: on a Mac it comes with Apple's command line tools, and that is the person's decision.
   python3 -c 'import fcntl, json, sqlite3' 2>/dev/null || { echo "python3 is missing: crates/testkit/google/gcloud.py needs it" >&2; exit 1; }
+  command -v zsh >/dev/null || { [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null && apt-get update -qq && apt-get install -y -qq zsh >/dev/null; } || { echo "zsh is missing: install it with the packages of your system" >&2; exit 1; }
   V=0.22.3; [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $V" ] || cargo install -q --locked "cargo-deny@$V"
 fi
 [ "$WHAT" != check ] || exit 0

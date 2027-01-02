@@ -10,12 +10,13 @@ use crate::{
     strings::agents::off_again,
 };
 use gpui_kit::{AnyView, App, AppContext, Context, Entity, FocusHandle, Subscription, Window};
-use std::collections::BTreeSet;
-use tandem_core::{AgentMode, ColumnRef, Command, Rejection, Removal, Side, SourceId};
+use std::{collections::BTreeSet, sync::Arc};
+use tandem_core::{AgentMode, ColumnRef, Command, Rejection, Removal, Side, Source, SourceId};
 
 /// There is one at a time.
 pub(super) struct Asking {
-    source: SourceId,
+    /// As it was when somebody was asked. A yes is for that server and that role.
+    source: Arc<Source>,
     question: Question,
     pub at: Place,
     /// What had the focus before.
@@ -128,6 +129,9 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(source) = self.desk.read(cx).workspace().source(source).cloned() else {
+            return;
+        };
         self.list = None;
         self.asking = Some(Asking {
             source,
@@ -152,16 +156,19 @@ impl Tabs {
         cx.notify();
     }
 
-    /// It goes if nobody has to answer any more: the source is gone, agents get it already, or its tab was closed.
+    /// It goes if nobody has to answer any more: the source is gone or is another one now, agents get it already, or its tab
+    /// was closed.
     pub(super) fn follow_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(asking) = &self.asking else {
             return;
         };
         let workspace = self.desk.read(cx).workspace();
-        let is_there = workspace.source(asking.source).is_some()
-            && workspace.removal(asking.source) != Some(Removal::UnderWay);
+        let asked = &asking.source;
+        let is_there = workspace.source(asked.id).is_some_and(|now| {
+            (now.environment, &now.config) == (asked.environment, &asked.config)
+        }) && workspace.removal(asked.id) != Some(Removal::UnderWay);
         let is_settled = match &asking.question {
-            Question::LetIn(_) => workspace.agent_mode(asking.source) > AgentMode::Off,
+            Question::LetIn(_) => workspace.agent_mode(asked.id) > AgentMode::Off,
             Question::Unmask(question) => question.read(cx).is_settled(cx),
         };
         if is_there && !is_settled && self.all_places(cx).contains(&asking.at) {

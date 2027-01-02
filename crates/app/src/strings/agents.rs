@@ -35,8 +35,11 @@ pub const CONNECT: &str = "Connect an agent";
 pub const CONNECT_ANOTHER: &str = "Connect another agent";
 pub const WHAT_IT_CAN: &str = "It can read what you let it see, and it cannot run anything. Each agent gets its own token, which you \
                                can revoke.";
-pub const KEEP_APART: &str = "If two terminals use one token, Tandem cannot tell them apart. They look like one agent, and you can \
-                              only revoke both.";
+pub const KEEP_APART: &str = "Make one for each folder. Agents with the same token look like one, and you can only revoke them \
+                              together.";
+/// Only for Claude Code. It knows its servers by the folder, and we are always called the same there.
+pub const ONE_IN_A_FOLDER: &str = "One folder has one agent. In a folder that has one already, this takes its place. A Git repository \
+                                   is one folder, with all its worktrees.";
 
 /// `others` is how many agents there are, and `name` one of them.
 pub fn connected_already(name: &str, others: usize) -> String {
@@ -57,6 +60,13 @@ pub fn nameless() -> Words {
     (
         "An agent needs a name.".into(),
         "It stands wherever Tandem says what this agent did.".into(),
+    )
+}
+
+pub fn name_too_long(most: usize) -> Words {
+    (
+        "This name is too long.".into(),
+        format!("An agent is called by at most {most} characters."),
     )
 }
 
@@ -89,8 +99,8 @@ pub const fn copy(kind: Kind) -> &'static str {
 pub const fn use_it(kind: Kind) -> &'static str {
     match kind {
         Kind::ClaudeCode => {
-            "Run it in a terminal, in the folder where you use Claude Code. It works only there. The full token is in the copied \
-             command and can be copied once."
+            "Run it in a terminal, in the folder where you use Claude Code. It works only there. The full token is in the \
+             copied command and can be copied once. After you have run it, it also stands in the history of your shell."
         }
         Kind::Address => {
             "For a client that calls an address. If you change the port, change it there too. The full token is in the copied \
@@ -172,8 +182,9 @@ pub fn copied(ago: &str) -> String {
     )
 }
 
-/// Above the command with a new token.
-pub const REMOVES_FIRST: &str = "The first line removes the entry with the old token, because Claude Code keeps only one that is called `tandem`.";
+/// Beside a command that takes the place of another entry.
+pub const REMOVES_FIRST: &str = "It first removes the entry `tandem` of this folder. If there is none, Claude Code says so, and the \
+                                 rest works all the same.";
 
 pub const NEW_TOKEN: &str = "Make a new token";
 
@@ -196,10 +207,10 @@ pub fn stranger(ago: &str) -> Words {
 pub const fn when_silent(kind: Kind) -> [&'static str; 3] {
     match kind {
         Kind::ClaudeCode => [
-            "Did the command run without an error? `claude mcp list` should show `tandem`. If it said that `tandem` already \
-             exists, `claude mcp remove tandem` removes the old entry. Then run the command again.",
+            "Run `claude mcp list` in the same folder. It should show `tandem`, and it calls Tandem at once.",
+            "Did the copied command say that `tandem` already exists? Then make a new token. The command for it takes the \
+             place of the old entry.",
             START_CLAUDE_AGAIN,
-            ASK_SOMETHING,
         ],
         Kind::Address | Kind::Program => [
             "Is the JSON in the file from which the client reads its servers? Some clients want only the part inside of \
@@ -214,8 +225,8 @@ pub const fn when_silent(kind: Kind) -> [&'static str; 3] {
 pub const fn when_strange(kind: Kind) -> [&'static str; 3] {
     match kind {
         Kind::ClaudeCode => [
-            "An older entry may still be there. `claude mcp list` shows it, `claude mcp remove tandem` removes it.",
-            "Then run the copied command again.",
+            "Did you run the copied command in the folder where you use Claude Code? It works only there.",
+            "An older entry may still be there. Make a new token. The command for it takes the place of that entry.",
             START_CLAUDE_AGAIN,
         ],
         Kind::Address | Kind::Program => [
@@ -229,7 +240,8 @@ pub const fn when_strange(kind: Kind) -> [&'static str; 3] {
 const START_CLAUDE_AGAIN: &str = "Start Claude Code again. It looks for servers when it starts.";
 const START_CLIENT_AGAIN: &str =
     "Start the client again. Most of them look for servers only when they start.";
-const ASK_SOMETHING: &str = "Ask it something about your database. It calls only when it needs to.";
+const ASK_SOMETHING: &str =
+    "Ask it something about your database. Some clients do not call before that.";
 
 pub fn last_call_came(ago: &str) -> String {
     format!("Its last call came {ago}.")
@@ -242,13 +254,13 @@ pub const TO_TABS: &str = "Go to your tabs";
 
 pub const SEEN: &str = "What agents can see";
 pub const SEEN_MEANS: &str = "Every source is off until you choose it. An agent does not even learn its name. Your choice holds for \
-                              every agent, and you can change it later in the menu of a source. Masked columns are replaced before \
-                              a result leaves, but **the text of your tabs is sent as you typed it**: an address in \
-                              `'a@example.com'` reaches them.";
+                              every agent, and you can change it later in the menu of a source. They get the results that you load \
+                              from then on, with masked columns replaced. But **the text of your tabs is sent as you typed it**: an \
+                              address in `'a@example.com'` reaches them.";
 pub const NO_SOURCES: &str = "There is no source yet. Each one that you add starts at Off.";
 
 pub const OFF: &str = "Off";
-pub const SEE_WHAT_YOU_SEE: &str = "They see what you see";
+pub const SEE_YOUR_WORK: &str = "They see your tabs and what you load";
 pub const SEE_SCHEMA: &str = "They see only its schema";
 /// A column that holds a copy of a masked one could be missing.
 pub const NOT_READ_YET: &str = "They get nothing until its columns are read";
@@ -288,7 +300,7 @@ pub const fn mode(mode: AgentMode) -> (&'static str, &'static str) {
         AgentMode::Off => (OFF, "They do not know this source"),
         // No later one can be chosen yet.
         AgentMode::Draft | AgentMode::Read | AgentMode::WriteWithApproval => {
-            (DRAFT, "See what you see, run nothing")
+            (DRAFT, "See your tabs and results, run nothing")
         }
     }
 }
@@ -306,7 +318,7 @@ pub fn is(what: &str, state: &str) -> String {
 }
 
 /// For a screen reader, behind the name of a source.
-pub const SEEN_IN_DRAFT: &str = "agents see what you see";
+pub const SEEN_IN_DRAFT: &str = "agents see it";
 
 // The log of the server.
 

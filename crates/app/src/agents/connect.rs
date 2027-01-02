@@ -50,6 +50,7 @@ use tandem_core::{
     AgentsState, Client, ClientId, Command, Event, Rejection, Reply, SourceId, Workspace,
 };
 use tandem_runtime::new_token;
+use unicode_normalization::UnicodeNormalization;
 
 /// Nobody has called after this time, and something is probably wrong.
 const SILENT_AFTER: Duration = Duration::from_secs(2 * 60);
@@ -70,6 +71,9 @@ pub(crate) struct Connect {
     name: Entity<InputState>,
     kind: Kind,
     copied: Option<Copied>,
+    /// Draws the page again when its words about a time may not be right any more. Set by each drawing, so it ends when
+    /// nobody sees the page, also if the tabs keep it because its agent has not called.
+    clock: Option<Task<()>>,
     pub(super) problem: Option<Problem>,
     /// Agents saw it until now, and the human has just switched it off.
     pub(super) switched_off: Option<SourceId>,
@@ -81,14 +85,16 @@ pub(crate) struct Connect {
     _events: [Subscription; 2],
 }
 
+/// In characters. A longer name pushes everything else out of the title bar.
+const MOST: usize = 60;
+
 /// The full token is in the clipboard, and nowhere else.
 struct Copied {
     client: ClientId,
     kind: Kind,
     since: Instant,
-    /// It is not the first token of this agent.
-    again: bool,
-    _clock: Task<()>,
+    /// The command takes the place of an entry that can be there.
+    replaces: bool,
 }
 
 /// What did not work, and where the page says so.
@@ -151,6 +157,7 @@ impl Connect {
             name,
             kind,
             copied: None,
+            clock: None,
             problem: None,
             switched_off: None,
             focus: cx.focus_handle(),
@@ -164,6 +171,12 @@ impl Connect {
     /// Somebody has copied a command, and its first call has not come.
     pub fn is_waiting(&self, cx: &App) -> bool {
         matches!(self.now(cx), Now::Waiting(..))
+    }
+
+    /// There is an agent, so the folder in which somebody runs the command can have an entry for it.
+    fn has_others(&self, cx: &App) -> bool {
+        let workspace = self.desk.read(cx).workspace();
+        workspace.clients().next().is_some()
     }
 
     fn now(&self, cx: &App) -> Now {
@@ -230,10 +243,12 @@ impl Connect {
         before: Option<Arc<Client>>,
         cx: &mut Context<Self>,
     ) -> Result<(), Problem> {
-        let (again, name) = match &before {
-            Some(client) => (true, client.name.clone()),
-            None => (false, self.chosen_name(cx)?.into()),
+        let name = match &before {
+            Some(client) => client.name.clone(),
+            None => self.chosen_name(cx)?.into(),
         };
+        // Of this agent or of another one.
+        let replaces = self.has_others(cx);
         let at_copy = |words| Problem {
             at: At::Copy,
             words,
@@ -242,7 +257,7 @@ impl Connect {
         let to = desk.for_agents().cloned();
         let to = to.ok_or_else(|| at_copy(text::no_way()))?;
         let (full, token) = new_token().map_err(|_| at_copy(text::no_random_numbers()))?;
-        let words = kind.text(&to, Token::Full(&full), again);
+        let words = kind.text(&to, Token::Full(&full), replaces);
         let words = words.ok_or_else(|| at_copy(text::refused()))?;
         let command = match &before {
             Some(client) => Command::ChangeClient {
@@ -266,16 +281,16 @@ impl Connect {
             client,
             kind,
             since: cx.background_executor().now(),
-            again,
-            _clock: clock(cx),
+            replaces,
         });
         Ok(())
     }
 
     fn chosen_name(&self, cx: &App) -> Result<String, Problem> {
-        let name = self.name.read(cx).value().trim().to_owned();
+        let name = tidy(&self.name.read(cx).value());
         let words = match name.is_empty() {
             true => text::nameless(),
+            false if name.chars().count() > MOST => text::name_too_long(MOST),
             false if is_taken(&name, self.desk.read(cx).workspace()) => text::name_taken(),
             false => return Ok(name),
         };
@@ -295,9 +310,14 @@ impl Connect {
     }
 
     /// Without its token, which is not made yet or gone for good.
-    fn code(&self, kind: Kind, token: Token, again: bool, cx: &App) -> Option<impl IntoElement> {
+    fn code(&self, kind: Kind, token: Token, cx: &App) -> Option<impl IntoElement> {
         let desk = self.desk.read(cx);
-        let words = kind.text(desk.for_agents()?, token, again)?;
+        let copied = self.copied.as_ref();
+        let replaces = match token {
+            Token::Gone => copied.is_some_and(|copied| copied.replaces),
+            Token::NotYet | Token::Full(_) => self.has_others(cx),
+        };
+        let words = kind.text(desk.for_agents()?, token, replaces)?;
         let hidden = words.rfind(token.words());
         let hidden = hidden.map(|at| at..at + token.words().len());
         Some(code("agents-command", words, hidden, cx))
@@ -372,7 +392,13 @@ impl Connect {
         let command = v_flex()
             .gap(px(6.))
             .child(h_flex().child(kinds).child(div().flex_1()).child(copy))
-            .children(self.code(self.kind, Token::NotYet, false, cx))
+            .children(self.code(self.kind, Token::NotYet, cx))
+            .children(
+                (self.kind == Kind::ClaudeCode && self.has_others(cx)).then(|| {
+                    quiet("agents-one-in-a-folder", text::ONE_IN_A_FOLDER, palette)
+                        .text_color(palette.text)
+                }),
+            )
             .child(small_print("agents-use", text::use_it(self.kind), palette))
             .child(small_print("agents-leaves", text::LEAVES_NOTHING, palette))
             .children(self.problem_at(At::Copy, palette));
@@ -406,12 +432,14 @@ impl Connect {
         };
         let code = v_flex()
             .gap(px(6.))
-            .children(self.code(copied.kind, Token::Gone, copied.again, cx))
-            .children((copied.again && copied.kind == Kind::ClaudeCode).then(|| {
-                marked("agents-removes", text::REMOVES_FIRST, cx)
-                    .text_size(tokens::size::BODY)
-                    .text_color(palette.text_2)
-            }))
+            .children(self.code(copied.kind, Token::Gone, cx))
+            .children(
+                (copied.replaces && copied.kind == Kind::ClaudeCode).then(|| {
+                    marked("agents-removes", text::REMOVES_FIRST, cx)
+                        .text_size(tokens::size::BODY)
+                        .text_color(palette.text_2)
+                }),
+            )
             .child(quiet(
                 "agents-copied",
                 text::copied(&ago_in_words(waits)),
@@ -504,9 +532,17 @@ fn free_name(kind: Kind, workspace: &Workspace) -> String {
     free.unwrap_or_default()
 }
 
+/// Two ways to write a name that look the same are one name: accents as a part of their letter, and one usual space where
+/// somebody has another one or several.
+fn tidy(name: &str) -> String {
+    let name: String = name.nfc().collect();
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn is_taken(name: &str, workspace: &Workspace) -> bool {
-    let name = name.to_lowercase();
-    let mut names = workspace.clients().map(|client| client.name.to_lowercase());
+    let key = |name: &str| tidy(name).to_lowercase();
+    let name = key(name);
+    let mut names = workspace.clients().map(|client| key(&client.name));
     names.any(|one| one == name)
 }
 
@@ -515,23 +551,6 @@ pub(crate) fn refusal(why: &Rejection) -> Words {
         Rejection::AgentsNotKnown => text::not_readable(),
         _ => text::refused(),
     }
-}
-
-/// Until the agent is connected and the words about it are old enough not to change any more.
-fn clock(cx: &mut Context<Connect>) -> Task<()> {
-    cx.spawn(async move |page, cx| {
-        loop {
-            let waits = page.update(cx, |page, cx| {
-                cx.notify();
-                page.is_waiting(cx)
-            });
-            let Ok(waits) = waits else {
-                return;
-            };
-            let pause = if waits { SECOND } else { SLOWLY };
-            cx.background_executor().timer(pause).await;
-        }
-    })
 }
 
 /// What can be copied as it stands there, apart from the part that is dim.
@@ -616,7 +635,12 @@ impl Render for Connect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let now = self.now(cx);
-        let has_others = self.desk.read(cx).workspace().clients().next().is_some();
+        self.clock = match &now {
+            Now::Nobody => None,
+            Now::Waiting(..) => Some(parts::draw_again_in(SECOND, cx)),
+            Now::Connected(_) => Some(parts::draw_again_in(SLOWLY, cx)),
+        };
+        let has_others = self.has_others(cx);
         let (title, says) = match &now {
             Now::Nobody if has_others => (text::CONNECT_ANOTHER.into(), Some(text::WHAT_IT_CAN)),
             Now::Nobody => (text::CONNECT.to_owned(), Some(text::WHAT_IT_CAN)),
