@@ -1,4 +1,5 @@
-//! What a human typed a second ago is there after `kill -9`, in the real store behind the real runtime.
+//! What a human typed a second ago is there after `kill -9`, and an agent that they revoked is not, in the real store
+//! behind the real runtime.
 #![cfg(test)]
 
 use std::io::{BufRead, BufReader, Write, stdout};
@@ -9,12 +10,14 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
-use tandem_runtime::{Answers, Ids, Parts, Runtime, Workers};
+use tandem_policy::Gate;
+use tandem_runtime::{Answers, Ids, Parts, Runtime, Workers, new_token};
 use tandem_store::Store;
 use tandem_testkit::FakeConnector;
 use tandem_testkit::core::{
-    Command as Told, Effect, NoRun, Revision, Side, SourceId, StorageState, StoreError,
-    StoredWorkspace, Tab, TabId, Within,
+    Actor, AgentMode, AgentsState, ClientId, Command as Told, Effect, Environment, NoRun,
+    PostgresConfig, Reply, Revision, Secret, Side, SourceChange, SourceConfig, SourceId,
+    StorageState, StoreError, StoredWorkspace, Tab, TabId, TlsMode, TokenHash, Within, Workspace,
 };
 
 const FOLDER: &str = "TANDEM_KEPT_TEST";
@@ -288,5 +291,147 @@ fn a_key_does_not_wait_for_a_large_tab_that_is_being_saved() {
     assert!(middle < Duration::from_millis(1), "{middle:?}");
     let stored = Store::open(&folder).unwrap().stored().unwrap();
     assert!(stored.workspace.tabs == [Arc::new(tab)]);
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A start of the app without its window: it applies commands, hands on what comes of them, and lets agents see it.
+struct App {
+    workspace: Workspace,
+    runtime: Runtime,
+    answers: Answers,
+    ids: Ids,
+    workers: Workers,
+}
+
+impl App {
+    fn start(folder: &Path) -> Self {
+        let store = Store::open(folder).unwrap();
+        let stored = store.stored().unwrap();
+        let ids = Ids::open(folder, &stored).unwrap();
+        let workers = Workers::start().unwrap();
+        let (runtime, answers) = runtime(&workers, store, ids.clone());
+        let workspace = Workspace::new(stored);
+        runtime.publish(workspace.snapshot());
+        Self {
+            workspace,
+            runtime,
+            answers,
+            ids,
+            workers,
+        }
+    }
+
+    fn press(&mut self, command: Told) -> Reply {
+        let envelope = self.ids.envelope(Actor::Human, command);
+        let applied = self.workspace.apply(envelope, &Gate).unwrap();
+        self.runtime.carry_out(applied.effects);
+        self.runtime.publish(self.workspace.snapshot());
+        applied.reply
+    }
+
+    /// Also the source of a policy has to be there before the policy can be.
+    fn listen_until_the_source_is_saved(&mut self) {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < 20 * SECOND, "the source was not saved");
+            let Some(envelope) = self.answers.try_next() else {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let change = SourceChange::Saved(true);
+            let is_it = matches!(&envelope.command, Told::SourceChanged { change: its, .. } if *its == change);
+            let applied = self.workspace.apply(envelope, &Gate).unwrap();
+            self.runtime.carry_out(applied.effects);
+            if is_it {
+                return;
+            }
+        }
+    }
+
+    fn who_has(&self, token: &Secret) -> Option<ClientId> {
+        self.runtime.agent_view().identify(token).ok()
+    }
+
+    /// Saves what is not saved yet.
+    fn end(self) {
+        self.workers.finish(&self.runtime.closer());
+    }
+}
+
+fn all_files(folder: &Path) -> Vec<u8> {
+    let files = fs::read_dir(folder).unwrap();
+    let files = files
+        .map(|file| file.unwrap().path())
+        .filter(|file| file.is_file());
+    files.flat_map(|file| fs::read(file).unwrap()).collect()
+}
+
+fn has(bytes: &[u8], part: &[u8]) -> bool {
+    bytes.windows(part.len()).any(|one| one == part)
+}
+
+#[test]
+fn an_agent_is_known_after_a_restart_by_a_token_that_no_file_has_until_it_is_revoked() {
+    let folder = env::temp_dir().join(format!("tandem-kept-{}-agents", process::id()));
+    let mut app = App::start(&folder);
+    assert_eq!(app.workspace.agents_state(), AgentsState::Allowed);
+    let add = Told::AddSource {
+        name: "orders".into(),
+        environment: Environment::Staging,
+        config: SourceConfig::Postgres(PostgresConfig {
+            host: "db.example.com".to_owned(),
+            port: 5432,
+            database: "shop".to_owned(),
+            role: "reader".to_owned(),
+            schema: None,
+            tls: TlsMode::Off,
+            authority: None,
+        }),
+        password: None,
+        group: None,
+    };
+    let Reply::SourceAdded(source) = app.press(add) else {
+        panic!("a source gets a number")
+    };
+    app.listen_until_the_source_is_saved();
+    let connect = |app: &mut App| -> (ClientId, Secret, TokenHash) {
+        let (token, hash) = new_token().unwrap();
+        let name = "an agent".into();
+        match app.press(Told::AddClient { name, token: hash }) {
+            Reply::ClientAdded(client) => (client, token, hash),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (revoked, old, old_hash) = connect(&mut app);
+    let (stays, token, hash) = connect(&mut app);
+    let (mode, for_production) = (AgentMode::Draft, false);
+    app.press(Told::SetAgentMode {
+        source,
+        mode,
+        for_production,
+    });
+    app.end();
+
+    let mut app = App::start(&folder);
+    assert_eq!(app.who_has(&old), Some(revoked));
+    assert_eq!(app.who_has(&token), Some(stays));
+    assert_eq!(app.workspace.agent_mode(source), AgentMode::Draft);
+
+    app.press(Told::ClientRevoked { client: revoked });
+    assert_eq!(app.who_has(&old), None, "it was revoked a moment ago");
+    app.end();
+    let app = App::start(&folder);
+    assert_eq!(app.who_has(&old), None);
+    assert_eq!(app.who_has(&token), Some(stays));
+    app.end();
+
+    let files = all_files(&folder);
+    assert!(has(&files, hash.bytes()), "the search finds what is there");
+    assert!(!has(&files, old_hash.bytes()));
+    for secret in [&token, &old] {
+        // Without the part that every token has in front.
+        let digits = &secret.expose().as_bytes()[4..];
+        assert!(!has(&files, digits));
+    }
     fs::remove_dir_all(&folder).unwrap();
 }

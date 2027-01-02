@@ -109,8 +109,8 @@ mod tests {
     use tandem_runtime::Workers;
     use tandem_testkit::core::{
         AgentMode, AgentsState, Environment, NoRun, PasswordState, PostgresConfig, Revision, Side,
-        Source, SourceConfig, SourceId, SourceStore, StoreError, StoredWorkspace, Tab, TabId,
-        TlsMode, Workspace, WorkspaceStore,
+        Source, SourceConfig, SourceId, SourceStore, StoredWorkspace, Tab, TabId, TlsMode,
+        Workspace, WorkspaceStore,
     };
 
     const DAMAGED: [u8; 8192] = [b'x'; 8192];
@@ -165,10 +165,10 @@ mod tests {
         workers.finish(closer.get().unwrap());
     }
 
-    /// What is missing in there must not count as allowed.
+    /// Nobody has decided anything about agents there, and that must not count as allowed.
     #[test]
-    fn data_from_before_there_were_agents_opens_and_lets_no_agent_in() {
-        let folder = Folder::new("before-agents");
+    fn a_source_that_nobody_has_opened_to_agents_is_closed_to_them() {
+        let folder = Folder::new("closed");
         let source = Source {
             id: SourceId::new(1),
             name: "orders-replica".into(),
@@ -219,8 +219,8 @@ mod tests {
         );
         assert_eq!(workspace.tabs()[0].text.to_string(), "SELECT 1");
         assert_eq!(workspace.agent_mode(source.id), AgentMode::Off);
-        let stopped = AgentsState::Stopped(StoreError::NotBuilt);
-        assert_eq!(workspace.agents_state(), stopped);
+        assert_eq!(workspace.agents_state(), AgentsState::Allowed);
+        assert_eq!(workspace.clients().count(), 0);
         assert!(workspace.snapshot().sources().is_empty());
     }
 

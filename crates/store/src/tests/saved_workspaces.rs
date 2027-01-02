@@ -126,10 +126,10 @@ fn each_workspace_has_its_own_tabs() {
 }
 
 /// Numbers that look like chance and are the same in every run.
-struct Dice(u64);
+pub struct Dice(pub u64);
 
 impl Dice {
-    fn below(&mut self, sides: usize) -> usize {
+    pub fn below(&mut self, sides: usize) -> usize {
         // The constants are those of MMIX.
         self.0 = self
             .0

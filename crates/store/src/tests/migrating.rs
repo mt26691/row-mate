@@ -5,8 +5,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
-use tandem_core::{SourceStore, WorkspaceId, WorkspaceStore};
+use tandem_core::{AgentStore, SourceStore, StoredAgents, WorkspaceId, WorkspaceStore};
 
+use super::saved_agents::{agents, client, policy};
+use super::saved_workspaces::{tab, workspace};
 use super::{Place, READY, Running, folder, in_process, source};
 use crate::OpenError;
 use crate::database::Database;
@@ -308,5 +310,41 @@ fn the_real_migrations_start_from_nothing_and_from_every_version() {
         let store = place.open().unwrap();
         store.save_source(&source(1)).unwrap();
         assert_eq!(store.sources().unwrap().readable.len(), 1);
+        assert_eq!(store.agents(), Ok(StoredAgents::default()));
     }
+}
+
+/// An update brings no agent in, and a version from before there were agents neither loses them nor lets one pass.
+#[test]
+fn a_file_from_before_there_were_agents_goes_on_and_does_not_go_back() {
+    let before_agents = &ALL[..3];
+    let place = Place::new();
+    let old = place.open().unwrap();
+    old.save_source(&source(1)).unwrap();
+    let typed = workspace([tab(2, "typed")]);
+    old.save_workspace(&typed, None).unwrap();
+    // As the version before would have left it.
+    let back = "DROP TABLE agents; DROP TABLE client; DROP TABLE policy; DROP TABLE agent_call;
+        PRAGMA user_version = 3;";
+    let undone = old.database.write(|data| data.execute_batch(back));
+    undone.unwrap();
+    drop(old);
+    drop(Database::open(&place.data(), before_agents).unwrap());
+
+    let store = place.open().unwrap();
+    let stored = store.stored().unwrap();
+    assert_eq!(stored.workspace, typed);
+    assert_eq!(stored.sources.readable, [source(1)]);
+    assert_eq!(stored.agents, Ok(StoredAgents::default()));
+    let connected = agents([client(5, "one")], [(1, policy(1))]);
+    store.save_agents(&connected, None).unwrap();
+    drop(store);
+
+    let files = place.files();
+    let opened = Database::open_leniently(&place.data(), before_agents);
+    let (found, known) = (ALL.len() as i32, 3);
+    assert_eq!(opened.err(), Some(OpenError::Newer { found, known }));
+    assert!(place.files() == files, "a file has changed");
+    assert!(files.contains_key("tandem-version-3.db"));
+    assert_eq!(place.open().unwrap().agents(), Ok(connected));
 }

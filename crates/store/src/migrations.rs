@@ -8,6 +8,7 @@
 //! - A new field inside stored JSON needs `#[serde(default)]` or an `Option`, no migration. But an older version drops it
 //!   when the human changes that JSON there. If that would hurt, add a migration, and older versions refuse the file. The
 //!   same goes for a new word, such as another environment. See `rows.rs`.
+//! - **About agents, every new field and word needs a migration.** An older version that drops one would open something.
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -18,6 +19,7 @@ pub const ALL: &[&str] = &[
     include_str!("migrations/1_sources.sql"),
     include_str!("migrations/2_workspaces.sql"),
     include_str!("migrations/3_opened_by.sql"),
+    include_str!("migrations/4_agents.sql"),
 ];
 
 /// The version after all of them.

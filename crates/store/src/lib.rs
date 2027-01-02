@@ -15,6 +15,7 @@
 //! | `….new`, `….new-journal` | One that was not finished. The next start throws it away. |
 
 mod agents;
+mod audit;
 mod database;
 mod folder;
 mod keychain;
@@ -26,7 +27,6 @@ mod workspaces;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -89,12 +89,17 @@ impl Store {
         let workspace = self.workspace(WorkspaceId::FIRST)?;
         // Not only at the start that moved the file: nobody may have seen that one, and the list is still empty.
         let empty = workspace.is_none() && sources == StoredSources::default();
+        // The human can work without agents, so an error there is no reason not to start. Without their log they stop too.
+        let calls = self.database.read(audit::last_call_of_each);
+        let agents = match &calls {
+            Ok(_) => self.agents(),
+            Err(error) => Err(*error),
+        };
         Ok(Stored {
             sources,
             workspace: workspace.unwrap_or_default(),
-            // The human can work without agents, so an error there is no reason not to start.
-            agents: self.agents(),
-            last_calls: BTreeMap::new(),
+            agents,
+            last_calls: calls.unwrap_or_default(),
             set_aside: empty.then(|| self.database.set_aside()).flatten(),
         })
     }

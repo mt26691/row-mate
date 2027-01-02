@@ -102,13 +102,24 @@ impl Database {
                 change.commit()?;
                 Ok(result)
             });
-        written.map_err(|error| {
-            tracing::warn!(code = error.sqlite_extended_error_code(), "cannot write");
-            match error.sqlite_error_code() {
-                Some(ErrorCode::DiskFull) => StoreError::DiskFull,
-                _ => StoreError::NotWritable,
+        written.map_err(|error| not_written(&error))
+    }
+
+    /// What was deleted is in no file afterwards: `secure_delete` has overwritten it in its page, and older copies of the
+    /// page were in the journal. Without this, they would stay there until other changes have filled it.
+    pub fn empty_journal(&self) -> Result<(), StoreError> {
+        let mut access = self.lock();
+        let connection = self.writable(&mut access)?;
+        let empty = "PRAGMA wal_checkpoint(TRUNCATE)";
+        let is_busy = connection.query_row(empty, [], |row| row.get(0));
+        match is_busy {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                tracing::warn!("something else reads the journal");
+                Err(StoreError::NotWritable)
             }
-        })
+            Err(error) => Err(not_written(&error)),
+        }
     }
 
     /// What was moved away by this start or an earlier one, the last of it.
@@ -154,6 +165,14 @@ impl Database {
     /// A thread that panicked here left nothing half done, because its transaction was rolled back.
     fn lock(&self) -> MutexGuard<'_, Access> {
         self.access.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn not_written(error: &rusqlite::Error) -> StoreError {
+    tracing::warn!(code = error.sqlite_extended_error_code(), "cannot write");
+    match error.sqlite_error_code() {
+        Some(ErrorCode::DiskFull) => StoreError::DiskFull,
+        _ => StoreError::NotWritable,
     }
 }
 
@@ -266,6 +285,9 @@ impl Files {
             ("synchronous", "FULL"),
             // On a Mac, only this empties the cache of the disk. Other systems do it anyway.
             ("fullfsync", "ON"),
+            // Otherwise a token that was revoked, or a tab that was deleted, stays in the file until something else needs
+            // the room.
+            ("secure_delete", "ON"),
         ] {
             connection
                 .pragma_update(None, setting, value)

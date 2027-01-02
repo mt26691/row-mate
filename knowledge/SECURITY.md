@@ -190,13 +190,14 @@ Everything an agent does passes `AgentView` in `runtime`, reads as well as comma
 ## The MCP port
 
 - Binds to `127.0.0.1` only. `Host` and `Origin` are checked first, before the token, in our own layer. Every `Origin` is refused; `rmcp` leaves that check off by default. No CORS headers.
-- Each client has a random 256-bit token. SQLite stores a hash. Comparison takes constant time. Revoking works at once.
+- Each client has a random 256-bit token. SQLite stores a hash. Comparison takes constant time, so nothing looks for a token in SQL. Revoking works at once, and the hash is gone from the file and its journal as soon as that is saved.
 - Ten wrong tokens in a minute show a notice and slow down further wrong ones. A valid token is never blocked, so a web page cannot lock the agent out.
 - The token stands in clear text in the agent's own configuration. Whoever reads that file can call the port as that agent, and nothing more than that agent.
 
 ## Secrets and logs
 
 - Passwords live in the OS keychain. The token of an agent is shown once and kept nowhere: the file has its SHA-256, and nobody can guess 256 random bits. Types that hold one of them print as `[secret]`.
+- **A copy of our file is as old as it is.** Who goes back to `tandem-version-N.db`, or to a backup, also gets back the agents that were revoked since, and what they were allowed to do.
 - Application logs hold ids, timings and error codes. No statement text, no row values.
 - gcloud access tokens are never read. The child process gets a cleaned environment without `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, which win over any account, so the chosen one is really used.
 
@@ -215,6 +216,11 @@ Statements go in through standard input and parameter values through a file with
 ## Audit
 
 One line per agent call, reads included: time, client, tool, source, statement, class, decision and who made it, duration, rows loaded, rows sent, columns masked. Statement text can contain literals, so export warns about it. If the log cannot be written, agents stop.
+
+- **A call is on the disk before its answer leaves.** If it cannot be written or read, that is an error and not a warning.
+- **No value of a row has a place in it.** What is there: the name of the client at that time, what it searched for, names of tabs, tables and columns, our own reasons, and numbers. What an agent searches for is its own text, so it can be a value that the human has typed into a tab.
+- **Entries are added and read.** Nothing outside `store` can change one or take one away, and the file refuses it too. They stay when the client is revoked or the source is removed. Deleting up to a date comes with SAFE-3.
+- **Not decided: what of a statement is written.** With its literals, the log has values of customers in it that no mask has seen, and it is kept until the human deletes it. So `store` refuses an entry with a statement, and agents cannot run one before this is decided. Until S5 none of them can anyway.
 
 ## Hostile cases
 

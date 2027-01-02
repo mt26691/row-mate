@@ -44,6 +44,16 @@ const BY_HAND: &[(&str, &str, &str)] = &[
         "speed_of_saving",
         "cargo test --release -p tandem-store speed -- --ignored --nocapture",
     ),
+    (
+        "store/src/tests/speed.rs",
+        "speed_of_the_log_of_agents",
+        "cargo test --release -p tandem-store speed -- --ignored --nocapture",
+    ),
+    (
+        "store/src/tests/speed.rs",
+        "speed_of_saving_what_agents_may_do",
+        "cargo test --release -p tandem-store speed -- --ignored --nocapture",
+    ),
 ];
 
 /// Only here may `#[ignore]` mean that `scripts/prove.sh` runs the test.

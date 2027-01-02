@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     ClientId, Hidden, Reason, RunId, SourceId, StatementClass, StoreError, TabId, Timestamp,
 };
@@ -24,7 +26,7 @@ pub struct AuditEntry {
 }
 
 /// What an agent asked for. The tools of the protocol have the same names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
     WorkspaceContext,
     SourcesList,
@@ -60,13 +62,13 @@ impl Request {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
     Allowed { by: DecidedBy, sent: Sent },
     Refused(Reason),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DecidedBy {
     /// The mode of the source and the masks.
     Rules,
@@ -75,7 +77,7 @@ pub enum DecidedBy {
 }
 
 /// What left, in numbers and names.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sent {
     /// How many rows the result has in memory.
     pub rows_loaded: u64,
