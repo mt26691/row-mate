@@ -592,7 +592,7 @@ Beside it, in an engineer's place that is free: `T303 → T313`, described in S3
 - **For S13:** `Language::color` reads one line and gets what it returned for the line above. `Runtime::language` hands it to `app`. A tab that changes to another kind of source needs new `Colors`; `Editor` makes them once.
 - **For every test of the editor:** `FakeLanguage` colours a few words only, and so does `examples/look.rs`. For PostgreSQL's colours, look at the real app.
 
-**T211 · Proof of S2** · `review` · **UI**
+**T211 · Proof of S2** · `done` · **UI**
 `desktop`, and what the walk found in `app`, `core` and `connector-api` · all of S2 · after every other task of S2
 - **Done when:** the four points of [a proof task](#what-holds-for-every-task) hold.
 - **Where:** `proof/s2.rs` has one test or more per check, and the table at its top names the ordinary tests that prove what a display shows no better. New here: a monitor that is gone (APP-1, on a display of its own without a window manager), 5,000 tables with 400 partitions on 15 to 19 (SCH-1, SCH-3), and the colours of SQL as pixels in both themes.
