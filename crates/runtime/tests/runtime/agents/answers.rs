@@ -368,6 +368,27 @@ async fn what_is_masked_in_a_name_changes_nothing_about_what_is_found() {
     assert!(found("masked") > 5, "it finds what it can read");
 }
 
+/// Their order goes by the names too.
+#[tokio::test(start_paused = true)]
+async fn the_place_of_a_schema_that_was_not_read_says_nothing_about_its_name() {
+    let mut heard = Vec::new();
+    for secret in ["anna@example.com", "zoe@example.org"] {
+        let (mut app, fake) = house();
+        let me = app.visitor();
+        let mut names = ["kunden", secret, "parts"];
+        names.sort_unstable();
+        fake.set_catalog(schema_list(&names.map(Schema::new)), Vec::new());
+        let source = app.workspace.source(ONE).unwrap().clone();
+        let catalogs = app.runtime().catalogs().clone();
+        catalogs.open(&source, CatalogScope::Schemas);
+        app.listen_for(Duration::from_secs(60)).await;
+        heard.push(app.ask(&me, search(ONE, "orders")).await.unwrap());
+    }
+    let closed = heard[0]["schemas_not_searched"].as_array().unwrap();
+    assert_eq!(closed.len(), 3, "{closed:?}");
+    assert_eq!(heard[0], heard[1]);
+}
+
 /// Each word costs a look at every name.
 #[tokio::test(start_paused = true)]
 async fn ten_words_count_and_the_answer_says_that_there_were_more() {

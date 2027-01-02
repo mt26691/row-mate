@@ -9,8 +9,8 @@ use std::thread;
 use tandem_core::{
     Actor, AgentMode, AuditLog, ClientId, Code, Command, Effect, Environment, FoundColumns,
     MaskList, PasswordChange, PasswordState, PostgresConfig, Reply, RunId, RunLimits, RunTarget,
-    Source, SourceChange, SourceConfig, SourceId, StorageState, StoreError, Stored, TabId,
-    Timestamp, TlsMode, Workspace,
+    Source, SourceChange, SourceConfig, SourceId, StorageState, StoreError, Stored, StoredAgents,
+    TabId, Timestamp, TlsMode, Workspace,
 };
 use tandem_policy::Gate;
 use tokio::task::{JoinHandle, yield_now};
@@ -175,6 +175,13 @@ impl House {
     fn doing(
         work: impl Fn(&Ground, &Visitor, Instant) -> Result<Done, Reason> + Send + Sync + 'static,
     ) -> Self {
+        Self::with(StoredAgents::default(), work)
+    }
+
+    fn with(
+        agents: StoredAgents,
+        work: impl Fn(&Ground, &Visitor, Instant) -> Result<Done, Reason> + Send + Sync + 'static,
+    ) -> Self {
         let begun = Arc::new(AtomicUsize::new(0));
         let counted = begun.clone();
         let work = move |ground: &Ground, visitor: &Visitor, _: &Call, until: Instant| {
@@ -192,6 +199,7 @@ impl House {
         let mut house = Self {
             workspace: Workspace::new(Stored {
                 sources: vec![source(OPEN), source(OFF)].into(),
+                agents: Ok(agents),
                 ..Stored::default()
             }),
             ids: Ids::unsaved(),
@@ -212,7 +220,7 @@ impl House {
             name: "an agent".into(),
             token: hash,
         });
-        house.mode(AgentMode::Draft);
+        house.mode(OPEN, AgentMode::Draft);
         house.visitor = house.door.identify(&token).unwrap();
         house.token = token;
         house
@@ -249,9 +257,9 @@ impl House {
         applied.reply
     }
 
-    fn mode(&mut self, mode: AgentMode) {
+    fn mode(&mut self, source: SourceId, mode: AgentMode) {
         self.press(Command::SetAgentMode {
-            source: OPEN,
+            source,
             mode,
             for_production: false,
         });
@@ -444,7 +452,7 @@ const CHANGES: [Change; 5] = [
         Code::NotAllowed,
     ),
     (|house| house.pause(true), Code::PausedByHuman),
-    (|house| house.mode(AgentMode::Off), Code::NotFound),
+    (|house| house.mode(OPEN, AgentMode::Off), Code::NotFound),
     (
         |house| {
             house.shared.send_replace(None);
@@ -591,6 +599,20 @@ async fn a_tab_that_the_human_takes_away_meanwhile_is_not_in_the_answer() {
     }
 }
 
+/// Its text and the names in it were masked by the words of the other source.
+#[tokio::test(start_paused = true)]
+async fn a_tab_that_goes_to_another_source_meanwhile_is_looked_at_again() {
+    let mut house = House::doing(the_tabs);
+    house.mode(OFF, AgentMode::Draft);
+    let tab = house.tab(OPEN, "SELECT 1");
+    let change = |house: &mut House| {
+        house.press(Command::SetTabSource { tab, source: OFF });
+    };
+    let answer = while_it_waits(&mut house, false, Call::WorkspaceContext, change).await;
+    assert_eq!(answer, Ok(format!(r#"{{"tabs":["{tab}"]}}"#)));
+    assert_eq!(house.begun(), 2);
+}
+
 /// The human works all the time, and that must not hold up an answer that shows nothing it should not.
 #[tokio::test(start_paused = true)]
 async fn typing_and_opening_a_tab_do_not_hold_up_an_answer() {
@@ -636,9 +658,9 @@ async fn an_answer_is_made_again_when_its_source_or_its_masked_columns_are_other
 #[tokio::test(start_paused = true)]
 async fn before_the_masked_columns_are_known_nothing_is_looked_for() {
     let mut house = House::new(|_| yes());
-    house.mode(AgentMode::Off);
+    house.mode(OPEN, AgentMode::Off);
     house.finds = false;
-    house.mode(AgentMode::Draft);
+    house.mode(OPEN, AgentMode::Draft);
     let describe = Call::SchemaDescribe {
         source: OPEN,
         names: vec!["orders".into()],
@@ -800,7 +822,10 @@ async fn work_hears_when_nobody_waits_for_it_any_more() {
         yes()
     });
     let began = Instant::now();
+    let nobody_asks = house.shared.receiver_count();
     let calls = [house.call(search(OPEN)), house.call(search(OPEN))];
+    // Each of them listens for changes from the moment on that counts here.
+    until(|| house.shared.receiver_count() == nobody_asks + 2).await;
     until(|| house.begun() == 1).await;
     advance(SECOND).await;
     drop(finish);

@@ -1,5 +1,7 @@
 //! What stands in the log of a call. Nobody takes it away again, so it has nothing in it that an agent would not see.
 
+use tandem_core::{GivenFor, Masks, SourcePolicy};
+
 use super::*;
 
 /// Calls that come when an agent has had all that it may have in a minute.
@@ -70,6 +72,33 @@ async fn what_is_masked_for_agents_is_masked_in_the_log() {
         house.log.calls.lock().unwrap().clear();
         advance(SECOND * 61).await;
     }
+}
+
+/// Somebody can have said what else is secret there, and only there.
+#[tokio::test(start_paused = true)]
+async fn the_log_goes_by_the_names_of_the_source() {
+    let policy = SourcePolicy {
+        given_for: Some(GivenFor::of(&source(OPEN))),
+        masks: Arc::new(Masks::new(NameRule::new(["codename"]), None)),
+        ..SourcePolicy::at_first()
+    };
+    let agents = StoredAgents {
+        policies: [(OPEN, Arc::new(policy))].into(),
+        ..StoredAgents::default()
+    };
+    let mut house = House::with(agents, |_, _, _| yes());
+    let tab = house.tab(OPEN, "-- codename=hunter2zq");
+    house.gets(Call::TabRead { tab, from: 0 }).await.unwrap();
+    for source in [OPEN, OFF] {
+        let text = "codename=hunter2zq".into();
+        let _ = house.gets(Call::SchemaSearch { source, text }).await;
+    }
+    let text = asked(&house);
+    assert_eq!(
+        text.matches("codename=[masked:codename]").count(),
+        2,
+        "{text}"
+    );
 }
 
 /// It is not looked into either, because that would take as long as the agent wants.
