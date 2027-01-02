@@ -325,7 +325,7 @@ pub trait Language {
     fn quick_look(&self, statement: &str) -> QuickLook;         // clearly a read (not FOR UPDATE), missing WHERE, DDL, BEGIN or COMMIT
     fn complete(&self, text: &str, at: usize, catalog: &CatalogView) -> Vec<Completion>;
     fn format(&self, text: &str) -> Result<String, FormatError>;
-    fn quote_name(&self, name: &str) -> String;
+    fn name(&self, name: &RelationRef) -> String;               // with its schema, quoted where it has to be
     fn build(&self, wish: &StatementWish) -> String;            // open a table, filter, follow a key
     fn hide_secrets(&self, text: &str) -> String;               // password literals, for history
 }

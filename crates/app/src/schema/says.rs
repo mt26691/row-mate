@@ -21,9 +21,7 @@ use crate::{
 };
 use gpui_kit::SharedString;
 use tandem_core::{Hidden, RelationRef};
-use tandem_runtime::{
-    Index, Key, KeyKind, KeyPart, Language, Relation, RelationKind, Schema, StatementWish,
-};
+use tandem_runtime::{Index, Key, KeyKind, KeyPart, Language, Relation, RelationKind, Schema};
 
 /// So much of a comment, which a person can have written as a whole page.
 const COMMENT: usize = 400;
@@ -341,14 +339,14 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
             schema: schema.map(Into::into),
             name: name.into(),
         };
-        written(&relation, language)
+        language.name(&relation)
     };
     Some(match &row.what {
         What::Source(source, _) => (*source.name).clone(),
         What::Schema(schema) => of(None, &schema.name),
         What::Extension(_, extension) => extension.name.clone(),
-        What::Relation(relation, _) => written(&relation.relation, language),
-        What::Partition(partition) => written(&partition.relation, language),
+        What::Relation(relation, _) => language.name(&relation.relation),
+        What::Partition(partition) => language.name(&partition.relation),
         What::Column(relation, at) => of(None, &relation.columns[*at].name),
         What::Key(relation, at) => of(None, &relation.keys[*at].name),
         What::Index(relation, at) => {
@@ -364,14 +362,6 @@ pub(super) fn to_copy(row: &Row, language: &dyn Language) -> Option<String> {
         | What::Message(..)
         | What::Unusable(..) => return None,
     })
-}
-
-/// The language writes names only inside of statements, and this is the one that it writes.
-pub(crate) fn written(name: &RelationRef, language: &dyn Language) -> String {
-    let statement = language.build(&StatementWish::OpenTable(name.clone()));
-    let before = "SELECT * FROM ";
-    let name = statement.strip_prefix(before).unwrap_or(&statement);
-    name.strip_suffix(';').unwrap_or(name).to_owned()
 }
 
 /// `public, 41 tables`

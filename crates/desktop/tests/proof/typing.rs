@@ -40,6 +40,8 @@ impl Unikey {
                         .map(|name| (name, &home)),
                 )
                 .env("GSETTINGS_BACKEND", "keyfile")
+                // Without it IBus loses the end of a word that ends in a letter such as `ả` or `ợ`.
+                .env("LC_ALL", "C.UTF-8")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());

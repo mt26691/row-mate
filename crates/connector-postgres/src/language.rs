@@ -15,7 +15,7 @@ mod words;
 pub(crate) use parser::on_the_thread_of_the_parser;
 pub(crate) use parser::{later, tokens};
 use tandem_connector_api::{
-    Language, LineState, QuickLook, StatementSpan, StatementWish, Syntax, TextRange,
+    Language, LineState, QuickLook, RelationRef, StatementSpan, StatementWish, Syntax, TextRange,
 };
 
 pub(crate) use name::{is_reserved, quote_name};
@@ -38,13 +38,15 @@ impl Language for PostgresLanguage {
 
     fn build(&self, wish: &StatementWish) -> String {
         match wish {
-            StatementWish::OpenTable(table) => {
-                let name = quote_name(&table.name);
-                match &table.schema {
-                    Some(schema) => format!("SELECT * FROM {}.{name};", quote_name(schema)),
-                    None => format!("SELECT * FROM {name};"),
-                }
-            }
+            StatementWish::OpenTable(table) => format!("SELECT * FROM {};", self.name(table)),
+        }
+    }
+
+    fn name(&self, name: &RelationRef) -> String {
+        let itself = quote_name(&name.name);
+        match &name.schema {
+            Some(schema) => format!("{}.{itself}", quote_name(schema)),
+            None => itself.into_owned(),
         }
     }
 
