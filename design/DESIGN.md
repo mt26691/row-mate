@@ -564,7 +564,7 @@ Screens `tabs` and `tab-states`.
 **Widths.** A name takes at most 220 px. If not all tabs fit:
 
 1. The words "running", "done" and so on go. The marks stay.
-2. All tabs narrow together, down to 120 px, or 200 px for a name with its source. The tab on top never narrows.
+2. All tabs narrow together, down to 120 px, or 200 px for a name with its source. The tab on top never narrows. The number of “payments 2” is never cut: “billing-p… 2”.
 3. Then the row scrolls. The tab on top is always in view, and a cut end fades. `+` and the list button stay at the right.
 
 The list button shows the number of tabs, and the strongest mark among those out of sight. It exists only while not all tabs fit at their full width.
