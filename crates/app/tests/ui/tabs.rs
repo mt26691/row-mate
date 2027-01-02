@@ -112,7 +112,7 @@ fn press_at(window: &mut Window, at: Point<Pixels>, cx: &mut gpui_kit::App) {
 }
 
 /// The text of the workspace's tab at this place in the bar.
-fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
+pub fn text_of(opened: &Opened, at: usize, cx: &mut TestAppContext) -> String {
     opened
         .desk
         .read_with(cx, |desk, _| desk.workspace().tabs()[at].text.to_string())

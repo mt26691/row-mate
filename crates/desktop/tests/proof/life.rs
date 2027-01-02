@@ -60,7 +60,7 @@ fn what_was_added_is_there_again_however_it_ended_and_starting_connects_to_nothi
         let mut app = App::start_in(&home, |_| {});
         app.until("id:sidebar");
         assert_eq!(
-            app.drive("find role:ListBoxOption")["count"],
+            app.drive("find role:treeitem")["count"],
             before,
             "before {end}"
         );
@@ -77,7 +77,7 @@ fn what_was_added_is_there_again_however_it_ended_and_starting_connects_to_nothi
     let mut app = App::start_in(&home, |_| {});
     app.until("id:sidebar");
     for end in ends {
-        app.find(&format!("role:ListBoxOption label:{end}"));
+        app.find(&format!("role:treeitem label:{end}"));
     }
     app.photograph("sources-after-a-start");
     assert!(
@@ -204,7 +204,7 @@ fn app_1_what_a_crash_leaves_is_in_nobodys_way() {
     }
     let mut next = App::start_in(&home, |_| {});
     next.until("id:sidebar");
-    next.find("role:ListBoxOption label:kept");
+    next.find("role:treeitem label:kept");
     assert_handed_over(&mut App::start_again(&home));
 }
 
@@ -287,7 +287,7 @@ fn app_1_nonsense_and_asking_without_end_leave_the_app_usable() {
     let times: Vec<u32> = asked.1.iter().collect();
     println!("Meanwhile they asked {times:?} times.");
     assert!(times.iter().all(|times| *times > 3), "{times:?}");
-    first.find("role:ListBoxOption label:\"none of these letters is lost\"");
+    first.find("role:treeitem label:\"none of these letters is lost\"");
 }
 
 /// A program of this name stands in for the one that shows folders, and writes down what it was asked for.
@@ -345,7 +345,7 @@ fn app_5_a_damaged_file_is_set_aside_and_the_window_says_where() {
         assert!(app.end().success(), "{}", app.stderr());
     }
     let mut app = App::start_in(&home, |_| {});
-    app.until("role:ListBoxOption label:again");
+    app.until("role:treeitem label:again");
     assert!(!app.is_there("id:set-aside"));
 }
 

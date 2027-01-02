@@ -19,6 +19,8 @@
 //! - `no-keychain`, `no-disk`: what refuses a source that is saved. Without a disk, tabs are not saved either.
 //! - `slow-keychain`: it takes ten seconds to delete a password, as if somebody was asked.
 //! - `not-understood`: two of the `sources` are from a newer version.
+//! - `many-tables`, `no-tables`, `no-billing`, `no-functions`, `slow-schema`: what the schemas contain and how they
+//!   come, see `look/catalog.rs`.
 //! - `slow`: the data never comes. `in-use`, `newer`, `damaged`, `not-upgraded`, `not-private`, `not-readable`,
 //!   `not-writable`, `no-folder`, `broken`: it cannot be used.
 //!
@@ -57,6 +59,9 @@
 #[allow(dead_code)]
 #[path = "../tests/ui/support/store.rs"]
 mod store;
+
+#[path = "look/catalog.rs"]
+mod catalog;
 
 use arrow::array::{ArrayRef, BooleanArray, Int64Array, StringArray, TimestampMicrosecondArray};
 use std::{
@@ -146,6 +151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             password: Some(Secret::new("secret")),
         },
     );
+    catalog::give(&connector, &asked);
     connector.on_connect(connecting(&asked));
     connector.set_report(SourceReport {
         took: Duration::ZERO,

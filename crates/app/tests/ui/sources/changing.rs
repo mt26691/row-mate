@@ -144,7 +144,7 @@ fn changes_apply_where_the_source_is_and_nothing_connects(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn the_keys_alone_change_a_source(cx: &mut TestAppContext) {
     let opened = given().open(cx);
-    opened.press("secondary-1 shift-f10 down down enter", cx);
+    opened.press("secondary-1 shift-f10 down down down enter", cx);
     assert_focus(&opened, "form-label", cx);
     opened.look(cx, |window, cx| {
         window.press("secondary-a", cx);

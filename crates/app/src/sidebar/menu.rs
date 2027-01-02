@@ -1,38 +1,24 @@
 //! The menu of a source. What an entry does is where that is at home; here is only which of them there are.
 
-use super::{Sidebar, mark::Mark};
+use super::mark::Mark;
 use crate::{
     commands::{self, sources::REMOVE, tabs::NEW},
     parts::menu::{OpenMenu, entry, line},
+    schema::Tree,
     strings::sources as text,
 };
 use gpui_kit::{
-    Context, ParentElement, Pixels, Point, SharedString, Window, component::menu::PopupMenuItem,
-    point, px,
+    Context, ParentElement, Pixels, Point, SharedString, Window,
+    component::menu::{PopupMenu, PopupMenuItem},
+    prelude::FluentBuilder,
+    px,
 };
 use tandem_core::{Command, RunState, SourceId, TabId, Workspace};
 
 const WIDTH: Pixels = px(230.);
 
-impl Sidebar {
-    /// Below the row that has the focus. `false` if none has it.
-    pub(super) fn menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let mut rows = self.rows.iter().enumerate();
-        let Some((at, (source, _))) = rows.find(|(_, (_, row))| row.is_focused(window)) else {
-            return false;
-        };
-        let source = *source;
-        let row = self.scroll.bounds_for_item(at).unwrap_or_default();
-        self.open_menu(
-            source,
-            point(row.left() + px(10.), row.bottom()),
-            window,
-            cx,
-        );
-        true
-    }
-
-    pub(super) fn open_menu(
+impl Tree {
+    pub(crate) fn open_source_menu(
         &mut self,
         source: SourceId,
         at: Point<Pixels>,
@@ -99,6 +85,7 @@ impl Sidebar {
             Some(&REMOVE),
             |side, source, window, cx| side.ask_to_remove(source, window, cx),
         );
+        let read = self.read_again(source, None, cx);
         let menu = OpenMenu::open(
             Some(at),
             |side: &mut Self| &mut side.menu,
@@ -107,6 +94,7 @@ impl Sidebar {
                     .max_w(px(360.))
                     .accessibility_label(text::menu_of(&name))
                     .item(new)
+                    .when_some(read, PopupMenu::item)
                     .separator()
                     .item(edit)
                     .item(copy)

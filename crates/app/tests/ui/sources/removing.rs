@@ -2,7 +2,7 @@
 
 use super::is_anywhere;
 use crate::{
-    sidebar::{FIRST, SECOND, menu},
+    sidebar::{FIRST, SECOND, assert_on, menu},
     support::{Given, Opened, has_focus},
     tabs::{self, assert_focus, press_button, says, tab, there},
 };
@@ -108,7 +108,7 @@ fn the_question_says_what_uses_the_source_and_nothing_goes_by_mistake(cx: &mut T
     assert!(is_there(&opened, cx));
     assert!(opened.store.has_password(SOURCE, PASSWORD));
     assert_eq!(opened.connector.cancels(), 0);
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
 }
 
 #[gpui_kit::test]
@@ -126,7 +126,7 @@ fn a_source_goes_with_its_password_and_its_tabs_keep_their_text(cx: &mut TestApp
     assert!(!there(&opened, QUESTION, cx) && !there(&opened, LINE, cx));
     assert!(!there(&opened, FIRST, cx));
     // The row next to it, because the one that had it is gone.
-    assert_focus(&opened, SECOND, cx);
+    assert_on(&opened, SECOND, cx);
     assert_eq!(opened.connector.open_sessions(), 0);
 
     assert_eq!(
@@ -166,7 +166,7 @@ fn the_keyboard_alone_removes_a_source(cx: &mut TestAppContext) {
         assert_focus(&opened, KEEP, cx);
         opened.press("escape", cx);
         assert!(!there(&opened, QUESTION, cx));
-        assert_focus(&opened, FIRST, cx);
+        assert_on(&opened, FIRST, cx);
     }
     opened.press("delete", cx);
     // Around in the question, and nowhere else.
@@ -177,7 +177,7 @@ fn the_keyboard_alone_removes_a_source(cx: &mut TestAppContext) {
     opened.press("enter", cx);
     opened.settle(cx);
     assert!(!is_there(&opened, cx));
-    assert_focus(&opened, SECOND, cx);
+    assert_on(&opened, SECOND, cx);
 }
 
 #[gpui_kit::test]
@@ -202,6 +202,12 @@ fn what_is_said_of_the_password_is_true(cx: &mut TestAppContext) {
     );
 }
 
+/// Whether the sidebar says that the system may have a question.
+fn warns(opened: &Opened, cx: &mut TestAppContext) -> bool {
+    let foot = says(opened, "schema-foot", cx).unwrap_or_default();
+    foot.contains("may ask you now whether Tandem may use its password.")
+}
+
 /// The system may have a window of its own open then, and it does not say what for.
 #[gpui_kit::test]
 fn while_the_keychain_is_asked_the_sidebar_says_why(cx: &mut TestAppContext) {
@@ -210,7 +216,7 @@ fn while_the_keychain_is_asked_the_sidebar_says_why(cx: &mut TestAppContext) {
     opened.without_runtime(cx, |cx, opened| {
         opened.click(DO_IT, cx);
         assert!(!there(opened, QUESTION, cx), "nothing covers the window");
-        assert_focus(opened, FIRST, cx);
+        assert_on(opened, FIRST, cx);
         assert_eq!(
             says(opened, FIRST, cx).as_deref(),
             Some("staging-primary, removing")
@@ -221,17 +227,16 @@ fn while_the_keychain_is_asked_the_sidebar_says_why(cx: &mut TestAppContext) {
         opened.look(cx, |window, _| {
             assert_eq!(window.find("editor-run").disabled(), Some(true));
         });
-        assert!(!there(opened, "sidebar-foot", cx), "most are faster");
+        assert!(!warns(opened, cx), "most are faster");
         cx.executor().advance_clock(Duration::from_millis(400));
         cx.run_until_parked();
-        let foot = says(opened, "sidebar-foot", cx).unwrap();
-        assert!(foot.contains("may ask you now whether Tandem may use its password."));
+        assert!(warns(opened, cx));
         // The rest goes on.
         opened.click(SECOND, cx);
         assert!(there(opened, "editor", cx));
     });
     opened.settle(cx);
-    assert!(!there(&opened, "sidebar-foot", cx));
+    assert!(!warns(&opened, cx));
     assert!(!is_there(&opened, cx));
 }
 
@@ -273,7 +278,7 @@ fn if_the_keychain_refuses_nothing_is_removed(cx: &mut TestAppContext) {
     );
     opened.press("escape", cx);
     assert!(!there(&opened, QUESTION, cx));
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
 
     // Whoever asks anew is asked as at first.
     opened.press("delete", cx);
@@ -287,7 +292,7 @@ fn if_the_keychain_refuses_nothing_is_removed(cx: &mut TestAppContext) {
     assert!(!is_there(&opened, cx));
     assert!(!opened.store.has_any_password(SOURCE));
     assert!(!there(&opened, LINE, cx));
-    assert_focus(&opened, SECOND, cx);
+    assert_on(&opened, SECOND, cx);
 }
 
 #[gpui_kit::test]
@@ -408,7 +413,7 @@ fn if_the_disk_refuses_the_same_question_says_so(cx: &mut TestAppContext) {
         desk.workspace().source(SOURCE).unwrap().password
     });
     assert_eq!(password, PasswordState::NotGiven);
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
 
     ask(&opened, cx);
     press(DO_IT, &opened, cx);
@@ -496,7 +501,7 @@ fn it_lies_over_the_question_for_a_password(cx: &mut TestAppContext) {
     assert_focus(&opened, KEEP, cx);
     opened.press("escape", cx);
     assert!(there(&opened, "password-question", cx));
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
 
     // Without the source nobody has to answer it any more.
     press_button(&opened, ("source", 3u64), MouseButton::Right, cx);

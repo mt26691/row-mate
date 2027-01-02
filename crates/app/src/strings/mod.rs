@@ -10,6 +10,7 @@ pub mod numbers;
 pub mod password;
 pub mod progress;
 pub mod removing;
+pub mod schema;
 pub mod sources;
 pub mod start;
 pub mod status;

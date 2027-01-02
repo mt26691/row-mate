@@ -1,12 +1,12 @@
-//! Commands of the list of sources. They are about the one whose row has the focus.
+//! Commands for a source, in the tree of the sidebar. They are about the one whose own row is selected.
 
 use super::{Command, Keys};
 use crate::strings::sources as text;
 
 gpui_kit::actions!(sources, [Remove]);
 
-/// Around the list.
-pub const CONTEXT: &str = "Sources";
+/// Sources are rows of the tree like their tables.
+pub const CONTEXT: &str = super::schema::CONTEXT;
 
 pub(super) static COMMANDS: &[Command] = &[REMOVE];
 

@@ -1,6 +1,6 @@
 //! The menu of a source, and what stands in the place of its icon.
 
-use super::{FIRST, SECOND, THIRD};
+use super::{FIRST, SECOND, THIRD, assert_on};
 use crate::{
     editor::able,
     support::{Given, Opened, has_focus},
@@ -86,7 +86,7 @@ fn the_keys_alone_open_the_menu_and_close_it(cx: &mut TestAppContext) {
     });
     opened.press("escape", cx);
     assert!(entries(&opened, cx).is_empty());
-    assert_focus(&opened, SECOND, cx);
+    assert_on(&opened, SECOND, cx);
     opened.press("shift-f10 down enter", cx);
     assert_eq!(on_top(&opened, cx), (PRIMARY, 4));
     assert_focus(&opened, "editor", cx);
@@ -198,13 +198,13 @@ fn when_a_row_goes_the_focus_goes_to_the_next_one(cx: &mut TestAppContext) {
     opened.press("secondary-1 down", cx);
     opened.send(cx, remove(2)).unwrap();
     opened.settle(cx);
-    assert_focus(&opened, THIRD, cx);
+    assert_on(&opened, THIRD, cx);
     opened.press("shift-f10", cx);
     assert!(!entries(&opened, cx).is_empty());
     opened.send(cx, remove(3)).unwrap();
     opened.settle(cx);
     assert!(entries(&opened, cx).is_empty(), "it was about this source");
-    assert_focus(&opened, FIRST, cx);
+    assert_on(&opened, FIRST, cx);
     opened.send(cx, remove(1)).unwrap();
     opened.settle(cx);
     assert!(opened.look(cx, |window, _| has_focus(window, "sidebar-add")));
