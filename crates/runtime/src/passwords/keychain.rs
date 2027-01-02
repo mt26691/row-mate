@@ -76,12 +76,7 @@ impl Keychain {
                         self.save(save, GivenFor::Known(given_for), password).await;
                     }
                 }
-                Errand::Forget => {
-                    // First the source that no longer says that there is one.
-                    self.disk.is_as_saved(self.login.id).await;
-                    let is_out = self.take_out().await;
-                    self.login.change(|login| login.was_taken_out(is_out));
-                }
+                Errand::Forget => self.forget().await,
                 Errand::RemoveSource { leave_password } => {
                     let removed = self.remove_source(leave_password).await;
                     self.news
@@ -99,7 +94,7 @@ impl Keychain {
         };
         // A password whose source is not on the disk would be one that nobody knows of after the next start.
         let has_source = self.disk.is_as_saved(id).await;
-        if !self.login.look(|login| login.is_newest(save)) {
+        if !self.login.change(|login| login.is_wanted(save)) {
             return;
         }
         let stored = match given_for {
@@ -120,7 +115,16 @@ impl Keychain {
         } else {
             PasswordState::OnlyThisSession
         };
-        self.login.change(|login| login.saved(save, state));
+        if self.login.change(|login| login.saved(save, state)) {
+            self.forget().await;
+        }
+    }
+
+    async fn forget(&self) {
+        // First the source that no longer says that there is one.
+        self.disk.is_as_saved(self.login.id).await;
+        let is_out = self.take_out().await;
+        self.login.change(|login| login.was_taken_out(is_out));
     }
 
     /// The password first. Otherwise one can be left whose source nobody knows any more.

@@ -1,12 +1,11 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use tandem_core::{
     Command, Effect, Environment, Extent, KeepPassword, PasswordAnswer, PasswordChange,
-    PasswordNeed, PasswordState, Removal, Reply, RunEnd, Secret, SourceChange, SourceConfig,
+    PasswordNeed, PasswordState, Removal, Reply, RunEnd, RunId, Secret, SourceChange, SourceConfig,
     SourceId, StoreError,
 };
-use tandem_testkit::{FakeConnector, script};
+use tandem_testkit::{FakeConnector, Gate, script};
 
 use crate::support::{App, FakeStore, Lock, Mood, config, stored};
 
@@ -328,42 +327,192 @@ async fn whoever_says_something_else_does_not_find_it_in_the_keychain() {
     }
 }
 
-/// The keychain was busy for so long that the disk refuses the older password only after the newer one was typed.
-#[tokio::test(start_paused = true)]
-async fn an_answer_that_no_server_has_seen_yet_is_the_last_word_too() {
-    let (fake, source) = (demanding(), stored(7, PasswordState::InKeychain));
-    let store = Arc::new(FakeStore::holding(source.clone()));
+/// A source whose password "old" the server has refused, so that the human is asked for another one. The keychain still
+/// asks them something: about that password if it `has_begun` with it, and else about the one before.
+async fn asked_while_the_keychain_waits(
+    has_begun: bool,
+) -> (
+    FakeConnector,
+    Arc<FakeStore>,
+    App,
+    (SourceId, RunId),
+    Arc<Lock>,
+) {
+    let fake = demanding();
+    let stored = stored(7, PasswordState::InKeychain);
+    let store = Arc::new(match has_begun {
+        true => FakeStore::default(),
+        false => FakeStore::holding(stored.clone()),
+    });
     let human = Arc::new(Lock::default());
     store.set_keychain(Mood::WaitsFor(human.clone()));
     let mut app = app(&fake, &store);
-    let change = |password| Command::ChangeSource {
-        source: source.id,
-        name: "new".into(),
-        environment: Environment::Local,
-        config: config(),
-        password,
+    let source = if has_begun {
+        add(&mut app, Some("old"))
+    } else {
+        let change = |password| Command::ChangeSource {
+            source: stored.id,
+            name: "new".into(),
+            environment: Environment::Local,
+            config: config(),
+            password,
+        };
+        app.press(change(PasswordChange::Forget));
+        human.reached().await;
+        app.press(change(PasswordChange::New(Secret::new("old"))));
+        stored.id
     };
-    app.press(change(PasswordChange::Forget));
     human.reached().await;
-    store.set_disk(Mood::IsFull);
-    app.press(change(PasswordChange::New(Secret::new("old"))));
-    let tab = app.tab_of(source.id, "SELECT 1");
+    let tab = app.tab_of(source, "SELECT 1");
     let run = app.run(tab);
-    app.until_asked(source.id).await;
-    fake.on_connect(script().wait(Duration::from_secs(5)));
-    let only_now = PasswordAnswer::Use {
-        password: Secret::new("right"),
+    app.until_asked(source).await;
+    (fake, store, app, (source, run), human)
+}
+
+/// The server has refused the older one, and another was typed since.
+#[tokio::test(start_paused = true)]
+async fn an_older_password_is_worth_nothing_once_another_was_typed() {
+    for has_begun in [false, true] {
+        for keep in [KeepPassword::ThisSession, KeepPassword::InKeychain] {
+            for then in ["refused too", "quits before the server answers", "taken"] {
+                let what = format!("{then}, {keep:?}, {has_begun}");
+                let (fake, store, mut app, (source, run), human) =
+                    asked_while_the_keychain_waits(has_begun).await;
+                let server = Gate::new();
+                if then == "refused too" {
+                    let password = Secret::new("wrong");
+                    app.answer(source, PasswordAnswer::Use { password, keep });
+                    app.until_asked(source).await;
+                } else {
+                    fake.on_connect(script().hold(&server));
+                    let password = Secret::new("right");
+                    app.answer(source, PasswordAnswer::Use { password, keep });
+                    server.reached().await;
+                }
+                human.open();
+                app.until(|app| password_of(app, source) != PasswordState::Saving)
+                    .await;
+                assert_eq!(password_of(&app, source), PasswordState::NotGiven, "{what}");
+                let (state, stored) = match (then, keep) {
+                    ("taken", KeepPassword::InKeychain) => {
+                        (PasswordState::InKeychain, Some(Secret::new("right")))
+                    }
+                    ("taken", KeepPassword::ThisSession) => {
+                        (PasswordState::OnlyThisSessionByChoice, None)
+                    }
+                    _ => (PasswordState::NotGiven, None),
+                };
+                if then == "taken" {
+                    server.open();
+                    assert_eq!(app.until_over(run).await, ALL, "{what}");
+                }
+                app.runtime().closer().close().await;
+                while app.hear().await.is_some() {}
+                assert_eq!(password_of(&app, source), state, "{what}");
+                assert!(store.stored_password(source) == stored, "{what}");
+            }
+        }
+    }
+}
+
+/// It went in while the other one was typed, so the human has to know.
+#[tokio::test(start_paused = true)]
+async fn an_older_password_that_the_keychain_does_not_give_back_is_named() {
+    let (_, store, mut app, (source, _), human) = asked_while_the_keychain_waits(true).await;
+    let wrong = PasswordAnswer::Use {
+        password: Secret::new("wrong"),
         keep: KeepPassword::ThisSession,
     };
-    app.answer(source.id, only_now);
+    app.answer(source, wrong);
+    app.until_asked(source).await;
+    store.set_keychain(Mood::Refuses);
     human.open();
-    app.until(|app| password_of(app, source.id) == PasswordState::OnlyThisSession)
+    app.until(|app| app.workspace.has_left_password(source))
         .await;
-    store.set_disk(Mood::Works);
-    save(&mut app, source.id);
-    assert!(!app.runtime().store_refused_password(source.id).await);
+    assert_eq!(password_of(&app, source), PasswordState::NotGiven);
+}
+
+/// The disk has no room for the newer one, so nothing takes the place of the older one in the keychain.
+#[tokio::test(start_paused = true)]
+async fn an_older_password_goes_also_if_the_newer_one_has_to_wait() {
+    let (_, store, mut app, (source, run), human) = asked_while_the_keychain_waits(true).await;
+    store.set_disk(Mood::IsFull);
+    app.press(Command::ChangeSource {
+        source,
+        name: "renamed".into(),
+        environment: Environment::Local,
+        config: config(),
+        password: PasswordChange::New(Secret::new("right")),
+    });
     assert_eq!(app.until_over(run).await, ALL);
-    assert_eq!(store.stored_password(source.id), None);
+    human.open();
+    app.until(|app| password_of(app, source) == PasswordState::OnlyThisSession)
+        .await;
+    assert_eq!(store.stored_password(source), None);
+    store.set_disk(Mood::Works);
+    save(&mut app, source);
+    assert!(app.runtime().store_refused_password(source).await);
+    app.until(|app| password_of(app, source) == PasswordState::InKeychain)
+        .await;
+    assert_eq!(store.stored_password(source), Some(Secret::new("right")));
+}
+
+/// A server can count how often it was wrong.
+#[tokio::test(start_paused = true)]
+async fn an_older_password_is_not_tried_again() {
+    let (_, _, mut app, (source, run), human) = asked_while_the_keychain_waits(false).await;
+    let wrong = PasswordAnswer::Use {
+        password: Secret::new("wrong"),
+        keep: KeepPassword::ThisSession,
+    };
+    app.answer(source, wrong);
+    app.until_asked(source).await;
+    human.open();
+    app.until(|app| password_of(app, source) == PasswordState::NotGiven)
+        .await;
+    app.cancel(run);
+    app.until(|app| app.workspace.password_question(source).is_none())
+        .await;
+    let tab = app.tab_of(source, "SELECT 1");
+    app.run(tab);
+    let question = app.until_asked(source).await;
+    assert!(
+        matches!(question.why, PasswordNeed::Missing(_)),
+        "{:?}",
+        question.why
+    );
+}
+
+/// The keychain was busy for so long that the disk refuses the older password only after the newer one was typed.
+#[tokio::test(start_paused = true)]
+async fn an_older_password_does_not_wait_for_the_disk_either() {
+    for is_refused_too in [false, true] {
+        let (fake, store, mut app, (source, _), human) =
+            asked_while_the_keychain_waits(false).await;
+        store.set_disk(Mood::IsFull);
+        save(&mut app, source);
+        let server = Gate::new();
+        if !is_refused_too {
+            fake.on_connect(script().hold(&server));
+        }
+        let only_now = PasswordAnswer::Use {
+            password: Secret::new(if is_refused_too { "wrong" } else { "right" }),
+            keep: KeepPassword::ThisSession,
+        };
+        app.answer(source, only_now);
+        match is_refused_too {
+            true => drop(app.until_asked(source).await),
+            false => server.reached().await,
+        }
+        human.open();
+        app.until(|app| password_of(app, source) != PasswordState::Saving)
+            .await;
+        store.set_disk(Mood::Works);
+        save(&mut app, source);
+        assert!(!app.runtime().store_refused_password(source).await);
+        app.runtime().closer().close().await;
+        assert_eq!(store.stored_password(source), None);
+    }
 }
 
 /// It would have been asked already, and would ask the human once more.

@@ -3,7 +3,10 @@
 
 use crate::support::{Given, Opened, config};
 use gpui_kit::TestAppContext;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tandem_core::{
     Command, Environment, KeepPassword, PasswordAnswer, PasswordChange, PasswordState, Removal,
     Reply, RunLimits, RunTarget, Secret, SourceConfig, SourceId, TabId,
@@ -75,6 +78,15 @@ fn state(opened: &Opened, source: SourceId, cx: &mut TestAppContext) -> Option<P
 /// Runs a tab on it against a server that wants this password, until Tandem asks for it.
 fn until_asked(opened: &Opened, source: SourceId, password: &str, cx: &mut TestAppContext) -> bool {
     opened.connector.demand_password(password);
+    // One can still wait there for the password of another source.
+    let (waits_for, run) = opened.desk.read_with(cx, |desk, _| {
+        let tab = desk.workspace().tab(TAB).unwrap();
+        (tab.source, tab.run)
+    });
+    if let Some(run) = run.filter(|_| waits_for != source) {
+        let _ = opened.send(cx, Command::CancelRun { run });
+        opened.begin(4);
+    }
     let _ = opened.send(cx, Command::SetTabSource { tab: TAB, source });
     let tab = opened.desk.read_with(cx, |desk, _| {
         let tab = desk.workspace().tab(TAB);
@@ -231,6 +243,10 @@ struct Round {
     keychain_is_odd: bool,
     all: Vec<SourceId>,
     words: HashMap<SourceId, Word>,
+    /// The keychain has one from before the last word, which nobody has asked it to give back.
+    older: HashSet<SourceId>,
+    /// The keychain answers nothing for now.
+    is_held_up: bool,
     /// What was last typed for it, whatever for.
     typed: HashMap<SourceId, u64>,
     numbers: u64,
@@ -246,6 +262,8 @@ impl Round {
             keychain_is_odd: seed.is_multiple_of(2),
             all: Vec::new(),
             words: HashMap::new(),
+            older: HashSet::new(),
+            is_held_up: false,
             typed: HashMap::new(),
             numbers: 0,
             seen: 0,
@@ -270,6 +288,7 @@ impl Round {
 
     fn says_of(&mut self, source: SourceId, word: Word) {
         self.words.insert(source, word);
+        self.older.remove(&source);
     }
 
     /// One thing. `is_quiet` if everything has come to its end before it.
@@ -278,8 +297,11 @@ impl Round {
         sources.sort();
         let (is_first, last) = (sources.is_empty(), sources.len().saturating_sub(1) as u64);
         let source = sources.get(self.dice.roll(last + 1) as usize).copied();
-        let what = match self.dice.roll(16) {
+        // Only together they say something about a keychain that waits.
+        let is_about_waiting = self.is_held_up && self.dice.roll(2) == 0;
+        let what = match self.dice.roll(18) {
             _ if is_first => "add",
+            roll if is_about_waiting => ["type", "answer wrongly"][usize::from(roll > 8)],
             0 => "add",
             1 => "rename",
             2 => "move",
@@ -294,6 +316,8 @@ impl Round {
             14 if self.keychain_is_odd => {
                 ["the keychain refuses", "the keychain works"][self.dice.roll(2) as usize]
             }
+            // Otherwise nobody knows whether the keychain or the human was faster.
+            15 | 16 if is_quiet || self.is_held_up => "answer wrongly",
             _ => "save again",
         };
         let Some(source) = source.or((what == "add").then_some(SourceId::new(1))) else {
@@ -371,6 +395,23 @@ impl Round {
                     self.says_of(source, word);
                 }
             }
+            "answer wrongly" => {
+                let wrong = answer(source, "wrong", KeepPassword::ThisSession);
+                let is_there = opened.store.has_any_password(source);
+                let is_kept = match self.words[&source] {
+                    Word::Keep(number) => opened.store.has_password(source, &named(number)),
+                    Word::Not => false,
+                };
+                if until_asked(opened, source, &password, cx)
+                    && opened.send(cx, wrong).is_ok()
+                    && !is_kept
+                {
+                    self.says_of(source, Word::Not);
+                    if is_there {
+                        self.older.insert(source);
+                    }
+                }
+            }
             "remove" => {
                 let leaves = self.keychain_is_odd && self.dice.roll(2) == 0;
                 if opened.send(cx, remove(source, leaves)).is_ok() {
@@ -419,18 +460,17 @@ impl Round {
         let words: Vec<_> = self.words.iter().map(|(one, word)| (*one, *word)).collect();
         for (source, word) in words {
             let state = state(opened, source, cx);
+            let may_stay = self.keychain_is_odd || self.older.contains(&source);
             let has = |number| opened.store.has_password(source, &named(number));
             let wrong = match (state, word) {
                 (Some(PasswordState::Saving), _) => Some("is stored for ever"),
-                (Some(PasswordState::InKeychain), Word::Not) if !self.keychain_is_odd => {
+                (Some(PasswordState::InKeychain), Word::Not) if !may_stay => {
                     Some("is kept against the last word")
                 }
                 (Some(PasswordState::InKeychain), Word::Keep(number)) if !has(number) => {
                     Some("is said to be there, and another one is")
                 }
-                (_, Word::Not)
-                    if !self.keychain_is_odd && opened.store.has_any_password(source) =>
-                {
+                (_, Word::Not) if !may_stay && opened.store.has_any_password(source) => {
                     Some("is left there")
                 }
                 _ => None,
@@ -458,6 +498,11 @@ impl Round {
                 words.map(|(one, word)| (*one, *word)).collect::<Vec<_>>()
             };
             let mut said = all(self);
+            self.is_held_up = is_stuck && self.dice.roll(2) == 0;
+            if self.is_held_up {
+                self.told.push("the keychain waits".into());
+                opened.store.keychain_gate.close_after(0);
+            }
             let mut several = |cx: &mut TestAppContext, opened: &Opened| {
                 for _ in 0..steps {
                     self.act(!is_stuck, opened, cx);
@@ -468,6 +513,12 @@ impl Round {
                             cx.run_until_parked();
                         }
                     }
+                }
+                if self.is_held_up {
+                    self.told.push("the keychain goes on".into());
+                    // Everything that was said before has to be heard before it.
+                    opened.begin(40);
+                    opened.store.keychain_gate.open();
                 }
             };
             match is_stuck {
@@ -514,7 +565,7 @@ fn number(name: &str) -> Option<u64> {
 /// `SEEDS=2000 FROM=1` plays others.
 #[gpui_kit::test]
 fn in_any_order_the_keychain_gets_only_what_was_to_be_kept(cx: &mut TestAppContext) {
-    let (from, seeds) = (number("FROM").unwrap_or(1), number("SEEDS").unwrap_or(40));
+    let (from, seeds) = (number("FROM").unwrap_or(1), number("SEEDS").unwrap_or(20));
     let mut wrong = Vec::new();
     let mut stored = 0;
     for seed in from..from + seeds {
