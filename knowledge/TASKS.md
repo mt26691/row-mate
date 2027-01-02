@@ -727,7 +727,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **`core`:** `InstanceName`, `InstanceLink`, `Way`, `GoogleCertificate`, `CloudRefusal`. **`connector-api`:** `Cloud` and what it returns: besides addresses, kind and state also labels, which regions were silent or that this cannot be known, how many instances Tandem cannot open, and why one needs a proxy.
 - **Careful:** nothing that exists changes here. `Debug` leaves out every name, address and account.
 
-**T2002 · A source is not always an address of PostgreSQL** · `review`
+**T2002 · A source is not always an address of PostgreSQL** · `done`
 `core`, and every place that no longer compiles · GCP-3, GCP-5, BQ-1, BQ-11 · after T2001, T301, T213
 - **Brings:** `PostgresConfig::instance`, `SourceConfig::BigQuery`, `PasswordState::NotNeeded`, `ConnectCause::{Cloud, NoAnswer}`, the command `FollowInstances`, and the questions same login, same database, same place.
 - **Done when:** a table in the test has every pair of ADR 9: a new address from Google keeps password, mode and masks; one typed by hand, another role, the same name with another id and a missing id do not. A `ChangeSource` that claims Google's word for another host is stored as typed by hand. `FollowInstances` changes all its sources or none. Sources stored by today's version read as before. No command and no file gives a BigQuery source another mode than Off, and a tab that changes to one is not in the next `Snapshot`.
@@ -848,13 +848,13 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 - **After the third review:** a text is read in every way that somebody could mean, and everything that any of them finds is masked. Whoever adds a way to read, or ends a value elsewhere, adds the cases to `policy/tests/values/reviewed.rs`; no line leaves it without a word about who decided that.
 - **For T317 and S6:** the numbers of tokens that some services send are still masked where the name is singular, as `promptTokenCount` of Gemini and `input_token_count`, because only `token_count` itself was decided. A rule by hand opens them.
 
-**T303 · The server's statement tree is fetched and read strictly** · `review`
+**T303 · The server's statement tree is fetched and read strictly** · `done`
 `connector-postgres`, module `tree` · SAFE-1, later RUN-5 and AGT-9 · after T101, beside S2
 - **Done when:** for every statement in `proof/`, on 15 to 19, the tree we read equals the one the Python version reads, odd names included. A cut, an unknown node or label, a missing tree and a tree that is too deep all give "not known". A minute of `statement_tree_fuzz.py`'s names finds no difference. Afterwards no setting of the session has changed, and the locks of the `Parse` are still held: another session's `ALTER TABLE` waits until the transaction ends. So no savepoint around it. Where the role may set `log_min_messages`, nothing is in the server's log.
 - **For T313:** `tree::fetch` gives the text of a tree, `tree::read` its queries. Run `read` and the judging in one `off_this_thread`, because the nodes borrow from the text. A name is a `Value::Word` with its backslashes, and `NOTHING` is `<>`. `read` limits the depth to 200 but not the number of nodes, so the limit for the walk (`WORK`) is yours. The cases are in `proof/cases.json`, `crate::proof` loads them, makes the schema and starts Python. The order matters, because a forged tree only works the second time. Attacks added here: `forged_t`, and a name that is cut at a line break of its own.
 - **For T506:** open the transaction, wait for its answer, then `fetch`, all inside one `turn`. Before the text goes out again to run, set `READING` again. `fetch` closes what it prepared; hand it out if you need the columns, instead of preparing once more. A tree of 16 MB or more is not known. A cancel does not end it, see `facts/postgres.md`, so with `Whose::Agent` `fetch` hangs up after a second of it and says `HungUp`: open a new session, and tell the agent that the statement is too large, not that the connection was lost.
 
-**T313 · The tree yields the same facts as the proof** · `review`
+**T313 · The tree yields the same facts as the proof** · `done`
 `connector-postgres`, module `facts` · SAFE-1, later RUN-5 and AGT-9 · after T303, beside S2
 - **Done when:** all cases of `proof/cases.json`, and those for the human's results, for what a write fills and uses, for parameters and for changes of the catalog, give the expected answer on 15 to 19, as an ordinary role, with `citext` and `pg_trgm`. The second wall for names uses the scanner of `pg_query`, and the cases in `NAMES` pass. A node type removed from the list makes its statements "not known", and so does a function that a user created inside `pg_catalog`. Object data that is missing is read on demand.
 - **Since the third review:** only `text` and its kin, `json`, `jsonb` and arrays of these are read as constants, and only an ordinary table of a user counts as stored. Immutable functions of the server that take the number of an object go by a list, `BY_NUMBER` in `facts/allowed.rs`.
@@ -906,7 +906,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `cli` · AGT-1 · after T306
 - **Done when:** messages pass in both directions. With the app closed, each call returns `source_unavailable` with "Open Tandem, then try again". After a change of port it still finds the app.
 
-**T309 · An agent is connected** · `review` · **UI**
+**T309 · An agent is connected** · `done` · **UI**
 `app`, module `agents` · AGT-1 · after T301
 - **Done when:** the full token can be copied only once. The first call changes the screen. Two minutes without one list what to check. The screen says that tab text is not masked, and whether checks leave statements in the server's log.
 - **The token is made when the button is pressed,** not when the page opens, because a page that somebody only looks at must not leave a client behind. So the page shows no last four digits before the copy, unlike the mockup. Afterwards it is in the clipboard and nowhere else. Closing the page asks nothing: before the copy nothing is left, and after it the page says that a lost token needs a new one.
@@ -936,7 +936,7 @@ Modes offered: Off and Draft. `T301 → T302 | T305 | T306 | T314 → T304 | T31
 `connector-postgres` module `read`, `runtime` · AGT-12 · after T313
 - **Done when:** rows reach the human as fast as before, also when the check hangs. Until `ResultChecked`, the agent's side has no values. Temporary tables and a changed `search_path` are judged correctly. With mode Off no tree is fetched. A result from before the mode was set says "Run it again to share it."
 
-**T316 · Reading a masked JSON key counts as a use** · `review`
+**T316 · Reading a masked JSON key counts as a use** · `done`
 `connector-postgres`, module `facts` · SAFE-1 · after T313
 - **Done with T313,** if the next review agrees. The list is in `facts/allowed.rs`, the rest in `facts/walk/json.rs` and `facts/walk/stored.rs`.
 - **What proves it,** by the names of the groups in `proof/cases.json`: "keys in JSON", "the text behind a harmless key can hold masked keys", "the JSON value goes by its position", "a constant can hide an object", "JSON inside other types", "JSON that is made from a text inside an array", "an array, a row or bytes are no JSON any more", "CASE compares", "the order inside of an aggregate or a window", "a text that is equal to the text behind a key", "two stored texts may be the same", "a text that is cut can have lost the key" and "equal is more than the same letters", then `given` for parameters and `temporary` for tables of the session. What stays free is in `daily`. The tests are in `facts/tests/cases.rs`, `python.rs` compares them with the proof, and `twins.rs` asks the server itself whether a masked value shows.
