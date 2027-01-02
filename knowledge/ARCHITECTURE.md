@@ -457,7 +457,7 @@ What differs is who decides. An agent write always waits for approval and then f
 
 `google` starts every `gcloud` and every `bq`, and with G2 the proxies. Nobody else may use `tokio::process` for them. A call says what it wants, and never which environment it gets.
 
-- **Found** in this order: the file that the human chose, the `PATH` of the login shell, the usual folders. A file that was chosen and does not work is an error, and no other is taken in its place. `bq` is the one beside that `gcloud`. Asking the login shell has a limit of 3 seconds and happens once.
+- **Found** in this order: the file that the human chose, the `PATH` of the login shell, the usual folders. A file that was chosen and does not work is an error, and no other is taken in its place. `bq` is the one beside that `gcloud`. Asking the login shell has a limit of 3 seconds and happens once; only if gcloud was not found, the next look asks again.
 - **Each call** has an array of arguments, account and project always among them, the environment of `facts/gcp-databases.md` and `facts/bigquery.md`, `/dev/null` or the statement as its input, and a time limit: 60 seconds for a list, 30 for the state of a job. None of Google's programs has one that helps.
 - **Ended** as a whole group, when the limit is reached, when nobody waits for the answer any more, and when Tandem quits. `rustix` does that without `unsafe`, and is in `Cargo.lock` already. If Tandem is killed, a call goes on to its end and only reads; the shell of `bq` ends, because its input closes.
 - **Read strictly:** first the exit code, then the output. Exit code 0 with something that is not the JSON we expect is an error and never an empty list.

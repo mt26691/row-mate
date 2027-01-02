@@ -18,11 +18,20 @@ gcloud projects list                                    --account=A --format=jso
 gcloud alloydb clusters list                --project=P --account=A --format=json --quiet
 gcloud alloydb instances list --cluster=- --region=- --project=P --account=A --format=json --quiet
 gcloud sql instances list                   --project=P --account=A --format=json --quiet
+gcloud alloydb instances describe I --cluster=C --region=R --project=P --account=A --format=json --quiet
+gcloud sql instances describe I             --project=P --account=A --format=json --quiet
+gcloud version                                                       --format=json --quiet
 gcloud sql databases list --instance=I      --project=P --account=A --format=json --quiet
 bq ls --datasets=true --max_results=10000 P:            (see bigquery.md)
 ```
 
-The environment of the child: `CLOUDSDK_AUTH_ACCESS_TOKEN` removed, and set `CLOUDSDK_CORE_DISABLE_PROMPTS=1`, `CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API=0`, `CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1`, `CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=1`, `CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1`. Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_ALLOYDB`, `…_SQL`, `…_CLOUDRESOURCEMANAGER`, `…_SERVICEUSAGE`, each with a `/` at the end, and `CLOUDSDK_AUTH_TOKEN_HOST`. (tested)
+The environment of the child:
+
+- Removed: `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`. Each wins over the account that we name. (source, `core/credentials/store.py`)
+- Set as locks and for silence: `CLOUDSDK_CORE_DISABLE_PROMPTS=1`, `CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API=0`, `CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1`, `CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=1`, `CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1`.
+- **Set because the person may have set something else in their own configuration:** `CLOUDSDK_CORE_VERBOSITY=warning`, as `error` hides the warning about a silent region and `none` the reason of an error too; `CLOUDSDK_CORE_USER_OUTPUT_ENABLED=true`, as `false` gives exit code 0 and nothing on standard output; `CLOUDSDK_CORE_CONSOLE_LOG_FORMAT=standard`, as `detailed` puts the date before `WARNING:`. (tested)
+
+Standard input is `/dev/null`. For a stand-in: `CLOUDSDK_API_ENDPOINT_OVERRIDES_ALLOYDB`, `…_SQL`, `…_CLOUDRESOURCEMANAGER`, `…_SERVICEUSAGE`, each with a `/` at the end, and `CLOUDSDK_AUTH_TOKEN_HOST`. (tested)
 
 - **One call covers all regions and all clusters:** `--cluster=-` and `--region=-` together are one request. `clusters list` without `--region` does the same. (tested)
 - Without `--limit` everything comes, and gcloud follows the pages itself: 1,200 projects in 3 requests, 450 AlloyDB instances in 5. Cloud SQL is asked for 1,000 at once. (tested)
@@ -60,11 +69,21 @@ The environment of the child: `CLOUDSDK_AUTH_ACCESS_TOKEN` removed, and set `CLO
 | Sign-in with the Google account | `settings.databaseFlags[]` has `cloudsql.iam_authentication` = `on` (the name of the flag: unverified) |
 | TLS | `settings.ipConfiguration.sslMode`. `TRUSTED_CLIENT_CERTIFICATE_REQUIRED` needs a client certificate, which our connector cannot send |
 | Only through a proxy or connector | `settings.connectorEnforcement` is `REQUIRED` |
-| Certificate of the authority | `serverCaCert.cert`, and `settings.ipConfiguration.serverCaMode` |
+| Certificate of the authority | `serverCaCert.cert`, with `sha1Fingerprint`, which `gcloud sql ssl server-ca-certs list` shows too, and `settings.ipConfiguration.serverCaMode`. `CA_MODE_UNSPECIFIED` is "effectively the same as" `GOOGLE_MANAGED_INTERNAL_CA` |
 | Name for the proxy | `connectionName`: `P:R:I` |
 
 - **Trusting only the authority is enough for `GOOGLE_MANAGED_INTERNAL_CA`, where each instance has its own.** With `GOOGLE_MANAGED_CAS_CA` and `CUSTOMER_MANAGED_CAS_CA` the authority is shared, so the name has to be checked too, and that is `dnsName` or `dnsNames`, not the address. (source of the connector)
+- Words that gcloud does not know, such as a new `serverCaMode` or `instanceType`, come through as they are. A new field of an instance of Cloud SQL does not. (tested)
 - Labels: AlloyDB has `labels`, Cloud SQL has `settings.userLabels`, a project has `labels`. (source)
+
+**Finding gcloud and starting it.** (tested on Linux; on a Mac all of it is unverified)
+
+- `bin/gcloud` is a shell script. It follows links by itself, and takes its Python from `CLOUDSDK_PYTHON`, then from the one that came with it, then `python3` and others from `PATH`. At the end it becomes that Python with `exec`, so gcloud is one process. (source) Without a `PATH` that has a Python it fails, so the child gets the `PATH` of the login shell.
+- Google's installer writes the `PATH` into `.zshrc`, which zsh reads only when it is interactive. So the shell is started with `-i -l -c`. Only bash was tried. That tcsh takes `-l` only when it is alone is from memory, and zsh and fish are not on this machine. (unverified)
+- An interactive shell in a process group of its own is stopped by the system if it has a terminal, as it wants to be in front. So with a terminal we do not ask it: then Tandem has the surroundings of that shell already.
+- **A process group may only be ended before its leader was waited for.** After that the number is free, and the system can give it to a program of the person. `waitid` with `WNOWAIT` sees the end of the leader and leaves the number taken.
+- Programs that the files of the login shell start, such as an agent for keys, stand in the same group. They get what they get when a terminal closes (SIGHUP) if the shell hangs, and nothing if it ended by itself. What was started with `nohup` goes on in both cases.
+- `gcloud version` needs no account, and still writes `gce` and `.last_survey_prompt.yaml` into its own folder of settings. It makes that folder if it is missing.
 
 ## 2. When Google says no
 
@@ -81,9 +100,11 @@ The environment of the child: `CLOUDSDK_AUTH_ACCESS_TOKEN` removed, and set `CLO
 | Too many requests (429), not available (503) | `HttpError accessing <…>: response: …` with the JSON | 5, **29 to 35 s** |
 | Nobody answers on the line | `gcloud crashed (ConnectionError): …` | **27 s** |
 | Nobody answers when gcloud wants a new token | `There was a problem refreshing your current auth tokens: HTTPSConnectionPool(…): Max retries exceeded …`, and then "Please run: gcloud auth login" | 0, 1 s |
+| A certificate that gcloud does not trust, as behind a company's proxy | `gcloud crashed (SSLError): …` with advice about `core/custom_ca_certs_file`, or the line above with `SSLError` in it. Both also say "Max retries exceeded", so look for `SSLError` first. (tested with a server of our own) | not measured |
 | A server that says nothing | `gcloud crashed (ReadTimeout): …` | 5 times 300 s (source); with `CLOUDSDK_CORE_HTTP_TIMEOUT=3` 43 s in all (tested) |
 
 - **Cloud SQL says "does not have permission" also when the API is switched off.** Only the line with the `reason`, or the words behind it, tell the two apart. (tested)
+- A warning can stand before the error. So we read from `ERROR: ` on. (unverified: none of ours did it)
 - **Without a network gcloud can read like an expired login.** When its token has run out, it fails at the new one and tells the person to log in. (tested) Only `invalid_grant` and `Reauthentication failed` mean an expired login, not "problem refreshing". How often the token has run out is not measured; Google gives them for an hour. (unverified)
 - **`gcloud sql instances describe` has words of its own for a missing permission:** `There was no instance found at projects/P/instances/I or you are not authorized to access it.`, without a `reason`. It is not `NOT_FOUND` and does not mean that the instance is gone. With the second lock below it says the same when the API is switched off. (tested, and read in the source)
   - Its texts for 429 and 503 are `RESOURCE_EXHAUSTED: …` and `UNAVAILABLE: …`, not `HttpError accessing`. (tested)
@@ -91,7 +112,7 @@ The environment of the child: `CLOUDSDK_AUTH_ACCESS_TOKEN` removed, and set `CLO
   - So whether an instance of Cloud SQL is gone: `gcloud sql instances describe I --project=P`, which fails with `NOT_FOUND`. (tested) What it says while the region is silent is open. (unverified)
   - `--log-http` prints the API's answer with the warning to standard error, and the token as `--- Token Redacted ---`. (tested) It is a debugging output; I would not build on it.
 
-To repeat this table: `cargo test-one tandem-testkit --test google -- --ignored --nocapture` asks the real gcloud and the fake one the same questions, about three and a half minutes long, and nothing reaches Google.
+To repeat this table: `cargo test-one tandem-testkit --test google -- --ignored --nocapture` asks the real gcloud and the fake one the same questions, about three and a half minutes long, and nothing reaches Google. `cargo test-one tandem-google --test google -- --ignored --nocapture` does the same with what Tandem makes of the answers.
 
 **Does gcloud switch on an API?** Yes. Without `--quiet` it asks "API […] not enabled on project […]. Would you like to enable and retry?", and it takes the answer from standard input even when that is a pipe. With `y` both `alloydb` lists and `sql instances list` sent `…:enable` for their API. (tested) Three locks, each enough alone for these commands:
 
@@ -173,6 +194,10 @@ Everything only reads. `P`, `A`, `R`, `C` and `I` as above.
 
 | Question | Command |
 | --- | --- |
+| Started from the Dock: is gcloud found, and how? | Open Tandem from the Dock, "Google Cloud" in Settings. It must name the gcloud of the terminal. Then the same with `open -a Tandem` |
+| How long does the login shell take? The limit is 3 s | `time zsh -i -l -c '/usr/bin/env >/dev/null' </dev/null` |
+| Does a Mac ask something in between? | In the same start: no window about Apple's command line tools (that is its `/usr/bin/python3`), and none that asks for Downloads or Documents |
+| Is everything ended on a Mac too? | `cargo test-one tandem-google --test google` |
 | How long does each list take? | `time gcloud alloydb instances list --cluster=- --region=- --project=P --format=json --quiet`, and the other lists |
 | Are the fields as described, mainly addresses, TLS, flags, `dnsName`? | The same, and `gcloud sql instances list --project=P --format=json --quiet` |
 | What is said when an API is off or a right is missing? | `gcloud alloydb clusters list --project=ANOTHER --format=json --quiet; echo $?` |

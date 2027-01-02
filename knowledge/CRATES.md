@@ -45,7 +45,8 @@ Read: `facts/gcp-databases.md`, architecture 9, [ADR 9](adr/0009-instance-by-nam
 - A list never says that an instance is gone. Only `Presence::NotFound` does, after asking for its name.
 - A shared authority without a DNS name proves nothing. It is `SharedWithoutName` and never `Own`. So is an authority of a kind that we do not know.
 - The log gets the kind of call, its time and the refusal. Never the arguments or anything that the program wrote.
-- Tests use the fake gcloud of `testkit`. Nothing here speaks to Google's real servers.
+- A process group is only ended while its leader was not waited for. After that, its number can belong to a program of the person.
+- Tests use the fake gcloud of `testkit`. Nothing here speaks to Google's real servers. Without a chosen file a test gives a `PATH` of its own, or it starts the gcloud of this computer, which writes into the person's settings.
 
 ## connector-bigquery
 
