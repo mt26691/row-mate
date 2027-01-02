@@ -26,6 +26,8 @@ pub struct Workspace {
     id: WorkspaceId,
     sources: BTreeMap<SourceId, Arc<Source>>,
     unreadable: Vec<UnreadableSource>,
+    /// Those whose group the disk still spells in another way, and nobody has been asked yet to save that.
+    respelled: BTreeSet<SourceId>,
     /// Those that the disk refused. They end with this session, or go back to what was stored before.
     unsaved: BTreeSet<SourceId>,
     /// New ones that the disk has not taken yet, so nothing about them can be stored either.
@@ -108,7 +110,7 @@ impl Workspace {
             last_calls,
             set_aside,
         } = stored.into();
-        groups::with_one_spelling(&mut sources);
+        let respelled = groups::with_one_spelling(&mut sources);
         let StoredSources {
             readable,
             unreadable,
@@ -149,6 +151,7 @@ impl Workspace {
             id,
             sources,
             unreadable,
+            respelled,
             unsaved: BTreeSet::new(),
             not_stored: BTreeSet::new(),
             questions: BTreeMap::new(),
@@ -214,6 +217,7 @@ impl Workspace {
             self.forgotten.clone(),
         );
         let mut applied = self.carry_out(id, actor, at, command, gate)?;
+        applied.effects.extend(self.spellings_to_save());
         self.let_go_of_old_looks();
         if self.are_sources_saved(&applied.effects) {
             self.compare_with_disk();
