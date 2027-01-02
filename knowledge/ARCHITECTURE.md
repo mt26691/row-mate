@@ -359,7 +359,7 @@ pub struct StatementFacts {                                     // lives in `cor
 - `Json` is a JSON value, or text that may be one. Masked keys in it are replaced when it leaves. `Unknown` is always masked: `policy` does not know whether the source masks anything. Where it masks nothing, whoever collects the facts can say `Clean`.
 - `policy` turns facts into a `Verdict`. Its `MaskPlan` says per output position what the agent may see.
 - Anything in `unknown` means the statement is not a read. New syntax therefore asks or is refused instead of slipping through.
-- The Google Cloud connector always reports `Read`, one request cost, and field paths as columns, so masking works the same way. Its `Language` is the log filter's.
+- The Google Cloud connector always reports `Read`. An entry is one value of JSON, so masking by key and by content works as for a column of JSON. What a run costs in requests is not known, before or after. Its `Language` is the log filter's.
 
 ### What Google's databases change in it
 
@@ -481,11 +481,16 @@ See [ADR 8](adr/0008-bigquery-through-bq.md), and section 6 for a run. The conne
 
 ### Logs
 
-- Each read is one call through `google`, so cancel ends its children too.
-- The JSON array is parsed as it arrives. Entries appear after the first page.
-- The exit code decides success. `[]` with a failed exit is an error, not an empty result.
-- **Request budget.** Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project.
-- Paging and follow mode share one rule: ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page shares one timestamp, ask again with a higher limit at that timestamp.
+Built in L1. What is measured is in `facts/gcloud.md`.
+
+- **Each read is one call through `google`,** whose output is handed on as it arrives. So entries appear after the first page, and cancel ends the children too. Its limit is a time without output. That is not proof of a fault, because gcloud is also silent while Google finds nothing.
+- **The filter goes in through the input** and not as an argument, where every user of the computer could read it.
+- **The exit code decides success.** `[]` with a failed exit is an error, not an empty result. So is a whole array with one, and its entries stay.
+- **A range is fixed when a run starts.** `core` calculates it from the time of the command, the run keeps it, and `Statement` hands it to the connector. If the filter sets `timestamp`, no range is added.
+- **Older entries belong to the same run.** After 1,000 entries the connector answers `limit_reached` and waits, for a day if need be, without a process. "Load more" then starts the next call. So an open result has one range, and `core` needs no result made of several runs. `rows_later` stays false.
+- **Paging and following share one rule:** ask by time with an overlap, drop duplicates by log name, timestamp and `insertId`. If a full page brings nothing new, ask again with a higher limit at that timestamp.
+- **Request budget,** one for each project in `connector-gcloud`, over all its sources. Reserve one request per 1,000 entries asked for. The real number can be higher and is not visible from outside, so a quota error empties the budget until the next minute. Follow mode at 5 seconds uses 12 a minute per tab, so at most two tabs may follow per project. What is left is read from memory through `Connector::allowance`, and waiting is a `Stage` of the run.
+- **Columns that the human adds** are found in the entry by `runtime`. The connector sends the same columns for each run.
 
 ## 10. Results, and the agent's door
 
