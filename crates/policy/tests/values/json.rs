@@ -82,6 +82,60 @@ fn what_gives_itself_away_is_masked_behind_a_harmless_key_too() {
     ]);
 }
 
+/// A sensitive word in a key says something about the value. The rest of the key can be a secret itself.
+#[test]
+fn a_sensitive_key_is_looked_into_like_every_other() {
+    each(&[
+        (
+            r#"{"email:anna@example.com":true}"#,
+            r#"{"email:[masked:email]":true}"#,
+        ),
+        (
+            r#"{"GET /reset?token=hunter2zq":{"n":3}}"#,
+            r#"{"GET /reset?token=[masked:token]":"[masked:token]"}"#,
+        ),
+        (
+            r#"{"postgres://app:hunter2zq@secret.example.com/x":1}"#,
+            r#"{"postgres://app:[masked:password]@secret.example.com/x":"[masked:secret]"}"#,
+        ),
+    ]);
+    // Put together here, because whoever searches repositories for keys would stop at it.
+    let key = format!("ghp_{}", "4f9QzT7mKd2XwB8cVn5RhL3s");
+    let left = open(&format!(r#"{{"token:{key}":{{}}}}"#));
+    assert_eq!(left, r#"{"token:[masked:key]":"[masked:token]"}"#);
+}
+
+/// `has_phone` is no phone number, and a date is no password.
+#[test]
+fn a_key_that_only_says_something_about_a_secret_is_open() {
+    for value in [
+        r#"{"email":true,"wants_phone":false}"#,
+        r#"{"usage":{"input_tokens":12,"output_tokens":7}}"#,
+        r#"{"email_verified":"2027-01-01","password_changed_at":null}"#,
+        r#"{"a":1,"wants_email":true,"note":"zz"#,
+        "wants_email=true&x=1",
+        "max_tokens: 1024, password_version=3",
+    ] {
+        assert_eq!(open(value), value);
+    }
+    each(&[
+        // Its value is looked into all the same, and a list is no boolean.
+        (
+            r#"{"email_verified":"anna@example.com"}"#,
+            r#"{"email_verified":"[masked:email]"}"#,
+        ),
+        (
+            r#"{"passwords":[true,"zz"]}"#,
+            r#"{"passwords":"[masked:password]"}"#,
+        ),
+        (
+            r#"{"password":"true"}"#,
+            r#"{"password":"[masked:password]"}"#,
+        ),
+        ("password=truely", "password=[masked:password]"),
+    ]);
+}
+
 #[test]
 fn json_in_a_text_in_json_is_read_too() {
     let mut value = r#"{"email":"zz","id":1}"#.to_owned();
@@ -132,6 +186,12 @@ fn with_a_sensitive_key_json_that_cannot_be_read_is_masked_as_a_whole() {
         (r#"{'email': 'zz'}"#, "[masked]"),
         (r#"{'email': zz}"#, "[masked]"),
         (r#"{"email" => "zz"}"#, "[masked]"),
+        (r#"{"password"/**/:"hunter2zq"}"#, "[masked]"),
+        (r#"{"password"/* the old one */:"hunter2zq"}"#, "[masked]"),
+        (r#"{"password":/**/"hunter2zq"}"#, "[masked]"),
+        ("{\"password\"://\n\"hunter2zq\"}", "[masked]"),
+        (r#"{"password": b'hunter2zq'}"#, "[masked]"),
+        (r#"{"password": ('hunter2zq',)}"#, "[masked]"),
         // As an array and a record write it, with quotes doubled or behind a backslash.
         (r#"{"{\"email\": \"zz\"}"}"#, "[masked]"),
         (r#"(1,"{""email"": ""zz""}")"#, "[masked]"),

@@ -98,6 +98,57 @@ fn a_revoked_agent_that_could_come_back_is_named_until_it_cannot(cx: &mut TestAp
     assert!(opened.store.agents_saved().clients.is_empty());
 }
 
+/// The disk refuses the tabs and has not answered about the agent.
+#[gpui_kit::test]
+fn an_error_about_the_tabs_says_nothing_about_agents(cx: &mut TestAppContext) {
+    let (opened, client) = with_agent(cx);
+    opened.store.leave_room_for(0);
+    press(&opened, &["ctrl-end", "x"], cx);
+    opened.pass(cx, Duration::from_secs(1));
+    let tabs = line(&opened, cx).unwrap();
+    assert!(tabs.starts_with(text::NOT_SAVED), "{tabs}");
+    opened.store.agents_gate.close_after(0);
+    opened.without_runtime(cx, |cx, opened| {
+        opened.send(cx, Command::ClientRevoked { client }).unwrap();
+        opened.begin(20);
+        cx.run_until_parked();
+        assert_eq!(line(opened, cx).as_deref(), Some(&*tabs));
+        press(opened, &["ctrl-q"], cx);
+        opened.begin(20);
+        cx.executor().advance_clock(ASKED_AFTER);
+        cx.run_until_parked();
+        let title = asks(opened, cx);
+        let expected = "Saving what you decided about “Claude Code” and 1 more…";
+        assert_eq!(title.as_deref(), Some(expected));
+        let why = says(opened, "quit-why", cx).unwrap();
+        assert!(why.starts_with(text::DISK_IS_SLOW), "{why}");
+        press(opened, &["escape"], cx);
+        opened.store.agents_gate.open();
+    });
+    opened.settle(cx);
+    assert!(opened.store.agents_saved().clients.is_empty());
+    assert_eq!(line(&opened, cx).as_deref(), Some(&*tabs));
+}
+
+/// The disk never had what they have taken back.
+#[gpui_kit::test]
+fn whoever_changes_their_mind_on_a_full_disk_is_asked_nothing(cx: &mut TestAppContext) {
+    let (opened, client) = with_agent(cx);
+    opened.store.fill_disk(true);
+    for command in [
+        Command::PauseAgents { pause: true },
+        Command::PauseAgents { pause: false },
+        change(client, "another", None),
+        change(client, "Claude Code", None),
+    ] {
+        opened.send(cx, command).unwrap();
+        opened.settle(cx);
+    }
+    assert_eq!(line(&opened, cx), None);
+    press(&opened, &["ctrl-q"], cx);
+    assert!(!opened.is_open(cx));
+}
+
 #[gpui_kit::test]
 fn each_decision_is_named_in_the_line_and_in_the_question(cx: &mut TestAppContext) {
     let mask = || Command::SetMasks {

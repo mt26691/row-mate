@@ -104,8 +104,13 @@ pub enum Command {
         from: GroupName,
         to: GroupName,
     },
+    /// What the disk has refused of these, now that somebody hopes that it works. They are saved as they are now.
+    SaveSourcesAgain {
+        sources: Vec<SourceId>,
+    },
     /// Also for a source that this version cannot read. Cancels what runs on it. Its tabs stay, with their text, and ask
-    /// for another source. The source itself goes when its password and its record are gone, see [`Removal`].
+    /// for another source. The source itself goes when its password and its record are gone, see [`Removal`]. Agents may do
+    /// nothing with it from now on, also if it stays after all.
     ///
     /// [`Removal`]: crate::Removal
     RemoveSource {
@@ -286,6 +291,12 @@ pub enum Command {
     ClientSeen(Caller),
     /// What came of [`Effect::SaveAgents`], each time that it worked: all of this is on the disk.
     AgentsSaved(Arc<StoredAgents>),
+    /// What came of it each time that it did not work, if the disk could be read afterwards: what is `there` now. It was
+    /// saved in steps, so some of it can be.
+    AgentsNotSaved {
+        tried: Arc<StoredAgents>,
+        there: Arc<StoredAgents>,
+    },
     /// Saving stopped working, or works again.
     StorageChanged(StorageState),
     /// The same for what agents may do and for the record of what they do. If one of the two cannot be saved, agents are

@@ -110,6 +110,14 @@ pub fn if_removed_all_the_same(role: Option<&str>) -> Fact {
     ("If you still remove it".into(), what)
 }
 
+/// Since the first try, and it is not opened again by itself.
+pub fn closed() -> Fact {
+    (
+        "Agents".into(),
+        "They do not see this source any more".into(),
+    )
+}
+
 pub fn by_hand() -> Fact {
     (
         "Delete it by hand".into(),

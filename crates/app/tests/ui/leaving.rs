@@ -1,9 +1,10 @@
-//! Quitting while something would be lost: texts, sources and decisions about agents that the disk does not have, and the
-//! forms of sources.
+//! Quitting while something would be lost: texts, sources and decisions about agents that the disk does not have, the
+//! forms of sources, and sources that are just being removed.
 
 mod agents;
 mod forms;
 mod newest;
+mod removal;
 mod sources;
 
 use crate::{

@@ -38,55 +38,55 @@ pub struct Storage {
     _changes: Subscription,
 }
 
+/// Each has its own error: one can work while the other does not, or has not answered yet. One of the two is there.
 struct Trouble {
-    why: StoreError,
-    /// Whether it is about the tabs.
-    tabs: bool,
-    /// What the human has decided about agents and what the next start would not know.
-    agents: Vec<Words>,
+    tabs: Option<StoreError>,
+    /// With what the human has decided about agents and what the next start would not know. At least one.
+    agents: Option<(StoreError, Vec<Words>)>,
 }
 
 impl Trouble {
     fn of(tabs: StorageState, agents: StorageState, workspace: &Workspace) -> Option<Self> {
         let decided = || agents::not_saved(workspace).into_iter();
         let decided: Vec<_> = decided().map(|decision| decision.says).collect();
-        let (why, tabs) = match (tabs, agents) {
-            (StorageState::NotSaved(why), _) => (why, true),
-            (StorageState::Works, StorageState::NotSaved(why)) if !decided.is_empty() => {
-                (why, false)
-            }
-            (StorageState::Works, _) => return None,
+        let why = |state| match state {
+            StorageState::NotSaved(why) => Some(why),
+            StorageState::Works => None,
         };
-        Some(Self {
-            why,
-            tabs,
-            agents: decided,
-        })
+        let agents = why(agents).filter(|_| !decided.is_empty());
+        let trouble = Self {
+            tabs: why(tabs),
+            agents: agents.map(|why| (why, decided)),
+        };
+        (trouble.tabs.is_some() || trouble.agents.is_some()).then_some(trouble)
     }
 
     /// First what stands out.
     fn words(&self, still: bool) -> Words {
-        let Some(((what, then), more)) = self.agents.split_first() else {
+        let agents = self.agents.as_ref();
+        let agents = agents.and_then(|(why, all)| Some((why, all.split_first()?)));
+        let Some((why, ((what, then), more))) = agents else {
             let what = match still {
                 true => text::STILL_NOT_SAVED,
                 false => text::NOT_SAVED,
             };
-            return (what.to_owned(), text::why(self.why).to_owned());
+            let why = self.tabs.map(text::why);
+            return (what.to_owned(), why.unwrap_or_default().to_owned());
         };
         let what = format!("{what}{}", text::could_not_be_saved(more.len(), still));
-        let why = text::why_only(self.why);
+        let why = text::why_only(*why);
         let tabs = match self.tabs {
-            true => text::TABS_NEITHER,
-            false => "",
+            Some(_) => text::TABS_NEITHER,
+            None => "",
         };
         (what, [why, then, tabs].join(" ").trim_end().to_owned())
     }
 
     fn over(&self) -> &'static str {
-        match (self.tabs, self.agents.is_empty()) {
-            (true, true) => text::SAVED_AGAIN,
-            (true, false) => text::ALL_SAVED_AGAIN,
-            (false, _) => text::DECIDED_IS_SAVED,
+        match (self.tabs, &self.agents) {
+            (Some(_), None) => text::SAVED_AGAIN,
+            (Some(_), Some(_)) => text::ALL_SAVED_AGAIN,
+            (None, _) => text::DECIDED_IS_SAVED,
         }
     }
 }
@@ -184,9 +184,15 @@ impl Storage {
         self.trying.as_ref().is_some_and(|trying| trying.slow)
     }
 
-    /// Why the tabs or what was decided about agents are not being saved, if that is so.
-    pub fn trouble(&self) -> Option<StoreError> {
-        self.trouble.as_ref().map(|trouble| trouble.why)
+    /// Why the tabs are not being saved, if that is so.
+    pub fn trouble_with_tabs(&self) -> Option<StoreError> {
+        self.trouble.as_ref()?.tabs
+    }
+
+    /// The same for what was decided about agents.
+    pub fn trouble_with_agents(&self) -> Option<StoreError> {
+        let agents = self.trouble.as_ref()?.agents.as_ref();
+        agents.map(|(why, _)| *why)
     }
 
     /// The disk says nothing about some source, and nobody waits for it any more.
@@ -210,7 +216,7 @@ impl Storage {
             return;
         }
         // A disk that is full refuses all of it, and about the sources nobody else asks it again.
-        self.desk.update(cx, |desk, _| desk.save_sources_again());
+        self.desk.update(cx, |desk, cx| desk.save_sources_again(cx));
         let runtime = self.desk.read(cx).runtime();
         let (tabs, agents) = (runtime.save_again(), runtime.save_agents_again());
         let answered = cx.spawn_in(window, async move |line, cx| {

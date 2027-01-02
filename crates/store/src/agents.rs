@@ -47,7 +47,9 @@ impl AgentStore for Store {
     ) -> Result<(), StoreError> {
         // Not in one step with the policies: one of them that is refused would keep a revoked client alive.
         let (there, forgets) = self.database.write(|data| {
-            let forgets = save_clients(data, now)?;
+            // After an error nobody knows what was before. Then a token can be gone already and still stand in the
+            // journal, which the same error has left as it was.
+            let forgets = save_clients(data, now)? || before.is_none();
             let there = match before {
                 Some(before) => before.policies.clone(),
                 None => leave_equal(data, &now.policies)?,
@@ -83,7 +85,7 @@ fn not_understood(what: &str, id: i64) -> StoreError {
 /// Makes the file say who is connected, whatever was there before. They are few, so nothing has to be known about it.
 ///
 /// True if it had a token that nobody has now.
-fn save_clients(data: &Connection, now: &StoredAgents) -> rusqlite::Result<bool> {
+pub(crate) fn save_clients(data: &Connection, now: &StoredAgents) -> rusqlite::Result<bool> {
     if is_paused(data)? != Some(now.paused) {
         let paused = vec![("paused", now.paused.into())];
         rows::save(data, "agents", 1, paused, None)?;

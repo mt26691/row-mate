@@ -78,8 +78,17 @@ fn clean(text: &str, names: &NameRule, packed: usize) -> Option<String> {
             if !look(view, names, &mut changes) {
                 return Some(MASKED.into());
             }
-            for (run, said) in find::encoded(&view.signs) {
-                // Both views have most of them. Looked into twice at each level, a small text could take long.
+            let lines = find::encoded_lines(&view.signs);
+            // A line can also be something by itself, such as one key of a list. What is packed deeper is not that, and
+            // looked into both ways at each level, a small text could take long.
+            let is_line = |run: &Range<usize>| {
+                let at = lines.partition_point(|(lines, _)| lines.start <= run.start);
+                let lines = at.checked_sub(1).and_then(|at| lines.get(at));
+                packed > 1 && lines.is_some_and(|(lines, _)| run.end <= lines.end)
+            };
+            let single = find::encoded(&view.signs).filter(|(run, _)| !is_line(run));
+            for (run, said) in single.chain(lines.iter().cloned()) {
+                // Both views have most of them, and the same holds there.
                 let at = view.range(run);
                 if seen.insert((at.start, at.end)) && clean(&said, names, packed + 1).is_some() {
                     changes.push((at, MASKED.into()));
@@ -138,6 +147,9 @@ fn look(view: &View<'_>, names: &NameRule, changes: &mut Vec<Change>) -> bool {
     find::jwts(signs, &mut finds);
     find::private_keys(signs, &mut finds);
     find::logins(signs, &mut finds);
+    find::headers(signs, &mut finds);
+    find::passwords_in_sql(signs, &mut finds);
+    find::hashes(signs, &mut finds);
     let finds = finds.into_iter();
     changes.extend(finds.map(|(at, what)| (view.range(at), mask(what))));
     true

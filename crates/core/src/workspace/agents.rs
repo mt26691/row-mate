@@ -52,7 +52,26 @@ impl Workspace {
         &self.forgotten
     }
 
-    /// To be called whenever `agents` or `on_disk` has changed.
+    /// What the next start would make of a stored policy if it finds the source of now.
+    fn met(&self, id: SourceId, then: &Arc<SourcePolicy>) -> Arc<SourcePolicy> {
+        // One that this version cannot read is not compared at the start either.
+        let Some(source) = self.source(id) else {
+            return then.clone();
+        };
+        met(then, &GivenFor::of(source))
+    }
+
+    /// What it could make of it, whichever of them the disk has of that source.
+    fn could_be_met(&self, id: SourceId, then: &Arc<SourcePolicy>) -> Vec<Arc<SourcePolicy>> {
+        if self.source(id).is_none() {
+            return vec![then.clone()];
+        }
+        let newer = self.being_saved.get(&id).into_iter().flatten();
+        let all = self.stored_as.get(&id).into_iter().chain(newer);
+        all.map(|source| met(then, source)).collect()
+    }
+
+    /// To be called whenever `agents`, `on_disk` or what the disk has of a source has changed.
     pub(super) fn compare_with_disk(&mut self) {
         let Ok(now) = &self.agents else {
             // The human can close nothing then.
@@ -60,7 +79,7 @@ impl Workspace {
         };
         let mut all = Vec::new();
         for one in self.on_disk.iter().flat_map(|then| match then {
-            Some(then) => now.what_comes_back(then),
+            Some(then) => now.what_comes_back(then, |id, then| self.could_be_met(id, then)),
             None => vec![ComesBack::WhatWasThere],
         }) {
             if !all.contains(&one) {
@@ -76,7 +95,9 @@ impl Workspace {
         });
         let mut forgotten = Vec::new();
         let on_disk = self.on_disk.iter().flatten();
-        for one in on_disk.flat_map(|then| now.what_is_forgotten(then)) {
+        let forgotten_in =
+            |then: &Arc<StoredAgents>| now.what_is_forgotten(then, |id, then| self.met(id, then));
+        for one in on_disk.flat_map(forgotten_in) {
             let waits = match &one {
                 // It is saved after its source, and if that is refused, the source is named.
                 Forgotten::Source(source) => {
@@ -261,6 +282,23 @@ impl Workspace {
             None => self.on_disk.insert(0, Some(stored)),
         }
         self.compare_with_disk();
+        done(None, None)
+    }
+
+    /// It will be tried again, so it stays in the list. What was to be saved before it will not.
+    pub(super) fn agents_are_not_saved(
+        &mut self,
+        tried: &Arc<StoredAgents>,
+        there: Arc<StoredAgents>,
+    ) -> Applied {
+        let is_it = |one: &Option<Arc<StoredAgents>>| {
+            one.as_ref().is_some_and(|one| Arc::ptr_eq(one, tried))
+        };
+        // If it is not there, a later answer has come sooner.
+        if let Some(at) = self.on_disk.iter().position(is_it) {
+            self.on_disk.splice(..at, [Some(there)]);
+            self.compare_with_disk();
+        }
         done(None, None)
     }
 
@@ -484,7 +522,7 @@ impl Workspace {
             // One that this version cannot read is off anyway, and its policy waits for one that can.
             if let Some(source) = self.sources.get(id) {
                 let mut met = SourcePolicy::clone(policy);
-                met.meet(source);
+                met.meet(&GivenFor::of(source));
                 if met != **policy {
                     *policy = met.into();
                 }
@@ -496,7 +534,7 @@ impl Workspace {
     }
 
     /// Says whether it is another one now. If not, nothing is saved.
-    fn change_policy(
+    pub(super) fn change_policy(
         &mut self,
         id: SourceId,
         change: impl FnOnce(&mut SourcePolicy),
@@ -514,5 +552,15 @@ impl Workspace {
         }
         self.agents_mut()?.policies.insert(id, policy.into());
         Ok(true)
+    }
+}
+
+/// The same one if that changes nothing, so that nobody compares thousands of columns to find that out.
+fn met(policy: &Arc<SourcePolicy>, source: &GivenFor) -> Arc<SourcePolicy> {
+    let mut met = SourcePolicy::clone(policy);
+    met.meet(source);
+    match met == **policy {
+        true => policy.clone(),
+        false => met.into(),
     }
 }

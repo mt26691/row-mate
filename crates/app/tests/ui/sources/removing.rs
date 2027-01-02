@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::{MouseButton, TestAppContext, test::TestWindowExt};
 use std::time::Duration;
-use tandem_core::{Command, Environment, PasswordState, SourceId, TabId};
+use tandem_core::{AgentMode, Command, Environment, PasswordState, SourceId, TabId};
 use tandem_testkit::script;
 
 const SOURCE: SourceId = SourceId::new(1);
@@ -293,6 +293,25 @@ fn if_the_keychain_refuses_nothing_is_removed(cx: &mut TestAppContext) {
     assert!(!opened.store.has_any_password(SOURCE));
     assert!(!there(&opened, LINE, cx));
     assert_on(&opened, SECOND, cx);
+}
+
+/// It was closed before the keychain was asked, and nobody opens it again by themselves.
+#[gpui_kit::test]
+fn if_agents_saw_the_source_it_says_that_they_do_not_any_more(cx: &mut TestAppContext) {
+    let opened = given().open(cx);
+    let open = Command::SetAgentMode {
+        source: SOURCE,
+        mode: AgentMode::Draft,
+        for_production: true,
+    };
+    opened.send(cx, open).unwrap();
+    opened.store.lock_keychain(true);
+    ask(&opened, cx);
+    press(DO_IT, &opened, cx);
+    let closed = "Agents: They do not see this source any more";
+    assert_eq!(facts(&opened, cx).last().unwrap(), closed);
+    press(AGAIN, &opened, cx);
+    assert_eq!(facts(&opened, cx).last().unwrap(), closed);
 }
 
 #[gpui_kit::test]

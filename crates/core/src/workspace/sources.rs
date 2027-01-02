@@ -1,10 +1,12 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::{Workspace, done, note};
 use crate::{
-    AgentMode, Applied, CancelReason, Effect, Environment, Event, Hidden, PasswordAnswer,
+    AgentMode, Applied, CancelReason, Effect, Environment, Event, GivenFor, Hidden, PasswordAnswer,
     PasswordChange, PasswordQuestion, PasswordState, Rejection, Removal, Reply, Secret,
-    SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, Timestamp,
+    SessionState, Source, SourceChange, SourceConfig, SourceId, StoreError, StoredSources,
+    Timestamp,
 };
 
 impl Workspace {
@@ -224,8 +226,15 @@ impl Workspace {
         if self.not_going(id).is_err() {
             return Ok(done(None, None));
         }
+        // The keychain can ask the human first, and if the app ends before they answer, the source is there again. An error
+        // means that nothing is known, and then it is off already.
+        let _ = self.change_policy(id, |policy| {
+            policy.mode = AgentMode::Off;
+            policy.for_production = false;
+        });
         self.removals.insert(id, Removal::UnderWay);
         let mut applied = done([Event::SourceChanged(id)], None);
+        self.nobody_checks(id, &mut applied);
         self.do_not_connect(id, &mut applied);
         let on_it = self.runs.values().filter(|run| run.source == id);
         let on_it: Vec<_> = on_it.map(|run| run.id).collect();
@@ -257,18 +266,15 @@ impl Workspace {
             self.removals.insert(id, Removal::Failed(error));
             // It stays, and what changed meanwhile was not saved.
             let save = self.source(id).cloned().map(Effect::SaveSource);
-            let mut applied = done([Event::SourceChanged(id)], save);
-            // Whoever wanted this meanwhile was told that it is too late.
-            if self.agent_mode(id) > AgentMode::Off {
-                self.find_masked(id, true, &mut applied);
-            }
-            return Ok(applied);
+            return Ok(done([Event::SourceChanged(id)], save));
         }
         self.removals.remove(&id);
         self.questions.remove(&id);
         self.unsaved.remove(&id);
         self.not_stored.remove(&id);
         self.forgetting.remove(&id);
+        self.stored_as.remove(&id);
+        self.being_saved.remove(&id);
         if !goes_without {
             self.left_passwords.remove(&id);
         }
@@ -334,7 +340,53 @@ impl Workspace {
         Ok(done(None, None))
     }
 
+    /// Notes what somebody is told to save. Says whether there is something.
+    pub(super) fn are_sources_saved(&mut self, effects: &[Effect]) -> bool {
+        let mut all = Vec::new();
+        for effect in effects {
+            match effect {
+                Effect::SaveSource(source) => all.push((source.id, GivenFor::of(source))),
+                Effect::SaveSources(sources) => {
+                    let readable = sources.readable.iter();
+                    all.extend(readable.map(|source| (source.id, GivenFor::of(source))));
+                }
+                _ => {}
+            }
+        }
+        let is_something = !all.is_empty();
+        for (id, source) in all {
+            self.being_saved.entry(id).or_default().push_back(source);
+        }
+        is_something
+    }
+
+    /// Those that the disk has refused. Nobody else tries that again.
+    pub(super) fn save_sources_again(&mut self, sources: &[SourceId]) -> Applied {
+        let is_wanted = |id: SourceId| sources.contains(&id) && self.not_going(id).is_ok();
+        let readable = self.sources.values().filter(|one| is_wanted(one.id));
+        let mut applied = done(None, None);
+        applied
+            .effects
+            .extend(readable.cloned().map(Effect::SaveSource));
+        let unreadable = self.unreadable.iter().filter(|one| is_wanted(one.id));
+        let unreadable: Vec<_> = unreadable.cloned().collect();
+        if !unreadable.is_empty() {
+            applied.effects.push(Effect::SaveSources(StoredSources {
+                readable: Vec::new(),
+                unreadable,
+            }));
+        }
+        applied
+    }
+
     fn source_is_saved(&mut self, id: SourceId, saved: bool) -> Applied {
+        let asked = self.being_saved.get_mut(&id);
+        if let Some(source) = asked.and_then(VecDeque::pop_front) {
+            if saved {
+                self.stored_as.insert(id, source);
+            }
+            self.compare_with_disk();
+        }
         let news = if saved {
             self.not_stored.remove(&id);
             self.unsaved.remove(&id)
