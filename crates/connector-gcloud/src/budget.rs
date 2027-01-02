@@ -17,7 +17,7 @@ const REQUESTS: u64 = 40;
 const FOR_AGENTS: u64 = 20;
 const MINUTE: Duration = Duration::from_secs(60);
 /// gcloud makes one request for so many entries.
-const ENTRIES: u64 = 1_000;
+pub(crate) const ENTRIES: u64 = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Asker {

@@ -146,7 +146,7 @@ fn of_2_500_entries_with_1_200_at_one_timestamp_all_2_500_come() {
     });
     assert!(asked[0] == (1_000, all[..1_000].to_vec(), false));
     assert!(asked[1] == (1_300, all[1_000..2_000].to_vec(), false));
-    assert!(asked[2] == (1_001, all[2_000..].to_vec(), true));
+    assert!(asked[2] == (1_000, all[2_000..].to_vec(), true));
 
     for wanted in [100, 999, 2_500, 2_501] {
         assert!(read_all(&world, &mut Pages::default(), wanted) == all);
@@ -306,6 +306,32 @@ fn one_that_comes_late_is_not_taken_for_one_that_we_have() {
         pages.ask(10);
         let came = pages.only_new(vec![time, late.1.clone(), first.1, second.1.clone()]);
         assert_eq!(came, [late.1, second.1]);
+    }
+}
+
+/// Google counts requests of 1,000 entries, and everybody in the project shares them.
+#[test]
+fn a_few_that_come_again_do_not_cost_a_request() {
+    // So many at the border, so many wanted, and then what is asked for and what of it is new.
+    for (border, wanted, limit, new) in [
+        (1, 1_000, 1_000, 999),
+        (100, 1_000, 1_000, 900),
+        (101, 1_000, 1_101, 1_000),
+        (1_200, 1_000, 2_200, 1_000),
+        // These fit beside the new ones.
+        (1, 999, 1_000, 999),
+        (1, 10, 11, 10),
+        (100, 10, 110, 10),
+        (70, 950, 1_000, 930),
+        (100, 2_000, 2_000, 1_900),
+    ] {
+        let at_border = (0..border).map(|number| entry("59", &format!("{number}")));
+        let older = (0..3_000).map(|number| entry("58", &format!("{number}")));
+        let world = World::of(at_border.chain(older));
+        let mut pages = Pages::default();
+        read(&world, &mut pages, border);
+        let (ask, came) = read(&world, &mut pages, wanted);
+        assert_eq!((ask.limit, came.len()), (limit, new), "{border}, {wanted}");
     }
 }
 

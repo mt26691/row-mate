@@ -2,7 +2,8 @@
 //!
 //! The next page begins at the oldest timestamp we have, and that one is asked for again, because more entries than we
 //! have can stand there. What we had of it is dropped. So much of a page is lost by that, and it is asked for so much
-//! more: then each page brings something new, also if thousands of entries have one timestamp.
+//! more: then each page brings something new, also if thousands of entries have one timestamp. Only if that would cost
+//! another request for the sake of a few, they are not asked for, and the page brings those few less.
 //!
 //! **What is not an entry** has no id, and nobody knows its time. It counts as having the time of the entry before it
 //! or of the one behind it. If the same bytes come again at the same border, as often as before, they are dropped. So
@@ -19,7 +20,11 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::mem;
 
+use crate::budget::ENTRIES;
 use crate::entries::{Item, SentTime};
+
+/// So many that come again are not worth a request. Everybody who reads the project shares those.
+const FEW: u64 = 100;
 
 /// What the next call has to ask for.
 #[derive(Clone, PartialEq, Eq)]
@@ -57,10 +62,16 @@ enum Mark {
 }
 
 impl Pages {
-    /// Begins the next call. It brings at least so many new ones, if there are so many. It can be a few more only if
-    /// something that is no entry stands at the border.
+    /// Begins the next call. If there are so many, it brings as many new ones as wanted, or up to [`FEW`] less where the
+    /// others would cost a request. It can be a few more only if something that is no entry stands at the border.
+    ///
+    /// A page that is full and brings less than wanted is still a page. Nobody has to ask for the rest at once.
     pub(crate) fn ask(&mut self, wanted: u64) -> Ask {
-        self.limit = wanted + self.border.values().sum::<u64>();
+        let again = self.border.values().sum::<u64>();
+        self.limit = wanted + again;
+        if again <= FEW {
+            self.limit = self.limit.min(wanted.div_ceil(ENTRIES) * ENTRIES);
+        }
         self.came = 0;
         self.again.clear();
         self.untimed.clear();

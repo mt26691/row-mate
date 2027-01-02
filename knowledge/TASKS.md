@@ -1002,7 +1002,8 @@ Screens: `first-logs`, `first-logs-source`, `first-logs-states`, with every stat
 - **Careful:** `…59.12Z` and `…59.120Z` are the same moment. An entry is known by log name, timestamp and `insertId`, and never by its text: two equal lines are two entries. An entry that Google receives late, older than what is loaded, is missing until the next run. Say that in the documentation, not in the app.
 - **Decided here:** the next page asks for the wanted number plus what will come again. So a full page always brings something new, and no second call at a higher limit is needed. What is late and older than the oldest entry we have does come: only what is newer than that one is missing.
 - **Raw and too large items** are known by their bytes or their size, and by the border. The same again is dropped, because coming twice is worse than being named once. So of two equal ones at one border the second may be missing.
-- **For T2209:** from the second page on, 1,000 new entries are at least 1,001 asked for, which costs two requests. `all_came` counts only after exit code 0. Of what came after a failure nothing is taken back.
+- **An ordinary "Load older" costs one request.** If at most 100 come again, 1,000 are asked for and 900 to 999 are new. With more at the border it is 1,000 new ones on top.
+- **For T2209:** so a full page can bring less than wanted. Pause there, and do not ask for the rest at once. `all_came` counts only after exit code 0. Of what came after a failure nothing is taken back.
 
 **T2206 · Each project has its budget** · `review`
 `connector-gcloud`, module `budget` · LOG-9 · waits for nothing
