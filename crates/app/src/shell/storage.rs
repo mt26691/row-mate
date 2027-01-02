@@ -19,6 +19,8 @@ use tandem_core::{Event, StorageState, StoreError};
 
 /// The disk usually answers sooner, and a word that is gone at once cannot be read.
 const SAYS_SO_AFTER: Duration = Duration::from_millis(300);
+/// The runtime gives a text up after so long, until the disk answers after all. A source is given up here.
+const GIVES_UP_AFTER: Duration = Duration::from_secs(5);
 
 pub struct Storage {
     desk: Entity<Desk>,
@@ -27,6 +29,8 @@ pub struct Storage {
     /// Why the tabs are not being saved.
     trouble: Option<StoreError>,
     trying: Option<Trying>,
+    /// The disk has not answered about some source for too long. Until it does, no other try can begin there.
+    sources_hang: bool,
     /// Somebody has tried again, and since then something was never saved.
     still: bool,
     /// It works again, and a screen reader says so.
@@ -61,6 +65,7 @@ impl Storage {
             button: cx.focus_handle(),
             trouble: None,
             trying: None,
+            sources_hang: false,
             still: false,
             is_over: false,
             _changes: changes,
@@ -75,10 +80,12 @@ impl Storage {
         self.has_answered(cx);
     }
 
-    /// The try is over when the disk has answered about everything.
+    /// The try is over when the disk has answered about everything, or is not expected to.
     fn has_answered(&mut self, cx: &mut Context<Self>) {
         let desk = self.desk.read(cx);
-        if desk.is_saving_sources() {
+        let is_saving = desk.is_saving_sources();
+        self.sources_hang &= is_saving;
+        if is_saving && !self.sources_hang {
             return;
         }
         let trying = self.trying.take_if(|trying| trying.tabs_are_done);
@@ -118,6 +125,11 @@ impl Storage {
         self.trouble
     }
 
+    /// The disk says nothing about some source, and nobody waits for it any more.
+    pub fn do_sources_hang(&self) -> bool {
+        self.sources_hang
+    }
+
     /// Somebody has tried again, and it did not help.
     pub fn is_still_not_saved(&self) -> bool {
         self.still
@@ -134,7 +146,7 @@ impl Storage {
             return;
         }
         // A disk that is full refuses both, and about the sources nobody else asks it again.
-        self.desk.update(cx, |desk, cx| desk.save_sources_again(cx));
+        self.desk.update(cx, |desk, _| desk.save_sources_again());
         let answer = self.desk.read(cx).runtime().save_again();
         let answered = cx.spawn_in(window, async move |line, cx| {
             let state = answer.await;
@@ -148,14 +160,19 @@ impl Storage {
                 line.has_answered(cx);
             });
         });
-        let patience = cx.background_executor().timer(SAYS_SO_AFTER);
         let clock = cx.spawn(async move |line, cx| {
-            patience.await;
+            cx.background_executor().timer(SAYS_SO_AFTER).await;
             let _ = line.update(cx, |line, cx| {
                 if let Some(trying) = &mut line.trying {
                     trying.slow = true;
                     cx.notify();
                 }
+            });
+            let rest = GIVES_UP_AFTER - SAYS_SO_AFTER;
+            cx.background_executor().timer(rest).await;
+            let _ = line.update(cx, |line, cx| {
+                line.sources_hang = true;
+                line.has_answered(cx);
             });
         });
         self.trying = Some(Trying {

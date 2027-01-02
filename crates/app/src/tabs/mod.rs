@@ -43,6 +43,7 @@ mod unstored;
 use crate::{
     commands::tabs as commands,
     desk::Desk,
+    errors::foreign,
     parts::menu::OpenMenu,
     sources::{Edit, Found, Start, StartEvent},
     strings::tabs as text,
@@ -894,7 +895,10 @@ pub(crate) fn name(tab: TabId, workspace: &Workspace) -> Option<String> {
 
 /// The same for a source. Nothing tells two of one name apart, here as in the sidebar.
 pub(crate) fn source_in_words(source: SourceId, workspace: &Workspace) -> Option<String> {
-    Some(text::quoted(&names::source_name(workspace, source)?))
+    let mut unreadable = workspace.unreadable_sources().iter();
+    let name = workspace.source(source).map(|one| &one.name);
+    let name = name.or_else(|| Some(&unreadable.find(|one| one.id == source)?.name))?;
+    Some(text::quoted(&foreign::name(name)))
 }
 
 /// The same in a sentence, where nobody may take it for another one. The tab may be closed.
