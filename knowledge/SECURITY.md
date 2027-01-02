@@ -148,7 +148,7 @@ Every value is looked into, whatever its column is called. Nothing switches this
 
 It is found as well if it is written with `%40` or `\u0040`, in letters that only look like the usual ones, in base64, or as bytes (`\x…`), and if up to eight of these are inside each other. What is packed deeper is masked without a look.
 
-- **Not found:** the secret key of AWS and other keys that look like nothing special, phone numbers and names of people in a text, `password: abc` in a sentence or in YAML, `{"key": "phone", "value": …}`, a Visa number with 13 or 19 digits, and anything encrypted, compressed or reversed.
+- **Not found:** the secret key of AWS and other keys that look like nothing special, phone numbers and names of people in a text, `password: abc` in a sentence, in YAML, in XML or on a command line, `anna at example.com`, `{"key": "phone", "value": …}`, a Visa number with 13 or 19 digits, and anything encrypted, compressed or reversed.
 - **Masked for nothing:** one in ten of all numbers that begin like a card and are as long as one. Times, UUIDs, hashes and bar codes stay as they are.
 
 ### Known limits
