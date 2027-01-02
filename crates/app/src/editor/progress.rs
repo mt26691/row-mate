@@ -10,7 +10,7 @@ use crate::{
     desk::Desk,
     errors::{self, Failure, foreign},
     parts,
-    strings::{password, progress as words, tabs::no_result},
+    strings::{password, progress as words, removing, tabs::no_result},
     tabs,
     theme::{self, tokens},
 };
@@ -27,7 +27,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tandem_core::{Event, NoRun, Run, RunId, RunLimits, RunState, Tab, TabId, Workspace};
+use tandem_core::{
+    CancelReason, Event, NoRun, Run, RunEnd, RunId, RunLimits, RunState, Tab, TabId, Workspace,
+};
 use words::Said;
 
 /// The time is written in tenths of a second.
@@ -141,7 +143,26 @@ impl Progress {
     fn offers_run(&self, cx: &App) -> bool {
         let workspace = self.desk.read(cx).workspace();
         let tab = workspace.tab(self.tab);
-        tab.is_some_and(|tab| tab.run.is_none() && tab.no_run != NoRun::Never)
+        tab.is_some_and(|tab| {
+            let can_run = workspace.source(tab.source).is_some();
+            can_run && tab.run.is_none() && tab.no_run != NoRun::Never
+        })
+    }
+
+    /// What to say if the tab has no source that it could run on.
+    fn without_source(&self, workspace: &Workspace, run: Option<&Arc<Run>>) -> Option<Said> {
+        let source = workspace.tab(self.tab)?.source;
+        if workspace.source(source).is_some() {
+            return None;
+        }
+        let mut others = workspace.unreadable_sources().iter();
+        Some(match others.find(|one| one.id == source) {
+            Some(one) => removing::cannot_use(&foreign::name(&one.name)),
+            None => removing::gone(run.is_some_and(|run| {
+                let changed = RunEnd::Cancelled(CancelReason::SourceChanged);
+                run.state == RunState::Finished(changed)
+            })),
+        })
     }
 
     /// Where the button leads that stands here because of a password.
@@ -293,7 +314,12 @@ impl Render for Progress {
         let works = run.is_some_and(|run| {
             !matches!(run.state, RunState::Finished(_) | RunState::Paused { .. })
         });
+        let without_source = match works {
+            true => None,
+            false => self.without_source(workspace, run),
+        };
         let Said { title, more } = match run {
+            _ if let Some(said) = without_source => said,
             None => {
                 let tab = workspace.tab(self.tab);
                 let source = tab.and_then(|tab| workspace.source(tab.source));

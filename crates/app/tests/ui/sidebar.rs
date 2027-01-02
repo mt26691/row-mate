@@ -1,4 +1,4 @@
-mod menu;
+pub mod menu;
 
 use crate::support::{Given, config, has_focus};
 use gpui_kit::{

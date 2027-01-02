@@ -70,7 +70,7 @@ pub enum Command {
     /// source has no password any more, unless a new one comes with it. Closes no connection, see
     /// [`SessionState`](crate::SessionState). The name and the environment count at once. The group stays:
     /// [`Self::SetGroup`] has that, so that a form which was open for a while does not bring back a group that was
-    /// renamed meanwhile.
+    /// renamed meanwhile. What the disk refused is saved once more, also if nothing is different.
     ///
     /// Copying a source needs no command of its own. It is [`Self::AddSource`] with what the human left in the form and
     /// with the group, but without the password, because that could go to another host.
@@ -217,7 +217,7 @@ pub enum SourceChange {
     /// that was told before is about a password that is not wanted any more, so none of it is believed until this comes.
     Forgotten,
     /// The keychain did not let go of a password that nobody uses any more. It is never read again, and it goes when
-    /// another one is stored or the source is removed.
+    /// another one is stored or the source is removed. Comes right before [`Self::Removed`] if the source goes without it.
     PasswordLeftBehind,
     /// What came of [`Effect::SaveSource`] or [`Effect::SaveSources`].
     Saved(bool),

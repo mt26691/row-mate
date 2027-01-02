@@ -1,13 +1,14 @@
-//! What covers the content of a tab until somebody has answered: the question for a password.
+//! What covers the content of a tab until somebody has answered: the question for a password, and those of
+//! [`super::removing`], which lie above it.
 //!
 //! The content below it is drawn, and nobody can get into it, neither with the mouse nor with Tab. Each side of the
 //! window shows the question of its own tab, and only the side that the person works on takes the keys.
 
 use super::{Place, Tabs};
-use crate::sources::Ask;
+use crate::{parts::question::Focus, sources::Ask};
 use gpui_kit::{
-    AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window,
+    AnyView, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    Styled, Window,
     component::{WindowExt, v_flex},
     div,
 };
@@ -24,18 +25,45 @@ pub(super) struct Asked {
 }
 
 impl Tabs {
-    /// The question that covers this place.
-    pub(super) fn question_at(&self, place: Place) -> Option<&Entity<Ask>> {
+    /// The question that covers this place. Of several, the one that the person has to answer first.
+    pub(super) fn question_at(&self, place: Place, cx: &App) -> Option<(AnyView, Focus)> {
+        if let Some((view, focus)) = self.removing.at(place) {
+            return Some((view.clone(), focus.clone()));
+        }
         let mut asked = self.covers.values();
-        asked
-            .find(|asked| asked.at == place)
-            .map(|asked| &asked.ask)
+        let ask = &asked.find(|asked| asked.at == place)?.ask;
+        Some((ask.clone().into(), ask.read(cx).focus(cx)))
+    }
+
+    /// Every place that somebody can go to, and what stands in the window without being in a bar.
+    pub(super) fn all_places(&self, cx: &App) -> Vec<Place> {
+        let sides = self.sides(cx).iter();
+        sides
+            .flat_map(|side| self.places(*side, cx))
+            .chain(self.tops(cx))
+            .collect()
     }
 
     /// Makes of the workspace what is here.
     pub(super) fn follow_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = |tabs: &Self, cx: &App| {
+            let question = tabs.question_at(tabs.top(cx), cx);
+            question.map(|(view, _)| view.entity_id())
+        };
+        let before = seen(self, cx);
+        let mut lost = self.follow_removals(window, cx);
+        lost |= self.follow_passwords(window, cx);
+        let now = seen(self, cx);
+        let is_new = now.is_some() && now != before;
+        // It is there because of something that the person has just done. Only who is writing somewhere goes on there.
+        if lost || (is_new && !self.writes_elsewhere(window, cx)) {
+            self.take_focus(window, cx);
+        }
+    }
+
+    /// Returns whether the focus was in a question that nobody sees any more.
+    fn follow_passwords(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let top = self.top(cx);
-        let before = self.question_at(top).cloned();
         let workspace = self.desk.read(cx).workspace();
         let asked = workspace.sources().filter_map(|source| {
             let question = workspace.password_question(source.id)?;
@@ -43,11 +71,7 @@ impl Tabs {
             Some((source.id, run.map(|run| Place::Tab(run.tab))))
         });
         let asked: BTreeMap<_, _> = asked.collect();
-        let sides = self.sides(cx).iter();
-        let places: Vec<_> = sides
-            .flat_map(|side| self.places(*side, cx))
-            .chain(self.tops(cx))
-            .collect();
+        let places = self.all_places(cx);
 
         let mut had_focus = false;
         let mut went = Vec::new();
@@ -81,16 +105,8 @@ impl Tabs {
                 }
             }
         }
-        let now = self.question_at(top);
-        let is_new = now.is_some() && now != before.as_ref();
-        let elsewhere = self.covers.values();
-        had_focus |= elsewhere
-            .filter(|open| open.at != top)
-            .any(|open| open.ask.read(cx).has_focus(window, cx));
-        // It is there because of something that the person has just done. Only who is writing somewhere goes on there.
-        if had_focus || (is_new && !self.writes_elsewhere(window, cx)) {
-            self.take_focus(window, cx);
-        }
+        let mut elsewhere = self.covers.values().filter(|open| open.at != top);
+        had_focus || elsewhere.any(|open| open.ask.read(cx).has_focus(window, cx))
     }
 
     /// Whether the next key goes into a field outside of what is on top, or chooses something.
@@ -116,15 +132,16 @@ impl Tabs {
                 v_flex()
                     .track_focus(&self.half(side).below)
                     .size_full()
+                    .children(self.draw_left(side, cx))
                     .children(self.draw_unstored(place, cx))
                     .child(content),
             )
-            .children(self.question_at(place).cloned())
+            .children(self.question_at(place, cx).map(|(view, _)| view))
     }
 
     /// Somebody came into the content with Tab, although a question covers it.
     pub(super) fn entered(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        if self.question_at(self.top_of(side, cx)).is_some() {
+        if self.question_at(self.top_of(side, cx), cx).is_some() {
             self.look_at(side, cx);
             self.take_focus(window, cx);
         }

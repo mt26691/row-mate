@@ -101,6 +101,11 @@ impl Keychain {
             Err(_) if is_out => login.only_the_password_is_gone(),
             Err(_) => {}
         });
+        if removed.is_ok() && !is_out {
+            // It may have gone this time, so only now somebody can say what is left.
+            self.news
+                .about(self.login.id, SourceChange::PasswordLeftBehind);
+        }
         removed
     }
 

@@ -113,6 +113,18 @@ fn a_changed_source_is_saved_and_counts_at_once() {
 }
 
 #[test]
+fn a_source_that_is_not_on_the_disk_can_be_saved_again_as_it_is() {
+    let mut desk = Desk::new();
+    desk.learns(SourceChange::Saved(false)).unwrap();
+    let again = desk.human(change(PasswordChange::Keep)).unwrap();
+    assert_eq!(again.events, []);
+    assert_eq!(again.effects, [Effect::SaveSource(desk.now().into())]);
+    desk.learns(SourceChange::Saved(true)).unwrap();
+    let same = desk.human(change(PasswordChange::Keep)).unwrap();
+    assert_eq!(same.effects, []);
+}
+
+#[test]
 fn the_password_of_a_changed_source_stays_goes_or_is_a_new_one() {
     let (mut desk, secret) = (Desk::new(), Secret::new("new"));
     let state = SourceChange::Password(PasswordState::InKeychain);
@@ -258,6 +270,28 @@ fn a_password_that_the_keychain_did_not_let_go_of_is_named_until_it_is_replaced(
 
     desk.learns(in_keychain()).unwrap();
     assert!(!desk.has_left_password(ID), "there is one entry");
+}
+
+/// Afterwards nobody but the interface can say where it is.
+#[test]
+fn a_password_that_stays_when_its_source_goes_is_known_of_after_that() {
+    let remove = || Command::RemoveSource {
+        source: ID,
+        leave_password: true,
+    };
+    let removed = || SourceChange::Removed(Ok(()));
+    let mut desk = Desk::new();
+    desk.human(remove()).unwrap();
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    desk.learns(removed()).unwrap();
+    assert!(desk.source(ID).is_none() && desk.has_left_password(ID));
+
+    // The keychain had refused once, and did not when it mattered.
+    let mut desk = Desk::new();
+    desk.learns(SourceChange::PasswordLeftBehind).unwrap();
+    desk.human(remove()).unwrap();
+    desk.learns(removed()).unwrap();
+    assert!(!desk.has_left_password(ID));
 }
 
 /// "2 tabs are still connected the old way."

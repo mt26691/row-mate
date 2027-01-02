@@ -1,7 +1,9 @@
 //! The sources. Where that stands and how wide it is, `shell` decides.
 
+mod foot;
 mod mark;
 mod menu;
+mod unusable;
 
 use crate::{
     commands,
@@ -11,6 +13,7 @@ use crate::{
     tabs::Tabs,
     theme::{self, tokens},
 };
+use foot::Foot;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Render, Role, ScrollHandle, SharedString,
@@ -35,11 +38,14 @@ pub struct Sidebar {
     /// Of every source.
     rows: BTreeMap<SourceId, FocusHandle>,
     add: FocusHandle,
+    /// Of the row for the sources that this version cannot use.
+    unusable: FocusHandle,
     around: FocusHandle,
     scroll: ScrollHandle,
     menu: Option<OpenMenu>,
     /// Whose menu was opened last.
     menu_of: Option<SourceId>,
+    foot: Foot,
     _changes: [Subscription; 2],
 }
 
@@ -53,8 +59,15 @@ impl Sidebar {
         let changes = [
             cx.observe(&tabs, |_, _, cx| cx.notify()),
             cx.subscribe_in(&desk, window, |side, _, event, window, cx| match event {
-                Event::SourceAdded(_) | Event::SourceChanged(_) => cx.notify(),
-                Event::SourceRemoved(source) => side.forget(*source, window, cx),
+                Event::SourceAdded(_) => cx.notify(),
+                Event::SourceChanged(_) => {
+                    side.follow_removals(cx);
+                    cx.notify();
+                }
+                Event::SourceRemoved(source) => {
+                    side.follow_removals(cx);
+                    side.forget(*source, window, cx);
+                }
                 // Which source is chosen changes with some of them, and the tabs say so.
                 Event::TabOpened(_)
                 | Event::TabChanged(_)
@@ -71,10 +84,12 @@ impl Sidebar {
             tabs,
             rows: BTreeMap::new(),
             add: cx.focus_handle(),
+            unusable: cx.focus_handle(),
             around: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             menu: None,
             menu_of: None,
+            foot: Foot::default(),
             _changes: changes,
         }
     }
@@ -88,8 +103,17 @@ impl Sidebar {
         let sources = self.sources(cx);
         let stop = self.stop(&sources, window, cx);
         let row = stop.and_then(|source| self.rows.get(&source));
-        row.unwrap_or(&self.add).clone().focus(window, cx);
+        let row = row.unwrap_or(self.behind(cx)).clone();
+        row.focus(window, cx);
         cx.notify();
+    }
+
+    /// What has the focus if there is no source.
+    fn behind(&self, cx: &App) -> &FocusHandle {
+        match self.unusable(cx) {
+            0 => &self.add,
+            _ => &self.unusable,
+        }
     }
 
     /// The row goes. If the focus is in it or in its menu, the row next to it has it from now on.
@@ -102,8 +126,10 @@ impl Sidebar {
         if of_menu || row.is_some_and(|row| row.is_focused(window)) {
             let next = self.rows.range(source..).next();
             let next = next.or(self.rows.range(..source).next_back());
-            let next = next.map_or(&self.add, |(_, row)| row);
-            next.clone().focus(window, cx);
+            let next = next.map_or(self.behind(cx), |(_, row)| row).clone();
+            next.focus(window, cx);
+        } else if self.unusable(cx) == 0 && self.unusable.is_focused(window) {
+            self.take_focus(window, cx);
         }
         cx.notify();
     }
@@ -140,10 +166,12 @@ impl Sidebar {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        let Some(at) = self.rows.values().position(|row| row.is_focused(window)) else {
+        let unusable = (self.unusable(cx) > 0).then_some(&self.unusable);
+        let rows: Vec<_> = self.rows.values().chain(unusable).collect();
+        let Some(at) = rows.iter().position(|row| row.is_focused(window)) else {
             return;
         };
-        let last = self.rows.len() - 1;
+        let last = rows.len() - 1;
         let to = match event.keystroke.key.as_str() {
             "up" => at.saturating_sub(1),
             "down" => last.min(at + 1),
@@ -151,12 +179,20 @@ impl Sidebar {
             "end" => last,
             _ => return,
         };
-        if let Some(row) = self.rows.values().nth(to) {
+        if let Some(row) = rows.get(to) {
             row.focus(window, cx);
             self.scroll.scroll_to_item(to);
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The focus returns to the row if the source stays.
+    fn ask_to_remove(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self.rows.get(&source).cloned();
+        self.tabs.update(cx, |tabs, cx| {
+            tabs.ask_to_remove(source, row, window, cx);
+        });
     }
 
     fn row(
@@ -237,6 +273,8 @@ impl Render for Sidebar {
         let sources = self.sources(cx);
         let chosen = self.tabs.read(cx).chosen(cx);
         let stop = self.stop(&sources, window, cx);
+        let unusable = self.unusable(cx);
+        let nothing = sources.is_empty() && unusable == 0;
 
         v_flex()
             .id("sidebar")
@@ -281,10 +319,11 @@ impl Render for Sidebar {
                     ),
             )
             .when(sources.is_empty(), |side| side.child(none_yet(palette)))
-            .when(!sources.is_empty(), |side| {
+            .when(!nothing, |side| {
                 side.child(
                     v_flex()
                         .id("sources")
+                        .key_context(commands::sources::CONTEXT)
                         .role(Role::ListBox)
                         .aria_label(text::SOURCES)
                         .test_support()
@@ -298,6 +337,14 @@ impl Render for Sidebar {
                                 cx.propagate();
                             }
                         }))
+                        .on_action(cx.listener(
+                            |side, _: &commands::sources::Remove, window, cx| {
+                                match side.focused(window) {
+                                    Some(source) => side.ask_to_remove(source, window, cx),
+                                    None => cx.propagate(),
+                                }
+                            },
+                        ))
                         // As its menu says: here, and not where the tab on top is.
                         .on_action(cx.listener(|side, _: &commands::tabs::New, window, cx| {
                             match side.focused(window) {
@@ -314,9 +361,14 @@ impl Render for Sidebar {
                                 stop == Some(source.id),
                                 cx,
                             )
-                        })),
+                        }))
+                        .children(
+                            (unusable > 0)
+                                .then(|| self.unusable_row(unusable, stop.is_none(), window, cx)),
+                        ),
                 )
             })
+            .children(self.draw_foot(palette))
             .children(self.menu.as_ref().map(OpenMenu::draw))
     }
 }

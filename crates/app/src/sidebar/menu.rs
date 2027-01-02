@@ -2,7 +2,7 @@
 
 use super::{Sidebar, mark::Mark};
 use crate::{
-    commands::{self, tabs::NEW},
+    commands::{self, sources::REMOVE, tabs::NEW},
     parts::menu::{OpenMenu, entry, line},
     strings::sources as text,
 };
@@ -74,6 +74,14 @@ impl Sidebar {
                     .update(cx, |tabs, cx| tabs.open(source, window, cx));
             },
         );
+        let edit = item(text::EDIT.into(), None, |side, source, window, cx| {
+            side.tabs
+                .update(cx, |tabs, cx| tabs.edit(source, window, cx));
+        });
+        let copy = item(text::COPY.into(), None, |side, source, window, cx| {
+            side.tabs
+                .update(cx, |tabs, cx| tabs.copy(source, window, cx));
+        });
         let close = item(
             text::close_sessions(idle.len()).into(),
             None,
@@ -86,6 +94,11 @@ impl Sidebar {
                 });
             },
         );
+        let remove = item(
+            text::REMOVE.into(),
+            Some(&REMOVE),
+            |side, source, window, cx| side.ask_to_remove(source, window, cx),
+        );
         let menu = OpenMenu::open(
             Some(at),
             |side: &mut Self| &mut side.menu,
@@ -94,7 +107,12 @@ impl Sidebar {
                     .max_w(px(360.))
                     .accessibility_label(text::menu_of(&name))
                     .item(new)
+                    .separator()
+                    .item(edit)
+                    .item(copy)
                     .item(close.disabled(idle.is_empty()))
+                    .separator()
+                    .item(remove)
             },
             window,
             cx,

@@ -1,8 +1,11 @@
 //! Sources, passwords and tabs in memory. `examples/look.rs` uses it too.
 
-use std::sync::{
-    Arc, Mutex, MutexGuard,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 use tandem_core::{
     Secret, Source, SourceId, SourceStore, StoreError, StoredSources, StoredWorkspace, WorkspaceId,
@@ -15,6 +18,7 @@ pub struct MemoryStore {
     kept: Arc<Mutex<Kept>>,
     disk_is_full: Arc<AtomicBool>,
     keychain_is_locked: Arc<AtomicBool>,
+    takes: Arc<Mutex<Duration>>,
 }
 
 #[derive(Default)]
@@ -33,6 +37,12 @@ impl MemoryStore {
     /// Whether it takes, gives and deletes no password from now on.
     pub fn lock_keychain(&self, locked: bool) {
         self.keychain_is_locked.store(locked, Ordering::Relaxed);
+    }
+
+    /// How long it takes to delete a password.
+    #[allow(dead_code, reason = "only `examples/look.rs` has time for it")]
+    pub fn take_time(&self, takes: Duration) {
+        *self.takes.lock().expect("nobody panics with it") = takes;
     }
 
     /// As if it had been stored before.
@@ -109,6 +119,10 @@ impl SourceStore for MemoryStore {
     }
 
     fn remove_password(&self, source: SourceId) -> Result<(), StoreError> {
+        let takes = *self.takes.lock().expect("nobody panics with it");
+        if !takes.is_zero() {
+            std::thread::sleep(takes);
+        }
         if self.keychain_is_locked.load(Ordering::Relaxed) {
             return Err(StoreError::KeychainRefused);
         }

@@ -52,8 +52,7 @@ pub fn refused(which: Refused, role: &str) -> Words {
     match which {
         Refused::Typed => (
             format!("PostgreSQL refused this password for {role}."),
-            "Type it again. If the role is wrong, add the source again: this version cannot change one."
-                .into(),
+            "Type it again. If the role is wrong, change it in the source settings.".into(),
         ),
         Refused::Kept => (
             format!("PostgreSQL refused the password that Tandem has for {role}."),
@@ -119,7 +118,7 @@ pub fn not_stored() -> Words {
 pub const STORING: &str = "Storing in the keychain…";
 
 /// Who keeps the keychain.
-fn system() -> &'static str {
+pub(super) fn system() -> &'static str {
     match cfg!(target_os = "macos") {
         true => "macOS",
         false => "The system",

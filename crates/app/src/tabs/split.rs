@@ -328,15 +328,18 @@ impl Tabs {
     /// What is on top of this side.
     fn draw_top(&self, side: Side, cx: &Context<Self>) -> Div {
         let top = self.top_of(side, cx);
-        let below: AnyElement = match (top, &self.form) {
-            (Place::Tab(top), _) => match self.panes.get(&top) {
+        let below: AnyElement = match top {
+            Place::Tab(top) => match self.panes.get(&top) {
                 Some(pane) => pane.clone().into_any_element(),
                 // `follow` makes one for every tab that comes to the top.
                 None => div().into_any_element(),
             },
-            (Place::Form, Some(open)) => open.form.clone().into_any_element(),
-            (Place::Nothing, _) => self.nothing.clone().into_any_element(),
-            (Place::Start | Place::Form, _) => self.start.clone().into_any_element(),
+            Place::Form(form) => match self.form(form) {
+                Some(form) => form.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
+            Place::Nothing => self.nothing.clone().into_any_element(),
+            Place::Start => self.start.clone().into_any_element(),
         };
         let mut below = v_flex().flex_1().min_h_0().child(below);
         if matches!(top, Place::Tab(_)) {

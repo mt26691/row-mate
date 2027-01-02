@@ -30,6 +30,8 @@ pub struct Workspace {
     forgetting: BTreeMap<SourceId, usize>,
     /// The keychain still has a password of these that nobody uses any more.
     left_passwords: BTreeSet<SourceId>,
+    /// Those of them whose password the keychain has refused to delete since somebody wants to remove the source.
+    going_without: BTreeSet<SourceId>,
     /// In the order of the tab bar.
     tabs: Vec<Arc<Tab>>,
     /// The one that was closed last comes first.
@@ -95,6 +97,7 @@ impl Workspace {
             removals: BTreeMap::new(),
             forgetting: BTreeMap::new(),
             left_passwords: BTreeSet::new(),
+            going_without: BTreeSet::new(),
             tabs,
             closed,
             layout,
@@ -300,7 +303,7 @@ impl Workspace {
     }
 
     /// The keychain did not let go of a password that this source had before. Tandem never reads it again, but it is still
-    /// there.
+    /// there. Also true of a source that was removed without its password, because nobody else knows of it then.
     pub fn has_left_password(&self, source: SourceId) -> bool {
         self.left_passwords.contains(&source)
     }
