@@ -1,7 +1,7 @@
 // Tabs, the split and the schema tree: everything a person meets between opening Tandem and reading rows. Phase 1, so nothing about agents.
 import { esc, ic, env, btn, off, close, bar, safe, veil, sql, grid, source, tools, paramRow, rowTools, shell, stat, zone } from './lib.mjs';
 import { orders, attempts, attemptCols, facts, mid, emptySide } from './screens.mjs';
-import { small, unsaved, ed, t1, strip, caret, menu, k, ask, st, fail, tree, li, side, treeOn, win, grp, groupList, resBar, param, pane, human, oSql, attSql, T, group, sheet, acts, err, withPop, filterBox } from './data.mjs';
+import { small, unsaved, notOnDisk, ed, t1, strip, caret, menu, k, ask, st, fail, tree, li, side, treeOn, win, grp, groupList, resBar, param, pane, human, oSql, attSql, T, group, sheet, acts, err, withPop, filterBox } from './data.mjs';
 
 /* ---- a bar with more tabs than fit ---- */
 // left, right: tabs are hidden on that side, so the cut end fades. hidden: the strongest mark among the tabs out of sight.
@@ -88,6 +88,9 @@ const tabSheet = sheet('tab-states', 'Tabs, one by one', 'Tabs, one by one', 'Wh
     T('TAB-1', 'Nothing typed yet', under(tabList({ open: listRows, of: 60, ofClosed: 23, closed: [['', 'hoàn tiền tháng 12', 'prod-replica', 1, 'closed 2 h ago']], style: 'left:0;right:0;top:0;width:auto;border:0;box-shadow:none;border-radius:0' }))),
     T('TAB-1', 'Only the failed ones', under(tabList({ typed: 'failed', open: [[redMark, '<b>failed</b> captures', 'prod-replica', 1, '<b>failed</b>', 'bad'], [redMark, 'hoàn tiền quá 30 ngày', 'prod-replica', 1, '<b>failed</b>', 'bad']], of: 60, ofClosed: 23, style: 'left:0;right:0;top:0;width:auto;border:0;box-shadow:none;border-radius:0' }))),
     T('TAB-1', 'Nothing found', under(tabList({ typed: 'invoice', open: [], of: 60, ofClosed: 23, style: 'left:0;right:0;top:0;width:auto;border:0;box-shadow:none;border-radius:0', foot: 'Looks at names, sources and states, not at the text of a tab.' }).replace('</div></div>\n', '</div></div>').replace('<div class="d-foot">', `<div style="height:150px;display:grid">${mid('No tab is called “invoice”', '60 open and 23 closed tabs were searched.', btn('Clear the filter', { k: 'Esc' }))}</div><div class="d-foot">`)))),
+  group('Quitting, while the disk does not have all of the text', 214,
+    T('TAB-2', 'Several, and saving was tried again', notOnDisk('“orders by status” and 2 more are still not saved', 'The disk is full.', { tried: 1 })),
+    T('TAB-2', 'The disk takes its time', notOnDisk('Saving “orders by status”…', 'The disk takes its time.', { button: 'Trying…' }))),
   group('Text is back, results are not', 262,
     T('TAB-2', 'After a restart', `${strip(t1('attempts for 8841', { on: 1 }), t1('orders by status'))}${ed(['SELECT * FROM payment_attempts', 'WHERE payment_id = :payment_id;'])}${param('payment_id', '9127', 'int8', { w: 120 })}${back('Results are not kept after a restart. Run again.', 'Text and values are back. Nothing has connected yet.')}`),
     T('TAB-1', 'Reopened', `${strip(t1('orders by status'), t1('refunds today', { on: 1 }))}${ed(['SELECT * FROM refunds', 'WHERE created_at >= current_date;'])}${back('Results are not kept when a tab is closed. Run again.', 'Text and values are back.')}`),

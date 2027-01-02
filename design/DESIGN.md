@@ -24,7 +24,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | Feature | Phase | Screens and states |
 | --- | --- | --- |
 | SRC-1 Add and test a PostgreSQL source | 1 | `source-form` Tested · Found on this Mac · Test failed · Just added · Keychain refused<br>`first-use` No source<br>`source-states` Unknown host · Closed port · Untrusted certificate · Unknown database · No free slot · Saved with fields missing · URL pasted with a password |
-| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · The keychain cannot be looked into · The disk is full · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Its password while it is changed: `source-form` Changing a source · Changed to another host; `source-states` Nothing is changed · Held only until you quit · Forget the password, pressed · Another host or port · Another role · Tested without typing one · Saved without typing one · Saved, but not on the disk · Saved, its old password stayed<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
+| SRC-2 Change, copy and remove a source | 1 | `source-states` Menu of a source · Question before removing · Removing, nothing is open there · Removing, while the keychain is asked · The keychain keeps the password · The keychain cannot be looked into · The disk is full · Removed, its password stayed · Tab whose source is gone · Changed while tabs are connected · A copy<br>Left without saving: `source-form` Closing, not saved · Quitting, not saved; `source-states` Closing, changes to a source · Quitting, changes to a source · Quitting, several forms<br>Its password while it is changed: `source-form` Changing a source · Changed to another host; `source-states` Nothing is changed · Held only until you quit · Forget the password, pressed · Another host or port · Another role · Tested without typing one · Saved without typing one · Saved, but not on the disk · Saved, its old password stayed<br>Password: `solo` Password needed; `source-states` Asked, when you press Run · Asked, when you open its schema · Refused · The keychain does not give it · Typed, but the keychain did not take it · You did not connect · A second tab needs the same password<br>Not readable: `source-states` In the sidebar · What one can do · Removing one of them · A tab on one of them<br>Words and rules: [Sources that need something](#sources-that-need-something) |
 | SRC-3 Keep sessions usable | 1 | `source-form` Tested<br>`source-states` New session, settings lost · Lost during a transaction · Session limit reached |
 | SRC-4 Mark environments | 1 | `source-form` Tested<br>`source-states` Write refused by “Read-only for me” · Label chosen from the name |
 | SRC-5 Show how far a replica is behind | 1 | `solo` Ready · Replica behind<br>`source-states` Delay of a replica in the status bar |
@@ -41,7 +41,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | EDIT-5 Errors where they happened | 1 | `run-all` One failed<br>`own-transaction` Aborted after an error<br>`states` Error<br>`editor-states` Stopped by the replica · Missing privilege · Time limit of the server |
 | EDIT-6 Vietnamese everywhere | 1 | `foundations`<br>`history` Search |
 | TAB-1 Manage tabs | 1 | `tabs` What other tabs are doing · Twelve tabs · Sixty tabs, one wanted · No tab is open<br>`tab-states` all<br>`own-transaction` Quitting<br>`activity-notes` Its tab is closed<br>Words, keys: [Tabs](#tabs) |
-| TAB-2 Never lose typed text | 1 | `tabs` After a restart<br>`tab-states` After a restart · Reopened · After a restart, and nothing had run<br>`solo` After a crash · Not being saved · Damaged file |
+| TAB-2 Never lose typed text | 1 | `tabs` After a restart<br>`tab-states` After a restart · Reopened · After a restart, and nothing had run · Several, and saving was tried again · The disk takes its time<br>`solo` After a crash · Not being saved · Quitting, text not on the disk · Damaged file |
 | TAB-3 Earlier versions of a tab | 2 | `versions` Comparison · Restored<br>`working-together` Undo refused |
 | TAB-4 Keep agent tabs manageable | 2 | `working-together` Close finished agent tabs · Refused, seen in Activity |
 | TAB-5 One workspace per incident | 3 | `incident` Workspace menu · Question when switching<br>`pivot-states` New workspace · Delete a workspace · The agent asks for a closed workspace |
@@ -130,7 +130,7 @@ Look up the feature id from `knowledge/FEATURES.md`. In the mockups, choose the 
 | APP-2 Palette and search | 1 | `solo` Search<br>`workspace` Command palette |
 | APP-3 Shortcuts and keymaps | 1 | `settings` Shortcuts |
 | APP-4 Settings, appearance, time zone | 1 | `settings` General · Results and files<br>`foundations` |
-| APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Damaged file<br>`split` Not being saved · Not being saved, 1240 wide |
+| APP-5 Trouble with our own storage | 1 | `solo` Not being saved · Quitting, text not on the disk · Damaged file<br>`split` Not being saved · Not being saved, 1240 wide |
 | APP-6 Diagnostics | 1 | `settings` Diagnostics |
 | APP-7 Accessibility | 1 | `foundations`<br>Also [Accessibility](#accessibility) |
 | APP-8 Notifications | 2 | `activity-notes` Notifications, only while Tandem is in the background · Which ones, and the Dock icon |
@@ -295,6 +295,11 @@ The results panel is drawn on `states`. The other panels use these words.
 | TLS, always below its button | Verify certificate and host: Nobody can read along, and no other server can pose as this one. · Verify certificate: Nobody can read along. Another server with a certificate of the same authority could pose as this one. · Encrypt only: Nobody can just read along, but another server could pose as this one. · Off: Not encrypted. Everyone on the way can read along. Fine on one computer. | |
 | A source was added | **billing-replica is in the sidebar.** Nothing connects until you use it. | Open a tab / Close |
 | Leaving the form | | Close without saving, if something would be lost. Otherwise Close |
+| `⌘W` on a form with something typed, new or a copy | **Close “New source”?** This source is not saved. What you typed is lost, and ⌘⇧T does not bring it back. | Close without saving / Keep editing |
+| The same, a source that exists | **Close “billing-replica”?** Your changes are not saved and are lost. The source stays as it was. | Close without saving / Keep editing |
+| Quitting, new or a copy | **“New source” is not saved** If you quit now, what you typed there is lost. | Quit without saving / Keep editing |
+| Quitting, a source that exists | **Your changes to “billing-replica” are not saved** If you quit now, they are lost. The source stays as it was. | Quit without saving / Keep editing |
+| Quitting, several forms | **2 forms are not saved** If you quit now, what you typed in “New source” and “billing-replica” is lost. | Quit without saving / Keep editing |
 | Wrong password | PostgreSQL refused this password for linh_ro. | Test again, in the question Open the source settings |
 | Keychain refused | **macOS did not let Tandem use the keychain.** The source is saved without its password. Tandem keeps it until you quit. After that it asks when you use the source. | Store in the keychain again / Forget the password |
 | Password missing | **Password for prod-primary** PostgreSQL asks for the password of linh_rw. Tandem has none. | Connect and run · Connect and read the schema / Do not connect |
@@ -473,6 +478,9 @@ The results panel is drawn on `states`. The other panels use these words.
 | Row conflict | **Nothing was written** Order 8841 was changed by someone else after you loaded it. | Drop my change to 8841 / Replace “refunded” with “paid” |
 | Not editable | These rows come from 3 tables | Open order 8841 in orders |
 | Storage full | Tabs and history are not being saved. The disk is full. · Tandem may not write to its folder. | Try saving again / Save “orders by status” as a file |
+| Quitting, text not on the disk | **“orders by status” is not saved** The disk is full. If you quit now, what you typed there last is lost. As soon as everything is saved, Tandem quits by itself. | Try saving again / Quit without saving / Stay in Tandem |
+| The same, its other titles | “orders by status” and 2 more are not saved · “orders by status” is still not saved · “orders by status”, which you closed, is not saved | |
+| The same, the disk is slow | **Saving “orders by status”…** The disk takes its time. If you quit now, what you typed there last is lost. As soon as everything is saved, Tandem quits by itself. | Trying… / Quit without saving / Stay in Tandem |
 | Storage damaged | Your sources, tabs and history could not be read | Show the file in Finder / Copy its path |
 | Updates | Tandem 1.4.1 is ready · Tandem 1.4.1 waits for your transaction · Tandem 1.4.1 was not installed · Tandem 1.4.1 could not start | Quit and install · Go to the tab · Download again · Try again when I quit |
 
@@ -602,6 +610,10 @@ The list button shows the number of tabs, and the strongest mark among those out
 **Renaming.** Double click, `⇧F6` or the menu. The field stands in the tab with the whole name selected. Enter or leaving the field keeps the name, Esc the old one. An empty field gives the tab its own name back, which follows the text. Enter during a Telex or VNI composition only ends the composition.
 
 **Closing.** The × lies over the end of a tab while the mouse is on it or it has the focus, so that nothing moves. A middle click closes too. Then the right neighbour comes up, else the left one. Reopened, a tab stands where it stood. With no tab open, `⌘W` does nothing.
+
+**Quitting.** Tandem saves first and asks only if that fails or takes longer than 0.3 s. The question covers the whole window, also the line about the disk, because it has the same button. “Try saving again” is blue, because nothing is lost by it. “Stay in Tandem” has the focus. After another try that failed the focus stays on “Try saving again” and the title says “still”. A name of a tab stands in quotes, everywhere outside the tab bar. Signing out of the computer asks nobody.
+
+If more than one thing is open, the questions come one after the other: first the forms of sources, then the text that is not on the disk, then an open transaction. Nothing is thrown away or rolled back before the last one is answered, and “Stay in Tandem” or “Keep editing” ends all of them.
 
 **Changing the source.** The result goes and a running read is cancelled. An open transaction asks first, as when closing.
 
@@ -735,6 +747,8 @@ Screen `source-states`, and `solo` Password needed.
 - **If the keychain does not let go of the old password,** the source is saved all the same. That is safe: Tandem asks the keychain only if the source says that its password is there, and the new host and "no password" are written in one step. What stays is an unused entry, and the line says where to delete it. It takes the place of "Tandem has no password for billing-replica now". It also comes after "Forget the password", where the host stays. It goes when you hide it, or when a password that you give later is stored, because that replaces the old one.
 - **A copy** of a source has no password, also before anything in it is changed, because it is a source of its own. The original keeps its password.
 - **Just added.** The form stays, so that the outcome of a test does not go, and nothing connects. Its next step is "Open a tab". It is not blue, because nobody has to take it.
+- **Leaving a form that is not saved.** `⌘W`, the × and a middle click ask, but only if something in the form is not as it was when it opened. An untouched form closes at once. What a pasted URL or “Found on this Mac” filled in counts, and so do a typed password and “Forget the password”. The form’s own button “Close without saving” says it already and asks nothing. The question covers the tab, and has no word about the environment, since no database is touched. Neither button is blue.
+- **Quitting with such a form** brings it to the front and asks there, over the whole window, because the window is what goes. Several forms are one question that names them. “Keep editing” shows the form, the first one of several, and the focus goes back to the field that had it. It is a question of its own and no line in the one about tabs: nothing saves a form by itself, so waiting does not help.
 - **Editing** closes no connection. Each tab opens a new one by itself with its next run, so nobody has to do anything. The button ends the old ones at once. One that still runs a statement ends after it. Before S7 everything only reads, so nothing asks. From S7 on an open transaction asks first. If the old session had settings or temporary tables, the next run says so, as in New session, settings lost.
 - **Removing** takes the password out of the keychain first, then the source. Meanwhile its row says "removing", and nothing covers the window, because the keychain has its own question. If the keychain refuses, nothing is removed. The question then says what would stay behind and where to delete it. "Remove all but the password" appears only after such a refusal. If Tandem knows of no password there, the button says "Remove the source", and no account is named. If the disk refuses, the same question says so, with Try again and Keep it alone. By then the password may be deleted already, and the question says that too.
 - The line afterwards is the only place that still knows the name of the entry, so it stays until you hide it. On Linux it names the password app instead: "in Passwords and Keys".
@@ -955,6 +969,11 @@ What the user still has to decide is in `knowledge/README.md`, "Waiting for the 
 | Confirmation of "Delete all history…" | The pattern of `activity-notes` Delete old audit entries |
 | Renaming a saved query in place | As renaming a tab, in `tab-states` |
 | Export of a write's result | As `export` Choose, with All rows off, because it would run the write again |
+| The system schemas in the tree, which are hidden at first | Nothing yet |
+| Raw for logs, and Raw and History for BigQuery | The parts of `grid-tools` Raw and of `history` |
+| Column summary of a log field | As that of a column, in `working-together` |
+| “Cloud SQL does not say when a region is silent.” | A line below what cannot be opened, in the list of Google Cloud |
+| GCP-7, GCP-8, BQ-12, BQ-13 | Nothing yet. They belong to the steps G2 and B2 |
 | Several carets in the editor | As the editor of GPUI Kit draws them |
 | History and Saved in the sidebar, when the tree is longer than the window, as always at 680 px | The tree scrolls by itself. Both headings stay at the bottom, folded |
 | Where a trusted SSH host key is forgotten | A line in the source form, beside the SSH settings |
