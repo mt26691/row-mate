@@ -5,7 +5,7 @@
 //! about what it could do.
 
 use super::{Found, OF_SUBQUERY, SELECT, Walk, is_hidden, is_nothing, queries::RELATION};
-use crate::facts::allowed::reads_by_key;
+use crate::facts::allowed::{FIRST_OF_USERS, reads_by_key};
 use crate::tree::{Kind, Label, Node};
 
 /// `x IN (SELECT ...)`.
@@ -135,6 +135,7 @@ impl<'a> Walk<'a> {
             && column.number::<i32>(Label::varattno) > 0
             && entry.word(Label::rtekind) == Some(RELATION)
             && kind.is_some_and(|kind| ["r", "p", "m"].contains(&kind))
+            && entry.number::<u32>(Label::relid) >= FIRST_OF_USERS
     }
 }
 

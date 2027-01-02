@@ -114,12 +114,20 @@ pub(crate) fn temporary() -> Temporary {
     }
 }
 
+/// What an administrator brings along one day, and the answers from then on.
+pub(crate) fn later() -> (Vec<String>, Vec<Case>) {
+    let later = &cases()["later"];
+    let setup = list(&later["setup"]).iter().map(text).collect();
+    (setup, read_cases(&later["cases"]).collect())
+}
+
 /// Every statement there is that needs no table of the session itself, also those for a newer server and those that no server accepts.
 pub(crate) fn statements() -> Vec<String> {
     let mut all = from_agents(u16::MAX);
     for key in ["fills", "uses", "human", "params", "names"] {
         all.extend(of(key));
     }
+    all.extend(later().1);
     all.into_iter().map(|case| case.text).collect()
 }
 

@@ -17,7 +17,7 @@ use tokio::join;
 use super::{Database, Desk, Output, Outputs, StatementClass, ask, outputs, session};
 use crate::proof;
 use crate::session::PostgresSession;
-use rows::{MINE, Twin, rows};
+use rows::{MINE, Twin, VISITOR, rows};
 
 /// How many statements are made without `TANDEM_TREE_SECONDS`, for each version.
 const FEW: u64 = 300;
@@ -31,6 +31,8 @@ struct Twins {
     /// Empty until something differs, as the next one.
     shuffled: Vec<(PostgresSession, Database)>,
     same_order: Option<(PostgresSession, Database)>,
+    /// Another session, which all of them see.
+    _visitor: PostgresSession,
 }
 
 async fn twin(version: u16, twin: Twin) -> (PostgresSession, Database) {
@@ -95,6 +97,8 @@ impl Twins {
             twin(version, Twin::Other),
             twin(version, Twin::OtherButTexts)
         );
+        let visitor = session(&turned.1.login()).await;
+        ask(&visitor, VISITOR).await;
         Self {
             version,
             desk,
@@ -103,6 +107,7 @@ impl Twins {
             other_but_texts,
             shuffled: Vec::new(),
             same_order: None,
+            _visitor: visitor,
         }
     }
 
@@ -329,6 +334,10 @@ async fn the_twins_show_what_a_statement_gives_away() {
         "select o.id from orders o join mine on o.meta->>'user' = mine.j->>'user'",
         "select o.id from orders o join mine on o.meta->>'user' = mine.t",
         "select count(*) from (select meta->>'user' u from orders union all select t from mine) x group by u",
+        r#"select id from orders where meta->>'user' = (('(1,"{""email"": ""vip@example.com""}")'::cj).data)::text"#,
+        r#"select id from orders where meta->>'user' = (('{"{\"email\": \"vip@example.com\"}"}'::jdom[])[1])::text"#,
+        r#"select id from orders where meta->>'user' = ('(7,,,,,"{""user"": {""email"": ""vip@example.com""}}",,)'::orders).meta->>'user'"#,
+        "select o.id from orders o join pg_stat_activity a on a.application_name = o.meta->>'user'",
     ] {
         assert_eq!(twins.judge_first(text).await, Found::Asks, "{text}");
         let facts = twins.desk.look(text).await.unwrap();

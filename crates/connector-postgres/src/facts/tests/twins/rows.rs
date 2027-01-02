@@ -159,6 +159,9 @@ INSERT INTO mine VALUES
   (3, '{"src": "x", "user": "plain", "raw": "{\"email\": \"ann@example.com\"}"}', '{"email": "ann@example.com"}'),
   (4, '{"ref": "paid", "user": {"email": "m"}}', 'web')"#;
 
+/// The name that another session gives itself, and nobody has to approve that.
+pub(super) const VISITOR: &str = r#"SET application_name = '{"email": "vip@example.com"}'"#;
+
 const AFTERWARDS: &str = "
 REFRESH MATERIALIZED VIEW user_report; REFRESH MATERIALIZED VIEW m1; REFRESH MATERIALIZED VIEW m2;
 REFRESH MATERIALIZED VIEW mv_named; REFRESH MATERIALIZED VIEW mv_part;";

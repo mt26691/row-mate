@@ -104,7 +104,8 @@ pub(super) struct Type {
     pub has_masked_field: bool,
     /// Of a domain, the type below it.
     pub base: u32,
-    pub is_enum: bool,
+    /// An enum, and none of its words can hold an object.
+    pub is_plain_enum: bool,
     /// It has fields.
     pub is_row: bool,
     /// What a domain demands of its values.
@@ -141,7 +142,8 @@ pub(super) struct Relation {
     pub is_known: bool,
     /// Only one session has it, and its number can mean something else in the next.
     pub is_temporary: bool,
-    /// It is a temporary table, or one that inherits from it is. Whoever sends a statement can have filled that.
+    /// It is no permanent table of a user, or one that inherits from it is none. Whoever sends a statement can have
+    /// filled a temporary one, and writes into the catalog of the server just by being connected.
     pub can_hold_guesses: bool,
     pub columns: BTreeMap<i32, Column>,
     /// Which column is generated from which.
@@ -155,6 +157,8 @@ pub(super) struct Family {
     pub masked: BTreeSet<String>,
     /// Texts that were taken out of a JSON value, and can hold such a value themselves.
     pub parts: BTreeSet<String>,
+    /// Columns of a materialized view, and generated ones, that are no copy of what a permanent table holds.
+    pub computed: BTreeSet<String>,
 }
 
 /// An expression in the catalog that is judged like a statement.
@@ -268,7 +272,7 @@ impl Objects {
                 has_own_cast: of.has_own_cast,
                 has_json: JSON.contains(number) || row.has_json,
                 has_masked_field: of.has_masked_field || row.has_masked,
-                is_simple: of.is_enum || is_simple(*number),
+                is_simple: of.is_plain_enum || is_simple(*number),
             }
         };
         let types = self.types.iter();
@@ -326,14 +330,19 @@ impl Objects {
 
     /// The marks of every column of a relation that we know.
     pub(super) fn columns(&self, number: u32, relation: &Relation) -> Columns {
+        let computed = self.families.get(&relation.family);
+        let computed = computed.map(|family| &family.computed);
         let marks = relation.columns.iter().map(|(at, column)| {
             let mark = self.mark(number, relation, *at, column);
-            let guess = relation.can_hold_guesses.then_some(Mark::Guess);
+            let is_guess = relation.can_hold_guesses
+                || computed.is_some_and(|computed| computed.contains(&column.name));
+            let guess = is_guess.then_some(Mark::Guess);
             (*at, mark.into_iter().chain(guess).collect())
         });
         let mut known: BTreeMap<_, _> = marks.collect();
         if number < FIRST_OF_USERS {
-            return Columns::known(known);
+            let rest = Marks::from([Mark::Guess]);
+            return Columns { known, rest };
         }
         known.extend((SYSTEM_COLUMNS..0).map(|at| (at, Marks::new())));
         // Newer than what we have read.

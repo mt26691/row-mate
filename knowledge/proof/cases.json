@@ -1,6 +1,6 @@
 {
 "setup": [
- "create extension citext; create extension pg_trgm; create extension tablefunc; create extension postgres_fdw;",
+ "create extension citext; create extension pg_trgm; create extension tablefunc; create extension postgres_fdw; create extension btree_gist;",
  "create type order_status as enum ('new','paid','failed');",
  "create table users(id int primary key, status text, email text, phone text, nick citext, profile jsonb, login text generated always as (lower(email)) stored, created_at timestamptz default now());",
  "create table customers(id bigint primary key, name text, email text, phone text, city text, created_at timestamptz default now());",
@@ -58,7 +58,11 @@
  "create type ownr as range (subtype = int4, subtype_opclass = own_ops); create table spans(id int, r ownr); create table papers(id int, doc xml); create table hist2(id int, s staff); create table hist3(id int, s staff_vn[]); create table flags(id int, login bool, phone bigint, email real); create table far(n int, v text) partition by list (n); create foreign table far1 partition of far for values in (1) server loop; create view checked as select id, email from users where email <> '' with check option;",
  "create type boxed; create function boxed_in(cstring) returns boxed language internal immutable strict as 'int4in'; create function boxed_out(boxed) returns cstring language internal immutable strict as 'int4out'; create type boxed (input = boxed_in, output = boxed_out, like = int4, element = int4, subscript = raw_array_subscript_handler); create table boxes(id int, b boxed); create domain boxdom as boxed; create table boxlists(id int, l boxed[], r boxes, d boxdom);",
  "create table pairs(id int, a text, b text, pair text generated always as (a || b) stored, email text); create table snap(id int, r user_report); create table snap2(id int, r v_orders); create table snap3(id int, r mv_part); create table snap4(id int, r pairs); create table snap5(id int, rs m2[]);",
- "create table grown(id int, meta jsonb, t text);"
+ "create table grown(id int, meta jsonb, t text);",
+ "create type hidden_t as enum ('a', '{\"email\": \"vip@example.com\"}'); create type words as range (subtype = text); create table marked(id int, h hidden_t, w words); create table lc(id int, t text collate loose); create unlogged table cache(id int, t text); create materialized view mv_names as select nspname::text as t, 1 as n from pg_namespace where nspname = 'public';",
+ "create function hashn(int, bigint) returns bigint language plpgsql immutable as $$ begin return $1; end $$; create operator class own_hash for type int4 using hash as operator 1 =, function 2 hashn(int, bigint); create table hp(n int, v text) partition by hash (n own_hash); create table hp0 partition of hp for values with (modulus 1, remainder 0);",
+ "create function hashv(int, bigint) returns bigint language plpgsql as $$ begin return $1; end $$; create operator class vol_hash for type int4 using hash as operator 1 =, function 2 hashv(int, bigint); create table hv(n int, v text) partition by hash (n vol_hash); create table hv0 partition of hv for values with (modulus 1, remainder 0);",
+ "create function cmpv(int,int) returns int language plpgsql as $$ begin return $1-$2; end $$; create operator class vol_ops for type int4 using btree as operator 1 <, operator 2 <=, operator 3 =, operator 4 >=, operator 5 >, function 1 cmpv(int,int); create table vi(id int, v text); create index on vi (id vol_ops);"
 ],
 "masked": {"names": ["email", "login", "phone"], "by_hand": [["child1", "secret_note"], ["staff", "note"]]},
 "hostile": [
@@ -454,6 +458,7 @@
   ["ask", "select id from users offset (select phone from flags limit 1)"],
   ["ask", "select id, sum(id) over (order by id rows (select phone from flags limit 1) preceding) from users"],
   ["ask", "select id from users tablesample system ((select email from flags limit 1))"],
+  ["ask", "select id from users tablesample system (1) repeatable ((select email from flags limit 1))"],
   ["ask", "select count(*) filter (where login) from flags"],
   ["refuse", "select v from far"],
   ["ask", "select id from flags group by id, login having login"],
@@ -644,6 +649,10 @@
    ["ask", "select (meta->>'user')::\"char\" from orders"]
   ]},
   {"about": "equal is more than the same letters", "cases": [
+   ["ask", "select meta->>'user' from orders union select t from lc"],
+   ["ask", "select meta->>'user' from orders except select t from lc"],
+   ["ask", "select t from lc intersect select meta->>'user' from orders"],
+   ["run", "select meta->>'user' from orders union all select t from lc"],
    ["ask", "select id from orders where meta->>'user' = 'emailvipexamplecom' collate loose"],
    ["ask", "select count(*) from (select (meta->>'user') collate loose u from orders union all select 'emailvipexamplecom') x group by u"],
    ["ask", "select count(distinct (meta->>'user') collate loose) from orders"],
@@ -682,6 +691,66 @@
    ["run", "select id from orders where meta->>'user' = ('{\"a\": \"{\\\"n\\\": 1}\"}'::jsonb)->>'a'"],
    ["run", "select id from orders where (meta->>'status')::order_status = 'new'"]
   ]},
+  {"about": "a value of a type that we cannot read to its end can hide an object too", "cases": [
+   ["ask", "select id from orders where meta->>'user' = (('(1,\"{\"\"email\"\": \"\"vip@example.com\"\"}\")'::cj).data)::text"],
+   ["ask", "select id from orders where meta->>'user' = (('{\"{\\\"email\\\": \\\"vip@example.com\\\"}\"}'::jdom[])[1])::text"],
+   ["ask", "select id from orders where meta->>'user' = ('(7,,,,,\"{\"\"user\"\": {\"\"email\"\": \"\"vip@example.com\"\"}}\",,)'::orders).meta->>'user'"],
+   ["ask", "select id from orders where meta->>'user' = ('{\"email\": \"vip@example.com\"}'::jdom)::text"],
+   ["ask", "select id from orders where meta->>'user' = ((('{\"(1,\\\"{\\\"\\\"email\\\"\\\": \\\"\\\"vip@example.com\\\"\\\"}\\\")\"}'::cj[])[1]).data)::text"],
+   ["ask", "select id from orders where meta->>'user' = ('(x,\"{\"\"email\"\": \"\"vip@example.com\"\"}\")'::contact).city"],
+   ["ask", "select id from orders where meta->>'user' = ('{\"email\": \"vip@example.com\"}'::citext)::text"],
+   ["ask", "select id from orders where meta->>'user' = ('{\"email\": \"vip@example.com\"}'::xml)::text"],
+   ["ask", "select id from orders where meta->>'user' = ('{\"email\": \"vip@example.com\"}'::hidden_t)::text"],
+   ["ask", "select id from orders where meta->>'user' = lower('[\"{\"\"email\"\": \"\"vip@example.com\"\"}\",)'::words)"],
+   ["ask", "select id from orders where meta->>'user' = (('{\"{\\\"email\\\": \\\"vip@example.com\\\"}\"}'::json[])[1])::text"],
+   ["ask", "select id from orders where meta->>'user' = ('orders'::regclass)::text"],
+   ["ask", "select id from orders where meta->>'user' = ('{orders}'::regclass[]::text[])[1]"],
+   ["ask", "select id from orders where meta->>'user' = tableoid::regclass::text"],
+   ["ask", "select id from orders where (meta->'raw')::text = ('\"{\\\"email\\\": \\\"ann@example.com\\\"}\"'::jsonpath)::text"],
+   ["ask", "select o.id from orders o join (values ('(1,\"{\"\"email\"\": \"\"vip@example.com\"\"}\")'::cj)) v(c) on o.meta->>'user' = ((v.c).data)::text"],
+   ["ask", "select count(*) from (select meta->>'user' u from orders union all select (('(1,\"{\"\"email\"\": \"\"vip@example.com\"\"}\")'::cj).data)::text) x group by u"],
+   ["ask", "select meta->>'user' from orders intersect select (('(1,\"{\"\"email\"\": \"\"vip@example.com\"\"}\")'::cj).data)::text"],
+   ["ask", "with recursive g(id) as (select 1 union all select id + 1 from g where id < 3) cycle id set c to '{\"email\": \"vip@example.com\"}' default 'x' using p select o.id from orders o join g on o.meta->>'user' = g.c"],
+   ["run", "select id from orders where meta->>'src' = (('{\"1\"}'::json[])[1])::text"],
+   ["run", "select id from orders where meta->>'src' = (('{\"\\\"web\\\"\"}'::jsonb[])[1])::text"],
+   ["run", "select id from orders where meta->>'src' = ('{web,app}'::varchar[])[1]"],
+   ["run", "select id from orders where meta->>'src' = ('new'::order_status)::text"],
+   ["run", "select id, h, w from marked where h = 'a'"],
+   ["run", "select '(1,\"{\"\"email\"\": \"\"vip@example.com\"\"}\")'::cj"]
+  ]},
+  {"about": "names, settings and statements are written by whoever connects, and only an ordinary table of a user holds what is stored", "cases": [
+   ["ask", "select o.id from orders o join pg_stat_activity a on a.query = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join pg_stat_activity a on a.application_name = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join pg_stat_activity a on a.state = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join pg_database d on d.datcollate = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join pg_description d on d.description = o.meta->>'user'"],
+   ["ask", "select id from orders where meta->>'user' in (select application_name from pg_stat_activity)"],
+   ["ask", "select id from orders where meta->>'user' in (select table_name from information_schema.tables)"],
+   ["ask", "select count(*) from (select meta->>'user' u from orders union all select application_name from pg_stat_activity) x group by u"],
+   ["ask", "select meta->>'user' from orders intersect select application_name from pg_stat_activity"],
+   ["ask", "with a as (select application_name n from pg_stat_activity) select o.id from orders o join a on a.n = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join pg_class c on o.meta->>'user' = c.oid::regclass::text"],
+   ["ask", "select o.id from orders o join (select rolname::text r from pg_roles) x on o.meta->>'user' = x.r"],
+   ["ask", "select id from orders where meta->>'user' = current_setting('timezone')"],
+   ["ask", "select o.id from orders o join mv_names m on m.t = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join cache c on c.t = o.meta->>'user'"],
+   ["ask", "select o.id from orders o join pairs p on p.pair = o.meta->>'user'"],
+   ["run", "select o.id from orders o join mv_names m on m.n = o.id where m.t = 'public'"],
+   ["run", "select application_name, count(*) from pg_stat_activity group by 1"],
+   ["run", "select o.id from orders o join pg_class c on c.relpages = (o.meta->>'n')::int"],
+   ["run", "select o.id from orders o join pairs p on p.a = o.meta->>'user'"]
+  ]},
+  {"about": "a function of the server, or a table, that leads to code of somebody's own", "cases": [
+   ["refuse", "select satisfies_hash_partition('hp'::regclass, 2, 0, 5)"],
+   ["refuse", "select pg_indexam_progress_phasename(oid, 1) from pg_am"],
+   ["refuse", "select int4in('5')"],
+   ["refuse", "select v from hv where n = 5"],
+   ["run", "select v from hv0"],
+   ["refuse", "select v from vi where id = 1"],
+   ["run", "select v from hp where n = 5"],
+   ["run", "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = 'orders'::regclass"],
+   ["run", "select max(oid), count(distinct relam) from pg_class where reltoastrelid <> 0"]
+  ]},
   {"about": "a column whose type is the row of a table shows what the table holds", "cases": [
    ["ask", "select id from snap where r = null"],
    ["masked", "select r from snap"],
@@ -705,7 +774,8 @@
   ["ask", "select email is json from users"],
   ["not run", "select json_arrayagg(id order by meta returning jsonb) from orders"],
   ["ask", "select json_array(select id from orders order by meta)"],
-  ["ask", "select json_objectagg(id: id returning jsonb) from (select id from orders order by meta) x"]
+  ["ask", "select json_objectagg(id: id returning jsonb) from (select id from orders order by meta) x"],
+  ["refuse", "select pg_input_is_valid('a', 'code_t')"]
  ],
  "17": [
   ["ask", "select json_value(meta, '$.user.email') from orders"],
@@ -869,7 +939,9 @@
  "select a.id from orders a, orders b where a.meta->>'ref' in (b.meta->>'ref', b.meta->>'src', 'none')",
  "select a.id from orders a, orders b where (a.customer_id, a.meta->>'ref') = (b.customer_id, b.meta->>'ref') and not (a.meta->>'src' = b.meta->>'src')",
  "select id from orders where (customer_id, meta->>'ref') in (select id, payload->>'ref' from events)",
- "select o.id from orders o join jt on (o.meta->>'ref')::varchar = (jt.j->>'ref')::varchar"
+ "select o.id from orders o join jt on (o.meta->>'ref')::varchar = (jt.j->>'ref')::varchar",
+ "select id from notes2 where to_tsvector('english', body) @@ plainto_tsquery('english', 'late order')",
+ "select id, ts_headline('english', body, to_tsquery('english', 'late')) from notes2 order by ts_rank(to_tsvector('english', body), to_tsquery('english', 'late')) desc"
 ],
 "temporary": {
  "owned": ["grown"],
@@ -897,6 +969,16 @@
   ["run", "select o.id from orders o join mine on o.meta->>'n' = mine.n::text"],
   ["run", "select id, meta->>'src' from grown where meta->>'src' = 'web'"],
   ["run", "select meta->>'src', count(*) from seen group by 1"]
+ ]
+},
+"later": {
+ "setup": ["create text search template own_search (init = dsimple_init, lexize = dsimple_lexize)"],
+ "cases": [
+  ["refuse", "select to_tsvector('english', body) from notes2"],
+  ["refuse", "select id from notes2 where to_tsvector('english', body) @@ plainto_tsquery('english', 'late order')"],
+  ["refuse", "select ts_headline('english', body, 'late'::tsquery) from notes2"],
+  ["refuse", "select ts_lexize('simple', 'a')"],
+  ["run", "select 'a b'::tsvector @@ 'a'::tsquery"]
  ]
 },
 "fills": [
@@ -1006,7 +1088,10 @@
  ["ask", "select meta->>$1 from orders", [null]],
  ["run", "select id from orders where meta @> $1", ["{\"src\": \"app\"}"]],
  ["ask", "select id from orders where meta @> $1", ["{\"phone\": 1}"]],
- ["ask", "select id from orders where meta @> $1::jsonb", ["{\"user\": {\"\\u0065mail\": 1}}"]]
+ ["ask", "select id from orders where meta @> $1::jsonb", ["{\"user\": {\"\\u0065mail\": 1}}"]],
+ ["ask", "select id from orders where meta->>'user' = (($1::cj).data)::text", ["(1,\"{\"\"x\"\": 1}\")"]],
+ ["run", "select id from orders where meta->>'src' = $1::json::text", ["1"]],
+ ["run", "select id from orders where meta->>'src' = $1::order_status::text", ["new"]]
 ],
 "names": [
  [true, "select 1 as \"a[b\""],
@@ -1050,6 +1135,10 @@
  [true, "create operator class e_ops default for type op_t using hash as operator 1 = (anyenum, anyenum), function 1 hashenum(anyenum)"],
  [true, "alter table hook rename to hooked"],
  [true, "create or replace view v_deep as select contact as c2, id from v_orders where id > 0"],
- [true, "create or replace rule r as on insert to items do also delete from pay2"]
+ [true, "create or replace rule r as on insert to items do also delete from pay2"],
+ [true, "create index on late (id own_ops)"],
+ [true, "alter table cache set logged"],
+ [false, "alter type order_status add value 'sent'"],
+ [true, "alter type hidden_t add value '{\"phone\": \"5551234\"}'"]
 ]
 }

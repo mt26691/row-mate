@@ -3,8 +3,11 @@
 //! Who compares a value from the statement with a JSON text learns whether the two are the same. That is harmless as long
 //! as the value has no masked key. So every value is read here as the server keeps it, and one that cannot be read makes
 //! the statement not known.
+//!
+//! Only a few types are read, those of which we know where every letter stands. In any other, such as a row or a range, an
+//! object can hide without a sign of it: a `jsonb` has no brackets. So any other value is a guess, whatever is in it.
 
-use super::allowed::{NAME, TEXT};
+use super::allowed::{JSON, NAME, TEXT};
 use super::objects::{Masks, Objects};
 use crate::tree::{Doubt, Label, Node, Value};
 
@@ -20,6 +23,13 @@ pub(super) struct Told {
 }
 
 impl Told {
+    /// Of a value that we do not read.
+    const HIDDEN: Self = Self {
+        key: None,
+        is_guess: true,
+        is_strange: false,
+    };
+
     fn and(self, other: Self) -> Self {
         Self {
             key: self.key.or(other.key),
@@ -33,10 +43,15 @@ const TEXT_ARRAY: u32 = 1009;
 const VARCHAR_ARRAY: u32 = 1015;
 const JSON_ARRAY: u32 = 199;
 const JSONB_ARRAY: u32 = 3807;
+const ARRAYS: [u32; 4] = [TEXT_ARRAY, VARCHAR_ARRAY, JSON_ARRAY, JSONB_ARRAY];
 const JSONB: u32 = 3802;
+/// What a text in quotes is as long as nobody has given it a type.
+const UNKNOWN: u32 = 705;
 
-/// Any length, which then stands before the value.
-const VARIES: &str = "-1";
+/// Nothing but letters behind their length.
+fn has_letters(of_type: u32) -> bool {
+    ![JSONB, NAME].contains(&of_type) && (JSON.contains(&of_type) || TEXT.contains(&of_type))
+}
 
 impl Objects {
     /// What a `CONST` says.
@@ -45,20 +60,22 @@ impl Objects {
             return Ok(Told::default());
         };
         let of_type = node.number(Label::consttype);
-        let length = node.need(Label::constlen)?;
-        // Of those with a fixed length, only a name has letters.
-        let is_fixed = !length.starts_with('-') && of_type != NAME;
-        if is_fixed || self.traits_of(of_type).is_simple {
+        if self.traits_of(of_type).is_simple {
             return Ok(Told::default());
         }
-        if length != VARIES {
+        // These two do not begin with their length.
+        if [NAME, UNKNOWN].contains(&of_type) {
             return Ok(self.letters(bytes));
+        }
+        let is_array = ARRAYS.contains(&of_type);
+        if !is_array && !has_letters(of_type) && of_type != JSONB {
+            return Ok(Told::HIDDEN);
         }
         let (length, bytes) = bytes.split_at_checked(4).ok_or(Doubt::Shape)?;
         if int4(length, 0)? as usize != (bytes.len() + 4) * 4 {
             return Err(Doubt::Shape);
         }
-        if ![TEXT_ARRAY, VARCHAR_ARRAY, JSON_ARRAY, JSONB_ARRAY].contains(&of_type) {
+        if !is_array {
             return self.of_type(of_type, bytes);
         }
         let (of_type, elements) = elements(bytes)?;
@@ -76,18 +93,25 @@ impl Objects {
         if told.is_strange {
             return None;
         }
-        // In a type that is no text, keys and values look the same.
-        let is_text = TEXT.contains(&of_type);
-        let is_guess = || text.contains('\\') || self.masks.is_anywhere_in(text.as_bytes());
+        if TEXT.contains(&of_type) {
+            return Some(told);
+        }
+        // In JSON and in an array, keys and values look the same.
+        let is_read = JSON.contains(&of_type) || ARRAYS.contains(&of_type);
         Some(Told {
-            is_guess: told.is_guess || !is_text && is_guess(),
+            is_guess: !is_read || text.contains('\\') || self.masks.is_anywhere_in(text.as_bytes()),
             ..told
         })
     }
 
     fn of_type(&self, of_type: u32, bytes: &[u8]) -> Result<Told, Doubt> {
         if of_type != JSONB {
-            return Ok(self.letters(bytes));
+            let has_letters = has_letters(of_type);
+            return Ok(if has_letters {
+                self.letters(bytes)
+            } else {
+                Told::HIDDEN
+            });
         }
         let mut all = Told::default();
         for (is_key, text) in strings(bytes)? {

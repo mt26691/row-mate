@@ -102,6 +102,8 @@ The basis of ADR 3. Proof in `../proof/`.
 - A base type with `element` is in category `U`, and `pg_type.typelem` is set like that of an array. Only the type that `typarray` of its element names is an array. (tested, all)
 - A query begins with `SELECT`, `VALUES`, `TABLE`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or a parenthesis, and nothing else does. (source, `gram.y` of 18; tested with the cases of the proof)
 - `debug_print_rewritten` writes each constant as the bytes the server keeps in memory: the length first, a `jsonb` in its binary form, and a text in the encoding of the database, not of the client. (source, `jsonb.h` and `array.h` of 18; tested, all)
+- **A `jsonb` inside a constant of another type leaves no sign of itself.** In `'(1,"{""email"": …}")'::cj`, a row, in an array of a domain over `jsonb`, and in a range it stands in its binary form, without a brace, a bracket or a backslash. A constant of a domain has the type it is based on, one of an enum is only a number, and its word is in `pg_enum`. (tested, all)
+- `ALTER TYPE … ADD VALUE` changes `pg_enum` and leaves the row of the type in `pg_type` as it is. (tested, all)
 - `CREATE OR REPLACE VIEW` that leaves the columns as they are changes no row of `pg_attribute`, only `pg_class` and `pg_rewrite`. `pg_class` changes with `ANALYZE` too, so `pg_rewrite` is the one to watch. (tested, all)
 - **`xmin` stays the same inside of one transaction**, and only `ctid` tells that a column was renamed right after its table was made. (tested, all)
 - `xmin` of catalog rows works as a change mark between transactions: `ALTER` changes it, `VACUUM FREEZE` and `ANALYZE` do not. A sum over the hashes of 40,000 `pg_attribute` rows and the type catalogs takes 20 to 40 ms. Leave temporary tables out, or every session changes it. (tested on 15, 19)
@@ -111,6 +113,8 @@ The basis of ADR 3. Proof in `../proof/`.
 - A materialized view, a generated column, a partition read directly, and a table filled by `CREATE TABLE AS` show a column's values under another name or table. (tested, all)
 - Inside a read-only transaction, code ran that the statement does not name: row-level policies, domain checks, a user's default operator class in `ORDER BY`, and a remote view behind a foreign table, which could write. (tested; 19 refused the write)
 - So did a user's cast to JSON inside `to_json`, `json_agg` and `row_to_json`, a user's operator class inside `greatest`, and a domain's check inside `record_in`, `array_in` and `domain_in`, whose argument names the type. (tested)
+- So does code that somebody attached to a table. The hash function of a partition key runs when the server picks the partitions for `WHERE n = 5`, the compare function of an index when it looks into it, and a function in the condition of an index already while it plans. PostgreSQL insists on immutable functions in the condition of an index, and on nothing in an operator class. (tested on 15, 19)
+- Every role sees `application_name` of every session in `pg_stat_activity`. `query` and `state` it sees only of its own. (tested on 15, 19)
 - An error of class 42 can come from a trigger (`USING ERRCODE = 'insufficient_privilege'`) or from text that a function runs, with row values in its message. (tested, all)
 - An unqualified `CREATE FUNCTION` with `pg_catalog` first in `search_path` creates it in `pg_catalog`. (tested on 15, 18, 19)
 - `invalid input syntax for type integer: "…"` shows a value in the message, not in the detail. (tested, all)
@@ -121,6 +125,9 @@ The basis of ADR 3. Proof in `../proof/`.
 Declared volatility is a hint, not a guarantee. It is not used to decide what an agent may run (ADR 3).
 
 - Volatile: `pg_terminate_backend`, `pg_read_file`, `pg_ls_dir`, `lo_export`, `set_config`, `pg_notify`, `pg_advisory_lock`, `pg_sleep`, `query_to_xml`, `nextval`, `setval`. Also volatile but harmless: `random`, `clock_timestamp`, `pg_relation_size`, `pg_total_relation_size`, `pg_database_size`, `pg_blocking_pids`. (tested, all)
+- **Immutable and built in is not enough either.** `satisfies_hash_partition(regclass, …)` runs the operator class of a partition key, also one in PL/pgSQL. (tested, all) `pg_indexam_progress_phasename(oid, bigint)` asks an access method, and `to_tsvector(regconfig, text)` and its kin run the dictionaries of a configuration. (documented; not tried with foreign code, which only a superuser can bring there)
+- Of the immutable functions of the server, 153 to 162 take an `oid`, a `reg…` type, a `name`, `"any"` or a record, and some 430 a text. None finds an object by a text or a name. Those that turn a name into a `regclass` are stable. (read from `pg_proc`, all)
+- `btree_gist` brings operator classes for `int4`, `text` and many more, and each is the default of its type, but for `gist` only. What sorts or hashes uses those of `btree` (403) and `hash` (405). (tested, all)
 - Stable, but reads any table by name or shows other sessions' statements: `table_to_xml` and its family, `pg_stat_get_activity`, `pg_stat_get_backend_activity`. (tested, all)
 - Extensions declare functions that run SQL text as stable: `crosstab`, `connectby`, `xpath_table`. (tested)
 - **The owner of a database can install `citext` without being a superuser, and then `ALTER EXTENSION citext ADD FUNCTION` any function of their own.** Only a superuser can create one in C. (tested, all)

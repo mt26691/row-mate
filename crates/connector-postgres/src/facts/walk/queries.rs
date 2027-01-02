@@ -385,10 +385,8 @@ impl<'a> Walk<'a> {
         if !is_read && !(is_excluded && kind == Some("c")) {
             return Ok(self.unknown_relation(number));
         }
-        if node.node(Label::tablesample).is_some() {
-            let marks = self.field(node, Label::tablesample)?;
-            self.use_all(&marks);
-        }
+        let marks = self.field(node, Label::tablesample)?;
+        self.use_all(&marks);
         self.relation(number)
     }
 

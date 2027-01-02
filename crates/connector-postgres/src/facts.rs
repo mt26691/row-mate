@@ -453,6 +453,10 @@ impl Objects {
                         .into_iter()
                         .flatten()
                         .any(|mark| matches!(mark, Mark::Part(_)));
+                    let is_computed = marks.is_none_or(|marks| marks.contains(&Mark::Guess));
+                    if is_computed {
+                        is_new |= family.computed.insert(name.clone());
+                    }
                     if is_masked {
                         is_new |= family.masked.insert(name.clone());
                     } else if has_part {

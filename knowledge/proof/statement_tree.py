@@ -226,6 +226,7 @@ class Columns(dict):
 class Facts:
     def __init__(self):
         self.unknown, self.uses, self.outputs, self.marks, self.relations, self.write, self.fills, self.params = set(), set(), None, None, set(), False, set(), {}
+        self.guessed = set()                                             # the columns of the result that are no copy of what an ordinary table holds
 
 class Catalog:
     """What the walker asks. Filled by statement_tree_cases.py from the same transaction that holds the locks of the Parse."""
@@ -237,7 +238,8 @@ class Catalog:
     generated = {}    # rel oid: [(generated column, a column it is made from)]
     own = set()       # types that bring code of the user's own: a domain's check, a default operator class; and every type that contains one
     cast = set()      # the same for a cast to JSON, which to_json() and its relatives look up
-    filled = set()    # tables that are temporary, or have a child that is. Whoever sends the statement can have filled them
+    filled = set()    # tables that are temporary or unlogged, or have a child that is. Whoever sends the statement can have filled them
+    computed = {}     # rel oid: the columns of a materialized view, and the generated ones, that are no copy of what an ordinary table holds
     strange = set()   # base types that do not come from PostgreSQL or a reviewed extension, and every type that contains one: even showing a value runs unknown code
     simple = set(SIMPLE)
     domains = {}      # domain: the type below it
@@ -249,6 +251,9 @@ class Catalog:
 
 # ---- constants -------------------------------------------------------------------------------------------------------
 # A constant is written as the server keeps it. One that can be equal to a value with a masked key is a guess, and one that we cannot read makes the statement not known.
+# Only the types in this list are read, because we know where every letter of them stands. In any other, such as a row or a range, an object can hide
+# without a sign of it: a `jsonb` has no brackets. So every other constant is a guess, whatever is in it.
+LETTERS = {25, 1042, 1043, 114}                                          # text and its kin, and json. They begin with their length, `name` and `unknown` do not
 def guesses_in_text(data, cat):
     """A backslash can write a letter in another way, or a whole object once the text is cast."""
     return b'\\' in data or (b'{' in data or b'[' in data) and any(w.encode() in data.lower() for w in cat.words)
@@ -288,14 +293,17 @@ def array_elements(data):
 ARRAYS = {1009, 1015, 3807, 199}                                         # of text, varchar, jsonb and json
 def reads_constant(n, cat):
     """(the masked word that is a key in it, whether it is a guess). Keys are only told apart from values in a jsonb."""
+    hidden = None, True, []
     def look(typ, data):
+        if typ not in LETTERS | {3802}: return hidden
         if typ == 3802:
             inside = jsonb_strings(data)
             return next((k for is_key, x in inside if is_key and (k := cat.key(x))), None), any(cat.key(x) if is_key else guesses_in_text(x, cat) for is_key, x in inside), [x for _, x in inside]
         return cat.key(data), guesses_in_text(data, cat), [data]
     typ, data = num(n['consttype']), n.get('bytes')
-    if data is None or typ in cat.simple or num(n['constlen']) > 0 and typ != 19: return None, False, []         # of those with a fixed length, only a name has letters
-    if num(n['constlen']) != -1: return look(0, data)
+    if data is None or typ in cat.simple: return None, False, []
+    if typ in (19, 705): return look(25, data)
+    if typ not in LETTERS | ARRAYS | {3802}: return hidden
     if int4(data, 0) != len(data) * 4: raise NotUnderstood('the length of a constant')
     if typ not in ARRAYS: return look(typ, data[4:])
     of, elements = array_elements(data); found = [look(of, x) for x in elements]
@@ -478,9 +486,9 @@ class Walk:
         data, typ = self.given[number - 1].encode(), num(n['paramtype'])
         if self.simple(typ): return None, False
         if not self.cat.utf8 and any(b > 127 for b in data): return None
-        # In a type that is no text, keys and values look the same.
         if typ in TEXT: return self.cat.key(data), guesses_in_text(data, self.cat)
-        return self.cat.key(data), b'\\' in data or any(w.encode() in data.lower() for w in self.cat.words)
+        # In JSON and in an array, keys and values look the same.
+        return self.cat.key(data), typ not in JSON | ARRAYS or b'\\' in data or any(w.encode() in data.lower() for w in self.cat.words)
 
     def ordered(self, n):
         """What an aggregate shows of the values that it sorts by or leaves out as equal."""
@@ -529,7 +537,7 @@ class Walk:
         up, at = num(n['varlevelsup']), num(n['varno']); q = queries[-1 - up] if 0 <= up < len(queries) else {}
         rows = lst(q.get('rtable')); r = rows[at - 1] if 0 < at <= len(rows) else {}
         # A write shows in its table what it has just put there.
-        return q.get('commandType') == '1' and num(n['varattno']) > 0 and r.get('rtekind') == '0' and r.get('relkind') in ('r', 'p', 'm')
+        return q.get('commandType') == '1' and num(n['varattno']) > 0 and r.get('rtekind') == '0' and r.get('relkind') in ('r', 'p', 'm') and num(r.get('relid')) >= 16384
 
     def carry(self, inside, typ):
         """What a piece taken out of a JSON value is, by its type."""
@@ -549,8 +557,11 @@ class Walk:
                 if told[0]: return rest | {(f'{c}.{told[0]}', 'made') for c in inside or {'JSON'}}
                 if told[1]: return every
             return rest | self.carry(inside, typ)
-        # A value that the statement made itself can be anything. Only what hands on a stored one leaves it what it was.
-        if t not in HANDS_ON and name not in PIECES and name != 'text': out = out | {GUESS}
+        # A value that the statement made itself can be anything. Only what hands on a stored one leaves it what it was. So does a cast of a text, or of something
+        # simple. Any other writes what its type makes of it, such as the name of a table for its number.
+        as_it_is = t in HANDS_ON or name in PIECES or name == 'text'
+        if t == 'COERCEVIAIO': as_it_is = self.simple(self.type_of(n['arg'])) or self.below(self.type_of(n['arg'])) in AS_TEXT | {1042}
+        if not as_it_is: out = out | {GUESS}
         inside, text = ({c for c, k in out if k in kinds} for kinds in (KEYS, ('part',))); rest = {(c, k) for c, k in out if k not in KEYS}
         if not inside or t in ('NULLTEST', 'GROUPINGFUNC') or name in NO_VALUE: return rest
         if name in EQUAL and t in ('OPEXPR', 'SCALARARRAYOPEXPR', 'DISTINCTEXPR', 'NULLIFEXPR') and len(args) == 2:
@@ -698,7 +709,7 @@ class Walk:
         if kind == '0':
             if r.get('relkind') == 'v' and r.get('inFromCl') != 'true': return Columns(rest={ODD})      # up to 15: "old" and "new" of an expanded view
             if r.get('relkind') not in READ_KINDS and not (excluded and r.get('relkind') == 'c'): self.f.relations.add(rel); self.unknown(f"relation kind {r.get('relkind')}"); return Columns(rest={ODD})
-            if isinstance(r.get('tablesample'), dict): self.use(self.expr(r['tablesample'], scopes))
+            self.use(self.expr(r.get('tablesample'), scopes))
             return self.relation(rel)
         if kind == '1':
             view = view_of(r)
@@ -726,9 +737,9 @@ class Walk:
         name, ok, masked, known = self.cat.rels.get(oid, (f'relation {oid}', False, {}, set())); self.f.relations.add(oid)
         if not ok: self.unknown(f'relation {name}'); return Columns(rest={ODD})
         cols = {a: {(f'{name}.{c}', k)} for a, (c, k) in self.cat.json.get(oid, {}).items()} | {a: {(c, 'plain')} for a, c in masked.items()}
-        if known is None: return Columns(cols)
-        mine = {GUESS} if oid in self.cat.filled else set()
-        return Columns({a: cols.get(a, set()) | mine for a in known} | {a: set() for a in range(-7, 0)}, {ODD})          # a column that was not read is unknown
+        if known is None: return Columns({a: taint | {GUESS} for a, taint in cols.items()}, {GUESS})        # names, settings and statements are written by whoever connects
+        mine = {GUESS} if oid in self.cat.filled else set(); made = self.cat.computed.get(oid, ())
+        return Columns({a: cols.get(a, set()) | mine | ({GUESS} if a in made else set()) for a in known} | {a: set() for a in range(-7, 0)}, {ODD})          # a column that was not read is unknown
 
 def analyse(trees, cat, given=()):
     w = Walk(cat, given)
@@ -740,6 +751,7 @@ def analyse(trees, cat, given=()):
             if q.get('canSetTag') == 'true':
                 kind = lambda t: next((k for k in ('odd', 'made', 'plain', 'json', 'part') if any(x == k for _, x in t)), 'clean')
                 types = {num(te['resno']): w.type_of(te) for te in lst(q['targetList' if q['commandType'] == '1' else 'returningList'])}
+                w.f.guessed = {i for i, t in out.items() if GUESS in t}
                 out = {i: w.leaves(t, types.get(i, 0)) - {GUESS} for i, t in out.items()}
                 if sorted(out) != list(range(1, len(out) + 1)): raise NotUnderstood('columns without a place')
                 w.f.marks = [t for _, t in sorted(out.items())]

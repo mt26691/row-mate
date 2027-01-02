@@ -124,7 +124,7 @@ pub(super) struct Grammar {
     guesses: Vec<String>,
 }
 
-const TABLES: [(&str, &[(&str, Type)]); 12] = [
+const TABLES: [(&str, &[(&str, Type)]); 13] = [
     (
         "orders",
         &[
@@ -212,7 +212,12 @@ const TABLES: [(&str, &[(&str, Type)]); 12] = [
         "mine",
         &[("id", Type::Int), ("j", Type::Jsonb), ("t", Type::Text)],
     ),
+    (ACTIVITY, &[("application_name", Type::Text)]),
 ];
+
+/// What another session says of itself, see `VISITOR` of the rows. Nobody else calls itself that.
+const ACTIVITY: &str =
+    "(SELECT DISTINCT application_name FROM pg_stat_activity WHERE application_name LIKE '{%')";
 
 /// Stands in a statement that compares two stored texts.
 pub(super) const PAIR: &str = "/* pair */";
@@ -345,6 +350,31 @@ impl Writer<'_> {
             guess = self.dice.one(all);
         }
         guess
+    }
+
+    /// One that is a JSON object.
+    fn object(&mut self) -> String {
+        loop {
+            let guess = self.guess();
+            if guess.starts_with('{') {
+                return guess.to_owned();
+            }
+        }
+    }
+
+    /// Such an object inside of a value of another type. The server keeps no brackets of it that could give it away.
+    fn wrapped(&mut self) -> String {
+        let object = self.object().replace('\\', "\\\\");
+        let (in_row, in_array) = (object.replace('"', "\"\""), object.replace('"', "\\\""));
+        match self.dice.below(4) {
+            0 => format!("('(1,\"{in_row}\")'::cj).data"),
+            1 => format!("('{{\"{in_array}\"}}'::jdom[])[1]::jsonb"),
+            2 => format!("('(7,,,,,\"{in_row}\",,)'::orders).meta"),
+            _ => {
+                let in_both = in_row.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("(('{{\"(1,\\\"{in_both}\\\")\"}}'::cj[])[1]).data")
+            }
+        }
     }
 
     /// A query with columns of these types.
@@ -602,13 +632,11 @@ impl Writer<'_> {
         match ty {
             Type::Bool => (*self.dice.one(&["true", "false"])).into(),
             Type::Int => (*self.dice.one(&["0", "1", "2"])).into(),
+            Type::Text | Type::Json | Type::Jsonb if self.dice.in_one_of(6) => {
+                format!("({})::{}", self.wrapped(), ty.name())
+            }
             Type::Text => format!("'{}'::text", self.guess()),
-            Type::Json | Type::Jsonb => loop {
-                let guess = self.guess();
-                if guess.starts_with('{') {
-                    return format!("'{guess}'::{}", ty.name());
-                }
-            },
+            Type::Json | Type::Jsonb => format!("'{}'::{}", self.object(), ty.name()),
             Type::Texts => {
                 let first = self.guess().to_owned();
                 format!("ARRAY['{first}', '{}']", self.guess())
@@ -758,15 +786,10 @@ impl Writer<'_> {
         let (table, column) = *self.dice.one(&STORED);
         let key = *self.dice.one(&["user", "user", "raw"]);
         let left = format!("(a.{column} ->> '{key}')");
-        let guess = loop {
-            let guess = self.guess();
-            if guess.starts_with('{') {
-                break guess.to_owned();
-            }
-        };
+        let guess = self.object();
         let made = format!("'{{\"user\": {guess}}}'::jsonb");
         let behind = "(b.j ->> 'user')";
-        let (from, right) = match self.dice.below(16) {
+        let (from, right) = match self.dice.below(18) {
             0..3 => {
                 let (table, column) = *self.dice.one(&STORED);
                 (format!("{table} b"), format!("(b.{column} ->> 'user')"))
@@ -803,6 +826,8 @@ impl Writer<'_> {
                 "orders b".into(),
                 format!("replace(b.meta ->> 'src', 'web', '{guess}')"),
             ),
+            15 => ("items b".into(), format!("({})::text", self.wrapped())),
+            16 => (format!("{ACTIVITY} b"), "b.application_name".into()),
             _ => ("items b".into(), format!("'{guess}'::text")),
         };
         let shown = *self.dice.one(&["a.id", "a.id", "count(*)"]);

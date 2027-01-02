@@ -89,6 +89,23 @@ async fn a_temporary_table_can_hold_guesses() {
     .await;
 }
 
+/// Searching in texts runs whatever code an extension has brought for it, also with the configurations of the server.
+#[tokio::test]
+async fn own_code_for_searching_is_not_known() {
+    on_each_version(async |db| {
+        let mut desk = Desk::on(db).await;
+        let (setup, cases) = proof::later();
+        desk.look(&cases[0].text).await;
+        desk.db.execute(&setup.join("; ")).await;
+        for case in cases {
+            let facts = desk.look(&case.text).await;
+            let got = verdict(facts.as_ref());
+            assert_eq!(case.want, got, "{}: {facts:?}", case.text);
+        }
+    })
+    .await;
+}
+
 /// What an agent sees of a result that the human has loaded: `v` its value, and `-` nothing.
 #[tokio::test]
 async fn a_result_of_the_human_shows_only_what_is_not_masked() {

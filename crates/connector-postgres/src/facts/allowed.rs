@@ -89,8 +89,8 @@ pub(super) const EXTENSIONS: [(&str, &[&str]); 2] = [
     ),
 ];
 
-/// The stable and volatile functions that only read, as `regprocedure` writes them. An immutable one of PostgreSQL itself
-/// needs no entry, as long as it does not take the inner form of a type, which makes it run code that an argument names.
+/// The stable and volatile functions that only read, as `regprocedure` writes them. For an immutable one of PostgreSQL
+/// itself see [`is_immutable_allowed`].
 ///
 /// Only what the statements in `knowledge/proof/` need, until somebody has read all of them (T503). "Stable" proves
 /// nothing: a stable function can run any statement that it is given.
@@ -125,6 +125,69 @@ pub(super) fn is_function_allowed(signature: &str) -> bool {
     FUNCTIONS.contains(&signature)
 }
 
+/// Immutable functions that take the number of an object and look at nothing but that number.
+///
+/// With such an argument, "immutable and a part of the server" is not enough: whatever stands behind the number can have
+/// code of its own. `satisfies_hash_partition` calls the operator class of a partition key, which can be written in
+/// PL/pgSQL, and `pg_indexam_progress_phasename` the access method. Names and texts are another matter: of the immutable
+/// functions of 15 to 19, none finds an object by one.
+const BY_NUMBER: [&str; 25] = [
+    "btoidcmp(oid,oid)",
+    "btoidvectorcmp(oidvector,oidvector)",
+    "hashoid(oid)",
+    "hashoidextended(oid,bigint)",
+    "hashoidvector(oidvector)",
+    "hashoidvectorextended(oidvector,bigint)",
+    "int8(oid)",
+    "max(oid)",
+    "min(oid)",
+    "nameconcatoid(name,oid)",
+    "oid8(oid)",
+    "oideq(oid,oid)",
+    "oidge(oid,oid)",
+    "oidgt(oid,oid)",
+    "oidlarger(oid,oid)",
+    "oidle(oid,oid)",
+    "oidlt(oid,oid)",
+    "oidne(oid,oid)",
+    "oidsmaller(oid,oid)",
+    "oidvectoreq(oidvector,oidvector)",
+    "oidvectorge(oidvector,oidvector)",
+    "oidvectorgt(oidvector,oidvector)",
+    "oidvectorle(oidvector,oidvector)",
+    "oidvectorlt(oidvector,oidvector)",
+    "oidvectorne(oidvector,oidvector)",
+];
+
+/// Immutable functions that run the parser and the dictionaries of a search configuration. Anybody can change one, also
+/// those that PostgreSQL brings along, but only a superuser can bring new code for it.
+const SEARCH: [&str; 11] = [
+    "json_to_tsvector",
+    "jsonb_to_tsvector",
+    "phraseto_tsquery",
+    "plainto_tsquery",
+    "to_tsquery",
+    "to_tsvector",
+    "ts_headline",
+    "ts_lexize",
+    "ts_parse",
+    "ts_token_type",
+    "websearch_to_tsquery",
+];
+
+/// Whether an immutable function of the server itself may be called. It must not take the inner form of a type.
+/// `has_own_search` says that somebody has brought code for searching in texts.
+pub(super) fn is_immutable_allowed(signature: &str, has_own_search: bool) -> bool {
+    let (name, arguments) = signature.split_once('(').unwrap_or((signature, ""));
+    if SEARCH.contains(&name) {
+        return !has_own_search;
+    }
+    let mut arguments = arguments.trim_end_matches(')').split(',');
+    // `regclass`, `regproc` and the like are numbers too.
+    let is_number = |of_type: &str| of_type.starts_with("oid") || of_type.starts_with("reg");
+    !arguments.any(is_number) || BY_NUMBER.contains(&signature)
+}
+
 /// Parameters of the server that say nothing about anybody. Never one with a dot: applications keep secrets there.
 const SETTINGS: [&str; 13] = [
     "client_encoding",
@@ -151,6 +214,9 @@ pub(super) fn is_setting_allowed(name: &str) -> bool {
 
 /// The server's own tables and views that may be read, with the columns that hold statements, definitions or values of
 /// somebody and therefore count as masked. They are judged by this list, and nobody looks into the views.
+///
+/// Every other column counts as written by whoever sends the statement: names, comments, and what a session says of
+/// itself, such as `pg_stat_activity.application_name`, for which nobody has to approve anything.
 const CATALOG: &[(&str, &[&str])] = &[
     ("pg_am", &[]),
     (

@@ -24,18 +24,25 @@ GIVEN = [(want, sql, values) for want, sql, values in CASES['given']]           
 HUMAN = by_statement('human')                                                         # what an agent sees of a result the human loaded, per column: v its value, - nothing
 NAMES = by_statement('names')                                                         # whether the second wall stops a name
 TEMPORARY = CASES['temporary']                                                        # tables of the session itself. Whoever sends a statement can have filled them
+LATER = CASES['later']                                                                # what an administrator brings along one day, and the answers from then on
 CHANGES = by_statement('changes')                                                     # what happens after the catalog was read, and whether it must be noticed
 # Stable and volatile built-ins that only read, by name. An allow list: what is not here is not known. The product keeps signatures per version.
-OK = re.compile(r"""(age|array_to_json|array_to_string|(col|obj|shobj)_description|concat|concat_ws|anytextcat|textanycat|convert|convert_from|convert_to|current_(database|schema|schemas|user)
+OK = re.compile(r"""(age|array_to_json|array_to_string|(col|obj|shobj)_description|concat|concat_ws|anytextcat|textanycat|current_(database|schema|schemas|user)
  |session_user|getpgusername|getdatabaseencoding|date|date_part|date_trunc|date_add|date_subtract|extract|make_timestamptz|now|statement_timestamp|transaction_timestamp|overlaps|in_range|interval_pl_timestamptz
  |(date|timestamp|timestamptz)_(cmp|eq|ge|gt|le|lt|ne|mi|pl)_(date|timestamp|timestamptz|interval)|time|timetz|timestamp|timestamptz|timezone|enum_(first|last|range)|format|format_type|generate_series|length|money|numeric
- |has_\w+_privilege|pg_has_role|jsonb?_build_(array|object)|jsonb?_populate_record(set)?|jsonb?_to_record(set)?|jsonb?_to_tsvector|jsonb_path_\w+_tz|jsonb?_(object_)?agg(_strict|_unique|_unique_strict)?|row_to_json|to_jsonb?
- |mxid_age|oidvectortypes|quote_(literal|nullable)|regclass|row_security_active|to_(char|date|number|timestamp|tsquery|tsvector|reg\w+)|(phrase|plain|websearch_)to_tsquery|plainto_tsquery|phraseto_tsquery|ts_headline|ts_match_t[qt]
+ |has_\w+_privilege|pg_has_role|jsonb?_build_(array|object)|jsonb?_populate_record(set)?|jsonb?_to_record(set)?|jsonb_path_\w+_tz|jsonb?_(object_)?agg(_strict|_unique|_unique_strict)?|row_to_json|to_jsonb?
+ |mxid_age|oidvectortypes|quote_(literal|nullable)|regclass|row_security_active|to_(char|date|number|timestamp|reg\w+)
  |txid_current_if_assigned|txid_current_snapshot|version|xml_is_well_formed|pg_(backend_pid|basetype|client_encoding|collation_for|column_compression|column_size|conf_load_time|current_snapshot|current_xact_id_if_assigned
- |describe_object|get_function_identity_arguments|get_function_result|get_keywords|get_serial_sequence|get_userbyid|identify_object|is_other_temp_schema|my_temp_schema|postmaster_start_time|relation_filenode|timezone_names|typeof|\w+_is_visible|index\w*_has_property)
+ |describe_object|get_function_identity_arguments|get_function_result|get_keywords|get_serial_sequence|get_userbyid|identify_object|is_other_temp_schema|my_temp_schema|postmaster_start_time|relation_filenode|timezone_names|typeof|\w+_is_visible)
  |pg_stat_get_(?!activity|backend_activity$|wal_receiver|subscription)\w+
  |random|random_normal|clock_timestamp|timeofday|gen_random_uuid|uuidv[47]|system|bernoulli|pg_(relation|total_relation|table|indexes|database|tablespace)_size|pg_blocking_pids|pg_is_in_recovery|pg_is_wal_replay_paused
  |pg_last_xact_replay_timestamp|pg_last_wal_(receive|replay)_lsn|pg_current_wal_lsn)""", re.X)
+# An immutable function of the server itself is fine, unless an argument is the number of an object: then it can run what somebody has put there.
+# `satisfies_hash_partition` calls the operator class of a partition key, and `pg_indexam_progress_phasename` an access method. These only look at the number.
+BY_NUMBER = set('''oideq oidne oidlt oidle oidgt oidge oidlarger oidsmaller oidvectoreq oidvectorne oidvectorlt oidvectorle oidvectorgt oidvectorge btoidcmp btoidvectorcmp hashoid hashoidextended hashoidvector
+ hashoidvectorextended int8 oid8 min max nameconcatoid'''.split())
+# These run the parser and the dictionaries of a search configuration, of which each can be changed. They are fine as long as all the code for that is the server's own.
+SEARCH = set('to_tsvector to_tsquery plainto_tsquery phraseto_tsquery websearch_to_tsquery ts_headline json_to_tsvector jsonb_to_tsvector ts_lexize ts_parse ts_token_type'.split())
 TO_JSON = {'to_json', 'to_jsonb', 'row_to_json', 'array_to_json'}
 # Reviewed functions of extensions, by the whole signature. Whoever owns the database can add a function of his own to an extension, but only a superuser
 # can create one in C, or one that is part of the server.
@@ -59,7 +66,7 @@ SYSTEM |= {'pg_class': {'relpartbound', 'reloptions'}, 'pg_index': {'indexprs', 
 # A row has a new place after each change, also if the same transaction changed it before.
 PRINT = """select coalesce(sum(h), 0)::text from (
  select hashtextextended(concat('a', attrelid, ' ', attnum, ' ', a.xmin, a.ctid), 0) h from pg_attribute a join pg_class c on c.oid=attrelid where attrelid >= 16384 and attnum > 0 and relkind in ('r','p','v','m','f','c') and relpersistence <> 't'
- union all select hashtextextended(concat('n', c.oid, ' ', relname, ' ', nspname), 0) from pg_class c join pg_namespace n on n.oid=relnamespace where c.oid >= 16384 and relkind in ('r','p','v','m','f','S') and relpersistence <> 't'
+ union all select hashtextextended(concat('n', c.oid, ' ', relname, ' ', nspname, ' ', relpersistence), 0) from pg_class c join pg_namespace n on n.oid=relnamespace where c.oid >= 16384 and relkind in ('r','p','v','m','f','S') and relpersistence <> 't'
  union all select hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin, ctid), 0) from pg_inherits where inhrelid >= 16384
  union all select hashtextextended(concat('t', oid, ' ', xmin, ctid), 0) from pg_type where oid >= 16384 and typtype in ('b','d','r','m') and typelem = 0
  union all select hashtextextended(concat('k', oid, ' ', xmin, ctid), 0) from pg_constraint where contypid <> 0 and oid >= 16384
@@ -67,31 +74,39 @@ PRINT = """select coalesce(sum(h), 0)::text from (
  union all select hashtextextended(concat('o', oid, ' ', xmin, ctid), 0) from pg_opclass where oid >= 16384
  union all select hashtextextended(concat('f', oid, ' ', xmin, ctid), 0) from pg_proc where oid >= 16384
  union all select hashtextextended(concat('d', oid, ' ', xmin, ctid), 0) from pg_attrdef where oid >= 16384
- union all select hashtextextended(concat('w', oid, ' ', xmin, ctid), 0) from pg_rewrite where oid >= 16384) x"""
+ union all select hashtextextended(concat('w', oid, ' ', xmin, ctid), 0) from pg_rewrite where oid >= 16384
+ union all select hashtextextended(concat('x', indexrelid, ' ', xmin, ctid), 0) from pg_index where 16384 <= any (indclass::oid[])
+ union all select hashtextextended(concat('e', oid, ' ', xmin, ctid), 0) from pg_enum where oid >= 16384 and enumlabel ~ '[[{\\\\]'
+ union all select hashtextextended(concat('s', oid, ' ', xmin, ctid), 0) from pg_ts_template where oid >= 16384
+ union all select hashtextextended(concat('q', oid, ' ', xmin, ctid), 0) from pg_ts_parser where oid >= 16384) x"""
 
 class Cat(Catalog):
     def __init__(s, c, tree):
         """tree(sql) -> the trees of a statement. Used to judge the checks of domains and the definitions of materialized views."""
         g = lambda q, a=None: c.execute(q, a).fetchall(); s.print = g(PRINT)[0][0]                       # first, so that a change while we read is noticed later
-        def ok(oid, name, vol, ext, raw, kind, signature, compiled):
+        own_search = g("select exists (select from pg_ts_template where oid >= 16384) or exists (select from pg_ts_parser where oid >= 16384)")[0][0]
+        def ok(oid, name, vol, ext, raw, kind, signature, compiled, leads):
             if oid >= 16384: return signature in EXTENSIONS.get(ext, ()) and (oid in own_parts if kind == 'a' else compiled)
-            return (not raw or name in ('system', 'bernoulli')) and (vol == 'i' and name != 'pg_get_expr' or bool(OK.fullmatch(name)))               # raw: takes or returns a type's inner form, such as record_in
+            if raw: return name in ('system', 'bernoulli')                 # takes a type's inner form, such as record_in
+            if vol == 'i' and name in SEARCH: return not own_search
+            return not leads or name in BY_NUMBER if vol == 'i' else bool(OK.fullmatch(name))
         of = lambda cls, col: f"(select extname from pg_depend d join pg_extension e on e.oid=d.refobjid where d.classid='{cls}'::regclass and d.objid={col} and d.refclassid='pg_extension'::regclass and deptype='e')"
         found = g(f"""select oid, proname, provolatile::text, {of('pg_proc','p.oid')}, proargtypes::oid[] && array[2275,2281]::oid[], prokind::text, proname || '(' || array_to_string(array(select typname from unnest(proargtypes)
-            with ordinality a(o, n) join pg_type t on t.oid = a.o order by n), ',') || ')', (select lanname from pg_language l where l.oid = prolang) in ('c', 'internal') from pg_proc p""")
+            with ordinality a(o, n) join pg_type t on t.oid = a.o order by n), ',') || ')', (select lanname from pg_language l where l.oid = prolang) in ('c', 'internal'),
+            proargtypes::oid[] && array(select oid from pg_type where oid < 16384 and typname ~ '^(oid|oidvector|reg.*)$') from pg_proc p""")
         plain = {0} | {r[0] for r in found if r[0] >= 16384 and r[5] == 'f' and ok(*r)}
         own_parts = {o for o, parts in g("select aggfnoid::oid, array[aggtransfn, aggfinalfn, aggcombinefn, aggserialfn, aggdeserialfn, aggmtransfn, aggminvtransfn, aggmfinalfn]::oid[] from pg_aggregate where aggfnoid >= 16384") if set(parts) <= plain}        # an aggregate has no code of its own
         s.funcs = {r[0]: (r[1], ok(*r), r[2] != 'v') for r in found}
         s.opers = dict(g("select oid, oprcode::oid from pg_operator"))
         s.words, s.utf8 = tuple(MASK), g("select current_setting('server_encoding')")[0][0] == 'UTF8'
-        s.domains = dict(g("select oid, typbasetype from pg_type where typbasetype <> 0")); s.simple = set(SIMPLE) | {o for o, in g("select oid from pg_type where typtype = 'e'")}
+        s.domains = dict(g("select oid, typbasetype from pg_type where typbasetype <> 0")); s.simple = set(SIMPLE) | {o for o, in g("select oid from pg_type where typtype = 'e' and not exists (select from pg_enum where enumtypid = pg_type.oid and enumlabel ~ '[[{\\\\]')")}
         made_of = g("""select oid, typelem from pg_type where typcategory = 'A' and typelem <> 0 union all select oid, typbasetype from pg_type where typbasetype <> 0
             union all select rngtypid, rngsubtype from pg_range union all select rngmultitypid, rngtypid from pg_range""")
         while more := {o for o, part in made_of if part in s.simple} - s.simple: s.simple |= more
         # Types with code of the user's own, starting with every domain and taking back those whose check is fine.
         doms = g("select t.oid, format_type(typbasetype, typtypmod), array(select pg_get_constraintdef(k.oid) from pg_constraint k where contypid=t.oid and contype='c') from pg_type t where typtype='d' and t.oid >= 16384")
         mine = lambda cls, col: f"coalesce({of(cls, col)},'') <> all(%s)"; ext = [list(EXTENSIONS)]; known = [o for o, (_, fine, _) in s.funcs.items() if fine]
-        fixed = {o for o, in g(f"select opcintype from pg_opclass o where opcdefault and oid >= 16384 and {mine('pg_opclass', 'o.oid')} union select rngtypid from pg_range where rngcanonical::oid >= 16384 or rngsubdiff::oid >= 16384 or rngsubopc >= 16384 and {mine('pg_opclass', 'rngsubopc')}", ext * 2)}
+        fixed = {o for o, in g(f"select opcintype from pg_opclass o where opcdefault and opcmethod in (403, 405) and oid >= 16384 and {mine('pg_opclass', 'o.oid')} union select rngtypid from pg_range where rngcanonical::oid >= 16384 or rngsubdiff::oid >= 16384 or rngsubopc >= 16384 and {mine('pg_opclass', 'rngsubopc')}", ext * 2)}
         casts = {o for o, in g(f"select castsource from pg_cast where casttarget in (114,3802) and castfunc >= 16384 and castfunc::oid <> all(%s)", [known])}
         s.strange = {o for o, in g(f"select oid from pg_type t where typtype='b' and oid >= 16384 and not exists (select from pg_type of_it where of_it.typarray = t.oid) and {mine('pg_type', 't.oid')}", ext)}
         def grow(own):
@@ -109,7 +124,12 @@ class Cat(Catalog):
             bad -= fine
         # Tables and what is masked in them: by name, by hand, and as a copy.
         foreign = {o for o, in g("with recursive k(root, rel) as (select inhparent, inhrelid from pg_inherits union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relkind='f'")}
-        s.filled = {o for o, in g("with recursive k(root, rel) as (select oid, oid from pg_class where relkind in ('r','p') union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relpersistence='t'")}
+        # A volatile function in an operator class of somebody's own runs whenever the server looks into an index, or picks a partition.
+        foreign |= {o for o, in g("""with recursive own(class) as (select distinct o.oid from pg_opclass o join lateral (select amproc::oid from pg_amproc where amprocfamily = o.opcfamily
+             union all select oprcode::oid from pg_amop join pg_operator r on r.oid = amopopr where amopfamily = o.opcfamily) code(f) on true join pg_proc p on p.oid = f where o.oid >= 16384 and p.oid >= 16384 and provolatile = 'v'),
+            k(root, rel) as (select indrelid, indrelid from pg_index where indclass::oid[] && array(select class from own) union select partrelid, partrelid from pg_partitioned_table where partclass::oid[] && array(select class from own)
+             union select i.inhparent, k.rel from k join pg_inherits i on i.inhrelid = k.root) select root from k""")}
+        s.filled = {o for o, in g("with recursive k(root, rel) as (select oid, oid from pg_class where relkind in ('r','p') union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relpersistence <> 'p' or c.relkind = 'f'")}
         cols = {}
         for o, a, n, t in g("select attrelid, attnum, attname, atttypid from pg_attribute where attnum > 0 and not attisdropped"): cols.setdefault(o, {})[a] = (n, t)
         hot = lambda n: bool(set(n.lower().split('_')) & MASK)
@@ -126,7 +146,7 @@ class Cat(Catalog):
                 known = ns in ('pg_catalog', 'information_schema') and n in SYSTEM and (ns == 'pg_catalog') == n.startswith('pg_')
                 s.rels[o] = (n, known, {at[x]: f'{n}.{x}' for x in SYSTEM.get(n, ()) if x in at}, None); continue
             s.rels[o] = (n, k != 'f' and o not in foreign, {a: f'{n}.{x}' for a, (x, t) in cols.get(o, {}).items() if hot(x) or (n, x) in BY_HAND or t in holds}, set(cols.get(o, {}))); mats += [o] * (k == 'm')
-        s.json = {o: {a: (n, 'json') for a, (n, t) in v.items() if t in s.jsons} for o, v in cols.items() if o >= 16384}; s.generated = {}
+        s.json = {o: {a: (n, 'json') for a, (n, t) in v.items() if t in s.jsons} for o, v in cols.items() if o >= 16384}; s.generated, s.computed = {}, {}
         for o, to, fr in g("""select d.adrelid, d.adnum::int, p.refobjsubid from pg_attrdef d join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum and a.attgenerated<>'' join pg_depend p on p.classid='pg_attrdef'::regclass and p.objid=d.oid
             and p.refclassid='pg_class'::regclass and p.refobjid=d.adrelid and p.refobjsubid<>d.adnum and p.refobjsubid>0"""): s.generated.setdefault(o, []).append((to, fr))
         # A column can have the row of a table as its type. What that holds, a query of the table says.
@@ -140,14 +160,15 @@ class Cat(Catalog):
         made += [(o, list(at), f"select {sql} from only {rel}") for o, at, sql, rel in g("""select adrelid, array_agg(adnum::int order by adnum), string_agg('(' || pg_get_expr(adbin, adrelid) || ')', ', ' order by adnum), adrelid::regclass::text
             from pg_attrdef join pg_attribute on attrelid=adrelid and attnum=adnum where attgenerated <> '' group by adrelid""")]
         while True:                                                     # a mask holds for the whole tree of tables and for what is generated from it
-            before = sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values()))
+            before = sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values())) + sum(map(len, s.computed.values()))
             for a, b in kin:
                 if a in s.rels and b in s.rels:
                     at = {v[0]: x for x, v in cols[b].items()}
                     for x, m in list(s.rels[a][2].items()):
                         if cols[a][x][0] in at: s.rels[b][2].setdefault(at[cols[a][x][0]], m)
             for o, at, sql in made:
-                for a, x in zip(at, analyse(tree(sql), s).outputs or ['odd'] * len(at)):
+                f = analyse(tree(sql), s); s.computed.setdefault(o, set()).update(at[i - 1] for i in f.guessed if i <= len(at))
+                for a, x in zip(at, f.outputs or ['odd'] * len(at)):
                     kind = x.split()[0]; name = cols[o][a][0]
                     if kind in ('plain', 'made', 'odd'): s.rels[o][2].setdefault(a, f'{names[o]}.{name}')
                     elif kind == 'part': s.json[o][a] = (name, 'part')
@@ -158,7 +179,7 @@ class Cat(Catalog):
                 for a, (n, t) in cols.get(o, {}).items() if o >= 16384 else ():
                     if t in masked: r[2].setdefault(a, f'{names[o]}.{n}')
                     elif t in with_json: s.json[o].setdefault(a, (n, 'json'))
-            if before == sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values())): break
+            if before == sum(len(r[2]) for r in s.rels.values()) + sum(map(len, s.json.values())) + sum(map(len, s.computed.values())): break
     def changed(s, c):
         """True if anything that the lists are made of is different from when they were made."""
         return c.execute(PRINT).fetchone()[0] != s.print
@@ -260,6 +281,12 @@ def run(port):
                 if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
             c.execute('discard temp')
             with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
+                for sql in LATER['setup']: a.execute(sql)
+            with c.transaction(force_rollback=True): later = Cat(c, tree)
+            for want, sql in LATER['cases']:
+                f, got = facts(later, sql)
+                if got != want: bad.append((want, got, sql, f and (sorted(f.unknown), sorted(f.uses), f.outputs)))
+            with psycopg.connect(dsn + 'tree_cases', autocommit=True) as a:
                 for sql, want in CHANGES.items():
                     cat.print = c.execute(PRINT).fetchone()[0]; a.execute(sql)
                     if cat.changed(c) != want: bad.append((want, not want, sql, 'noticed'))
@@ -283,5 +310,5 @@ if __name__ == '__main__':
     assert all(role == 'inside' or role in ROLES for labels in LABELS.values() for role in labels.values())
     with ThreadPoolExecutor(5) as ex:
         for port, bad in ex.map(run, [int(p) for p in sys.argv[1:]]):
-            print(port, len(HOSTILE) + sum(map(len, NEWER.values())) + len(TEMPORARY['cases']), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
+            print(port, len(HOSTILE) + sum(map(len, NEWER.values())) + len(TEMPORARY['cases']) + len(LATER['cases']), 'attacks and', len(DAILY), 'daily queries,', len(bad), 'different')
             for b in bad: print('   want %s got %s: %s\n      %s' % b)

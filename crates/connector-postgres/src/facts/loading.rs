@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tandem_connector_api::RelationRef;
 use tokio_postgres::{Error, SimpleQueryMessage, SimpleQueryRow};
 
-use super::allowed::{EXTENSIONS, FIRST_OF_USERS, is_function_allowed, masked_in_catalog};
+use super::allowed::{
+    EXTENSIONS, FIRST_OF_USERS, is_function_allowed, is_immutable_allowed, masked_in_catalog,
+};
 use super::objects::{
     Check, Column, Defined, Family, Function, Missing, Objects, Operator, Print, Relation, Row,
     Type,
@@ -21,7 +23,7 @@ SELECT coalesce(sum(line), 0), current_setting('server_encoding') = 'UTF8' FROM 
   SELECT hashtextextended(concat('a', a.attrelid, ' ', a.attnum, ' ', a.xmin, a.ctid), 0)
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
     WHERE a.attrelid >= 16384 AND a.attnum > 0 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c') AND c.relpersistence <> 't'
-  UNION ALL SELECT hashtextextended(concat('n', c.oid, ' ', c.relname, ' ', n.nspname), 0)
+  UNION ALL SELECT hashtextextended(concat('n', c.oid, ' ', c.relname, ' ', n.nspname, ' ', c.relpersistence), 0)
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.oid >= 16384 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND c.relpersistence <> 't'
   UNION ALL SELECT hashtextextended(concat('i', inhrelid, ' ', inhparent, ' ', xmin, ctid), 0)
@@ -35,6 +37,10 @@ SELECT coalesce(sum(line), 0), current_setting('server_encoding') = 'UTF8' FROM 
   UNION ALL SELECT hashtextextended(concat('f', oid, ' ', xmin, ctid), 0) FROM pg_proc WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('d', oid, ' ', xmin, ctid), 0) FROM pg_attrdef WHERE oid >= 16384
   UNION ALL SELECT hashtextextended(concat('w', oid, ' ', xmin, ctid), 0) FROM pg_rewrite WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('x', indexrelid, ' ', xmin, ctid), 0) FROM pg_index WHERE 16384 <= ANY (indclass::oid[])
+  UNION ALL SELECT hashtextextended(concat('e', oid, ' ', xmin, ctid), 0) FROM pg_enum WHERE oid >= 16384 AND enumlabel ~ '[[{\\\\]'
+  UNION ALL SELECT hashtextextended(concat('s', oid, ' ', xmin, ctid), 0) FROM pg_ts_template WHERE oid >= 16384
+  UNION ALL SELECT hashtextextended(concat('q', oid, ' ', xmin, ctid), 0) FROM pg_ts_parser WHERE oid >= 16384
 ) lines(line)";
 
 /// All of it goes into a savepoint that is always taken back, so the settings are again what they were. The locks that
@@ -285,7 +291,7 @@ impl Objects {
                 has_own_cast: is_true(row, 4),
                 has_masked_field: with_masked_field.contains(&of),
                 base: number(row, 8),
-                is_enum: row.get(9) == Some("e"),
+                is_plain_enum: is_true(row, 11),
                 is_row: row.get(9) == Some("c"),
                 row: all_of.map(|_| Row::default()),
                 check: if has_checks {
@@ -307,7 +313,7 @@ impl Objects {
                 has_own_cast: true,
                 has_masked_field: true,
                 base: 0,
-                is_enum: false,
+                is_plain_enum: false,
                 is_row: false,
                 row: None,
                 check: Check::None,
@@ -385,7 +391,8 @@ impl Objects {
             let rows = below.iter().filter(|row| is_true(row, at));
             rows.map(|row| number(row, 0)).collect()
         };
-        let (with_foreign, with_temporary) = (has_below(1), has_below(2));
+        let (with_foreign, with_guesses, with_own_code) =
+            (has_below(1), has_below(2), has_below(3));
 
         let mut questions = Vec::new();
         let mut new_families: BTreeMap<u32, Family> = BTreeMap::new();
@@ -416,7 +423,7 @@ impl Objects {
                 is_known: if this < FIRST_OF_USERS {
                     in_catalog.is_some()
                 } else {
-                    is_read && !with_foreign.contains(&this)
+                    is_read && !with_foreign.contains(&this) && !with_own_code.contains(&this)
                 },
                 named: RelationRef {
                     number: Some(this),
@@ -424,7 +431,7 @@ impl Objects {
                     name,
                 },
                 is_temporary: is_true(row, 4),
-                can_hold_guesses: with_temporary.contains(&this),
+                can_hold_guesses: this < FIRST_OF_USERS || with_guesses.contains(&this),
                 columns,
                 generated: Vec::new(),
                 family,
@@ -514,7 +521,10 @@ fn function(row: &SimpleQueryRow) -> Function {
     let is_known = if number >= FIRST_OF_USERS {
         is_reviewed
     } else {
-        is_function_allowed(&signature) || volatility == "i" && !takes_inner_form
+        is_function_allowed(&signature)
+            || volatility == "i"
+                && !takes_inner_form
+                && is_immutable_allowed(&signature, is_true(row, 6))
     };
     Function {
         name: text(row, 1),
@@ -533,7 +543,8 @@ fn function_list(functions: &str, operators: &str) -> String {
                   || p.oid::regprocedure::text,
                 p.provolatile,
                 p.proargtypes::oid[] && ARRAY['cstring'::regtype, 'internal'::regtype]::oid[],
-                {is_reviewed}
+                {is_reviewed},
+                EXISTS (SELECT FROM pg_ts_template WHERE oid >= 16384) OR EXISTS (SELECT FROM pg_ts_parser WHERE oid >= 16384)
          FROM pg_proc p
          WHERE p.oid = ANY ({functions}::oid[])
             OR p.oid IN (SELECT oprcode FROM pg_operator WHERE oid = ANY ({operators}::oid[]))"
@@ -593,7 +604,8 @@ FROM every JOIN pg_type t ON t.oid = every.number CROSS JOIN {parts};
 SELECT t.oid, format_type(t.oid, NULL),
   t.typtype = 'b' AND t.oid >= 16384 AND NOT {type_is_reviewed}
     AND NOT EXISTS (SELECT FROM pg_type of_it WHERE of_it.oid = t.typelem AND of_it.typarray = t.oid),
-  EXISTS (SELECT FROM pg_opclass o WHERE o.opcintype = t.oid AND o.opcdefault AND o.oid >= 16384 AND NOT {order_is_reviewed})
+  EXISTS (SELECT FROM pg_opclass o WHERE o.opcintype = t.oid AND o.opcdefault AND o.opcmethod IN (403, 405)
+         AND o.oid >= 16384 AND NOT {order_is_reviewed})
     OR EXISTS (SELECT FROM pg_range r WHERE r.rngtypid = t.oid
          AND (r.rngcanonical::oid >= 16384 OR r.rngsubdiff::oid >= 16384 OR r.rngsubopc >= 16384 AND NOT {order_of_range_is_reviewed})),
   EXISTS (SELECT FROM pg_cast k WHERE k.castsource = t.oid AND k.casttarget IN ('json'::regtype, 'jsonb'::regtype)
@@ -601,7 +613,8 @@ SELECT t.oid, format_type(t.oid, NULL),
   t.typnamespace = pg_my_temp_schema(),
   t.oid >= 16384 AND EXISTS (SELECT FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c'),
   format_type(t.typbasetype, t.typtypmod), t.typbasetype, t.typtype,
-  (SELECT c.oid::regclass FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind <> 'c')
+  (SELECT c.oid::regclass FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind <> 'c'),
+  t.typtype = 'e' AND NOT EXISTS (SELECT FROM pg_enum l WHERE l.enumtypid = t.oid AND l.enumlabel ~ '[[{{\\\\]')
 FROM every JOIN pg_type t ON t.oid = every.number;
 {all}
 SELECT k.contypid, pg_get_expr(k.conbin, 0)
@@ -610,7 +623,8 @@ FROM every JOIN pg_constraint k ON k.contypid = every.number AND k.contype = 'c'
 }
 
 /// The relations, their columns, which are generated from which, and then for those that somebody created: which ones
-/// share their columns, which have a part on another server or a temporary one, what is masked by hand, and how columns are generated.
+/// share their columns; which have a part on another server, one that is no permanent table, or one with an index or a
+/// partition key that runs a volatile function of the user's own; what is masked by hand; and how columns are generated.
 fn relations(numbers: &str, of_users: &str, by_hand: &ByHand) -> String {
     let ByHand { tables, columns } = by_hand;
     let related_to_family = related("family.member");
@@ -636,7 +650,15 @@ WITH RECURSIVE below(asked, member) AS (
   SELECT number, number FROM unnest({of_users}::oid[]) number
   UNION SELECT below.asked, i.inhrelid FROM below JOIN pg_inherits i ON i.inhparent = below.member
 )
-SELECT below.asked, bool_or(c.relkind = 'f'), bool_or(c.relpersistence = 't' AND c.relkind IN ('r', 'p'))
+SELECT below.asked, bool_or(c.relkind = 'f'), bool_or(c.relkind = 'f' OR c.relpersistence <> 'p' AND c.relkind IN ('r', 'p')),
+  bool_or(EXISTS (
+    SELECT FROM (
+        SELECT unnest(indclass::oid[]) FROM pg_index WHERE indrelid = c.oid
+      UNION ALL SELECT unnest(partclass::oid[]) FROM pg_partitioned_table WHERE partrelid = c.oid
+    ) used(class) JOIN pg_opclass o ON o.oid = used.class AND o.oid >= 16384 CROSS JOIN LATERAL (
+        SELECT amproc::oid FROM pg_amproc WHERE amprocfamily = o.opcfamily
+      UNION ALL SELECT r.oprcode FROM pg_amop JOIN pg_operator r ON r.oid = amopopr WHERE amopfamily = o.opcfamily
+    ) code(function) JOIN pg_proc f ON f.oid = code.function AND f.oid >= 16384 AND f.provolatile = 'v'))
 FROM below JOIN pg_class c ON c.oid = below.member GROUP BY below.asked;
 {family}
 SELECT DISTINCT family.asked, a.attname

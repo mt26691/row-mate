@@ -283,8 +283,7 @@ impl<'a> Walk<'a> {
                 return Err(Doubt::Shape);
             }
             let of_type = types.get(&at).copied().unwrap_or_default();
-            let mut marks = json::leaves(marks.1, of_type);
-            marks.remove(&Mark::Guess);
+            let marks = json::leaves(marks.1, of_type);
             if marks.contains(&Mark::Odd) {
                 self.unknown(UnknownPart::Column);
             }

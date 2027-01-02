@@ -66,8 +66,7 @@ pub(super) fn without_json(marks: Marks) -> Marks {
 fn hands_on_a_value(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::COERCEVIAIO
-            | Kind::FIELDSELECT
+        Kind::FIELDSELECT
             | Kind::NULLIFEXPR
             | Kind::SUBSCRIPTINGREF
             | Kind::MINMAXEXPR
@@ -110,9 +109,11 @@ impl<'a> Walk<'a> {
             let is_behind = name.is_some_and(|name| name.ends_with("contained"));
             return self.by_key(node, marks, arguments, usize::from(is_behind));
         }
-        // `text('x'::bpchar)` is a cast.
-        let hands_on =
-            hands_on_a_value(node.kind) || called == Some(OfJson::Piece) || name == Some("text");
+        let hands_on = match node.kind {
+            Kind::COERCEVIAIO => self.casts_as_it_is(node)?,
+            // `text('x'::bpchar)` is a cast.
+            kind => hands_on_a_value(kind) || called == Some(OfJson::Piece) || name == Some("text"),
+        };
         if !hands_on {
             marks.insert(Mark::Guess);
         }
@@ -139,6 +140,13 @@ impl<'a> Walk<'a> {
         } else {
             read(marks)
         })
+    }
+
+    /// Whether a cast writes the value that is there. From any other type it writes what that type makes of it, such as
+    /// the name of a table for its number.
+    fn casts_as_it_is(&mut self, node: &'a Node<'a>) -> Found<bool> {
+        let from = node.node(Label::arg).map_or(Ok(0), type_of)?;
+        Ok(self.traits_of(from).is_simple || writes_keys(self.objects.base_of(from)))
     }
 
     /// Whether the keys are still there after this cast, and can be found, or nothing is left that can hold one.
