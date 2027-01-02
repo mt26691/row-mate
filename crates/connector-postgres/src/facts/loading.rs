@@ -423,13 +423,14 @@ impl Objects {
                 is_known: if this < FIRST_OF_USERS {
                     in_catalog.is_some()
                 } else {
-                    is_read && !with_foreign.contains(&this) && !with_own_code.contains(&this)
+                    is_read && !with_foreign.contains(&this)
                 },
                 named: RelationRef {
                     number: Some(this),
                     schema: Some(schema),
                     name,
                 },
+                has_own_code: with_own_code.contains(&this),
                 is_temporary: is_true(row, 4),
                 can_hold_guesses: this < FIRST_OF_USERS || with_guesses.contains(&this),
                 columns,
@@ -459,6 +460,7 @@ impl Objects {
                     name: number.to_string(),
                 },
                 is_known: false,
+                has_own_code: false,
                 is_temporary: false,
                 can_hold_guesses: false,
                 columns: BTreeMap::new(),

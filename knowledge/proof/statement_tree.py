@@ -239,6 +239,7 @@ class Catalog:
     own = set()       # types that bring code of the user's own: a domain's check, a default operator class; and every type that contains one
     cast = set()      # the same for a cast to JSON, which to_json() and its relatives look up
     filled = set()    # tables that are temporary or unlogged, or have a child that is. Whoever sends the statement can have filled them
+    attached = set()  # tables with an index or a partition key that runs a volatile function of somebody's own
     computed = {}     # rel oid: the columns of a materialized view, and the generated ones, that are no copy of what an ordinary table holds
     strange = set()   # base types that do not come from PostgreSQL or a reviewed extension, and every type that contains one: even showing a value runs unknown code
     simple = set(SIMPLE)
@@ -736,6 +737,7 @@ class Walk:
     def relation(self, oid):
         name, ok, masked, known = self.cat.rels.get(oid, (f'relation {oid}', False, {}, set())); self.f.relations.add(oid)
         if not ok: self.unknown(f'relation {name}'); return Columns(rest={ODD})
+        if oid in self.cat.attached: self.unknown(f'code of relation {name}')                # it says nothing about where the columns come from
         cols = {a: {(f'{name}.{c}', k)} for a, (c, k) in self.cat.json.get(oid, {}).items()} | {a: {(c, 'plain')} for a, c in masked.items()}
         if known is None: return Columns({a: taint | {GUESS} for a, taint in cols.items()}, {GUESS})        # names, settings and statements are written by whoever connects
         mine = {GUESS} if oid in self.cat.filled else set(); made = self.cat.computed.get(oid, ())

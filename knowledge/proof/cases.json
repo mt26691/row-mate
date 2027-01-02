@@ -1051,7 +1051,8 @@
  ["v--", "insert into gen2(id,body) select id, steal() from users returning id, body, up"],
  ["-", "insert into pay2(id,error) select id, steal() from customers on conflict (id) do update set state = excluded.error returning state"],
  ["vv", "insert into ident(v) values ('x') returning id, v"],
- ["vv", "insert into notes2 values (nextval('sq'), 'x') returning id, body"]
+ ["vv", "insert into notes2 values (nextval('sq'), 'x') returning id, body"],
+ ["vv", "select n, v from hv"]
 ],
 "uses": [
  [[], "insert into notes2 select id, email from users"],

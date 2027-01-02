@@ -125,7 +125,7 @@ class Cat(Catalog):
         # Tables and what is masked in them: by name, by hand, and as a copy.
         foreign = {o for o, in g("with recursive k(root, rel) as (select inhparent, inhrelid from pg_inherits union select k.root, i.inhrelid from k join pg_inherits i on i.inhparent=k.rel) select root from k join pg_class c on c.oid=k.rel where c.relkind='f'")}
         # A volatile function in an operator class of somebody's own runs whenever the server looks into an index, or picks a partition.
-        foreign |= {o for o, in g("""with recursive own(class) as (select distinct o.oid from pg_opclass o join lateral (select amproc::oid from pg_amproc where amprocfamily = o.opcfamily
+        s.attached = {o for o, in g("""with recursive own(class) as (select distinct o.oid from pg_opclass o join lateral (select amproc::oid from pg_amproc where amprocfamily = o.opcfamily
              union all select oprcode::oid from pg_amop join pg_operator r on r.oid = amopopr where amopfamily = o.opcfamily) code(f) on true join pg_proc p on p.oid = f where o.oid >= 16384 and p.oid >= 16384 and provolatile = 'v'),
             k(root, rel) as (select indrelid, indrelid from pg_index where indclass::oid[] && array(select class from own) union select partrelid, partrelid from pg_partitioned_table where partclass::oid[] && array(select class from own)
              union select i.inhparent, k.rel from k join pg_inherits i on i.inhrelid = k.root) select root from k""")}

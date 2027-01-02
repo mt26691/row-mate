@@ -140,6 +140,9 @@ pub(super) struct Relation {
     pub named: RelationRef,
     /// It only holds rows of this server.
     pub is_known: bool,
+    /// Who reads it can run a volatile function of somebody's own, which an index or a partition key brings along. That
+    /// says nothing about where its columns come from.
+    pub has_own_code: bool,
     /// Only one session has it, and its number can mean something else in the next.
     pub is_temporary: bool,
     /// It is no permanent table of a user, or one that inherits from it is none. Whoever sends a statement can have

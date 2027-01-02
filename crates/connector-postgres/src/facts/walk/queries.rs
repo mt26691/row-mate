@@ -463,6 +463,9 @@ impl<'a> Walk<'a> {
         match objects.relations.get(&number) {
             Some(relation) if relation.is_known => {
                 self.work(relation.columns.len())?;
+                if relation.has_own_code {
+                    self.unknown(UnknownPart::Relation(relation.named.clone()));
+                }
                 Ok(objects.columns(number, relation))
             }
             _ => Ok(self.unknown_relation(number)),
