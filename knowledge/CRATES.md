@@ -34,6 +34,33 @@ Read: `facts/postgres.md`, `proof/`, architecture 8, `SECURITY.md`, ADRs 3 to 6.
 - A connection lost during commit means the outcome is unknown, and we say so.
 - Test on real servers, versions 15 to 19, in throwaway databases.
 
+## google
+
+Read: `facts/gcp-databases.md`, architecture 9, [ADR 9](adr/0009-instance-by-name.md).
+
+- The only crate that starts `gcloud`, `bq` or a proxy. What it finds reaches the app through the trait `Cloud`.
+- Arguments are a list, with account and project always among them. No token, no change of the user's configuration, and nothing that switches on an API: `--quiet`, the variable for it and `/dev/null` as input are in every call of `gcloud`.
+- First the exit code, then the output. Exit code 0 with anything else than the JSON we expect is `NotUnderstood` and never an empty list.
+- Every call has a time limit, and ends as a whole group: at the limit, when its future is dropped, and when Tandem quits.
+- A list never says that an instance is gone. Only `Presence::NotFound` does, after asking for its name, and only with Google's own words about this very instance. Everything else is "could not be checked".
+- The account that we name answers, or nobody. What wins over it, or changes what gcloud prints, is overruled for every program in `for_google`, and never by leaving a variable out: the person's configuration can say the same.
+- A shared authority without a DNS name proves nothing. It is `SharedWithoutName` and never `Own`. So is an authority of a kind that we do not know.
+- The log gets the kind of call, its time and the refusal. Never the arguments or anything that the program wrote.
+- A process group is only ended while its leader was not waited for. After that, its number can belong to a program of the person.
+- Tests use the fake gcloud of `testkit`. Nothing here speaks to Google's real servers. Without a chosen file a test gives a `PATH` of its own, or it starts the gcloud of this computer, which writes into the person's settings.
+
+## connector-bigquery
+
+Read: `facts/bigquery.md`, architecture 6 and 9, [ADR 8](adr/0008-bigquery-through-bq.md), and the rules of `google` above, which hold here too.
+
+- Programs are started by `google`, with `--bigqueryrc=/dev/null` in every call.
+- A statement goes in through the input of the process, never as an argument.
+- No job without an id that is on the disk, and no second job for one run.
+- A limit of 0 is never passed on, because `bq` drops it in silence.
+- What BigQuery does not call a `SELECT` is no read, and bytes that are missing in an answer are "cannot say" and not 0.
+- Values come from the answer in the log of `bq`. If they come from elsewhere, each loss is named.
+- The log line, statements and rows go to the parser and into no log of ours.
+
 ## connector-gcloud
 
 Read: `facts/gcloud.md`, architecture 9.

@@ -5,8 +5,11 @@
 //!
 //! [`Connector`] knows one kind of server and opens [`Session`]s on it. [`Language`] reads query text and needs no
 //! server. What a source contains is in a [`CatalogView`]. Connectors report; whether something may run is decided in `policy`.
+//!
+//! [`Cloud`] is no connector: it finds servers, and what it finds becomes sources for one.
 
 mod catalog;
+mod cloud;
 mod connector;
 mod language;
 mod rows;
@@ -16,6 +19,7 @@ pub use catalog::{
     Index, Key, KeyKind, KeyPart, Known, Listed, NoAccess, Partition, Partitions, Reading,
     Relation, RelationKind, Schema, SchemaInfo, SchemaList, TypeKind, UserType,
 };
+pub use cloud::{Cloud, CloudAccount, CloudPlace, CloudProgram, CloudProject, ProgramFound};
 pub use connector::{
     AddressError, Capabilities, Connector, FoundSource, FoundSources, IgnoredFile, IgnoredWhy,
     RunSummary, Session, SourceDraft, SourceReport, Statement, TlsReport,
@@ -26,9 +30,12 @@ pub use language::{
 pub use rows::{ColumnKind, ColumnMeta, Flow, RowBatch, RowSink};
 
 pub use tandem_core::{
-    Answer, CodeRef, ColumnRef, ColumnRule, ConnectCause, ConnectError, CopiedBy, DatabaseCause,
-    DatabaseError, Extent, Hidden, MaskList, MaskReason, MaskRule, MaskedColumn, MaskedUse, Masks,
-    NameRule, Origin, Origins, Output, Outputs, ParameterUse, PostgresConfig, Refusal, RelationRef,
-    RunError, RunLimits, Secret, SideEffect, SourceConfig, StatementClass, StatementFacts,
-    TextRange, Timestamp, TlsMode, TransactionStep, UnknownPart, UsedFor,
+    Admission, Answer, Authority, CloudRefusal, CloudService, CodeRef, ColumnRef, ColumnRule,
+    ConnectCause, ConnectError, CopiedBy, DatabaseCause, DatabaseError, Extent, FoundCertificate,
+    FoundInstance, FoundInstances, GoogleCertificate, Hidden, InstanceKind, InstanceLink,
+    InstanceName, InstanceState, MaskList, MaskReason, MaskRule, MaskedColumn, MaskedUse, Masks,
+    NameRule, NotPostgres, Origin, Origins, Output, Outputs, ParameterUse, PostgresConfig,
+    Presence, Refusal, RelationRef, RunError, RunLimits, Searched, Secret, SideEffect,
+    SilentRegions, SourceConfig, StatementClass, StatementFacts, TextRange, Timestamp, TlsMode,
+    TransactionStep, UnknownPart, UsedFor, Way, WhyProxy,
 };

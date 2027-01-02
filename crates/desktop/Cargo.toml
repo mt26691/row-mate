@@ -14,8 +14,10 @@ driver = ["tandem-app/driver"]
 
 [dependencies]
 tandem-app.workspace = true
+tandem-connector-bigquery.workspace = true
 tandem-connector-gcloud.workspace = true
 tandem-connector-postgres.workspace = true
+tandem-google.workspace = true
 tandem-mcp.workspace = true
 tandem-policy.workspace = true
 tandem-runtime.workspace = true

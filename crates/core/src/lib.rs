@@ -10,6 +10,7 @@
 mod audit;
 mod characters;
 mod client;
+mod cloud;
 mod command;
 mod edits;
 mod error;
@@ -36,6 +37,11 @@ pub use characters::{is_hidden, read_as};
 pub use client::{
     AgentStore, AgentsState, Caller, Client, ComesBack, Forgotten, StoredAgents, Strangers,
     TokenHash,
+};
+pub use cloud::{
+    Admission, Authority, CloudRefusal, CloudService, FoundCertificate, FoundInstance,
+    FoundInstances, GoogleCertificate, InstanceKind, InstanceLink, InstanceName, InstanceState,
+    NotPostgres, Presence, Searched, SilentRegions, Way, WhyProxy,
 };
 pub use command::{
     Actor, Applied, Command, Effect, Envelope, Event, Progress, Rejection, Reply, SourceChange,

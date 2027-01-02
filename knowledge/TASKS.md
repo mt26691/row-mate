@@ -689,7 +689,7 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 
 **The smallest G1 that helps somebody** is GCP-1, 2, 3, 4 and 6: everything but T2012 and T2013. A person then picks a project, ticks databases, types one password and has its sources in a group. Each source knows its instance from the first day, and the look is stored, so "Look again" can follow in any later slice and finds them. Its entries stay hidden until then. Nothing smaller is useful: a list that makes no sources is a screen to copy addresses from.
 
-**T2001 · Types for Google's programs and what they find** · `todo`
+**T2001 · Types for Google's programs and what they find** · `done`
 `core` and `connector-api`, a new file `cloud.rs` in each; `FakeCloud` in `testkit`; the empty crates `google` and `connector-bigquery` · all of G1 · waits for nothing
 - **`core`:** `InstanceName`, `InstanceLink`, `Way`, `GoogleCertificate`, `CloudRefusal`. **`connector-api`:** `Cloud` and what it returns: besides addresses, kind and state also labels, which regions were silent or that this cannot be known, how many instances Tandem cannot open, and why one needs a proxy.
 - **Careful:** nothing that exists changes here. `Debug` leaves out every name, address and account.
@@ -705,18 +705,18 @@ Screens: `google-cloud`, `google-again`, `google-states`. Where the code lives a
 - **Brings:** `Connector::databases`, the three new `Capabilities`, `cancel` as a time that `runtime` then waits, `DatabaseCause::Cancelled`, `SourceReport` for both kinds, `CatalogScope::Relation`, columns and numbers of tables that are not known yet, nested fields, size, partition column, clustering and `days`.
 - **Done when:** nothing looks different: the pictures of S2 are the same, and a cancel on 15 to 19 ends as `Cancelled` while an administrator's `57014` does not. In the fake catalog a table with unread columns is found by its name, and nothing says that it has none.
 
-**T2004 · A fake `gcloud` records what it receives** · `todo`
+**T2004 · A fake `gcloud` records what it receives** · `done`
 `testkit`, folder `google` · GCP-1 to GCP-6 · waits for nothing
 - **Done when:** one script in Python, without outside modules, plays each case of `facts/gcp-databases.md` section 2 letter by letter, and also: 2,000 projects, a silent region, broken JSON with exit code 0, never answering, and a child that goes on when only its parent is ended. It asks whether it should switch an API on, and does so if a call lets it. Arguments, environment, input, start and end of each process are on record. Two tests at once do not see each other.
 - **Also:** the stand-in for Google's API that the facts were measured with comes into the repository. With it the real `gcloud` of this machine answers the same calls, in a test that is marked ignored. That is the only proof that Google's program takes our arguments.
 - **Careful:** the real one runs with an empty configuration folder of its own, and the test refuses to start if one endpoint does not point to this machine. All names are invented.
 
-**T2005 · Google's programs are found, called and ended** · `todo`
+**T2005 · Google's programs are found, called and ended** · `done`
 `google`, modules `find` and `call` · GCP-1, GCP-6 · after T2001, T2004
 - **Done when:** a login shell that hangs costs 3 s and not more. A chosen file that does not work is named, and no other program is taken. At the time limit, when the answer is dropped and when the runtime ends, no process of the group is left after 1 s†, the child of the fake included. A token in our environment does not reach the child. A marker in arguments, output and errors is not in the log.
 - **Careful:** the child gets our environment without what the facts remove. `CLOUDSDK_CONFIG`, `CLOUDSDK_PYTHON` and the settings of a proxy must pass. Like the token, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` win over the account that we name (source, `core/credentials/store.py`, not in the facts yet), so they go too.
 
-**T2006 · Accounts, projects and instances are listed, and a refusal is told apart** · `todo`
+**T2006 · Accounts, projects and instances are listed, and a refusal is told apart** · `done`
 `google`, module `lists` · GCP-1, GCP-2, GCP-6 · after T2005
 - **Done when:** each line of the table in the facts becomes its own `CloudRefusal`, and Cloud SQL's "does not have permission" becomes "API is off" if that is the reason. Only "not found" says that an instance is gone. On record are only the calls listed in the facts, each with account, project and all three locks. The real `gcloud` gives the same against the stand-in for the API.
 - **Careful:** in Cloud SQL `PRIMARY` is the public address, and `OUTGOING` is none. An authority of unknown kind counts as shared. Shared without a DNS name cannot be checked, and the row says so.
