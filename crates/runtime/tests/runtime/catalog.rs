@@ -13,8 +13,9 @@ use tandem_runtime::{
 };
 use tandem_testkit::connector_api::{Connector, Schema, SchemaList};
 use tandem_testkit::{
-    FakeConnector, Gate, Script, connect_error, database_error, schema_list, script, table,
+    FakeConnector, Gate, Script, Watch, connect_error, database_error, schema_list, script, table,
 };
+use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
 
 use crate::odd::{Odd, Way};
@@ -601,6 +602,53 @@ async fn what_a_statement_changes_is_read_again() {
     }
 }
 
+/// They change only with the version of the server, and some hold hundreds of views.
+#[tokio::test(start_paused = true)]
+async fn after_a_change_the_schemas_of_the_server_come_last() {
+    let (fake, names) = with_those_of_the_server(&["public"]);
+    let mut app = opened(&fake, &names).await;
+    let before = fake.catalogs().len();
+    run(&mut app, "CREATE TABLE b ()").await;
+    settle(&mut app).await;
+    let expected = ["public", "zoo", "information_schema", "pg_catalog"];
+    assert_eq!(read_since(&fake, before)[1..], expected.map(of));
+}
+
+/// Whoever reads that `pg_catalog` has no `order_notes` looks for a mistake in the wrong place.
+#[tokio::test(start_paused = true)]
+async fn nobody_is_told_that_the_server_itself_has_no_such_table() {
+    let (fake, names) = with_those_of_the_server(&["pg_catalog", "public"]);
+    let mut app = opened(&fake, &names).await;
+    let source = app.source();
+    for (statement, expected) in [
+        ("SELECT * FROM order_notes", "public"),
+        ("SELECT * FROM pg_catalog.pg_clas", "pg_catalog"),
+    ] {
+        let found = app
+            .catalogs()
+            .missing(&source, Sought::Relation, statement, 14);
+        assert_eq!(found.unwrap().not_in, [expected]);
+        let before = fake.catalogs().len();
+        fake.on(statement, script().fail(does_not_exist(Some(14))));
+        run(&mut app, statement).await;
+        settle(&mut app).await;
+        assert_eq!(read_since(&fake, before), [SCHEMAS, of(expected)]);
+    }
+}
+
+fn with_those_of_the_server(path: &[&str]) -> (FakeConnector, [&'static str; 4]) {
+    let fake = shop();
+    let names = ["information_schema", "pg_catalog", "public", "zoo"];
+    let schemas = names.map(|name| schema(name, &["columns"]));
+    let mut list = schema_list(&schemas);
+    for one in &mut list.schemas[..2] {
+        one.is_system = true;
+    }
+    list.path = path.iter().map(|one| (*one).to_owned()).collect();
+    fake.set_catalog(list, schemas.into());
+    (fake, names)
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_transaction_counts_when_it_ends() {
     let all = || vec![SCHEMAS, of("public")];
@@ -1124,26 +1172,37 @@ fn large() -> (SchemaList, Vec<Schema>) {
     (schema_list(std::slice::from_ref(&public)), vec![public])
 }
 
-/// The promise of SCH-1, for a build that is not optimized, and with time to spare for a machine that has other work.
-#[tokio::test]
-async fn filtering_5_000_tables_takes_under_100_ms() {
-    let fake = FakeConnector::new();
-    let (list, contents) = large();
-    fake.set_catalog(list, contents);
-    let app = opened(&fake, &["public"]).await;
-    let mut times = Vec::new();
-    for (text, count) in [
-        ("o", 2_500),
-        ("PAY", 1_250),
-        ("hàng 9", 260),
-        ("paymet", 0),
-        ("public.t_1", 250),
-    ] {
-        let began = Instant::now();
-        let found = app.catalogs().search(&[app.source()], text).await;
-        times.push(began.elapsed());
-        assert_eq!(found[0].schemas[0].count(), count, "{text}");
-    }
-    let slowest = times.iter().max().unwrap();
-    assert!(*slowest < Duration::from_millis(100), "{times:?}");
+/// The promise of SCH-1, for a build that is not optimized. The work can be on the thread that asks and on the only one
+/// beside it, and what these two compute is the time.
+#[test]
+fn filtering_5_000_tables_takes_under_100_ms() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fake = FakeConnector::new();
+        let (list, contents) = large();
+        fake.set_catalog(list, contents);
+        let app = opened(&fake, &["public"]).await;
+        let mut times = Vec::new();
+        for (text, count) in [
+            ("o", 2_500),
+            ("PAY", 1_250),
+            ("hàng 9", 260),
+            ("paymet", 0),
+            ("public.t_1", 250),
+        ] {
+            let there = spawn_blocking(Watch::start).await.unwrap();
+            let here = Watch::start();
+            let found = app.catalogs().search(&[app.source()], text).await;
+            let here = here.worked();
+            let there = spawn_blocking(move || there.worked()).await.unwrap();
+            times.push(here + there);
+            assert_eq!(found[0].schemas[0].count(), count, "{text}");
+        }
+        let slowest = times.iter().max().unwrap();
+        assert!(*slowest < Duration::from_millis(100), "{times:?}");
+    });
 }

@@ -66,11 +66,12 @@ struct Left {
 impl Going {
     /// The password goes first. So the disk can refuse when it is gone already.
     fn gone_by_now(&self, why: StoreError, now: Option<&Arc<Source>>) -> Gone {
-        let still_there = |now: &Arc<Source>| now.password == PasswordState::InKeychain;
-        match self.password {
+        match (self.password, now.map(|now| now.password)) {
             _ if why == StoreError::KeychainRefused => self.gone,
-            Password::InKeychain if !now.is_some_and(still_there) => Gone::Yes,
-            Password::Unknown => Gone::Maybe,
+            (Password::InKeychain, Some(PasswordState::InKeychain)) => self.gone,
+            (Password::InKeychain, Some(PasswordState::OnlyThisSession)) => Gone::ExceptHere,
+            (Password::InKeychain, _) => Gone::Yes,
+            (Password::Unknown, _) => Gone::Maybe,
             _ => self.gone,
         }
     }

@@ -89,6 +89,8 @@ pub struct Desk {
     /// What the disk has of the tabs until something is saved: only what could be read from it.
     read: Arc<StoredWorkspace>,
     sources: SourcesOnDisk,
+    /// The disk has taken these, and maybe a password has waited for that. The runtime has not said so yet.
+    passwords: Vec<SourceId>,
     _listening: Task<()>,
 }
 
@@ -116,6 +118,7 @@ impl Desk {
             gate,
             account,
             read,
+            passwords: Vec::new(),
             _listening: cx.spawn(async move |desk, cx| listen(desk, answers, cx).await),
         })
     }
@@ -214,17 +217,24 @@ impl Desk {
 
     /// Whether some password is on its way to the keychain. When none is, [`Event::StorageChanged`] says so.
     pub fn is_storing_passwords(&self) -> bool {
-        let mut sources = self.workspace.sources();
-        sources.any(|one| one.password == PasswordState::Saving && !self.goes(one.id))
+        let saving = self.workspace.sources();
+        let saving = saving.filter(|one| one.password == PasswordState::Saving);
+        let mut saving = saving.map(|one| one.id);
+        let mut waiting = self.passwords.iter().copied();
+        saving.any(|one| !self.goes(one)) || waiting.any(|one| !self.goes(one))
     }
 
     /// Nobody else does that: what the disk has refused would wait for somebody who saves it again in its form.
+    ///
+    /// Also what is no reason to ask anybody: where the password is. The next start would ask for one that it has.
     pub fn save_sources_again(&mut self, cx: &mut Context<Self>) {
-        let mut sources = self.unsaved_sources();
-        sources.retain(|source| !self.sources.is_at_work_on(*source));
-        if !sources.is_empty() {
+        let mut again = self.unsaved_sources();
+        let others = self.workspace.sources().map(|one| one.id);
+        again.extend(others.filter(|one| !self.workspace.is_saved(*one) && !self.goes(*one)));
+        again.retain(|source| !self.sources.is_at_work_on(*source));
+        if !again.is_empty() {
             // Nobody refuses that.
-            let _ = self.send(Command::SaveSourcesAgain { sources }, cx);
+            let _ = self.send(Command::SaveSourcesAgain { sources: again }, cx);
         }
     }
 
@@ -245,7 +255,9 @@ impl Desk {
 
     fn apply(&mut self, envelope: Envelope, cx: &mut Context<Self>) -> Result<Reply, Rejection> {
         let has_room = match &envelope.command {
-            Command::SourceChanged { source, change } => self.hears(*source, change, cx),
+            Command::SourceChanged { source, change } => {
+                self.hears(*source, change, cx).then_some(*source)
+            }
             _ => None,
         };
         let Applied {
@@ -258,14 +270,36 @@ impl Desk {
         for event in events {
             cx.emit(event);
         }
-        // Somebody has typed it for the keychain already, and would have to type it again after the next start.
-        if let Some(source) = has_room
-            && self.sources.takes_password(source)
-        {
-            // Refused if it was forgotten meanwhile.
-            let _ = self.send(Command::StorePassword { source }, cx);
+        if let Some(source) = has_room {
+            self.store_refused_password(source, cx);
         }
         Ok(reply)
+    }
+
+    /// If one has waited for the disk. Only the runtime knows that: a source can have a password "until you quit" for
+    /// other reasons, and then it may not go to the keychain by itself.
+    fn store_refused_password(&mut self, source: SourceId, cx: &mut Context<Self>) {
+        let now = self.workspace.source(source).map(|one| one.password);
+        if now != Some(PasswordState::OnlyThisSession) {
+            return;
+        }
+        self.passwords.push(source);
+        let waited = self.runtime.store_refused_password(source);
+        let answered = cx.spawn(async move |desk, cx| {
+            // If there is one, its state says so, and until then it counts as on its way.
+            if waited.await {
+                return;
+            }
+            // The only error is that the window is gone.
+            let _ = desk.update(cx, |desk, cx| {
+                let mut passwords = desk.passwords.iter();
+                if let Some(at) = passwords.position(|one| *one == source) {
+                    desk.passwords.swap_remove(at);
+                }
+                cx.emit(Event::StorageChanged);
+            });
+        });
+        answered.detach();
     }
 
     fn carry_out(&mut self, effects: Vec<Effect>) {
@@ -273,35 +307,29 @@ impl Desk {
         self.runtime.carry_out(effects);
     }
 
-    /// Also if the workspace does not know the source any more. Returns it if the disk has taken it.
-    fn hears(
-        &mut self,
-        source: SourceId,
-        change: &SourceChange,
-        cx: &mut Context<Self>,
-    ) -> Option<SourceId> {
+    /// Also if the workspace does not know the source any more. Returns whether the disk has taken it.
+    fn hears(&mut self, source: SourceId, change: &SourceChange, cx: &mut Context<Self>) -> bool {
         match change {
             SourceChange::Saved(saved) => {
                 self.sources.has_answered(source, *saved);
                 if !self.sources.is_at_work() {
                     cx.emit(Event::StorageChanged);
                 }
-                saved.then_some(source)
+                *saved
             }
             SourceChange::Password(state) => {
-                // With a source that the disk has, it was the keychain that refused.
-                let is_refused = !self.workspace.is_saved(source);
-                let is_so = is_refused && *state == PasswordState::OnlyThisSession;
-                self.sources.is_without_password(source, is_so);
+                if *state == PasswordState::Saving {
+                    self.passwords.retain(|waiting| *waiting != source);
+                }
                 cx.emit(Event::StorageChanged);
-                None
+                false
             }
             // Whoever wants to quit waits for it.
             SourceChange::Removed(_) => {
                 cx.emit(Event::StorageChanged);
-                None
+                false
             }
-            _ => None,
+            _ => false,
         }
     }
 }

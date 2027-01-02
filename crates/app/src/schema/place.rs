@@ -238,4 +238,15 @@ mod tests {
         assert_eq!(at(&rows, 84.), held("public", 12.));
         assert_eq!(at(&rows, 97.), held("billing", 24.));
     }
+
+    /// It says nothing that the name of the schema below it does not say.
+    #[test]
+    fn the_row_of_the_system_schemas_does_not_stay() {
+        let turned = tests::system_unfolded(&[]);
+        let rows = all(&[tests::with_system()], 0, &turned);
+        let class = rows.iter().position(|row| row.name() == "pg_class");
+        let held = at(&rows, class.unwrap() as f32 * 24.);
+        let held: Vec<_> = held.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(held, ["orders-dev", "pg_catalog"]);
+    }
 }

@@ -3,14 +3,16 @@ use std::ops::Range;
 
 use tandem_core::NameRule;
 
+use super::find::Header;
+
 /// An object or an array in JSON that was read to its end, or a single text.
 pub(super) struct Json<'n> {
     pub at: Range<usize>,
     /// The values behind sensitive keys, and the word that makes each key one. None of them is inside another.
     pub hidden: Vec<(Range<usize>, &'n str)>,
     /// Every key, and the other texts and numbers. Somebody still has to look into them: a key can hold an email or a
-    /// whole address. A text stands here with its quotes.
-    pub open: Vec<Range<usize>>,
+    /// whole address. A text stands here with its quotes, and what is behind the name of a header with that header.
+    pub open: Vec<(Range<usize>, Option<Header>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,8 @@ pub(super) fn read<'n>(text: &str, from: usize, names: &'n NameRule) -> Result<J
     let mut inside = Vec::new();
     // How deep the sensitive key stands that we are behind, where its value begins, and its word.
     let mut hiding: Option<(usize, usize, &str)> = None;
+    // The same for the name of a header. Its value can be a list, as in the headers of Node and of Go.
+    let mut header: Option<(usize, Header)> = None;
     let mut next = Next::Value;
     let mut at = from;
     loop {
@@ -82,9 +86,12 @@ pub(super) fn read<'n>(text: &str, from: usize, names: &'n NameRule) -> Result<J
                 }
                 at = behind_gap(signs, at + 1);
                 if hiding.is_none() {
-                    open.push(start..end);
-                    let word = names.word_in(&written_in(text, start..end));
+                    open.push((start..end, None));
+                    let key = Said::of(text, start..end).text;
+                    let word = names.word_in(&key);
                     hiding = word.map(|word| (inside.len(), at, word));
+                    let of_key = || Header::named(key.as_bytes());
+                    header = header.or_else(|| Some((inside.len(), of_key()?)));
                 }
                 next = Next::Value;
                 continue;
@@ -116,9 +123,10 @@ pub(super) fn read<'n>(text: &str, from: usize, names: &'n NameRule) -> Result<J
                 }
                 hiding = None;
             }
-            None if is_value => open.push(start..at),
+            None if is_value => open.push((start..at, header.map(|(_, header)| header))),
             _ => {}
         }
+        header = header.filter(|(depth, _)| *depth < inside.len());
         if inside.is_empty() {
             return Ok(Json {
                 at: from..at,
@@ -155,29 +163,69 @@ pub(super) fn end_of_text(signs: &[u8], quote: usize) -> Option<usize> {
     }
 }
 
-/// What a text with quotes around it says. Anything else says what is written.
-pub(super) fn written_in(text: &str, at: Range<usize>) -> Cow<'_, str> {
-    let raw = text.get(at).unwrap_or_default();
-    let inner = raw.strip_prefix('"').and_then(|raw| raw.strip_suffix('"'));
-    let Some(inner) = inner else {
-        return raw.into();
-    };
-    if !inner.contains('\\') {
-        return inner.into();
-    }
-    let mut said = String::with_capacity(inner.len());
-    let mut rest = inner;
-    while let Some((plain, escape)) = rest.split_once('\\') {
-        said.push_str(plain);
-        let (character, behind) = unescape(escape);
-        said.extend(character);
-        rest = behind;
-    }
-    said.push_str(rest);
-    said.into()
+/// What a text with quotes around it says, and the way back to the place where it stands. Anything else says what is
+/// written.
+pub(super) struct Said<'t> {
+    pub text: Cow<'t, str>,
+    pub is_text: bool,
+    /// Places in `text`, in order, and where the same place is as it was written. Between two of them every sign is written
+    /// as itself.
+    places: Vec<(usize, usize)>,
 }
 
-/// What stands behind a backslash.
+impl<'t> Said<'t> {
+    pub fn of(text: &'t str, at: Range<usize>) -> Self {
+        let raw = text.get(at.clone()).unwrap_or_default();
+        let inner = raw.strip_prefix('"').and_then(|raw| raw.strip_suffix('"'));
+        let Some(inner) = inner else {
+            return Self {
+                text: raw.into(),
+                is_text: false,
+                places: vec![(0, at.start)],
+            };
+        };
+        let begins = at.start + 1;
+        let mut places = vec![(0, begins)];
+        if !inner.contains('\\') {
+            return Self {
+                text: inner.into(),
+                is_text: true,
+                places,
+            };
+        }
+        let mut said = String::with_capacity(inner.len());
+        let mut rest = inner;
+        while let Some((plain, escape)) = rest.split_once('\\') {
+            said.push_str(plain);
+            let (character, behind) = unescape(escape);
+            match character {
+                Some(character) => said.push(character),
+                // No JSON, so nobody knows what it means. Whoever looks into this must still see it.
+                None => said.push('\\'),
+            }
+            places.push((said.len(), begins + inner.len() - behind.len()));
+            rest = behind;
+        }
+        said.push_str(rest);
+        Self {
+            text: said.into(),
+            is_text: true,
+            places,
+        }
+    }
+
+    /// Where a part of what it says is written. It begins and ends at whole characters.
+    pub fn written(&self, part: Range<usize>) -> Range<usize> {
+        let place = |said: usize| {
+            let next = self.places.partition_point(|(place, _)| *place <= said);
+            let last = next.checked_sub(1).and_then(|at| self.places.get(at));
+            last.map_or(said, |(place, written)| written + said - place)
+        };
+        place(part.start)..place(part.end)
+    }
+}
+
+/// What stands behind a backslash, and what comes after that. `None` if the standard knows no such thing.
 fn unescape(escape: &str) -> (Option<char>, &str) {
     let mut behind = escape.chars();
     let character = match behind.next() {
@@ -188,7 +236,7 @@ fn unescape(escape: &str) -> (Option<char>, &str) {
         Some('f') => '\u{c}',
         Some('u') => {
             let Some((first, behind)) = unit(behind.as_str()) else {
-                return (Some('u'), behind.as_str());
+                return (None, escape);
             };
             let second = behind.strip_prefix("\\u").and_then(unit);
             let pair = second.and_then(|(second, behind)| {
@@ -199,7 +247,8 @@ fn unescape(escape: &str) -> (Option<char>, &str) {
             let single = char::from_u32(first.into()).unwrap_or(char::REPLACEMENT_CHARACTER);
             return pair.unwrap_or((Some(single), behind));
         }
-        other => return (other, behind.as_str()),
+        Some(other @ ('"' | '\\' | '/')) => other,
+        _ => return (None, escape),
     };
     (Some(character), behind.as_str())
 }
@@ -212,8 +261,12 @@ fn unit(digits: &str) -> Option<(u16, &str)> {
 }
 
 pub(super) fn write(text: &str) -> String {
-    let mut written = String::with_capacity(text.len() + 2);
-    written.push('"');
+    format!("\"{}\"", escaped(text))
+}
+
+/// The same without the quotes, for a part of a text.
+pub(super) fn escaped(text: &str) -> String {
+    let mut written = String::with_capacity(text.len());
     for character in text.chars() {
         match character {
             '"' => written.push_str("\\\""),
@@ -232,6 +285,5 @@ pub(super) fn write(text: &str) -> String {
             other => written.push(other),
         }
     }
-    written.push('"');
     written
 }

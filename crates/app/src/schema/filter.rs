@@ -5,10 +5,14 @@ use super::{
     key::{Key, Turned},
     message::{Act, Button, Message},
     rows::{self, Row, What},
+    system,
 };
 use crate::{
     errors::foreign,
-    strings::{form::Words, schema as text},
+    strings::{
+        form::Words,
+        schema::{self as text, OfSystem},
+    },
     tabs::ago,
 };
 use gpui_kit::{
@@ -16,8 +20,9 @@ use gpui_kit::{
     Window,
     component::input::{InputEvent, InputState},
 };
-use std::time::Duration;
-use tandem_runtime::{CatalogScope, Found, WhyNot};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tandem_core::Source;
+use tandem_runtime::{CatalogScope, Found, FoundIn, WhyNot};
 
 /// How long nobody types before a screen reader says what was found.
 const PAUSE: Duration = Duration::from_millis(700);
@@ -60,13 +65,24 @@ impl Filter {
 /// What the filter did not look into.
 #[derive(Default)]
 struct NotRead {
-    /// The names as they are shown.
-    schemas: Vec<String>,
+    own: Unread,
+    /// Those of PostgreSQL itself, if anybody means them.
+    of_system: Unread,
+    /// Others of those were read.
+    some_of_system: bool,
+    /// Those that somebody means and the role may not look into, each with the names of its sources.
+    closed: BTreeMap<String, Vec<String>>,
     /// Sources of which not even the schemas are known.
     sources: usize,
-    /// What would read those schemas.
-    read: Vec<(std::sync::Arc<tandem_core::Source>, CatalogScope)>,
     under_way: bool,
+}
+
+/// Schemas that can be read.
+#[derive(Default)]
+struct Unread {
+    /// The names as they are shown.
+    names: Vec<String>,
+    read: Vec<(Arc<Source>, CatalogScope)>,
 }
 
 impl Tree {
@@ -178,10 +194,12 @@ impl Tree {
         }));
     }
 
-    fn take_found(&mut self, found: Vec<Found>, typed: bool, cx: &mut Context<Self>) {
+    fn take_found(&mut self, mut found: Vec<Found>, typed: bool, cx: &mut Context<Self>) {
         let Some(filter) = &mut self.filter else {
             return;
         };
+        let turned = &self.turned;
+        system::leave_out(&mut found, &filter.typed, |source| turned.system(source));
         filter.found = Some(found);
         filter.search = None;
         let once_more = std::mem::take(&mut filter.once_more);
@@ -254,10 +272,9 @@ impl Tree {
     }
 
     fn say_found(&self) -> Option<String> {
-        let schemas = || self.found().into_iter().flatten().flat_map(rows::visible);
-        let all = schemas().map(|one| one.count()).sum();
-        let own: usize = schemas().map(|one| one.own.len()).sum();
         self.found()?;
+        let all = self.searched().map(FoundIn::count).sum();
+        let own: usize = self.searched().map(|one| one.own.len()).sum();
         Some(match all {
             0 => {
                 let (what, then) = self.nothing_called();
@@ -309,6 +326,7 @@ impl Tree {
 
     fn not_read(&self) -> NotRead {
         let mut all = NotRead::default();
+        let typed = self.filter.as_ref().map_or("", |filter| &filter.typed);
         for found in self.found().unwrap_or_default() {
             let Some(branch) = self.branch(found.source) else {
                 continue;
@@ -318,32 +336,46 @@ impl Tree {
                 Some(_) => all.sources += 1,
                 None => {}
             }
-            for unread in found.not_read.iter().filter(|one| !one.is_system) {
-                match unread.why {
-                    WhyNot::UnderWay => all.under_way = true,
-                    // Its row says so, and nobody can read it from here.
-                    WhyNot::NoAccess => {}
-                    WhyNot::NeverAsked | WhyNot::Failed(_) => {
-                        all.schemas.push(foreign::name(&unread.schema));
-                        let scope = CatalogScope::Schema(unread.schema.clone());
-                        all.read.push((branch.source.clone(), scope));
-                    }
+            for unread in &found.not_read {
+                all.under_way |= unread.why == WhyNot::UnderWay;
+                // The row of this one is folded away in another.
+                if unread.why == WhyNot::NoAccess && system::is_meant(&unread.schema, typed) {
+                    let sources = all.closed.entry(foreign::name(&unread.schema)).or_default();
+                    sources.push(foreign::name(&branch.source.name));
                 }
+                // Of one without access its row says so.
+                if !system::is_offered(&unread.why) {
+                    continue;
+                }
+                let of = match unread.is_system {
+                    true => &mut all.of_system,
+                    false => &mut all.own,
+                };
+                let scope = CatalogScope::Schema(unread.schema.clone());
+                of.names.push(foreign::name(&unread.schema));
+                of.read.push((branch.source.clone(), scope));
             }
         }
+        all.some_of_system = self.searched().any(|one| one.is_system);
         all
+    }
+
+    /// Every schema that the filter looked into.
+    fn searched(&self) -> impl Iterator<Item = &FoundIn> {
+        let found = self.found().into_iter().flatten();
+        found.flat_map(|found| &found.schemas)
     }
 
     /// Whether the functions or the types of a schema are missing in what was searched.
     fn lacks_a_part(&self) -> bool {
-        let mut schemas = self.found().into_iter().flatten().flat_map(rows::visible);
-        schemas.any(|one| one.schema.functions.is_err() || one.schema.types.is_err())
+        let mut schemas = self.searched().map(|one| &one.schema);
+        schemas.any(|one| one.functions.is_err() || one.types.is_err())
     }
 
     /// The age of what was searched and is the oldest.
     fn age(&self) -> Option<Duration> {
-        let schemas = self.found().into_iter().flatten().flat_map(rows::visible);
-        schemas.filter_map(|one| one.at).min().map(ago)
+        let schemas = self.searched().filter_map(|one| one.at);
+        schemas.min().map(ago)
     }
 
     pub(super) fn foot_of_filter(&self) -> Option<super::foot::Foot> {
@@ -363,14 +395,23 @@ impl Tree {
         if self.lacks_a_part() {
             foot.text.push(text::PART_NOT_SEARCHED.into());
         }
-        if !not_read.schemas.is_empty() || not_read.sources > 0 {
-            let words = text::not_searched(&not_read.schemas, not_read.sources);
-            foot.text.push(words.into());
-            foot.buttons.extend(not_read.button());
+        let closed = not_read.closed.iter();
+        let closed = closed.map(|(schema, sources)| text::closed_not_searched(schema, sources));
+        foot.text.extend(closed.map(SharedString::from));
+        let own = &not_read.own.names;
+        let own = (!own.is_empty() || not_read.sources > 0)
+            .then(|| text::not_searched(own, not_read.sources));
+        let of_system = not_read.of_system();
+        let of_system = of_system.map(|them| text::of_system_not_searched(&them));
+        let missing: Vec<_> = own.into_iter().chain(of_system).collect();
+        if !missing.is_empty() {
+            foot.text
+                .extend(missing.into_iter().map(SharedString::from));
+            foot.buttons.extend(not_read.buttons());
         } else if let (Some(age), false) = (self.age(), not_read.under_way) {
             foot.text.push(text::age(age).into());
             let searched = self.found().into_iter().flatten();
-            let searched = searched.filter(|found| rows::visible(found).next().is_some());
+            let searched = searched.filter(|found| !found.schemas.is_empty());
             let sources = searched.filter_map(|found| self.branch(found.source));
             let all = sources.map(|branch| branch.source.clone()).collect();
             foot.buttons
@@ -381,16 +422,22 @@ impl Tree {
 
     fn nothing_called(&self) -> Words {
         let not_read = self.not_read();
-        let looked = self.found().into_iter().flatten().flat_map(rows::visible);
-        let looked: Vec<_> = looked.map(|one| foreign::name(&one.schema.name)).collect();
+        let looked = self.searched().map(|one| foreign::name(&one.schema.name));
         let typed = self.filter.as_ref().map(|filter| filter.typed.trim());
-        text::nothing_called(
+        let (what, mut then) = text::nothing_called(
             &foreign::name(typed.unwrap_or_default()),
-            &looked,
+            &looked.collect::<Vec<_>>(),
             self.age(),
-            &not_read.schemas,
+            &not_read.own.names,
             not_read.sources,
-        )
+        );
+        if let Some(them) = not_read.of_system() {
+            then = format!("{then} {}", text::of_system_not_read(&them));
+        }
+        for (schema, sources) in &not_read.closed {
+            then = format!("{then} {}", text::closed(schema, sources));
+        }
+        (what, then)
     }
 
     /// In the place of the rows.
@@ -408,7 +455,7 @@ impl Tree {
         Message {
             title: title.into(),
             text: texts,
-            buttons: std::iter::once(clear).chain(not_read.button()).collect(),
+            buttons: std::iter::once(clear).chain(not_read.buttons()).collect(),
         }
     }
 }
@@ -421,9 +468,22 @@ fn is_hit(row: &Row) -> bool {
 }
 
 impl NotRead {
-    fn button(self) -> Option<Button> {
-        let words = text::read_too(&self.schemas);
-        (!self.read.is_empty()).then(|| Button::new(words, Act::Read(self.read)))
+    fn of_system(&self) -> Option<OfSystem> {
+        let (first, others) = self.of_system.names.split_first()?;
+        Some(match others.iter().all(|other| other == first) {
+            true => OfSystem::One(first.clone()),
+            false if self.some_of_system => OfSystem::Some,
+            false => OfSystem::All,
+        })
+    }
+
+    fn buttons(self) -> impl Iterator<Item = Button> {
+        let of_system = self.of_system().map(|them| text::read_of_system(&them));
+        let own = self.own;
+        let own = (!own.names.is_empty()).then(|| (text::read_too(&own.names), own.read));
+        let of_system = of_system.map(|label| (label, self.of_system.read));
+        let all = own.into_iter().chain(of_system);
+        all.map(|(label, read)| Button::new(label, Act::Read(read)))
     }
 }
 

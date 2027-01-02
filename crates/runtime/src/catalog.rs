@@ -147,10 +147,10 @@ impl Catalogs {
     ) -> Option<Missing> {
         let view = self.view(source);
         let list = view.schemas.known.as_ref();
-        let path = list.map_or(&[][..], |list| &list.content.path);
+        let path: Vec<_> = list.map_or_else(Vec::new, |list| names::path(&list.content).collect());
         let known = view.contents.values().filter_map(|one| one.known.as_ref());
         let known: Vec<&Schema> = known.map(|known| &*known.content).collect();
-        names::missing(sought, statement, at, path, &known)
+        names::missing(sought, statement, at, &path, &known)
     }
 
     /// The source is another one now, or its name is. What was read from another database goes, and so does the

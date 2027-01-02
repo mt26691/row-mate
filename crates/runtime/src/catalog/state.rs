@@ -433,6 +433,8 @@ impl Open<'_> {
     }
 
     /// Everything that somebody has opened. After a change that is not what nobody could read before.
+    ///
+    /// The schemas of the server come last: they are large, and only another version of the server changes them.
     fn want_contents(&mut self, why: Why) {
         let opened = self.entry.view.contents.iter();
         let wanted = opened.filter(|(_, one)| {
@@ -440,7 +442,10 @@ impl Open<'_> {
                 || why == Why::Asked
                 || matches!(one.reading, Reading::UnderWay { .. })
         });
-        let names: Vec<_> = wanted.map(|(name, _)| name.clone()).collect();
+        let mut names: Vec<_> = wanted.map(|(name, _)| name.clone()).collect();
+        let known = self.entry.view.schemas.known.as_ref();
+        let schemas = known.map_or(&[][..], |known| &known.content.schemas);
+        names.sort_by_key(|name| schemas.iter().any(|one| one.is_system && one.name == *name));
         for name in names {
             self.want(&CatalogScope::Schema(name), why);
         }

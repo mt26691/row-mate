@@ -13,12 +13,12 @@ use std::{env, fs, process, thread};
 use tandem_policy::Gate;
 use tandem_runtime::{Answers, Ids, Parts, Runtime, Workers, new_token};
 use tandem_store::Store;
-use tandem_testkit::FakeConnector;
 use tandem_testkit::core::{
     Actor, AgentMode, AgentsState, ClientId, Command as Told, Effect, Environment, NoRun,
     PostgresConfig, Reply, Revision, Secret, Side, SourceChange, SourceConfig, SourceId,
     StorageState, StoreError, StoredWorkspace, Tab, TabId, TlsMode, TokenHash, Within, Workspace,
 };
+use tandem_testkit::{FakeConnector, Watch};
 
 const FOLDER: &str = "TANDEM_KEPT_TEST";
 /// For more than a few kills, such as `TANDEM_KILLS=200`.
@@ -278,9 +278,9 @@ fn a_key_does_not_wait_for_a_large_tab_that_is_being_saved() {
             let mut now = after(0);
             now.tabs = vec![tab.clone().into()];
             thread::sleep(Duration::from_millis(10));
-            let start = Instant::now();
+            let watch = Watch::start();
             runtime.carry_out(vec![Effect::SaveWorkspace(now.into())]);
-            start.elapsed()
+            watch.elapsed()
         })
         .collect();
     workers.finish(&runtime.closer());

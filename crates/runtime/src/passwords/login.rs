@@ -111,6 +111,9 @@ pub(super) struct State {
     /// Where the source leads now. Every password here is for that place.
     place: Option<SourceConfig>,
     held: Option<Secret>,
+    /// The one that the keychain never got, because the disk had refused the source. The keychain gets a password only if
+    /// the last thing that the human said about it was to keep it, so this goes with the next thing that they say.
+    refused: Option<(SourceConfig, Secret)>,
     /// An answer that no server has seen yet. It waits for the next one who tries if the first one was cancelled, or if
     /// the server had no room for it.
     typed: Option<(Secret, KeepPassword)>,
@@ -214,6 +217,7 @@ impl State {
             _ if question.answered => {}
             PasswordAnswer::Use { password, keep } => {
                 question.answered = true;
+                self.refused = None;
                 self.typed = Some((password, keep));
                 self.is_new();
             }
@@ -246,7 +250,7 @@ impl State {
         self.held = None;
         self.typed = None;
         self.keychain_is_out = true;
-        self.saves += 1;
+        self.order_to_save();
         // Those who wait try without one, and then it is asked for again.
         self.question = None;
         self.tell_again = true;
@@ -259,7 +263,9 @@ impl State {
         self.trying = None;
     }
 
+    /// The number that only the newest one has. Whatever was ordered before is worthless from now on.
     fn order_to_save(&mut self) -> u64 {
+        self.refused = None;
         self.saves += 1;
         self.saves
     }
@@ -443,6 +449,28 @@ impl State {
         if self.is_newest(save) {
             self.password_is(state);
         }
+    }
+
+    /// The disk does not have the source, so the keychain was not asked.
+    pub fn waits_for_the_disk(&mut self, save: u64, given_for: SourceConfig, password: Secret) {
+        if self.is_newest(save) {
+            // An answer that no server has seen yet was given after it.
+            let is_last_word = self.typed.is_none();
+            self.refused = is_last_word.then_some((given_for, password));
+            self.password_is(PasswordState::OnlyThisSession);
+        }
+    }
+
+    /// The disk may have the source now.
+    pub fn try_refused(&mut self) -> Option<(u64, SourceConfig, Secret)> {
+        let (given_for, password) = self.refused.take()?;
+        self.password_is(PasswordState::Saving);
+        Some((self.order_to_save(), given_for, password))
+    }
+
+    /// Somebody wants the source to go. Whatever comes of that, they do not want its password to be kept.
+    pub fn is_not_wanted(&mut self) {
+        self.refused = None;
     }
 
     pub fn was_taken_out(&mut self, is_out: bool) {

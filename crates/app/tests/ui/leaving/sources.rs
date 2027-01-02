@@ -182,6 +182,15 @@ fn on_the_button(opened: &Opened, cx: &mut TestAppContext) -> String {
     says(opened, "quit-try-again", cx).unwrap()
 }
 
+/// Everything that can happen without that any time passes.
+fn go_on(opened: &Opened, cx: &mut TestAppContext) {
+    for _ in 0..20 {
+        opened.begin(12);
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// Nobody can begin another try before this one ends. But "Trying…" on a button for minutes would be a lie too.
 #[gpui_kit::test]
 fn a_source_that_hangs_is_tried_no_longer_than_a_text(cx: &mut TestAppContext) {
@@ -193,10 +202,7 @@ fn a_source_that_hangs_is_tried_no_longer_than_a_text(cx: &mut TestAppContext) {
         press(opened, &["ctrl-q"], cx);
         cx.executor().advance_clock(ASKED_AFTER);
         // The disk has long answered about the tabs.
-        for _ in 0..20 {
-            opened.begin(12);
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        go_on(opened, cx);
         assert_eq!(on_the_button(opened, cx), "Trying…");
         let title = asks(opened, cx);
         assert_eq!(title.as_deref(), Some("Saving “billing-new”…"));
@@ -208,6 +214,9 @@ fn a_source_that_hangs_is_tried_no_longer_than_a_text(cx: &mut TestAppContext) {
         assert_eq!(title.as_deref(), Some("“billing-new” is not saved"));
         let why = says_why(opened, cx);
         assert!(why.starts_with("The disk takes its time."), "{why}");
+        let saves = opened.store.tab_saves();
+        go_on(opened, cx);
+        assert_eq!(opened.store.tab_saves(), saves, "nobody tries on and on");
 
         click(opened, "quit-try-again", cx);
         opened.until(cx, "an answer to the next try", |cx| {
@@ -363,6 +372,10 @@ fn a_keychain_that_has_refused_is_not_asked_again(cx: &mut TestAppContext) {
     save_again(&opened, cx);
     assert!(opened.store.saved_group(id).is_some());
     assert!(!opened.store.has_any_password(id));
+    let waits = opened
+        .desk
+        .read_with(cx, |desk, _| desk.is_storing_passwords());
+    assert!(!waits, "quitting would wait for nothing");
 }
 
 /// What is in front comes first. Otherwise it is a source, which is more work than a text.
